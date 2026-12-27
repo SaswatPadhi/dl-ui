@@ -595,7 +595,7 @@ def test_one_thats_to_be_tried_again_holds_up_no_other(
     client, settings, file_server, add, alone, monkeypatch
 ):
     """The next of its host's goes meanwhile; it goes itself, once it's to be."""
-    monkeypatch.setattr(runs, "RETRY_DELAYS", (6,))
+    monkeypatch.setattr(runs, "RETRIES", (1, 6))
     with StandIn(settings.browser_dir, lambda visit: visit.told.get(timeout=20)) as browser:
         first = add("a")
         until(client, first, lambda now: browser.seen)
@@ -849,7 +849,7 @@ def test_broken_off_it_carries_on_with_its_link(
 ):
     """Its file broken off, it's tried again by its link, for the rest: by itself, or by hand once
     it's failed. No other captcha."""
-    monkeypatch.setattr(runs, "RETRY_DELAYS", (1,) if how == "by itself" else ())
+    monkeypatch.setattr(runs, "RETRIES", (1, 1) if how == "by itself" else (0, 1))
     file = file_server.url("/files/a.rar?size=2000000&rate=2000000&drop=500000")
     with StandIn(settings.browser_dir, solved(lambda visit: file)) as browser:
         solve(client, job := add("a"))

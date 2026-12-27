@@ -72,7 +72,7 @@ Downloading from the web to a home server, from a phone as easily as from a desk
 - **One dl-ui per `/config`.** A lock; a second refuses to start.
 
 **The queue**
-- **Retries.** After 1, 5 and 30 minutes, unless the error is permanent; 403 is temporary (rate limits); an interrupted run isn't a try.
+- **Retries.** As often, and as far apart, as Settings says (3 times, 5 minutes apart, at first; or with no end), unless the error is permanent; 403 is temporary (rate limits); an interrupted run isn't a try.
 - **Pause All, Resume All**: every download the queue shows, running ones too; they carry on where they were.
 - **Queue order.** Jobs stay where they are, new ones on top; only Sort moves them (by status, when added or saved, name, size or tool, either way), as the file picker's files stay put as they change until an order is chosen. Sort marks the one chosen last, kept by the server, so every device shows the same.
 - **Downloads at once.** A setting, overall and per profile, changed while dl-ui runs.

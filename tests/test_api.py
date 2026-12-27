@@ -267,7 +267,7 @@ def test_a_run_its_site_failed_goes_on_from_where_it_stopped(
 ):
     """Its next run alone starts there (retried by itself, or by hand), and once the job is
     completed, its runs start at the start again."""
-    monkeypatch.setattr(runs, "RETRY_DELAYS", (0, 0))
+    monkeypatch.setattr(runs, "RETRIES", (2, 0))
     registry.add(Cursored())
     fail = tmp_path / "fail.txt"
     fail.write_text("HTTP Error 429: Too Many Requests")
@@ -479,11 +479,48 @@ def test_held_files_put_back_as_dl_ui_stopped_are_hidden_again(settings, registr
 
 
 def test_transient_failures_are_retried(client, monkeypatch):
-    monkeypatch.setattr(runs, "RETRY_DELAYS", (0, 0))
+    monkeypatch.setattr(runs, "RETRIES", (2, 0))
     job = add(client, fail="HTTP Error 503: Service Unavailable")
     done = wait_job(client, job["id"], until=("failed",))
     assert done["attempts"] == 3  # the first run and two retries
     assert done["retry_at"] is None
+
+
+@pytest.mark.parametrize(
+    ("retries", "tries", "wait"),
+    [
+        ((3, 300), 3, 300),
+        ((3, 300), 4, None),
+        ((0, 60), 1, None),
+        ((None, 60), 99, 60),
+        (None, 3, 300),
+    ],
+)
+def test_a_download_that_fails_is_tried_again_as_settings_say(retries, tries, wait):
+    """So many times (or with no end), so far apart; as by default (3, 5 min) till they're set."""
+    assert runs.retry_in(retries, tries) == wait
+
+
+def test_retries_are_set_in_settings_and_kept(settings, registry):
+    """Settings' Retries: how many times a download that fails is tried again by itself (null: no
+    end), and how far apart, one of those offered; what's given changes alone, and they're kept
+    as dl-ui starts again. None: it fails at once."""
+    with TestClient(create_app(settings, registry)) as c:
+        assert c.get("/api/state").json()["queue"]["retries"] == {"max": 3, "every": 300}
+
+        def put(body: dict) -> httpx2.Response:
+            return c.put("/api/settings", json={"retries": body})
+
+        assert put({"max": None}).json()["retries"] == {"max": None, "every": 300}
+        assert put({"max": 0}).json()["retries"] == {"max": 0, "every": 300}
+        assert put({"every": 7200}).json()["retries"] == {"max": 0, "every": 7200}
+        for wrong in ({"max": 11}, {"max": -1}, {"every": 61}, {"every": None}):
+            assert put(wrong).status_code == 422, wrong
+        job = add(c, fail="HTTP Error 503: Service Unavailable")
+        done = wait_job(c, job["id"], until=("failed",))
+        assert (done["attempts"], done["retry_at"]) == (1, None)
+    with TestClient(create_app(settings, registry)) as c:
+        assert c.get("/api/state").json()["queue"]["retries"] == {"max": 0, "every": 7200}
 
 
 def finished(client, job_id: str, **expect) -> dict:
@@ -498,9 +535,9 @@ def finished(client, job_id: str, **expect) -> dict:
 
 def test_a_file_that_fails_leaves_the_others_done(client, monkeypatch, tmp_path):
     """A file that fails, not for good, leaves its download's others done: the file's marked with
-    why, and is tried again by itself (after 1, 5 and 30 min); the download waits for that, as
+    why, and is tried again by itself (as Settings' Retries say); the download waits for that, as
     one to be tried again whole does (no error of its own), and is completed once it's in."""
-    monkeypatch.setattr(runs, "RETRY_DELAYS", (2,))
+    monkeypatch.setattr(runs, "RETRIES", (1, 2))
     broken = tmp_path / "broken.txt"
     broken.write_text("b")
     job = add_paused(client, files="a,b,c", broken=f"@{broken}")
@@ -525,10 +562,10 @@ def test_a_file_that_fails_leaves_the_others_done(client, monkeypatch, tmp_path)
 
 
 def test_files_that_keep_failing_wait_for_a_retry_by_hand(client, monkeypatch, tmp_path):
-    """Tried again by themselves as often as RETRY_DELAYS says, files that keep failing are
+    """Tried again by themselves as often as Settings' Retries say, files that keep failing are
     left as they are, and the job is failed, for them, until it's retried by hand. A job not
     listed too."""
-    monkeypatch.setattr(runs, "RETRY_DELAYS", (0, 0))
+    monkeypatch.setattr(runs, "RETRIES", (2, 0))
     broken = tmp_path / "broken.txt"
     broken.write_text("b")
     job = add(client, files="a,b", broken=f"@{broken}")
@@ -586,7 +623,7 @@ def test_a_download_left_paused_with_all_its_files_is_finished_as_dl_ui_starts(s
 def test_a_download_failed_for_its_files_is_kept_till_theyre_in(client, monkeypatch, tmp_path):
     """Failed for its files alone, a download stays as Clear done goes by (it clears completed
     and cancelled ones); none of those files chosen any more, it's completed, with the rest."""
-    monkeypatch.setattr(runs, "RETRY_DELAYS", ())  # (tried again by hand alone)
+    monkeypatch.setattr(runs, "RETRIES", (0, 0))  # (tried again by hand alone)
     broken = tmp_path / "broken.txt"
     broken.write_text("b")
     job = add_paused(client, files="a,b,c", broken=f"@{broken}")
@@ -608,7 +645,7 @@ def test_choosing_as_a_download_waits_to_try_files_again(client, monkeypatch, tm
     """As it waits to try a file of it that failed again, one chosen besides has it run at once,
     for both; so does one asked for now. The one that failed no longer chosen, there's nothing to
     wait for: it's completed, with the rest."""
-    monkeypatch.setattr(runs, "RETRY_DELAYS", (3600,) * 9)
+    monkeypatch.setattr(runs, "RETRIES", (9, 3600))
     broken = tmp_path / "broken.txt"
     broken.write_text("b")
     job = add_paused(client, files="a,b,c,d", broken=f"@{broken}")
@@ -689,8 +726,8 @@ def test_failed_files_tried_again_meet_a_site_error(client, monkeypatch, tmp_pat
     429, say): each failed again, why that is; the job waits for them again, then is failed for
     them, no error of its own."""
     # (the first, long enough to see it waiting and make its site fail, before they're tried
-    # again: a second was missed on a slow machine, whose GETs took longer)
-    monkeypatch.setattr(runs, "RETRY_DELAYS", (5, 1))
+    # again: a second was missed on a slow machine, whose GETs took longer; the next, at once)
+    monkeypatch.setattr(runs, "RETRIES", (2, 5))
     broken, fail = tmp_path / "broken.txt", tmp_path / "fail.txt"
     broken.write_text("b")
     fail.write_text("")
@@ -700,6 +737,7 @@ def test_failed_files_tried_again_meet_a_site_error(client, monkeypatch, tmp_pat
     waits = finished(client, job["id"], status="queued", attempts=1)
     assert waits["listing"]["failed"] == 1 and waits["retry_at"]
     fail.write_text("!HTTP Error 429: Too Many Requests")
+    monkeypatch.setattr(runs, "RETRIES", (2, 0))
     done = finished(client, job["id"], status="failed", retry_at=None, attempts=3)
     assert done["error"] is None and done["listing"]["failed"] == 1
     items = client.get(f"/api/jobs/{job['id']}/items").json()
@@ -782,7 +820,7 @@ def test_chosen_files_a_tool_passed_by_count_as_failed(settings, registry):
 
 
 def test_retry_waits_until_due(client, monkeypatch):
-    monkeypatch.setattr(runs, "RETRY_DELAYS", (3600,))
+    monkeypatch.setattr(runs, "RETRIES", (1, 3600))
     job = add(client, fail="connection reset")
     for _ in range(100):
         job = client.get(f"/api/jobs/{job['id']}").json()
@@ -5969,6 +6007,7 @@ def test_settings_default_proxy(client):
         "auto": Preference().public(),
         "previews": previews.Choice().public(),
         "duplicates": alike.Rules().public(),
+        "retries": {"max": 3, "every": 300},
         "restarting": 0,  # (no new speed limit)
     }
 

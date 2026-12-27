@@ -43,17 +43,19 @@ const AT_ONCE = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 12, 16, 20, 24, 32];
 // How many videos a yt-dlp lookup extracts in a run
 export const LOOKUP_VIDEOS = [1, 2, 5, 10, 20, 50, 100];
 
-/** How many downloads run at once ("Any": as many as overall), or such a count (``icon``, ``counts``):
- * a button with the count, and a menu of counts under `header`. Choices are buttons with
- * `data-count`. */
-export function atOnce(value, header, any = false, { icon = "arrow-down-circle", counts: some = AT_ONCE } = {}) {
+/** How many downloads run at once ("Any": as many as overall), or such a count (``icon``, ``counts``,
+ * each said as ``said`` says): a button with the count, and a menu of counts under `header`, ``any``
+ * first, where there's one (true: "Any"; or what it's called: "No limit"). Choices are buttons with
+ * `data-count` ("" for ``any``). */
+export function atOnce(value, header, any = false, { icon = "arrow-down-circle", counts: some = AT_ONCE, said = String } = {}) {
+  const none = any === true ? "Any" : any;
   const counts = [...new Set([...some, value || 1])].sort((a, b) => a - b);
   const item = (n, text) => `<li><button type="button" class="dropdown-item${n === (value ?? "") ? " active" : ""}"
     data-count="${n}">${text}</button></li>`;
   return `<button type="button" class="btn btn-sm btn-outline-secondary dropdown-toggle" data-bs-toggle="dropdown"
-      aria-expanded="false" title="${esc(header)}"><i class="bi bi-${icon}"></i> <span class="count">${value ?? "Any"}</span></button>
+      aria-expanded="false" title="${esc(header)}"><i class="bi bi-${icon}"></i> <span class="count">${value == null ? none || "Any" : said(value)}</span></button>
     <ul class="dropdown-menu dropdown-menu-end at-once-menu">
-      <li><h6 class="dropdown-header">${esc(header)}</h6></li>${any ? item("", "Any") : ""}${counts.map((n) => item(n, n)).join("")}
+      <li><h6 class="dropdown-header">${esc(header)}</h6></li>${none ? item("", none) : ""}${counts.map((n) => item(n, said(n))).join("")}
     </ul>`;
 }
 

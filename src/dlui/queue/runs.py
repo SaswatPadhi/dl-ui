@@ -53,9 +53,11 @@ log = logging.getLogger(__name__)
 
 EMIT_INTERVAL = 0.5  # seconds between live updates per job
 SAVE_INTERVAL = 5.0  # seconds between progress writes to SQLite
-# A failure that isn't permanent (see Downloader.is_permanent) is retried after
-# these delays, so a job runs at most len(RETRY_DELAYS) + 1 times by itself.
-RETRY_DELAYS = (60, 300, 1800)
+# A failure that isn't permanent (see Downloader.is_permanent) is tried again by itself so many
+# times (None: with no end), so many seconds apart: Settings' Retries, these till they're set.
+RETRIES: tuple[int | None, int] = (3, 300)
+RETRY_MOST = 10  # times, at most, that Settings offers (but no end)
+RETRY_WAITS = (60, 120, 300, 600, 900, 1800, 3600, 7200, 21600)  # what it offers between
 # What a run finds out that the next ones need: whether the server sends parts of the file (a
 # curl download that can't resume starts over at once), the file -J left unfinished, and the
 # name curl claimed for the job's own file; how many of its files failed, to try again (shown
@@ -69,6 +71,14 @@ NOT_DOWNLOADED = "Not downloaded"
 def kept_stats(stats: dict[str, Any]) -> dict[str, Any]:
     """Of a job's stats, what its next run needs (``KEPT_STATS``)."""
     return {key: stats[key] for key in KEPT_STATS if key in stats}
+
+
+def retry_in(retries: tuple[int | None, int] | None, tries: int) -> int | None:
+    """How many seconds till a job, or its files that failed, are tried again by themselves,
+    having failed in ``tries`` runs, as ``retries`` say (Settings'; None: ``RETRIES``); None if
+    they aren't anymore (but by hand)."""
+    most, every = retries or RETRIES
+    return every if most is None or tries <= most else None
 
 
 def _keys(files: set[tuple[str, ...]]) -> set[str]:
@@ -314,9 +324,12 @@ class Run:
         elif not outcome.permanent and (until := _waiting(job)):  # (its site said when)
             self._back_in_line()
             job.error, job.retry_at = outcome.error, until
-        elif not outcome.permanent and job.attempts <= len(RETRY_DELAYS):
+        elif (
+            not outcome.permanent
+            and (wait := retry_in(self.manager.retries, job.attempts)) is not None
+        ):
             job.status, job.error = QUEUED, outcome.error
-            job.retry_at = now(RETRY_DELAYS[job.attempts - 1])
+            job.retry_at = now(wait)
         else:
             job.status, job.error = FAILED, outcome.error or "Failed"  # (its own: why)
 
@@ -896,9 +909,10 @@ class Run:
 
     async def _retry_failed(self) -> None:
         """A job's files that failed, as its run ended well but for them: tried again by
-        themselves after 1, 5 and 30 min (by how many runs they failed in, the fewest), then
-        only by hand; or when their site said (MEGA's transfer quota, used up), however
-        often. What of its link was left out for now (its server was busy, say): as often."""
+        themselves as Settings' Retries say (``retry_in``: by how many runs they failed in, the
+        fewest), then only by hand; or when their site said (MEGA's transfer quota, used up),
+        however often. What of its link was left out for now (its server was busy, say): as
+        often."""
         job, tool, ctx = self.job, self.tool, self.ctx
         job.stats.pop(RETRY_FILES, None)
         if self.listed:  # (never left out, unsaid)
@@ -918,11 +932,13 @@ class Run:
         if left and (until := _waiting(job)):
             job.retry_at = until
             job.stats[RETRY_FILES] = True
-        elif left and (tries := min(tries for tries, _ in left.values())) <= len(RETRY_DELAYS):
-            job.retry_at = now(RETRY_DELAYS[max(tries, 1) - 1])
-            job.stats[RETRY_FILES] = True
-        elif job.attempts <= len(RETRY_DELAYS) and any(
-            part["why"] in FOR_NOW for part in job.stats.get("left_out", ())
+        elif (  # (by the runs its files failed in, the fewest; else, by its own)
+            left
+            and (wait := retry_in(self.manager.retries, max(min(t for t, _ in left.values()), 1)))
+            is not None
+        ) or (
+            any(part["why"] in FOR_NOW for part in job.stats.get("left_out", ()))
+            and (wait := retry_in(self.manager.retries, job.attempts)) is not None
         ):
-            job.retry_at = now(RETRY_DELAYS[job.attempts - 1])
+            job.retry_at = now(wait)
             job.stats[RETRY_FILES] = True

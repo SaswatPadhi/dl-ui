@@ -164,3 +164,20 @@ def test_a_phones_settings_have_every_tab_in_view(browser, base):
     until(page, whole, ["#session-list .badge", "#session-list .text-truncate"])
     page.context.close()
     assert not page.errors
+
+
+def test_retries_are_chosen_in_downloads(page):
+    """Settings' Retries, beside Downloads at once: how many times (or no end), how far apart, each
+    saved as it's chosen and shown as saved."""
+    retries = "async () => (await (await fetch('api/state')).json()).queue.retries"
+    shown = """() => [...document.querySelectorAll('#retry-max .count, #retry-every .count')]
+      .map((el) => el.textContent)"""
+    page.click('[data-bs-target="#settings-modal"]')
+    until(page, f'() => JSON.stringify(({shown})()) === \'["3","5 min"]\'')
+    page.click("#retry-max > button")
+    assert page.locator("#retry-max .dropdown-item").all_text_contents()[:2] == ["No limit", "0"]
+    page.click('#retry-max [data-count=""]')
+    page.click("#retry-every > button")
+    page.click('#retry-every [data-count="600"]')
+    until(page, f'() => JSON.stringify(({shown})()) === \'["No limit","10 min"]\'')
+    assert page.evaluate(retries) == {"max": None, "every": 600}

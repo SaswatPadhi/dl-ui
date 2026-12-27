@@ -1,8 +1,9 @@
 // At the top of Settings: the speed limit of each download, as a slider from 100 KB/s to no limit
-// and as text (any speed: "5M", "500 KB/s"; a number alone is MB/s), and how many downloads run at
-// once. On a touch screen the slider moves only as it's slid: a tap (a stray one) leaves it, and so
-// does scrolling over it. Keys moving it are saved once they stop, so that running downloads start
-// over once; text is saved as it's left (Enter, or a tap elsewhere), and Esc puts it back.
+// and as text (any speed: "5M", "500 KB/s"; a number alone is MB/s), how many downloads run at once,
+// and how often, and how far apart, one that fails is tried again by itself. On a touch screen the
+// slider moves only as it's slid: a tap (a stray one) leaves it, and so does scrolling over it. Keys
+// moving it are saved once they stop, so that running downloads start over once; text is saved as
+// it's left (Enter, or a tap elsewhere), and Esc puts it back.
 
 import { atOnce, on, state } from "./state.js";
 import { $, api, speed, toast } from "./util.js";
@@ -14,10 +15,16 @@ const range = $("#speed-range");
 const text = $("#speed-text");
 let held = false; // while the slider is held, or a change waits to be saved, the server's updates wait
 let count = null; // downloads at once, as shown
+let retries = ""; // Settings' Retries, as shown: "max every"
 let press = null; // a pointer on the slider: where it came down, and the slider's place then
 let lastUp = 0; // when a pointer last let go of it (its change comes just before or after)
 let pending = null; // a change, saved in a moment
 range.max = STOPS.length;
+// Retries: 0 to 10 times (or no end), so far apart
+const TIMES = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10];
+const WAITS = [60, 120, 300, 600, 900, 1800, 3600, 7200, 21600];
+/** "5 min", "1 h" */
+const wait = (s) => (s < 3600 ? `${s / 60} min` : `${s / 3600} h`);
 
 /** The stop nearest to a limit, on a log scale. */
 const stop = (rate) => (!rate ? STOPS.length : STOPS.reduce((best, at, i) =>
@@ -127,11 +134,25 @@ $("#at-once").addEventListener("click", (ev) => {
   const choice = ev.target.closest("[data-count]");
   if (choice) save({ max_active: Number(choice.dataset.count) });
 });
+$("#retry-max").addEventListener("click", (ev) => {
+  const choice = ev.target.closest("[data-count]");
+  if (choice) save({ retries: { max: choice.dataset.count === "" ? null : Number(choice.dataset.count) } });
+});
+$("#retry-every").addEventListener("click", (ev) => {
+  const choice = ev.target.closest("[data-count]");
+  if (choice) save({ retries: { every: Number(choice.dataset.count) } });
+});
 
 on("queue", () => {
   if (!held) show(state.queue.speed_limit);
   if (count !== state.queue.max_active) { // redrawn only when it changes, so an open menu stays open
     count = state.queue.max_active;
     $("#at-once").innerHTML = atOnce(count, "Downloads at once");
+  }
+  const { max, every } = state.queue.retries || {};
+  if (every && retries !== `${max} ${every}`) { // (as at once: an open menu stays open)
+    retries = `${max} ${every}`;
+    $("#retry-max").innerHTML = atOnce(max, "Max. retries", "No limit", { icon: "arrow-clockwise", counts: TIMES });
+    $("#retry-every").innerHTML = atOnce(every, "Retry interval", false, { icon: "hourglass-split", counts: WAITS, said: wait });
   }
 });

@@ -31,6 +31,7 @@ from dlui.media import previews
 from dlui.media.previews import Choice
 from dlui.media.thumbs import fetching, makedirs
 from dlui.proxies import MASK, ProxyProfile, cache_key
+from dlui.queue import runs
 from dlui.queue.choosing import Choosing
 from dlui.queue.commands import Commands
 from dlui.queue.copies import Copies
@@ -75,6 +76,20 @@ def lists(downloader: Downloader) -> bool:
     return downloader.can_list and not downloader.one_file
 
 
+def kept_retries(saved: str | None) -> tuple[int | None, int] | None:
+    """Settings' Retries as they were saved ("[3, 300]": times, null for no end, and seconds
+    apart); None for none saved, or one this dl-ui doesn't offer (as by default, then)."""
+    try:
+        most, every = json.loads(saved or "null")
+    except (TypeError, ValueError):
+        return None
+    if (most is None or (type(most) is int and 0 <= most <= runs.RETRY_MOST)) and (
+        every in runs.RETRY_WAITS and type(every) is int
+    ):
+        return most, every
+    return None
+
+
 class JobManager:
     def __init__(self, settings: Settings, store: Store, registry: Registry, bus: EventBus) -> None:
         self.settings = settings
@@ -99,6 +114,9 @@ class JobManager:
         self.active: dict[str, Run] = {}  # by job: those running
         self.anonymous_volumes: list[str] = []  # where Docker made them: /downloads, say
         self.speed_limit: int | None = None  # bytes/s for downloads without a limit of their own
+        # Settings' Retries: how many times a download that fails is tried again by itself (None:
+        # no end), and how many seconds apart; None till they're set (runs.RETRIES)
+        self.retries: tuple[int | None, int] | None = None
         self._turn = 0  # where round-robin proxies carry on
         self._refresher: asyncio.Task | None = None  # lists jobs' files again, now and then
         # A job claimed (Dispatcher._claim), or another tool taking one over (Hunches.fall_back):
@@ -128,6 +146,7 @@ class JobManager:
             await self._upgrade(job)
         await self.lookup_turns.start()
         self.speed_limit = kept_rate(await self.store.get_setting("speed_limit"))
+        self.retries = kept_retries(await self.store.get_setting("retries"))
         await self.quotas.start()
         if saved := await self.store.get_setting("previews"):  # (else as it is: by default)
             previews.choose(Choice.loaded(saved))
@@ -212,6 +231,7 @@ class JobManager:
             "free": free,  # bytes free in /downloads
             "total": total,
             "speed_limit": self.speed_limit,  # bytes/s, each download without a limit of its own
+            "retries": self.retry_choice(),  # Settings' Retries
             "sort": self.order.sorted_by,  # the sort last chosen: None till one is
             "previews": previews.chosen.public(),  # how they're fetched (Settings)
             "duplicates": self.copies.rules.public(),  # when files are copies (Settings)
@@ -222,6 +242,18 @@ class JobManager:
     def publish_queue(self) -> None:
         """Show the queue's state as it is now, on the pages open."""
         self.bus.publish("queue", self.queue_state())
+
+    def retry_choice(self) -> dict[str, int | None]:
+        """Settings' Retries as the page has them: ``max``, times (null: no end), ``every``, s."""
+        most, every = self.retries or runs.RETRIES
+        return {"max": most, "every": every}
+
+    async def set_retries(self, most: int | None, every: int) -> None:
+        """Settings' Retries changed: downloads that fail from now on are tried again by
+        themselves ``most`` times (None: with no end), ``every`` seconds apart."""
+        self.retries = (most, every)
+        await self.store.set_setting("retries", json.dumps([most, every]))
+        self.publish_queue()
 
     async def set_speed_limit(self, rate: int | None) -> None:
         """Set the speed limit of each download without a limit of its own. Moved from one

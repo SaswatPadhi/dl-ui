@@ -13,6 +13,7 @@ from dlui.api.proxies import default_proxy_id, publish_proxies, resolve_proxy_id
 from dlui.downloaders.rates import parse_rate
 from dlui.downloaders.registry import BOTH, MAX_EXCEPTIONS, Preference
 from dlui.media import previews
+from dlui.queue import runs
 from dlui.services import Services
 
 router = APIRouter(route_class=Route)
@@ -72,6 +73,14 @@ class DuplicatesIn(BaseModel):
     frame_apart: int | None = None  # bits: videos' frames of the same moment
 
 
+class RetriesIn(BaseModel):
+    """Settings' Retries: how many times a download that fails is tried again by itself (null: no
+    end), and how many seconds apart (one of ``runs.RETRY_WAITS``). What's given changes."""
+
+    max: Annotated[int, Field(ge=0, le=runs.RETRY_MOST)] | None = None
+    every: int | None = None
+
+
 class SettingsIn(BaseModel):
     default_proxy: str | None = None
     # Each download's, unless it has a limit of its own: "5M"; "" or null: none. Moved from
@@ -87,6 +96,7 @@ class SettingsIn(BaseModel):
     auto: AutoIn | None = None
     previews: PreviewsIn | None = None
     duplicates: DuplicatesIn | None = None
+    retries: RetriesIn | None = None
 
 
 def speed(value: str | int | None) -> int | None:
@@ -101,11 +111,21 @@ def speed(value: str | int | None) -> int | None:
 async def update_settings(body: SettingsIn, svc: Svc) -> dict[str, Any]:
     """Change the settings given: the default profile, the speed limit of each download,
     how many downloads run at once (overall and per profile), Auto's, how previews are
-    fetched, and when files are copies. ``restarting``: how many running downloads start over
-    (where they stopped) to take a new speed limit."""
+    fetched, when files are copies, and how a download that fails is tried again. ``restarting``:
+    how many running downloads start over (where they stopped) to take a new speed limit."""
     manager = svc.manager
     restarting = 0
     rules = None  # (first: none of the others changes if these are refused)
+    retries: tuple[int | None, int] | None = None
+    if body.retries is not None:
+        most, every = manager.retries or runs.RETRIES
+        given = body.retries.model_fields_set
+        most = body.retries.max if "max" in given else most
+        every = body.retries.every if "every" in given else every
+        if "every" in given and every not in runs.RETRY_WAITS:
+            waits = ", ".join(map(str, runs.RETRY_WAITS))
+            raise HTTPException(422, f"Retries are one of {waits} s apart")
+        retries = (most, every)
     if body.duplicates is not None:
         changes = body.duplicates.model_dump(exclude_unset=True, exclude={"reset"})
         try:
@@ -120,6 +140,8 @@ async def update_settings(body: SettingsIn, svc: Svc) -> dict[str, Any]:
         await manager.set_previews(choice)
     if rules is not None:
         await manager.set_duplicates(rules)
+    if retries is not None:
+        await manager.set_retries(*retries)
     if body.default_proxy is not None:
         proxy_id = await resolve_proxy_id(svc, body.default_proxy)
         await svc.store.set_setting("default_proxy", proxy_id)
@@ -151,6 +173,7 @@ async def update_settings(body: SettingsIn, svc: Svc) -> dict[str, Any]:
         "auto": svc.registry.preference.public(),
         "previews": previews.chosen.public(),
         "duplicates": manager.copies.rules.public(),
+        "retries": manager.retry_choice(),
         "restarting": restarting,  # running downloads starting over to take the new limit
     }
 

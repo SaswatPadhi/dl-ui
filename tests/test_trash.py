@@ -681,7 +681,7 @@ def test_a_failed_files_folder_in_the_trash_leaves_its_job_completed(
 ):
     """A download failed for its files alone, the folder of the last of them put in the trash:
     none of them chosen anymore, it's completed, with the rest."""
-    monkeypatch.setattr(runs, "RETRY_DELAYS", ())  # (tried again by hand alone)
+    monkeypatch.setattr(runs, "RETRIES", (0, 0))  # (tried again by hand alone)
     job = add_paused(client, files="A/a,A/b,C/c", broken="A/b")
     jobs = f"/api/jobs/{job['id']}"
     wait_listed(client, job["id"])

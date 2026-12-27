@@ -234,8 +234,8 @@ def test_over_the_transfer_quota(client, settings, mega):
         "c.bin": "Over MEGA's transfer quota",
     }
     assert "over MEGA's transfer quota: its files are tried again in 1264 s" in log(client, job)
-    # Not a try of theirs: tried again when it comes, as often (the 1, 5 and 30 min of other
-    # failures run out)
+    # Not a try of theirs: tried again when it comes, as often (the retries of other failures,
+    # as Settings has them, run out)
     kept = (settings.jobs_dir / job["id"] / "failed.tsv").read_text()
     assert sorted(line.split("\t")[1] for line in kept.splitlines()) == ["0", "0"]
 
