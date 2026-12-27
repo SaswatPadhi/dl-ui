@@ -90,9 +90,12 @@ def asked(dlui: DlUi, way: str) -> int:
 
 
 def downloaded(dlui: DlUi, job: dict) -> None:
+    """It comes, all of it (but the one file that the open directory lists and doesn't have)."""
     done = wait_job(dlui.api, job["id"], timeout=120)
     log = dlui.log(job)
-    assert done["status"] == "completed", log
+    lacks = job["tool"] == "opendir"
+    assert (done["status"], done["error"]) == ("failed" if lacks else "completed", None), log
+    assert not lacks or (done["listing"]["missing"], done["listing"]["failed"]) == (1, 0), log
     assert UNSAID.findall(log) == []
 
 
