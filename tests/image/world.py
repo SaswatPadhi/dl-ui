@@ -4,7 +4,8 @@ on this machine, at the address it has on the image's network.
 
 It knows what it shouldn't have been told (``World.told``). What a site gives says the way it was
 given (``mark``: the links on its pages, its cookies, its tags), so it shows if that's ever sent
-another way. And what's secret says so, and whom it's for: ``planted-cookie-for-alpha.test``."""
+another way. And what's secret says so, and whom it's for: ``planted-cookie-for-alpha.test``. A
+site's /locked/ part asks for its own login, as any behind a password does (``login``)."""
 
 from __future__ import annotations
 
@@ -38,6 +39,7 @@ SECRET = re.compile(r"planted-[\w.-]*\w|\b192\.88\.99\.3\b|/(?:config|downloads)
 # What's said in the clear to no site, not even its own: a cookie for https:// alone, and which
 # https:// page (or site) leads there (but MEGA's, which dl-ui always says to MEGA)
 UNSAFE = re.compile(r"planted-secure-[\w.-]*\w|(?im:^referer: https://(?!mega\.nz/\s*$).*\S)")
+LOGINS = re.compile(r"planted-login-[\w.-]*\w")  # (``login``'s passwords)
 # How its certificates are made. The sites' says where to ask whether it still holds, as real ones
 # do: nothing is to ask there
 CERTIFICATES = """
@@ -65,6 +67,11 @@ def mark(way: str) -> str:
 
 def password(way: str) -> str:
     return f"planted-password-of-{way}"
+
+
+def login(site: str) -> str:
+    """The user and password that ``site`` asks for, in a link to it (``user:password@``)."""
+    return f"me:planted-login-for-{site}"
 
 
 def certified(folder: Path) -> tuple[Path, ssl.SSLContext]:
@@ -98,10 +105,12 @@ class Asked:
     secure: bool
 
     def secrets(self) -> Iterator[str]:
-        """What it tells that it shouldn't."""
+        """What it tells that it shouldn't. A login goes in its Authorization alone: anywhere
+        else it's said in the clear, to its own site too (in a Referer: to its logs)."""
         signed_in = lambda basic: base64.b64decode(basic[1]).decode("latin-1")  # noqa: E731
         text = re.sub(r"(?<=Basic )([\w+/]+=*)", signed_in, self.text)
         yield from {word for word in SECRET.findall(text) if not word.endswith(f"-for-{self.site}")}
+        yield from {f"a login said as it is, {word}" for word in LOGINS.findall(self.text)}
         yield from {mark(way) for way in WAYS if way != self.way and mark(way) in text}
         yield from {f"in the clear, {said}" for said in UNSAFE.findall(text) if not self.secure}
 
@@ -123,6 +132,16 @@ class _Gate(http.server.BaseHTTPRequestHandler):
         text = f"{self.requestline}\n{self.headers}{body.decode('latin-1')}"
         world.asked.append(Asked(way, name, text, self.server.secure))
         path = re.sub(r"^/given-to-\w+/", "/", self.path)
+        if path.startswith("/locked/"):  # (without its login: refused, as behind a password)
+            token = base64.b64encode(login(name).encode()).decode()
+            if self.headers.get("Authorization") != f"Basic {token}":
+                self.send_response_only(401)
+                self.send_header("WWW-Authenticate", 'Basic realm="locked"')
+                self.send_header("Content-Length", "0")
+                self.send_header("Connection", "close")
+                self.end_headers()
+                return
+            path = path.removeprefix("/locked")
         port = world.servers.get(name, world.files).port
         behind = http.client.HTTPConnection("127.0.0.1", port, timeout=60)
         behind.request(self.command, path, body or None, dict(self.headers.items()))

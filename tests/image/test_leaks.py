@@ -18,12 +18,12 @@ import pytest
 
 from tests.conftest import wait_job, wait_listed, wait_tasks
 from tests.image.conftest import HAS_BROWSER, HERE, UNSAID, DlUi, until
-from tests.image.world import ELSEWHERE, KEY, MOVED, SHARES, WAYS, password
+from tests.image.world import ELSEWHERE, KEY, MOVED, SHARES, WAYS, login, password
 
 DATAGRAM = socket.SOCK_DGRAM
 
 SITE, SAFE = "http://{site}:{port}", "https://{site}:{secure}"
-LOGIN = "me:planted-password-for-{site}@"
+LOGIN = f"{login('{site}')}@"  # (its /locked/ part asks for it)
 # What each tool downloads from a site: every tool there is. By http://, by https://, and from
 # each to the other: many sites send http:// on to https://
 LINKS = {
@@ -31,12 +31,19 @@ LINKS = {
         # (listed with all of the videos' own links)
         f"{SITE}/gallery.html?redirect={SAFE}/gallery.html%3Fvideo%3D2",
         f"{SITE}/feed.xml?video=1&pages=1",  # (with a link to each, and to pages)
+        # (behind a login: the video there, and one that its server sends on to another site)
+        f"https://{LOGIN}{{site}}:{{secure}}/locked/videos/{{site}}.mp4?seconds=2",
+        f"http://{LOGIN}{{site}}:{{port}}/locked/videos/a.mp4"
+        f"?redirect=https://{ELSEWHERE}:{{secure}}/videos/{{site}}.mp4%3Fseconds%3D2",
     ],
     "gallerydl": [
         f"{SITE}/gallery.html?redirect={SAFE}/gallery.html%3Fvideo%3D1",
         # (its files on another site, in the clear, or sent on there: that one's not told its link)
         f"{SAFE}/gallery.html?video=1&key=planted-key-for-{{site}}"
         f"&at=http://{ELSEWHERE}:{{port}}&on=https://{ELSEWHERE}:{{secure}}",
+        # (behind a login, sent on to another site: a video, which it downloads itself)
+        f"http://{LOGIN}{{site}}:{{port}}/locked/videos/a.mp4"
+        f"?redirect=https://{ELSEWHERE}:{{secure}}/videos/{{site}}.mp4%3Fseconds%3D2",
     ],
     "cyberdl": [
         # (some of its files are on another site, by http:// too: which isn't told of the link)
@@ -46,10 +53,10 @@ LINKS = {
     "megatools": ["{share}"],
     "filehost": [f"{SITE}/stand/{{site}}"],
     "curl": [
-        f"http://{LOGIN}{{site}}:{{port}}/files/a.bin"
+        f"http://{LOGIN}{{site}}:{{port}}/locked/files/a.bin"
         f"?redirect=https://{ELSEWHERE}:{{secure}}/files/{{site}}.bin"
     ],
-    "opendir": [f"https://{LOGIN}{{site}}:{{secure}}/od/nginx/"],
+    "opendir": [f"https://{LOGIN}{{site}}:{{secure}}/locked/od/nginx/"],
 }
 
 
@@ -78,15 +85,17 @@ def items(dlui: DlUi, job: dict) -> list[dict]:
     return dlui.api.get(f"/api/jobs/{job['id']}/items").json()
 
 
-def look(dlui: DlUi, job: dict) -> Counter:
-    """Look at its files as its file picker does: how many pictures and clips there were."""
-    seen = Counter()
+def look(dlui: DlUi, job: dict) -> tuple[Counter, Counter]:
+    """Look at its files as its file picker does: how many of their pictures and clips came, and
+    how many were to: those they have, up to a gallery's two pictures and a clip."""
+    seen, due = Counter(), Counter()
     for item in items(dlui, job):
         for kind, path in (("thumb", "thumb"), ("preview", "preview/0")):
             if item[kind]:
                 res = dlui.api.get(f"/api/jobs/{job['id']}/items/{item['idx']}/{path}")
                 seen[kind] += res.status_code == 200
-    return seen
+                due[kind] = min(due[kind] + 1, 2 if kind == "thumb" else 1)
+    return seen, due
 
 
 def asked(dlui: DlUi, way: str) -> int:
@@ -95,13 +104,19 @@ def asked(dlui: DlUi, way: str) -> int:
 
 
 def downloaded(dlui: DlUi, job: dict) -> None:
-    """It comes, all of it (but the one file that the open directory lists and doesn't have)."""
+    """It comes, all of it (but the one file that the open directory lists and doesn't have);
+    and neither its log nor a file in the downloads (the test's) says what isn't to be said (in
+    a file's metadata, say)."""
     done = wait_job(dlui.api, job["id"], timeout=120)
     log = dlui.log(job)
     lacks = job["tool"] == "opendir"
     assert (done["status"], done["error"]) == ("failed" if lacks else "completed", None), log
     assert not lacks or (done["listing"]["missing"], done["listing"]["failed"]) == (1, 0), log
     assert UNSAID.findall(log) == []
+    files = [path for path in dlui.downloads.rglob("*") if path.is_file()]
+    assert files
+    for path in files:
+        assert UNSAID.findall(path.read_bytes().decode("latin-1")) == [], path
 
 
 @pytest.fixture(scope="module", autouse=True)
@@ -133,8 +148,11 @@ def nothing_left(dlui) -> Iterator[None]:
         wait_job(dlui.api, job["id"])
         dlui.api.delete(f"/api/jobs/{job['id']}")
     wait_tasks(dlui.api)
-    for folder in dlui.downloads.glob("*/"):
-        shutil.rmtree(folder)
+    for path in dlui.downloads.iterdir():
+        if path.is_dir():
+            shutil.rmtree(path)
+        else:
+            path.unlink()
     dlui.leaks(*WAYS)
 
 
@@ -160,8 +178,8 @@ def test_nothing_leaks(dlui, tool, link, ways):
     for way in ways:
         with dlui.without_leaks(way):
             job = listed(dlui, tool, link, way, f"{way}.test")
-            seen = look(dlui, job)
-            assert dlui.tools[tool]["one_file"] or (seen["thumb"] >= 2 and seen["preview"]), seen
+            seen, due = look(dlui, job)
+            assert dlui.tools[tool]["one_file"] or (due["thumb"] and seen >= due), (seen, due)
             dlui.api.post(f"/api/jobs/{job['id']}/resume")
             downloaded(dlui, job)
             wait_tasks(dlui.api)
