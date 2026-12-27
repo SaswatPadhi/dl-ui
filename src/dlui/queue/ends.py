@@ -19,7 +19,7 @@ from typing import TYPE_CHECKING
 
 from dlui import safefs
 from dlui.downloaders import Item, mega
-from dlui.errors import OverQuota
+from dlui.errors import OverQuota, UserError
 from dlui.media import ends, previews
 from dlui.media.thumbs import makedirs
 from dlui.proxies import redact
@@ -94,7 +94,7 @@ class Ends:
                 del self._fetching[key]  # (looked at again, as its tool goes on)
         except OverQuota as exc:  # (its profile's MEGA downloads, clips and ends wait)
             await self.manager.quotas.note(job.proxy_id, mega.quota_until(exc.wait))
-        except (OSError, ValueError) as exc:  # not fetched: its server refused, say
+        except (OSError, ValueError, UserError) as exc:  # not fetched: its server refused, say
             log.info("job %s: the end of %s isn't fetched: %s", job.id, redact(key), exc)
 
     async def _fetched(self, key: str) -> object:
@@ -130,8 +130,8 @@ class Ends:
             return None  # (none needed: an MP4 with its index first, say)
         how, part = first
         most = chosen.ends_most << 20
-        if part.start is not None and (part.stop or part.start) - part.start > most:
-            return None
+        if (part.last or (part.stop or part.start or 0) - (part.start or 0)) > most:
+            return None  # (as far as its size is known by now)
         media = await tool.file_source(
             item,
             job.options,

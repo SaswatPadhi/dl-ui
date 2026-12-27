@@ -23,6 +23,7 @@ from dlui.downloaders.curl import Curl
 from dlui.downloaders.cyberdl import Cyberdl
 from dlui.downloaders.megatools import Megatools
 from dlui.downloaders.opendir import OpenDirectory
+from dlui.errors import UserError
 from dlui.jail import sandbox
 from dlui.media import ends, previews
 from dlui.queue import ends as queue_ends
@@ -275,8 +276,8 @@ def stand_in(root: Path, tool: Tool, name: str, over_quota: bool = False) -> que
 
 async def test_a_files_end_is_fetched_where_settings_and_its_format_say(tmp_path, monkeypatch):
     """Of a kind Settings has (of a site with a quota, with its MEGA too, and not while that's
-    used up), and that its format says it needs: what says isn't downloaded yet, looked at again;
-    nothing asked of its site otherwise."""
+    used up), as big as it lets one be, and that its format says it needs: what says isn't
+    downloaded yet, looked at again; nothing asked of its site otherwise."""
     data = video(4, index_last=True)
     for name, have in (("last.mp4", 10_000), ("short.mp4", 20), ("first.mp4", 10_000)):
         (tmp_path / name).write_bytes((video(4) if name == "first.mp4" else data)[:have])
@@ -299,6 +300,20 @@ async def test_a_files_end_is_fetched_where_settings_and_its_format_say(tmp_path
     assert await fetched(previews.Choice(), Tool(None)) is later  # (no file yet)
     assert await fetched(mega, megas) is None and megas.asked == 1  # (no source, as asked)
     assert await fetched(previews.Choice(), last) is None and last.asked == 1
+    (tmp_path / "a.flac").write_bytes(flac(1_000_000))
+    song = Tool(tmp_path / "a.flac")  # (its end: twice that)
+    assert await fetched(previews.Choice(ends_most=1), song, "a.flac") is None and not song.asked
+    assert await fetched(previews.Choice(ends_most=2), song, "a.flac") is None and song.asked == 1
+
+
+async def test_a_files_end_that_its_tool_doesnt_find_isnt_fetched(tmp_path):
+    """Its lookup fails (MEGA's, say): the server log says so, and nothing else comes of it."""
+    (tmp_path / "x.mp4").write_bytes(video(4, index_last=True)[:10_000])
+    tool = Tool(tmp_path / "x.mp4")
+    tool.file_source = AsyncMock(side_effect=UserError("Couldn't list the files"))
+    run_ends = stand_in(tmp_path, tool, "x.mp4")
+    await run_ends._fetch("k")
+    assert tool.file_source.await_count == 1 and not run_ends.kept
 
 
 async def test_any_file_a_run_is_on_comes_from_where_its_tool_fetches_it(tmp_path):
