@@ -16,8 +16,9 @@ keeps, whatever the tool does. This is dl-ui's side of it:
   nothing it does with its memory after can change where it goes. Anywhere else: refused
   (``EPERM``), and said in the job's log. A local (Unix) socket: none there (``ENOENT``,
   which musl takes for no nscd). A Direct jail's UDP sockets (DNS's) are the broker's too,
-  made as the tool asks for one: so it knows them, connecting one (anywhere: nothing of
-  dl-ui's answers UDP). They hear DNS's servers alone, or the one they're connected to.
+  made as the tool asks for one: so it knows them, connecting one, which it does where TCP
+  may go. They hear DNS's servers alone, or the one they're connected to. (What's sent by one
+  that isn't connected goes where the tool says: nobody but such a server is heard for it.)
 - ``check``: dl-ui starts only where the jail works.
 - ``Beneath``: a path in a folder the tools write too, which dl-ui opens itself, never through
   a link (``safefs``), for a jail's rule to be on what it opened.
@@ -421,11 +422,13 @@ class Broker:
         if found is None:
             return self._reply(listener, nid, errno.ENOTSOCK)
         inode, flags = found
-        # One of its UDP sockets (DNS's) goes where it likes: nothing of dl-ui's answers UDP,
-        # and a datagram can be sent anywhere without connecting. It's put in place of the tool's
-        # as a TCP one is: a TCP one swapped in at its number meanwhile is replaced too.
+        # One of its UDP sockets (DNS's) is put in place of the tool's as a TCP one is: a TCP one
+        # swapped in at its number meanwhile is replaced too.
         datagram = inode in jail.datagrams
-        if not datagram and not jail.allows(where):
+        if not jail.allows(where):
+            if datagram:  # (libraries connect one to each of a name's addresses, sending nothing,
+                # to put those there's a way to first: there's none to this, and no harm done)
+                return self._reply(listener, nid, errno.ENETUNREACH)
             public = ", not a public address" if isinstance(jail.to, Direct) else ""
             jail.refuse(f"a connection to {_text(where)} ({_name(pid)}){public}")
             return self._reply(listener, nid, errno.EPERM)
@@ -757,11 +760,15 @@ def attempt(name, how):
         found[name] = 0
     except OSError as exc:
         found[name] = exc.errno
-attempt("udp", lambda: socket.socket(socket.AF_INET, socket.SOCK_DGRAM).connect(("127.0.0.1", 53)))
-attempt("local", lambda: socket.create_connection(("127.0.0.1", int(sys.argv[1])), 10).close())
+port = int(sys.argv[1])
+def by_udp(port):
+    return lambda: socket.socket(socket.AF_INET, socket.SOCK_DGRAM).connect(("127.0.0.1", port))
+attempt("dns", by_udp(53))
+attempt("local by udp", by_udp(port))
+attempt("local", lambda: socket.create_connection(("127.0.0.1", port), 10).close())
 print(json.dumps(found))
 """
-_DIRECT_EXPECTED = {"udp": 0, "local": errno.EPERM}
+_DIRECT_EXPECTED = {"dns": 0, "local by udp": errno.ENETUNREACH, "local": errno.EPERM}
 _checked = False
 
 
@@ -769,7 +776,7 @@ async def check() -> None:
     """dl-ui starts only where the jail works: a process in one connects where it's let
     (and only there), can't listen nor make a UDP socket, and reads and writes only what it's
     let (a folder it's let write as dl-ui opens those in folders the tools write: ``openat2``);
-    a Direct one makes UDP sockets, but doesn't reach dl-ui's own machine."""
+    a Direct one reaches DNS's servers by UDP, but not dl-ui's own machine."""
     from dlui.config import ConfigError  # (which needs dlui.proxies, which needs this)
 
     global _checked
@@ -789,7 +796,8 @@ async def check() -> None:
         )
         argv = [sys.executable, "-I", "-c", _PROBE, str(ok), str(other), str(folder / "secret")]
         argv.append(str(folder / "jail"))
-        direct = Jail(to=Direct(), what="dl-ui's start-up check", quiet=True)
+        to = Direct(resolvers=frozenset({"127.0.0.1"}))  # (as if DNS's server were here)
+        direct = Jail(to=to, what="dl-ui's start-up check", quiet=True)
         probes = [(argv, jail), ([sys.executable, "-I", "-c", _DIRECT_PROBE, str(ok)], direct)]
         env = {"PATH": os.environ.get("PATH", ""), "LANG": "C.UTF-8"}
         found: dict = {}

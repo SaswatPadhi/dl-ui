@@ -23,8 +23,9 @@ anything of the tool's.
   own memory can change where it goes. TCP Fast Open (a connection without ``connect()``) is
   refused, and from Linux 6.7, Landlock refuses connecting TCP sockets too: the broker alone
   connects. With ``"proxy"``, no UDP (so no DNS of its own): the job's proxy alone. With
-  ``"direct"`` (Direct jobs), UDP for DNS, whose sockets the broker makes (so it knows them
-  as it connects them, and they hear nobody else), and TCP to where ``sandbox.Direct`` says.
+  ``"direct"`` (Direct jobs), TCP to where ``sandbox.Direct`` says, and UDP for DNS, whose
+  sockets the broker makes (so it knows them as it connects them, there alone too, and they
+  hear nobody else).
 - **No ports**: nobody connects to it either, around its proxy. ``listen()`` is refused, whatever
   the socket (a local one's too: nothing in a jail could connect to it): what dl-ui hands it to
   serve at (``keep``) listens already. ``bind()`` is let be: it opens nothing by itself, and

@@ -594,18 +594,18 @@ class Echo:
 
 
 @jailed
-def test_a_direct_jail_reaches_neither_this_machine_nor_the_lan(listeners, tmp_path):
-    """But its link's host, if it's a local one; and its UDP (DNS) goes where it likes, its
-    sockets' flags as asked."""
+def test_a_direct_jail_reaches_neither_this_machine_nor_the_lan(listeners, tmp_path, monkeypatch):
+    """But its link's host, if it's a local one, and DNS's servers, by UDP too, its sockets' flags
+    as asked. (UDP refused is no way there: it fails no download, as a TCP connection does.)"""
     _, elsewhere = listeners
-    echo = Echo()
+    echo, there = Echo(), frozenset({"127.0.0.1"})
     code = (
         ATTEMPT
         + """
 port, udp = int(sys.argv[1]), int(sys.argv[2])
 attempt("local", lambda: socket.create_connection(("127.0.0.1", port), 5).close())
 attempt("any", lambda: socket.create_connection(("0.0.0.0", port), 5).close())
-def dns():
+def by_udp():
     kind = socket.SOCK_DGRAM | socket.SOCK_NONBLOCK | socket.SOCK_CLOEXEC
     s = socket.socket(socket.AF_INET, kind)
     flags = [bool(fcntl.fcntl(s, fcntl.F_GETFL) & os.O_NONBLOCK),
@@ -615,29 +615,36 @@ def dns():
     s.connect(("127.0.0.1", udp))
     s.send(b"hi")
     return [*flags, s.recv(2).decode(), s.getpeername()[1] == udp]
-attempt("dns", dns)
+attempt("udp", by_udp)
 attempt("raw", lambda: socket.socket(socket.AF_INET, socket.SOCK_RAW, 1).close())
 attempt("read", lambda: open(sys.argv[3]).read())
 print(json.dumps(found))
 """
     )
     (tmp_path / "secret").write_text("x")
-    jail = sandbox.Jail(to=sandbox.Direct(), what="the jail's tests")
-    found = run(code, jail, elsewhere.port, echo.port, tmp_path / "secret")
+
+    def reached(to: sandbox.Direct) -> tuple[dict, list[str]]:
+        jail = sandbox.Jail(to=to, what="the jail's tests")
+        return run(code, jail, elsewhere.port, echo.port, tmp_path / "secret"), jail.refusals
+
+    answered = [True, True, "hi", True]
+    found, refusals = reached(sandbox.Direct(resolvers=there))  # (not on DNS's port: refused)
     assert found == {
         "local": "EPERM",
         "any": "EPERM",  # (0.0.0.0: this machine, to Linux)
-        "dns": [True, True, "hi", True],
+        "udp": "ENETUNREACH",
         "raw": "EAFNOSUPPORT",
         "read": "EACCES",
     }
-    assert (
-        jail.refusals[0]
-        == f"a connection to 127.0.0.1:{elsewhere.port} (python), not a public address"
-    )
+    to = (f"127.0.0.1:{elsewhere.port}", f"0.0.0.0:{elsewhere.port}")
+    assert refusals == [f"a connection to {at} (python), not a public address" for at in to]
     assert elsewhere.taken == 0
-    local = sandbox.Jail(to=sandbox.Direct(frozenset({"127.0.0.1"})), what="the jail's tests")
-    assert run(code, local, elsewhere.port, echo.port, tmp_path / "secret")["local"] == 0
+    with monkeypatch.context() as patch:
+        patch.setattr(sandbox, "DNS", echo.port)
+        found, _ = reached(sandbox.Direct(resolvers=there))
+        assert (found["local"], found["udp"]) == ("EPERM", answered)
+    found, _ = reached(sandbox.Direct(hosts=there))
+    assert (found["local"], found["udp"]) == (0, answered)
     assert elsewhere.taken == 1
     echo.sock.close()
 
