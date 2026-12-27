@@ -67,6 +67,12 @@ jobs:
           uv tool install "$(sed -n 's/^ARG CYBERDROP_DL=//p' Dockerfile)"
           uv tool dir --bin >> "$GITHUB_PATH"
 
+      # 7-Zip, its author's build as the image has it, for the tests of archives.
+      - name: 7-Zip
+        run: |
+          sh scripts/7zip/install.sh ~/7zip
+          echo ~/7zip/usr/bin >> "$GITHUB_PATH"
+
       - name: Lint
         run: |
           uv run ruff check .
@@ -100,6 +106,12 @@ jobs:
 
       - name: Install
         run: uv sync --locked
+
+      # 7-Zip, its author's build as the image has it, for the tests of archives.
+      - name: 7-Zip
+        run: |
+          sh scripts/7zip/install.sh ~/7zip
+          echo ~/7zip/usr/bin >> "$GITHUB_PATH"
 
       - name: Browser
         run: uv run --with playwright==1.66.0 playwright install --with-deps ${{ matrix.browser }}

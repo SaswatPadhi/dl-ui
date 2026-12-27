@@ -159,7 +159,7 @@ Static files with no build step: Bootstrap 5.3, Bootstrap Icons and plain ES mod
 
 ## Docker and releases
 
-- **Image:** `padhihomelab/alpine-base` (tini, su-exec): dl-ui runs as `DOCKER_UID`/`DOCKER_GID`, with Python, FFmpeg, Deno, curl, megatools (built from its source in a stage of its own) and cyberdrop-dl (its own environment, as it needs other versions of some packages). amd64 and arm64.
+- **Image:** `padhihomelab/alpine-base` (tini, su-exec): dl-ui runs as `DOCKER_UID`/`DOCKER_GID`, with Python, FFmpeg, Deno, curl, megatools (built from its source in a stage of its own), 7-Zip (its author's build, its hash checked: `scripts/7zip`) and cyberdrop-dl (its own environment, as it needs other versions of some packages). amd64 and arm64.
 - **The browser's image** (`docker/dlui_browser/`, amd64 alone) is built, tested and published by itself, as Firefox changes (`browser.yml`).
 - **Volumes:** `/config` (keep it on a local disk: SQLite needs working locks) and `/downloads` (may be a share); `/run/dl-ui-browser`, where there's a browser. The entrypoint takes ownership of `/config`, and of `/downloads`' top alone.
 - **CI** (every push): ruff and the tests on amd64 and arm64. **Docker:** a smoke test of the image (sign-in, a subpath, real downloads through a SOCKS5 profile), the whole suite in it, every tool's downloads through two profiles and Direct with nothing leaking (`tests/image`), a vulnerability scan, then the images.

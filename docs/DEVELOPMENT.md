@@ -30,6 +30,13 @@ For shared files, install cyberdrop-dl in an environment of its own, as the imag
 uv tool install cyberdrop-dl-patched    # after 10.18.0: cyberdrop-dl
 ```
 
+For archives, install 7-Zip as the image does (a distribution's may leave RAR out):
+
+```sh
+sh scripts/7zip/install.sh ~/7zip
+export PATH="$HOME/7zip/usr/bin:$PATH"
+```
+
 ## Tests
 
 ```sh
@@ -38,7 +45,7 @@ uv run pytest tests/test_trash.py -k folder    # some of them
 uv run ruff check . && uv run ruff format --check .
 ```
 
-They run the real tools against local servers, through a local proxy that alone can resolve the test host, so a download passes only if it went through the proxy. MEGA's are skipped without megatools, shared files' without cyberdrop-dl. CI runs them all on amd64 and arm64, and in the image.
+They run the real tools against local servers, through a local proxy that alone can resolve the test host, so a download passes only if it went through the proxy. MEGA's are skipped without megatools, shared files' without cyberdrop-dl, archives' without 7-Zip. CI runs them all on amd64 and arm64, and in the image.
 
 **The page's tests** (`tests/web`) run in a browser, and are skipped where there's none:
 

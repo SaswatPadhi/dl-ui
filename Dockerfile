@@ -93,6 +93,18 @@ COPY scripts/megatools/ /tmp/megatools/
 RUN sh /tmp/megatools/build.sh /out
 
 
+# ---- 7-Zip (archives, opened in the Downloads window): its author's build, checked -------
+FROM padhihomelab/alpine-base:3.25.0_0.19.0_0.3 AS sevenzip
+
+RUN apk add --no-cache --update \
+            curl \
+            tar \
+            xz
+
+COPY scripts/7zip/ /tmp/7zip/
+RUN sh /tmp/7zip/install.sh /out
+
+
 # ---- Runtime -------------------------------------------------------------------------
 FROM padhihomelab/alpine-base:3.25.0_0.19.0_0.3 AS runtime
 
@@ -115,6 +127,7 @@ COPY --from=build /opt/dl-ui /opt/dl-ui
 COPY --from=firefox /out/usr/local /usr/local
 COPY --from=cyberdrop-dl /opt/cyberdrop-dl /opt/cyberdrop-dl
 COPY --from=megatools /out/usr/bin/megatools /usr/local/bin/megatools
+COPY --from=sevenzip /out/usr /usr
 COPY docker/dlui/dl-ui.sh \
      /usr/local/bin/dl-ui
 COPY docker/dlui/entrypoint-scripts \
@@ -124,6 +137,7 @@ RUN chmod +x /usr/local/bin/dl-ui \
              /etc/docker-entrypoint.d/99-dl-ui/*.sh \
  && ln -s /opt/cyberdrop-dl/bin/cyberdrop-dl /usr/local/bin/cyberdrop-dl \
  && megatools dl --version \
+ && 7zz i | grep -m1 7-Zip \
  && curl-firefox --version | grep -m1 IMPERSONATE
 
 ENV PATH=/opt/dl-ui/bin:$PATH \
