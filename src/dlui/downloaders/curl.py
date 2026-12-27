@@ -33,6 +33,7 @@ from dlui.downloaders.base import (
     is_direct_file_url,
     is_web_url,
     limit_rate,
+    same_server,
     size_in,
     url_basename,
 )
@@ -280,6 +281,12 @@ def credentials(url: str) -> list[str]:
     if re.search(r"[\x00-\x1f\x7f]", user):
         return []
     return ["-K", Secret("user.curlrc", f"user = {curl_quoted(user)}\n")]
+
+
+def credentials_on(url: str, link: str) -> tuple[str, ...]:
+    """curl's options for ``link``'s credentials (``credentials``), to ask for what's at ``url``
+    on its server, as a tool that has it does; none for another server."""
+    return tuple(credentials(link)) if same_server(url, link) else ()
 
 
 def as_itself(ctx: RunContext) -> bool:

@@ -40,6 +40,7 @@ from dlui.downloaders.base import (
     safe_segment,
     size_in,
 )
+from dlui.downloaders.curl import credentials_on
 from dlui.downloaders.matchers import site_name, ytdlp_returns_playlist
 from dlui.downloaders.options import OptionSpec
 from dlui.errors import NoSourceNow, UserError
@@ -622,7 +623,13 @@ class YtDlp(Downloader):
             length = float(duration)
         except ValueError:  # "NA"
             length = None
-        return Media(url, sent, length)
+        return Media(url, sent, length, args=credentials_on(url, ctx.url))  # (on its server)
+
+    def asks_with(
+        self, item: Item, url: str, ctx: RunContext
+    ) -> tuple[tuple[str, ...], dict[str, str]]:
+        """The link's credentials, for a picture on its server (``credentials_on``)."""
+        return credentials_on(url, ctx.url), {}
 
     def listed_source(self, item: Item) -> bool:
         # A playlist's video as its listing found it, its formats' links and all; not one listed

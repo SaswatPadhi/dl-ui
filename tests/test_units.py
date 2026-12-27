@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import base64
 import contextlib
 import hashlib
 import json
@@ -54,6 +55,7 @@ from dlui.downloaders.base import (
     fit_name,
     limit_rate,
     mended,
+    same_server,
     told,
     url_basename,
 )
@@ -599,9 +601,10 @@ def test_curl_keeps_a_links_credentials_off_its_command_line(tmp_path):
 
 
 async def test_ytdlp_and_gallerydl_keep_a_links_credentials_off_their_command_lines(tmp_path):
-    """``user:password@``: the link in a file of their own (a command line is anyone's to read),
-    as it's downloaded, listed and named, and its videos' clips are found; gallery-dl names a
-    direct link's files without them."""
+    """``user:password@``, as it's downloaded, listed and named, and its videos' clips are found:
+    yt-dlp's link in a file of their own (a command line is anyone's to read), which it keeps to
+    the link's server; gallery-dl's without them (its direct link's Referer would send them on),
+    and they go apart, in its config, for a direct link's request alone."""
     url = "https://me:s3cret@ex.com/a/pic.jpg"
     c, asked = ctx(tmp_path, url=url), []
 
@@ -610,7 +613,7 @@ async def test_ytdlp_and_gallerydl_keep_a_links_credentials_off_their_command_li
         found = {"id": "a", "title": "A", "path": "x/a.jpg", "url": None, "size": None}
         return json.dumps(found | {"date": None, "duration": None, "image": True, "video": False})
 
-    for tool, given in ((YT, "--batch-file"), (GDL, "-i")):
+    for tool in (YT, GDL):
         options = tool.validate({})
         asked.clear()
         asked.append(tool.build_command(url, options, c))
@@ -621,9 +624,14 @@ async def test_ytdlp_and_gallerydl_keep_a_links_credentials_off_their_command_li
                 await tool.preview_source(Item("a", "a.jpg"), options, c, run)
         assert len(asked) == (4 if tool is YT else 3)
         for argv in asked:
-            assert "s3cret" not in " ".join(argv) and secret(argv, given) == f"{url}\n", argv
-    named = json.loads(secret(GDL.build_command(url, GDL.validate({}), c), "-c"))
-    assert "rpartition('@')" in named["extractor"]["directlink"]["filename"]
+            assert "s3cret" not in " ".join(argv), argv
+            if tool is YT:
+                assert secret(argv, "--batch-file") == f"{url}\n", argv
+            else:
+                assert argv[-2:] == ["--", "https://ex.com/a/pic.jpg"], argv
+    told = json.loads(secret(GDL.build_command(url, GDL.validate({}), c), "-c"))
+    auth = "Basic " + base64.b64encode(b"me:s3cret").decode()
+    assert told["extractor"] == {"directlink": {"headers": {"Authorization": auth}}}
     plain = ctx(tmp_path, url="https://ex.com/a/pic.jpg")  # (none: as it is, named as it was)
     for tool in (YT, GDL):
         argv = tool.build_command(plain.url, tool.validate({}), plain)
@@ -4214,6 +4222,50 @@ def test_no_referer_carries_a_links_credentials(tmp_path):
     argv = fetch_args(ctx(tmp_path, url="https://me:s3cret@h/a/?x=1#key"))
     assert sent(argv)["Referer"] == "https://h/"
     assert not any("s3cret" in str(arg) for arg in argv)
+
+
+def test_a_links_credentials_are_its_servers_alone_whichever_tool_has_it(tmp_path, monkeypatch):
+    """Told apart from the link (in a file of their own), for its server: an open directory's
+    files are on it, so its curl has them; cyberdrop-dl's are on other servers, so neither it nor
+    its curl has them. gallery-dl's link goes without them, its direct link's request with them;
+    dl-ui's own requests for what's on that server have them too (yt-dlp's files' too), but none
+    for another one's."""
+    link = "https://me:s3cret@files.test/share/x.jpg#k"
+    c = ctx(tmp_path, url=link)
+
+    def told(argv) -> str:
+        return " ".join(arg.text if isinstance(arg, Secret) else str(arg) for arg in argv)
+
+    assert 'user = "me:s3cret"' in told(opendir.OpenDirectory()._curl({}, c))
+    tool = cyberdl.Cyberdl()
+    monkeypatch.setattr(cyberdl.Cyberdl, "_python", lambda self: Path(sys.executable))
+    spec: dict = {"mode": "download"}
+    assert "s3cret" not in told(tool._run({"password": None}, c, spec))
+    assert spec["list"]["url"] == "https://files.test/share/x.jpg#k"
+    gdl = gallerydl.GalleryDl()
+    argv = gdl._shared({}, c) + gallerydl._link(link)
+    assert "s3cret" not in " ".join(map(str, argv))
+    auth = "Basic " + base64.b64encode(b"me:s3cret").decode()
+    assert f'"Authorization": "{auth}"' in told(argv)
+    for tool in (gdl, YT):  # (yt-dlp keeps them to the link's server itself, but for dl-ui's)
+        on = told(tool.asks_with(Item("x", "x.jpg"), "https://files.test/x.jpg", c)[0])
+        assert 'user = "me:s3cret"' in on
+        assert tool.asks_with(Item("x", "x.jpg"), "https://cdn.files.test/x.jpg", c) == ((), {})
+
+
+@pytest.mark.parametrize(
+    ("url", "other", "same"),
+    [
+        ("https://me:s3cret@h.test/a", "https://h.test/b", True),
+        ("https://h.test/a", "https://H.TEST/b", True),
+        ("https://h.test/a", "http://h.test/a", False),
+        ("https://h.test/a", "https://h.test:8443/a", False),
+        ("https://h.test/a", "https://cdn.h.test/a", False),
+        ("https://h.test:99999/a", "https://h.test/a", False),
+    ],
+)
+def test_links_on_one_server(url, other, same):
+    assert same_server(url, other) is same
 
 
 @pytest.mark.parametrize(

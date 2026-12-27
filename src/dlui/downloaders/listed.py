@@ -65,6 +65,9 @@ class ListedFiles(Downloader):
     can_list = True
     folders = True  # (by their paths in the folder)
     runner: Path  # runs the listing and the downloads for dl-ui
+    # Whether its files are on its link's server (an open directory's), whose credentials
+    # (``user:password@``) are theirs too; else no other server gets them
+    own_server = True
 
     def lists_first(self, url: str) -> bool:
         """Always: it downloads the files listed, by their links."""
@@ -75,8 +78,9 @@ class ListedFiles(Downloader):
     def _curl(self, options: dict[str, Any], ctx: RunContext) -> list[str]:
         """curl, with the options of all its runs for the job: the user's config file, its
         proxy (last: over anything else), its cookies, and the link's credentials, if it has any
-        (in a file of its own: a command line is anyone's to read). As Firefox, but for its
-        headers, which are each request's (``opendir_run.Curl``)."""
+        and its files are on its server (``own_server``; in a file of its own: a command line is
+        anyone's to read). As Firefox, but for its headers, which are each request's
+        (``opendir_run.Curl``)."""
         argv = [find_binary("curl"), "-q"]  # (-q first: no ~/.curlrc)
         if not as_itself(ctx):
             argv = [look.CURL or argv[0], "-q", "--user-agent", look.AGENT]
@@ -84,8 +88,12 @@ class ListedFiles(Downloader):
         argv += [*protocols(ctx.url, options), *limit_rate(options.get("rate_limit") or "")]
         if ctx.cookies:
             argv += ["--cookie", str(ctx.cookies)]
-        argv += credentials(ctx.url)
+        argv += self._credentials(ctx)
         return argv + curl_proxy_args(ctx.proxy and ctx.proxy.url)
+
+    def _credentials(self, ctx: RunContext) -> list[str]:
+        """curl's options for the link's credentials, where its files are on its server."""
+        return credentials(ctx.url) if self.own_server else []
 
     def _run(self, options: dict[str, Any], ctx: RunContext, spec: dict[str, Any]) -> list[str]:
         """Its runner, to do what ``spec`` says (written to the job's folder)."""
@@ -118,7 +126,7 @@ class ListedFiles(Downloader):
         urls = "".join(f'url = {curl_quoted(f.url)}\noutput = "/dev/null"\n' for f in files)  # type: ignore[arg-type]
         config = ctx.job_dir / f"sizes-{files[0].idx}.curlrc"  # (a part's: others run too)
         safefs.write(config, ctx.job_dir, urls)
-        argv = [*fetch_args(ctx, *(f.url for f in files)), *own, *credentials(ctx.url)]  # type: ignore[misc]
+        argv = [*fetch_args(ctx, *(f.url for f in files)), *own, *self._credentials(ctx)]  # type: ignore[misc]
         argv += ["--head", "--rate", "2/s", "--connect-timeout", "10"]
         said = "%{urlnum}\t%{http_code}\t%header{content-length}\t%{content_type}\n"
         argv += ["--write-out", said]

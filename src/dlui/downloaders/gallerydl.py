@@ -14,7 +14,6 @@ from collections.abc import Awaitable, Callable, Iterable
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
-from urllib.parse import urlsplit
 
 from dlui import safefs
 from dlui.downloaders.base import (
@@ -30,6 +29,7 @@ from dlui.downloaders.base import (
     Media,
     Outcome,
     RunContext,
+    basic_auth,
     common_folder,
     fetch_args,
     find_binary,
@@ -37,8 +37,11 @@ from dlui.downloaders.base import (
     is_web_url,
     limit_rate,
     mended,
+    same_server,
     size_in,
+    without_credentials,
 )
+from dlui.downloaders.curl import credentials, credentials_on
 from dlui.downloaders.matchers import gallerydl_category
 from dlui.downloaders.options import OptionSpec
 from dlui.downloaders.ytdlp import plugin_entries as ytdlp_plugins
@@ -111,9 +114,6 @@ _KEY = (
     "std.os.path.splitext(_path.directory + _path.build_filename(locals()))[0]"
     "[len(_path.basedirectory):]"
 )
-# A direct link's files, as gallery-dl names them ("{domain}/{path}/{filename}.{extension}"), but
-# for the link's credentials (its domain's ``user:password@``)
-_DIRECT_NAME = "\fF {domain.rpartition('@')[2]}/{path}/{filename}.{extension}"
 # Metadata in which gallery-dl tells of a file's previews, whatever its site (see _preview).
 _PREVIEW_KEYS = (
     *("display_url", "media_asset", "preview", "sample", "thumbs", "preview_url"),
@@ -241,8 +241,10 @@ class GalleryDl(Downloader):
         proxy = ctx.proxy.url if ctx.proxy else None
         raw = {"proxy": proxy or "", "geo_verification_proxy": proxy or ""}
         settings: dict[str, Any] = {"proxy": proxy, "downloader": {"ytdl": {"raw-options": raw}}}
-        if urlsplit(ctx.url).username is not None:  # (a direct link's files: named without them)
-            settings["extractor"] = {"directlink": {"filename": _DIRECT_NAME}}
+        # A link's credentials, for its server alone: a direct link's request has them, and
+        # requests drops them as it's sent to another (the link goes without them: ``_link``)
+        if auth := basic_auth(ctx.url):
+            settings["extractor"] = {"directlink": {"headers": {"Authorization": auth}}}
         argv += ["-c", Secret("proxy.json", json.dumps(settings))]
         # A protected folder's password, as --password gives it (top-level: it beats any
         # extractor's), in a file of its own too
@@ -349,6 +351,8 @@ class GalleryDl(Downloader):
         config = ctx.job_dir / f"sizes-{files[0].idx}.curlrc"  # (a part's: others run too)
         safefs.write(config, ctx.job_dir, urls)
         argv = [*fetch_args(ctx, *(f.url for f in files))]  # type: ignore[misc]
+        if all(same_server(f.url, ctx.url) for f in files):  # type: ignore[arg-type]
+            argv += credentials(ctx.url)  # (a direct link's file: as it's downloaded)
         argv += ["--head", "--rate", "2/s", "--connect-timeout", "10"]
         argv += [
             "--write-out",
@@ -479,10 +483,17 @@ class GalleryDl(Downloader):
         ctx: RunContext,
         run: Callable[[list[str]], Awaitable[str]],
     ) -> Media | None:
-        """The file itself, at its listed URL (none, of one listed from disk)."""
+        """The file itself, at its listed URL (none, of one listed from disk), with the link's
+        credentials where it's on its server (``credentials_on``)."""
         if not (self.previews(item) and _web(item.url)):
             return None
-        return Media(item.url, duration=item.duration)
+        return Media(item.url, duration=item.duration, args=credentials_on(item.url, ctx.url))
+
+    def asks_with(
+        self, item: Item, url: str, ctx: RunContext
+    ) -> tuple[tuple[str, ...], dict[str, str]]:
+        """The link's credentials, for a picture on its server (``credentials_on``)."""
+        return credentials_on(url, ctx.url), {}
 
     def listed_source(self, item: Item) -> bool:
         return True  # (its listed URL)
@@ -734,11 +745,10 @@ def _on_disk(download_dir: Path, keys: Iterable[str]) -> dict[str, tuple[str, in
 
 
 def _link(url: str) -> list[str]:
-    """gallery-dl's arguments for ``url``: it, or, with credentials (``user:password@``), a file
-    of its own that has it (a command line is anyone's to read)."""
-    if urlsplit(url).username is None:
-        return ["--", url]
-    return ["-i", Secret("link.txt", f"{url}\n")]
+    """gallery-dl's arguments for ``url``: it, without its credentials (``user:password@``),
+    which a direct link's extractor sends on as its Referer, to the server and to any other one
+    it's sent to (they're given apart: ``basic_auth``)."""
+    return ["--", without_credentials(url)]
 
 
 def _literal(keys: Iterable[str]) -> str:

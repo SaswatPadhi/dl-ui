@@ -8,6 +8,7 @@ API and UI only ever talk to this interface.
 from __future__ import annotations
 
 import asyncio
+import base64
 import collections
 import contextlib
 import hashlib
@@ -24,7 +25,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any, TypeVar
-from urllib.parse import unquote, urlsplit
+from urllib.parse import unquote, urlsplit, urlunsplit
 
 from dlui import look, safefs
 from dlui.downloaders.options import OptionError, OptionSpec, validate_options
@@ -1016,6 +1017,45 @@ def is_web_url(url: str) -> bool:
     except ValueError:
         return False
     return parts.scheme.lower() in ("http", "https") and bool(parts.hostname)
+
+
+# A link's credentials (``user:password@``) are its server's alone: a tool that would pass them on
+# (as a Referer, or to another server it's sent to) is told the link without them, and given them
+# apart, for that server (curl's ``credentials``, gallery-dl's ``basic_auth``). yt-dlp keeps them
+# to it itself.
+
+
+def without_credentials(url: str) -> str:
+    """``url`` without its credentials (``user:password@``), all else as it is."""
+    try:
+        parts = urlsplit(url)
+    except ValueError:
+        return url
+    if "@" not in parts.netloc:
+        return url
+    return urlunsplit(parts._replace(netloc=parts.netloc.rpartition("@")[2]))
+
+
+def same_server(url: str, other: str) -> bool:
+    """Whether two links are on one server (scheme, host and port: credentials aside)."""
+    try:
+        a, b = urlsplit(url.strip()), urlsplit(other.strip())
+        return (a.scheme.lower(), a.hostname, a.port) == (b.scheme.lower(), b.hostname, b.port)
+    except ValueError:  # (a port out of range)
+        return False
+
+
+def basic_auth(url: str) -> str | None:
+    """The ``Authorization`` header that ``url``'s credentials (``user:password@``) make; None
+    for a link without them."""
+    try:
+        parts = urlsplit(url.strip())
+    except ValueError:
+        return None
+    if parts.username is None:
+        return None
+    user = f"{unquote(parts.username)}:{unquote(parts.password or '')}"
+    return f"Basic {base64.b64encode(user.encode()).decode()}"
 
 
 def fit_name(name: str, limit: int = 200) -> str:

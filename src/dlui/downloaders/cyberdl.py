@@ -37,6 +37,7 @@ from dlui.downloaders.base import (
     is_direct_file_url,
     is_web_url,
     url_basename,
+    without_credentials,
 )
 from dlui.downloaders.curl import Curl
 from dlui.downloaders.cyberdl_run import ENDLESS, JAR, PASSWORD, PATHS, UNKNOWN, unlocked
@@ -64,6 +65,7 @@ class Cyberdl(ListedFiles):
     homepage = "https://github.com/Cyberdrop-DL/cyberdrop-dl"
     description = "Files and folders shared on cloud storage and file hosts, downloaded with curl."
     runner = Path(__file__).with_name("cyberdl_run.py")
+    own_server = False  # (its files are on its sites' servers: none gets its link's credentials)
     # Auto gives it the sites the settings name (``Registry``): it may have nothing for one of their
     # links after all
     tentative = True
@@ -161,7 +163,8 @@ class Cyberdl(ListedFiles):
         """Its runner, which lists as it downloads too (``Fetch.again``): with what for."""
         if not (python := self._python()):
             raise UserError("cyberdrop-dl isn't installed")
-        url, password = ctx.url, options.get("password")
+        # (its link's credentials go to no server of its: none of its sites asks for them)
+        url, password = without_credentials(ctx.url), options.get("password")
         if password:  # (as it takes them: in the link)
             at, hash_, rest = url.partition("#")
             url = f"{at}{'&' if '?' in at else '?'}password={quote(password, safe='')}{hash_}{rest}"

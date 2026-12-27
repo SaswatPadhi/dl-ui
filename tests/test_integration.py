@@ -9,6 +9,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import contextlib
+import functools
 import gzip
 import io
 import json
@@ -34,7 +35,7 @@ from dlui.downloaders import RunContext
 from dlui.downloaders.gallerydl import GalleryDl
 from dlui.downloaders.ytdlp import YtDlp
 from dlui.errors import UserError
-from dlui.jail import sandbox
+from dlui.jail import runner, sandbox
 from dlui.media import previews
 from dlui.queue import progress
 from tests.conftest import refresh_listing, wait_job, wait_listed, wait_retry, wait_tasks
@@ -105,29 +106,41 @@ def test_socks_with_credentials(settings, registry, file_server):
             assert "s3cret" not in log  # credentials are redacted
 
 
-@pytest.mark.parametrize("tool", ["ytdlp", "gallerydl"])
+@pytest.mark.parametrize("tool", ["curl", "ytdlp", "gallerydl"])
 def test_a_links_credentials_go_to_its_server_alone(
     client, file_server, socks_proxy, monkeypatch, tool
 ):
-    """A link's ``user:password@``: its server gets them; no command line has them, nor the
-    saved file's name (gallery-dl's, of a direct link)."""
-    seen, spawn = [], sandbox.spawn
+    """A link's ``user:password@``: its server gets them, whichever tool has the link (Auto's
+    pick for a file's, curl, or another picked by hand); no other one it sends the file on to,
+    by any header (a Referer, say), nor its own server in a Referer; no command line has them,
+    nor the saved file's name (gallery-dl's, of a direct link)."""
+    seen, ran, spawn = [], [], sandbox.spawn
 
-    async def spawned(argv, *args, **kwargs):
-        seen.append(" ".join(map(str, argv)))
+    async def spawned(argv, *args, kept=seen, **kwargs):
+        kept.append(" ".join(map(str, argv)))
         return await spawn(argv, *args, **kwargs)
 
     monkeypatch.setattr(sandbox, "spawn", spawned)
+    monkeypatch.setattr(runner, "spawn", functools.partial(spawned, kept=ran))  # (downloads')
     proxy_id = add_proxy(client, socks_proxy)
-    ext = {"ytdlp": "mp4", "gallerydl": "jpg"}[tool]
-    url = file_server.url(f"/files/auth-{tool}.{ext}?size=5000", host=FAKE_HOST)
+    ext = {"curl": "bin", "ytdlp": "mp4", "gallerydl": "jpg"}[tool]
+    file = f"/files/auth-{tool}.{ext}"
+    there = file_server.url(f"{file}?size=5000")  # (127.0.0.1: another server than the link's)
+    url = file_server.url(f"{file}?redirect={quote(there, safe='')}", host=FAKE_HOST)
     job = queue(client, url.replace("://", "://me:s3cret@"), tool, proxy=proxy_id)
     done = wait_job(client, job["id"], timeout=60)
     assert done["status"] == "completed", client.get(f"/api/jobs/{job['id']}/log").text
-    assert seen and not [argv for argv in seen if "s3cret" in argv]
+    assert ran and not [argv for argv in seen + ran if "s3cret" in argv]
     assert "s3cret" not in done["files"][0] + (done["title"] or ""), done["files"]
-    asked = {h.get("Authorization") for _, at, h in file_server.requests if f"auth-{tool}" in at}
-    assert asked == {"Basic " + base64.b64encode(b"me:s3cret").decode()}
+    token = "Basic " + base64.b64encode(b"me:s3cret").decode()
+    asked = [(at, h) for _, at, h in file_server.requests if at.startswith(file)]
+    first = [h for at, h in asked if "redirect=" in at]
+    sent_on = [h for at, h in asked if "redirect=" not in at]
+    assert first and sent_on, asked
+    assert {h.get("Authorization") for h in first} == {token}
+    for h in first + sent_on:
+        assert not [v for v in h.values() if "s3cret" in v], h
+    assert not [v for h in sent_on for v in h.values() if token.split()[1] in v], sent_on
 
 
 def test_direct_ignores_proxy_environment(client, settings, file_server, monkeypatch):
