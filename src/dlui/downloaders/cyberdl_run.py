@@ -244,6 +244,7 @@ class Lister:
         parts = [part for part in folder.split(os.sep) if part != "."]
         names = [local(fit(part.replace("/", "-")).encode()) for part in [*parts, name]]
         if None in names:
+            say(left="file", why="its name can't be saved")
             log(f"a file left out, whose name can't be saved: {'/'.join([*parts, name])!r}")
             return None
         site, its_id = [*map(str, line.get("id") or ()), "", ""][:2]
@@ -362,7 +363,11 @@ def listing(spec: dict[str, Any], lister: Lister) -> int:
     listed = lister.run(found)
     if not listed.endless:
         record.write_text(json.dumps(paths, ensure_ascii=False), "utf-8")
-        if listed.links:
+        if listed.links:  # (some of it: a folder or a file it couldn't read, say)
+            for why in listed.errors:
+                say(left="item", why=why)
+            for why in listed.left.elements():
+                say(left="file", why=why)
             return 0
     if listed.unknown:
         say(not_listing=UNKNOWN)

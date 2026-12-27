@@ -74,8 +74,8 @@ def test_a_shared_folder_is_listed_and_downloaded(client, settings, shares, thro
     """Its files, folders and all, each by its own name (however it ends), are listed with their
     sizes, and downloaded where they are in it: asked for with the cookies the site set as it was
     listed, from there. Nothing is downloaded by cyberdrop-dl itself, which asks
-    under the name it has (dl-ui, for the files, under its own); and a stream, which a link doesn't
-    get, isn't listed."""
+    under the name it has (dl-ui, for the files, under its own). It's failed for what couldn't be
+    listed: a stream, which a link doesn't get, and a share in it that isn't there."""
     shares.shares["Trip"] = {
         "a.txt": 10,
         "LICENSE": 20,
@@ -85,6 +85,7 @@ def test_a_shared_folder_is_listed_and_downloaded(client, settings, shares, thro
         "film.mp4": None,
     }
     shares.asked = {"setup.exe"}
+    shares.inner["Trip"] = ["Gone"]
     job = queue(client, f"http://{HOST}/s/Trip", through, paused=True)
     listed = wait_listed(client, job["id"])
     assert listed["listing"]["state"] == "ready", (listed["listing"], log(client, job))
@@ -97,7 +98,11 @@ def test_a_shared_folder_is_listed_and_downloaded(client, settings, shares, thro
 
     client.post(f"/api/jobs/{job['id']}/resume")
     done = wait_job(client, job["id"], timeout=60)
-    assert done["status"] == "completed", log(client, job)
+    assert (done["status"], done["error"], done["retry_at"]) == ("failed", None, None), done
+    assert done["stats"]["left_out"] == [
+        {"what": "item", "count": 1, "why": "Not found"},
+        {"what": "file", "count": 1, "why": None},
+    ]
     there = {
         path.replace(".JPG", ".jpg"): make_payload(path, size)
         for path, size in shares.shares["Trip"].items()

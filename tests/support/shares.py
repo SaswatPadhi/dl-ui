@@ -53,6 +53,8 @@ class SharesCrawler(Crawler):
         for file in found["files"]:
             if only in (None, file["id"]):
                 await self.file(scrape_item, site / "f" / share / file["id"], file, only)
+        for inner in found["inner"]:
+            self.create_task(self.run(scrape_item.create_child(site / "s" / inner)))
 
     async def file(self, scrape_item, web, file, only):
         item = scrape_item if only else scrape_item.create_child(web)  # (as it was given)
@@ -78,10 +80,12 @@ class SharesCrawler(Crawler):
 class Shares(_Threaded):
     """The site. ``shares``: each one's files by their paths (a "#" and what's after it isn't of
     the name: two may have one), and their sizes (None: a stream's), what's in them, or their link
-    on another site. Its links are good until ``expire``, or (``once``) for one use each."""
+    on another site; ``inner``: the shares in one, by their names. Its links are good until
+    ``expire``, or (``once``) for one use each."""
 
     def __init__(self) -> None:
         self.shares: dict[str, dict[str, int | bytes | str | None]] = {}
+        self.inner: dict[str, list[str]] = {}
         self.locked: dict[str, str] = {}  # those behind a password
         self.asked: set[str] = set()  # files whose links are given only as they're asked for
         self.once = False
@@ -132,7 +136,8 @@ class Shares(_Threaded):
                         if site.locked.get(share, "") != password:
                             return self.json({"locked": True})
                         files = site.listed(share, self.headers["Host"])
-                        return self.json({"name": share, "files": files})
+                        inner = site.inner.get(share, [])
+                        return self.json({"name": share, "files": files, "inner": inner})
                     case ["get", _, share, id_]:
                         return self.file(url.path, share, id_)
                 self.answer(404, b"not here", "text/plain")

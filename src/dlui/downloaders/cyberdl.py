@@ -26,6 +26,7 @@ from dlui.downloaders.base import (
     RATE_LIMIT,
     Details,
     Item,
+    LeftOut,
     Media,
     RunContext,
     Unsuited,
@@ -40,7 +41,7 @@ from dlui.downloaders.base import (
 from dlui.downloaders.curl import Curl
 from dlui.downloaders.cyberdl_run import ENDLESS, JAR, PASSWORD, PATHS, UNKNOWN, unlocked
 from dlui.downloaders.gallerydl import plugin_modules
-from dlui.downloaders.listed import DONE, PICTURES, ListedFiles
+from dlui.downloaders.listed import DONE, PICTURES, ListedFiles, part
 from dlui.downloaders.matchers import same_key
 from dlui.downloaders.opendir_run import safe_path
 from dlui.downloaders.options import OptionSpec
@@ -196,6 +197,7 @@ class Cyberdl(ListedFiles):
         """The files behind the link, as cyberdrop-dl finds them. Raises ``Unsuited`` if it has
         nothing for such a link, UserError if they couldn't be listed."""
         items: list[Item] = []
+        left_out: list[LeftOut] = []
         said: dict[str, Any] = {}
 
         async def each(line: str) -> None:
@@ -205,10 +207,13 @@ class Cyberdl(ListedFiles):
                     items.append(item)
                     if found:
                         await found([item])
+                elif "left" in say:
+                    left_out.append(part(say))
                 else:
                     said.update(say)
 
         await run(self._run(options, ctx, {"mode": "list"}), lines=each)
+        self.fell_short(ctx, left_out)
         if why := said.get("not_listing"):
             raise Unsuited(why)
         if (why := said.get("error")) and "password" in why.lower():
