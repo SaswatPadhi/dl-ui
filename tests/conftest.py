@@ -18,12 +18,14 @@ from tests.support.servers import FileServer, Socks5Proxy
 
 FINISHED = ("completed", "failed", "cancelled")
 
-# The page's tests (tests/web) need Playwright, which isn't one of dl-ui's dependencies (CI's web
+# The performance tests (tests/perf) are to have the machine to themselves: only as they're asked
+# for. The page's (tests/web) need Playwright, which isn't one of dl-ui's dependencies (CI's web
 # job adds it): without it, they're left out, rather than each listed as skipped.
+collect_ignore = ["perf"]
 try:
     import playwright  # noqa: F401
 except ImportError:
-    collect_ignore = ["web"]
+    collect_ignore.append("web")
 
 
 @pytest.fixture(autouse=True)

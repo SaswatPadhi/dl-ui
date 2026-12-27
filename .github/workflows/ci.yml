@@ -106,3 +106,27 @@ jobs:
 
       - name: Test
         run: uv run --with playwright==1.66.0 pytest -q tests/web
+
+  perf:
+    # How dl-ui holds up with a big library (tests/perf): beside the other jobs, on a runner of its
+    # own, one test at a time, for its times to mean something. What each thing took, and the most
+    # it may, is on the run's page. In Chromium, as the web job has it.
+    runs-on: ubuntu-latest
+    env:
+      DLUI_WEB_TESTS: required
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: astral-sh/setup-uv@v10.4.2
+        with:
+          python-version: "3.14"
+          enable-cache: true
+
+      - name: Install
+        run: uv sync --locked
+
+      - name: Browser
+        run: uv run --with playwright==1.66.0 playwright install --with-deps chromium
+
+      - name: Test
+        run: uv run --with playwright==1.66.0 pytest -q tests/perf

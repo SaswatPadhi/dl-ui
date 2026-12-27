@@ -51,6 +51,12 @@ uv run --with playwright pytest tests/web
 - Wait for what a test looks for (`until`), not for a set time.
 - One that fails now and then is best run as it failed: many times, beside others (`-n 4`).
 
+**The performance tests** (`tests/perf`) go through dl-ui and its page with a big library: tens of thousands of files, thousands of duplicates. They're for what gets ten times slower, not a tenth: what each thing takes may be several times what it does now, and is the least of three tries. They need the machine to themselves, so they run only when they're asked for, and CI has a job for them, beside the others:
+
+```sh
+uv run --with playwright pytest tests/perf    # 2 minutes; at its end, a table of what each thing took
+```
+
 **The leak check** (`tests/image`) runs dl-ui's image on a network of Docker's that leads nowhere. Every tool lists, shows and downloads files, by `http://` and `https://`, through two profiles and Direct, while each packet that leaves is noted, and secrets are planted for the sites to find. CI runs it on every image, before it's published:
 
 ```sh
