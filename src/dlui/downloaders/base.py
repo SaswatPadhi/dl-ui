@@ -810,9 +810,10 @@ def firefox(
     page: str | None = None,
     own: Mapping[str, str] | None = None,
     part: bool = False,
+    name: str = "",
 ) -> list[str]:
     """curl's start to ask for ``links`` as Firefox does (``look.curl``)."""
-    argv, headers = look.curl(kind, *links, page=page, own=own, part=part)
+    argv, headers = look.curl(kind, *links, page=page, own=own, part=part, name=name)
     return [*argv, *header_args(headers)]
 
 

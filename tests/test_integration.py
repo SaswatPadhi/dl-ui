@@ -664,20 +664,34 @@ def test_a_web_page_is_asked_for_as_a_browser_alone(client, file_server):
 
 @pytest.mark.skipif(not look.CURL, reason="scripts/firefox isn't built here")
 @pytest.mark.parametrize(
-    ("name", "packed"),
-    [("notes.txt", "gzip"), ("logs.tar.gz", "gzip,said"), ("notes.txt", "aws-chunked,said")],
+    ("name", "packed", "led", "given", "asks"),
+    [
+        ("notes.txt", "gzip", "", "", 1),
+        ("logs.tar.gz", "gzip,said", "", "", 1),
+        ("logs.tar.gz", "gzip,said", "/files/7?redirect=", "", 2),
+        ("7", "gzip,said", "", "logs #1.tar.gz", 1),
+        ("7", "gzip", "", "zip", 1),
+        ("notes.txt", "aws-chunked,said", "", "", 2),
+    ],
 )
-def test_what_its_server_compresses_is_saved_as_it_was(client, settings, file_server, name, packed):
+def test_what_its_server_compresses_is_saved_as_it_was(
+    client, settings, file_server, name, packed, led, given, asks
+):
     """Firefox takes files compressed: what's compressed as it's sent is undone. But a file that's
-    compressed itself, whose server says so, is saved as it is; as is one whose server names a way
-    nobody knows (asked for once more, by curl itself)."""
+    compressed itself, whose server says so, is saved as it is, whether its link says what it is,
+    the name it's given, or (asked for once more, by curl itself) the link that one led to; as is
+    one whose server names a way nobody knows."""
     url = file_server.url(f"/files/{name}?size=30000&packed={packed}")
-    done = wait_job(client, queue(client, url, "curl")["id"], timeout=30)
+    url = file_server.url(led + quote(url, safe="")) if led else url
+    options = {"curl": {"filename": given}}
+    done = wait_job(client, queue(client, url, "curl", options=options)["id"], timeout=30)
     log = client.get(f"/api/jobs/{done['id']}/log").text
     assert (done["status"], done["attempts"]) == ("completed", 1), log
     sent = make_payload(name, 30_000)
-    sent = gzip.compress(sent, mtime=0) if name.endswith(".gz") else sent
-    assert (settings.download_dir / "127.0.0.1" / name).read_bytes() == sent, log
+    sent = gzip.compress(sent, mtime=0) if packed == "gzip,said" else sent
+    assert (settings.download_dir / done["files"][0]).read_bytes() == sent, log
+    path = f"/files/{name}?size"
+    assert sum(path in at for how, at, _ in file_server.requests if how == "GET") == asks, log
 
 
 @pytest.mark.parametrize(

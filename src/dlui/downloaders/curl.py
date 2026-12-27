@@ -37,7 +37,7 @@ from dlui.downloaders.base import (
 from dlui.downloaders.opendir_run import A_PAGE, PAGE_HEAD, page_instead, starts_page
 from dlui.downloaders.options import OptionSpec
 from dlui.jail.sandbox import Secret
-from dlui.look import bare_url
+from dlui.look import bare_url, is_packed
 from dlui.proxies import curl_proxy_args, curl_quoted
 
 _RESULT = "[dlui-result] "
@@ -272,14 +272,17 @@ def as_itself(ctx: RunContext) -> bool:
     return bool(_AGENT.search(text))
 
 
-def _start(options: dict[str, Any], ctx: RunContext, part: bool = False) -> list[str]:
+def _start(
+    options: dict[str, Any], ctx: RunContext, part: bool = False, name: str = ""
+) -> list[str]:
     """How the job's requests start, its download's and its server's questions alike, with the
     user's config file: as Firefox asks for a link typed in, or followed from the page that the
     server is to be told (its Referer); else as curl itself (``as_itself``). ``part``: for the rest
-    of a file."""
+    of a file; ``name``: it's saved by."""
     page = options.get("referer")
     if not as_itself(ctx):
-        argv = firefox("page", ctx.url, own={"Referer": page} if page else None, part=part)
+        own = {"Referer": page} if page else None
+        argv = firefox("page", ctx.url, own=own, part=part, name=name)
         return [*argv, *user_config(ctx)]
     argv = [find_binary("curl"), "-q", *user_config(ctx)]  # (-q first: no ~/.curlrc)
     return [*argv, *(["--referer", page] if page else [])]
@@ -565,7 +568,7 @@ class Curl(OneFile):
                 aside = Path(f"{left}.partial.{time.strftime('%Y%m%d-%H%M%S')}")
                 safefs.rename(Path(left), aside, ctx.download_dir, safefs.LINKS)
             saved = ["-O", "-J", "--no-clobber", "--remove-on-error"]
-        argv = _start(options, ctx, part)
+        argv = _start(options, ctx, part, name or "")
         argv += "--fail --location --max-redirs 10 --retry 3 --connect-timeout 30".split()
         # A stalled transfer (no data for a minute) fails rather than hangs, and retries.
         argv += ["--speed-limit", "1", "--speed-time", "60"]
@@ -603,6 +606,18 @@ class Curl(OneFile):
             name = "a.file"
         return page_instead(name, state.notes.get("type"), state.notes.get("disposed", ""))
 
+    @staticmethod
+    def _undone(path: str, at: str, state: JobState, ctx: RunContext) -> bool:
+        """Whether the file saved at ``path`` was compressed itself, and curl undid that: its
+        server says such are compressed as they're sent, and neither the link nor a name given to
+        it told curl what it is (``look.curl``); the link it led to does (``at``), or the server's
+        name for it."""
+        packed = is_packed(path)
+        given = packed and os.path.basename(path) == ctx.last.get("output")
+        if as_itself(ctx) or is_packed(urlsplit(ctx.url).path) or given:
+            return False
+        return bool(state.notes.get("encoded")) and (packed or is_packed(urlsplit(at).path))
+
     def _got_a_page(self, state: JobState, ctx: RunContext) -> bool:
         """Whether the run got a web page in its file's place: what it saved of it goes, and what
         there is of the file from before stays as it was."""
@@ -638,6 +653,7 @@ class Curl(OneFile):
                 return Outcome(ok=False, error=A_PAGE, again=True)
             return Outcome(ok=False, error=A_PAGE, permanent=True, page=True)
         if state.notes.get("packed") and self._once_more(ctx):
+            state.update(partial=None)
             return Outcome(ok=False, again=True)
         outcome = super().finish(returncode, state, ctx)
         # The run's own file (ctx.last's, as it began): kept for its next runs, empty or
@@ -709,6 +725,10 @@ class Curl(OneFile):
                 if self._page_instead(path, state, ctx) and starts_page(_head(path, ctx)):
                     state.notes["page"] = path
                     return f"[curl] a web page, not the file: {path} isn't kept"
+                if self._undone(path, str(info.get("url_effective") or ""), state, ctx):
+                    state.notes["packed"] = True
+                    safefs.unlink(Path(path), ctx.download_dir, safefs.LINKS)
+                    return f"[curl] {path} came unpacked: it's asked for as it is"
                 # Finished: the meter's last line may come after this (its own stream), and
                 # takes it for the file being written no more
                 if "ranges" in state.notes:
@@ -724,11 +744,12 @@ class Curl(OneFile):
                 state.notes["ranges"] = match[1] == "206"  # a part, as asked: it resumes
                 state.notes["offset"] = 0
                 state.notes["status"] = int(match[1])
-                state.notes |= {"type": "", "disposed": ""}
+                state.notes |= {"type": "", "disposed": "", "encoded": False}
             elif _RANGES.match(line):
                 state.notes["ranges"] = True
             elif _ENCODED.match(line):  # compressed as it's sent: its parts are, or aren't, sent
                 state.notes["ranges"] = state.notes.get("ranges") or None
+                state.notes["encoded"] = True
             elif match := _PART.match(line):  # resumed: the file has what comes before
                 state.notes["offset"] = int(match[1])
             elif match := _TYPE.match(line):

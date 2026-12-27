@@ -52,6 +52,9 @@ _ITS = frozenset(
     "user-agent accept accept-language accept-encoding connection referer range content-type"
     " content-length origin cookie te priority upgrade-insecure-requests host dnt".split()
 )
+# Files that are compressed themselves: a server that says so of one (Content-Encoding: gzip, for a
+# .tar.gz) doesn't mean it's to be undone (scripts/firefox has it so for curl)
+_PACKED = frozenset("gz tgz z bz2 tbz2 xz txz zst br svgz zip 7z rar".split())
 # Domains that are given out under these, of a country's (co.uk: bbc.co.uk is a site)
 _SECOND = frozenset("ac co com edu go gob gov gr ltd ne net nom or org sch".split())
 
@@ -77,6 +80,11 @@ def referer(url: str, links: Iterable[str]) -> str:
     (which page it is, a key in it)."""
     site = origin(url)
     return bare_url(url) if all(origin(link) == site for link in links) else f"{site}/"
+
+
+def is_packed(name: str) -> bool:
+    """Whether a file's compressed itself, by its name (a link's: its path)."""
+    return os.path.splitext(name)[1][1:].lower() in _PACKED
 
 
 def _site(url: str) -> tuple[str, str]:
@@ -162,16 +170,18 @@ def curl(
     page: str | None = None,
     own: Mapping[str, str] | None = None,
     part: bool = False,
+    name: str = "",
 ) -> tuple[list[str], dict[str, str]]:
     """Firefox's request (``headers``), by curl: its command's start, and the headers it's to be
-    given. ``curl-firefox`` undoes what comes compressed, as Firefox does; curl itself, which may
-    not know how, doesn't ask for it."""
+    given. ``curl-firefox`` undoes what comes compressed, as Firefox does, but a file that's
+    compressed itself, as its link says (``is_packed``) or the ``name`` it's saved by; curl itself,
+    which may not know how, doesn't ask for it."""
     said = headers(kind, *links, page=page, own=own, part=part)
     argv = [CURL or shutil.which("curl") or "curl", "-q"]
     argv += ["--user-agent", said["User-Agent"]]  # (to a proxy, asked for a way through)
     if not CURL:
         del said["Accept-Encoding"]
-    elif said["Accept-Encoding"] != "identity":
+    elif said["Accept-Encoding"] != "identity" and not is_packed(name):
         argv.append("--compressed")
     return argv, said
 
