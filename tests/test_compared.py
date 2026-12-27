@@ -144,7 +144,7 @@ def test_copies_are_kept_whole_or_found_again(tmp_path, monkeypatch):
             await mine._recall()
             for key in {*mine._from_jobs, *mine.folder.prints, *there}:  # (gathered, and walked)
                 put(mine, key)
-            merged = [p for both in there.values() if (p := copies._merged(*both))]
+            merged = [p for both in there.values() if (p := copies.merged(*both))]
             pairs = {key: them for key, them in mine.pairs.items() if them}
             assert pairs == {key: them for key, them in every_pair(merged, rules).items() if them}
             return mine

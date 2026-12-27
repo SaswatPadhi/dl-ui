@@ -572,7 +572,7 @@ def test_clips_cut_without_hashes_get_them_from_themselves(
     stopped) get them from the clips themselves, in the background, one at a time, a job's and
     the download folder's alike, shown among the running tasks: compared by them as they come."""
     monkeypatch.setattr(copies, "FIRST_WALK", 0)
-    monkeypatch.setattr(copies.Copies, "_lacks", lambda *args: None)  # (none made but as asked)
+    monkeypatch.setattr(copies.Reader, "_lacks", lambda *args: None)  # (none made but as asked)
     monkeypatch.setattr(copies, "AGAIN_AFTER", 0.02)
     monkeypatch.setattr(common, "_LISTED", {"a": [("trip.mp4", 1)]})
 
