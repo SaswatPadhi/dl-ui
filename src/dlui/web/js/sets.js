@@ -201,12 +201,12 @@ class Sets extends FolderFiles {
     return this.view === "list" ? { bottom: pill, keys } : { cls: " stack", top: pill, keys };
   }
 
-  /** "4 copies · 12.4 MB extra" (on a narrow tile, how much alone: its icon tells how many); in the order
-   * they were updated in, when: "4 copies · Dec 14, 12:15 AM". */
+  /** "4 items · 12.4 MB extra" (on a narrow tile, how much alone: its icon tells how many); in the order
+   * they were updated in, when: "4 items · Dec 14, 12:15 AM". */
   meta(it) {
     const when = keyOrder(this.drawn) === "updated" && it.updated;
     const said = when ? savedAt(when) : extraOf(it.extra, it.more);
-    const copies = `${it.copies.toLocaleString()} copies`;
+    const copies = `${it.copies.toLocaleString()} items`;
     return said ? `<span class="fits${when ? " wide" : ""}">${copies} · </span>${said}` : copies;
   }
 

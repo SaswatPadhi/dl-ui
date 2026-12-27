@@ -814,9 +814,9 @@ dialog.viewer.zoomed .viewer-stage, dialog.viewer.zoomed .viewer-text { touch-ac
 .sets-title .layers { margin-right: .1em; }
 #files-modal[data-window="sets"] .crumbs { flex: none; }
 #files-modal[data-window="sets"] #files-title { gap: .25rem; }
-.file-tile .fits { display: none; } /* (as wide a tile as "4 copies · 12.4 MB extra" is, with its icon; or .wide, "12 copies · Dec 26, 11:57 PM") */
-@container (min-width: 9.75rem) { .file-tile .fits:not(.wide) { display: inline; } }
-@container (min-width: 10.9rem) { .file-tile .fits { display: inline; } }
+.file-tile .fits { display: none; } /* (as wide a tile as "12 items · 12.4 MB extra" is, with its icon; or .wide, "12 items · Dec 26, 11:57 PM") */
+@container (min-width: 9.4rem) { .file-tile .fits:not(.wide) { display: inline; } }
+@container (min-width: 10.45rem) { .file-tile .fits { display: inline; } }
 @media (max-width: 349.98px) { :is(#sets-summary, #sets-count) .word { display: none; } } /* (the narrowest phones do without) */
 #sets-count { flex: 1 1 0; } /* (beside the button, however long that is) */
 .file-row .acts .dupe-pill { --pill: 1.2rem; padding-inline: .45rem; border-radius: .6rem; font-size: .6875rem; }

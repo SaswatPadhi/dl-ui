@@ -47,7 +47,7 @@ const TITLES = {
   overall: "Least alike first", "-overall": "Most alike first", visual: "Look least alike first", "-visual": "Look most alike first",
   named: "Names least alike first", "-named": "Names most alike first", pixels: "Fewest pixels first", "-pixels": "Most pixels first",
   extra: "Least extra first", "-extra": "Most extra first", alike: "Least alike first", "-alike": "Most alike first",
-  copies: "Fewest copies first", "-copies": "Most copies first", updated: "Updated earliest", "-updated": "Recently updated",
+  copies: "Fewest items first", "-copies": "Most items first", updated: "Updated earliest", "-updated": "Recently updated",
 };
 // Shown among the files, numbered past them: ".." (this one), and a job's folders
 export const EXTRA = 2 ** 30;

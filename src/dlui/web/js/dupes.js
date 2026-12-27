@@ -214,7 +214,7 @@ class Dupes extends FolderFiles {
     return at > 0 ? [all[at], ...all.slice(0, at), ...all.slice(at + 1)] : all;
   }
 
-  none() { return nameQuery() ? UNFOUND : hollow(layers(1, 0), "No copies"); }
+  none() { return nameQuery() ? UNFOUND : hollow(layers(1, 0), "No items"); }
 
   // --- the way back -----------------------------------------------------------------------------
 
@@ -242,7 +242,7 @@ class Dupes extends FolderFiles {
     put("#files-path", `<button type="button" class="host" data-to="" title="Back to ${back}">${back}</button><span
       class="sep">/</span><span class="here dupes-of" title="${esc(this.name)}">${layers(copies, got)}<span
       class="text-truncate">${esc(this.name)}</span></span>`);
-    put("#files-via", [`${copies.toLocaleString()} ${copies === 1 ? "copy" : "copies"}`, `${got ? got.toLocaleString() : "none"} downloaded`,
+    put("#files-via", [plural(copies, "item"), `${got ? got.toLocaleString() : "none"} downloaded`,
       this.comparing && "still comparing"].filter(Boolean).join(" · "));
   }
 
@@ -369,7 +369,7 @@ class Dupes extends FolderFiles {
     }
     for (const it of copies) this.chosen.delete(it.idx);
     this.list();
-    undoable(`Ignored ${copies.length === 1 ? copies[0].name : `${copies.length.toLocaleString()} copies`}`, async () => {
+    undoable(`Ignored ${copies.length === 1 ? copies[0].name : plural(copies.length, "item")}`, async () => {
       try {
         await api("/dupes/unignore", { method: "POST", body });
       } catch (e) {

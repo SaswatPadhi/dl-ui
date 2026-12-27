@@ -44,10 +44,10 @@ export function layers(copies, downloaded) {
     stroke-linejoin="round">${drawn.join("")}</svg>`;
 }
 
-/** "4 copies, 3 downloaded" ("none", "all"). */
+/** "4 items, 3 downloaded" ("none", "all"): a file and its copies, as the page counts them. */
 export function copiesOf(copies, downloaded) {
   const got = downloaded === 0 ? "none" : downloaded === copies ? "all" : downloaded.toLocaleString();
-  return `${copies.toLocaleString()} copies, ${got} downloaded`;
+  return `${copies.toLocaleString()} items, ${got} downloaded`;
 }
 
 /** The icon of a file that has copies, as a button that opens them. */

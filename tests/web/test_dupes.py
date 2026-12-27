@@ -149,7 +149,7 @@ def test_a_files_copies_open_from_its_icon_and_back_as_it_was(browser):
         )
         page.click(CARD)
         until(page, f"() => ({ICONS})().length")
-        assert page.evaluate(ICONS) == [["b.jpg", "Duplicates: 4 copies, 3 downloaded"]]
+        assert page.evaluate(ICONS) == [["b.jpg", "Duplicates: 4 items, 3 downloaded"]]
         page.uncheck(f"{row('d.jpg')} input")
         says(page, "Save 3 files")
         with page.expect_request(re.compile(r"/api/dupes\?job=done00&idx=1$")):
@@ -238,7 +238,7 @@ def test_a_copy_still_compared_fills_in_as_it_is(browser):
         page.click(f"{row('b.jpg')} [data-dupes]")
         shown(page, ["b.jpg", "b.jpg", "b-full.jpg", "b (1).jpg"])
         via = "() => document.querySelector('#files-via').textContent"
-        assert page.evaluate(via) == "4 copies \u00b7 3 downloaded \u00b7 still comparing"
+        assert page.evaluate(via) == "4 items \u00b7 3 downloaded \u00b7 still comparing"
         copy = row("b (1).jpg")
         assert page.get_attribute(f"{copy} .dupe-pill", "title") == "Still comparing"
         assert page.get_attribute(f"{copy} .dupe-ring", "aria-label") == "Picture: still comparing"
@@ -248,7 +248,7 @@ def test_a_copy_still_compared_fills_in_as_it_is(browser):
         shown(page, ["b.jpg", "b.jpg", "b (1).jpg", "b-full.jpg"])
         assert page.get_attribute(f"{copy} .dupe-pill", "title") == "90% alike overall"
         assert page.get_attribute(f"{copy} .dupe-ring", "aria-label") == "Picture 95% alike"
-        assert page.evaluate(via) == "4 copies \u00b7 3 downloaded"
+        assert page.evaluate(via) == "4 items \u00b7 3 downloaded"
         page.clock.run_for(5000)
         page.wait_for_timeout(200)  # (an answer to wait for, if it had asked)
         assert len(asks) == 2
@@ -509,7 +509,7 @@ def test_files_in_downloads_show_their_copies_too(browser):
         page.evaluate("() => localStorage.setItem('dlui.explorer.path', JSON.stringify('misc'))")
         page.click("#open-downloads")
         until(page, f"() => ({ICONS})().length")
-        assert page.evaluate(ICONS) == [["a.jpg", "Duplicates: 2 copies, all downloaded"]]
+        assert page.evaluate(ICONS) == [["a.jpg", "Duplicates: 2 items, all downloaded"]]
         with page.expect_request(re.compile(r"/api/dupes\?path=misc%2Fa\.jpg$")):
             page.click("#files-list [data-dupes]")
         until(page, f"() => ({WINDOW})() === 'dupes'")
@@ -545,7 +545,7 @@ def test_copies_as_the_server_finds_them(browser):
         )
         page.click(CARD)
         until(page, f"() => ({ICONS})().length")
-        assert page.evaluate(ICONS) == [["sunset.jpg", "Duplicates: 2 copies, none downloaded"]]
+        assert page.evaluate(ICONS) == [["sunset.jpg", "Duplicates: 2 items, none downloaded"]]
         page.click(f"{row('sunset.jpg')} [data-dupes]")
         shown(page, ["sunset.jpg", "Sunset (1).jpg"])
         copy = row("Sunset (1).jpg")
@@ -578,7 +578,7 @@ def test_downloads_copies_as_the_server_finds_them(browser, monkeypatch):
         page.evaluate("() => localStorage.setItem('dlui.explorer.path', JSON.stringify('misc'))")
         page.click("#open-downloads")
         until(page, f"() => ({ICONS})().length === 2")
-        both = "Duplicates: 2 copies, all downloaded"
+        both = "Duplicates: 2 items, all downloaded"
         assert sorted(page.evaluate(ICONS)) == [["IMG_0001.png", both], ["sunset.jpg", both]]
         page.click(f"{row('sunset.jpg')} [data-dupes]")
         shown(page, ["sunset.jpg", "IMG_0001.png"])

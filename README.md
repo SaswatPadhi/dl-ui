@@ -18,7 +18,7 @@ A self-hosted web app that queues links for [yt-dlp], [gallery-dl], [cyberdrop-d
 - **File hosts** (optional): their free downloads, through a real browser in a second container. You solve the captcha in dl-ui, on a phone too ([more](#file-hosts)).
 - **Proxy profiles:** SOCKS and HTTP proxies, each with its exit location and its own limits, picked per download or spread across links. The kernel enforces them: a download can connect only to its proxy ([more](#proxy-profiles-security-and-privacy)).
 - **File browser:** pick a playlist's, gallery's or folder's files by size, thumbnail and video preview, before or during the download, and check for new ones later. Browse, search and sort what's downloaded the same way, and open it right there: videos, music, pictures, PDFs, pages and text. Deleted files stay in a trash for 30 days.
-- **Duplicates:** pictures and videos found twice, by how they look, their names or their bytes, before they're downloaded too. Go through them in sets, and clear the extra copies.
+- **Duplicates:** pictures and videos found twice, by how they look, their names or their bytes, before they're downloaded too. Go through them in sets, and clear the extra ones.
 - **Retries and resumes:** downloads survive restarts, and wait while the disk is low or MEGA's transfer quota is used up. A failed or slow file is retried on its own without holding up the rest.
 - **Phones:** installs to the home screen; light and dark themes.
 - **API:** everything the page does, through a JSON [API](docs/API.md).
@@ -53,7 +53,7 @@ A self-hosted web app that queues links for [yt-dlp], [gallery-dl], [cyberdrop-d
 <p align="center">
   <a href="docs/screenshots/dupes.png"><picture>
     <source media="(max-width: 767px)" srcset="docs/screenshots/dupes.png" width="52.37%">
-    <img src="docs/screenshots/dupes.png" alt="A picture's copies: in an album not downloaded yet, the same bytes in a backup, and elsewhere in the downloads, bigger and named otherwise, each with how alike it looks and is named" width="39.32%" hspace="0.75%"></picture></a>
+    <img src="docs/screenshots/dupes.png" alt="A picture's duplicates: in an album not downloaded yet, the same bytes in a backup, and elsewhere in the downloads, bigger and named otherwise, each with how alike it looks and is named" width="39.32%" hspace="0.75%"></picture></a>
   <a href="docs/screenshots/tasks.png"><picture>
     <source media="(max-width: 767px)" srcset="docs/screenshots/tasks.png" width="42.63%">
     <img src="docs/screenshots/tasks.png" alt="The running tasks, by proxy profile and download: downloads, a file list, file sizes, thumbnails, previews, hashing and a title being found" width="32.01%" hspace="0.75%"></picture></a>

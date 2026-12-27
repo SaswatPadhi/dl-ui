@@ -286,7 +286,7 @@ async def keep_ready(svc: Services) -> None:
             try:
                 await asyncio.shield(_again(svc))
             except Exception:  # (a bug: logged, and tried again)
-                log.exception("couldn't list the sets of copies")
+                log.exception("couldn't list the duplicates")
 
 
 def _again(svc: Services) -> asyncio.Task[_Sets]:
@@ -434,9 +434,9 @@ async def trash_extras(body: SetsIn, svc: Svc) -> dict[str, Any]:
             if key in stay:
                 continue
             if stays is None:
-                failed[name] = "The copy that stays isn't there anymore"
+                failed[name] = "The item that stays isn't there anymore"
             elif here and not stays[1]:
-                failed[name] = "The copy that stays isn't downloaded yet"
+                failed[name] = "The item that stays isn't downloaded yet"
             else:
                 going[key] = ref
     answer = await _gone(svc, going.values())

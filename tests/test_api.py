@@ -4088,13 +4088,13 @@ def test_a_sets_extra_copies_go_and_come_back(settings, registry, file_server, m
         # nothing that's here goes for one that isn't yet, nor for one that's gone
         gone = trash(({"job": a, "idx": 0}, [path("sunset.jpg"), {"job": b, "idx": 1}]))
         assert (gone["entries"], gone["unchosen"]) == ([], [{"job": b, "idx": 1}])
-        why = "The copy that stays isn't downloaded yet"
+        why = "The item that stays isn't downloaded yet"
         assert gone["failed"] == [{"name": "x/sunset.jpg", "error": why}]
         (folder / "copy of it.jpg").unlink()
         outside = [{"path": "../x/sunset.jpg"}, {"path": "/etc/passwd"}, {"job": "none", "idx": 0}]
         for stays in (path("copy of it.jpg"), *outside):
             gone = trash((stays, [path("sunset.jpg")]))
-            why = "The copy that stays isn't there anymore"
+            why = "The item that stays isn't there anymore"
             assert gone["failed"] == [{"name": "x/sunset.jpg", "error": why}]
         gone = trash((path("sunset.jpg"), [path("copy of it.jpg"), *outside]))
         assert [f["error"] for f in gone["failed"]] == ["This file isn't there anymore"] * 4

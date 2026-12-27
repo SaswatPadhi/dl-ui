@@ -136,10 +136,10 @@ def test_the_sets_of_copies_in_their_orders_searched_and_as_a_list(browser):
           ['.dupe-pill', '.meta'].map((part) =>
             el.querySelector(part).textContent.replaceAll('\\u00a0', ' ')))"""
         assert page.evaluate(marks) == [
-            ["Exact", "3 copies · 17.2 MB extra"],
-            ["88%", "3 copies · 2.9 MB extra"],
-            ["91%", "2 copies"],  # (how much isn't known)
-            ["", "2 copies"],  # (nor whether they are)
+            ["Exact", "3 items · 17.2 MB extra"],
+            ["88%", "3 items · 2.9 MB extra"],
+            ["91%", "2 items"],  # (how much isn't known)
+            ["", "2 items"],  # (nor whether they are)
         ]
         for order, names in {
             "alike": ["moon.jpg", "harbour.jpg", "aurora.jpg", "sunrise.jpg"],
@@ -151,8 +151,8 @@ def test_the_sets_of_copies_in_their_orders_searched_and_as_a_list(browser):
             shown(page, names)
             if order == "updated":
                 assert page.evaluate(marks)[:2] == [
-                    ["91%", "2 copies · Nov 2, 2025"],
-                    ["88%", "3 copies · Dec 24, 2024"],
+                    ["91%", "2 items · Nov 2, 2025"],
+                    ["88%", "3 items · Dec 24, 2024"],
                 ]
         page.click("#files-sort [data-sort=name]")  # (again: the other way round)
         shown(page, ["sunrise.jpg", "moon.jpg", "harbour.jpg", "aurora.jpg"])
@@ -160,7 +160,7 @@ def test_the_sets_of_copies_in_their_orders_searched_and_as_a_list(browser):
             "() => [...document.querySelectorAll('#files-sort button')].filter((b) => !b.hidden)"
             ".map((b) => b.textContent.trim())"
         )
-        assert buttons == ["Extra", "Alike", "Copies", "Name", "Updated"]
+        assert buttons == ["Extra", "Alike", "Items", "Name", "Updated"]
         assert page.evaluate(CORNERS) == rounded(5)
 
         page.fill("#files-filter", "dusk")  # (one of its copies' names)
@@ -544,7 +544,7 @@ def test_exact_extras_go_and_come_back_as_the_server_has_them(browser, monkeypat
         page.click("#sets-trash")
         until(page, f"() => ({SAID})()[1] === null")
         until(
-            page, "() => document.querySelector('.stack .meta').textContent.startsWith('2 copies')"
+            page, "() => document.querySelector('.stack .meta').textContent.startsWith('2 items')"
         )
 
         def there() -> list[str]:
