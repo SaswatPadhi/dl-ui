@@ -8,7 +8,6 @@ import io
 import re
 from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
-from typing import Any
 
 import pytest
 from PIL import Image
@@ -204,10 +203,29 @@ def test_a_wait_counts_down_once_its_close(browser):
         assert not page.errors
 
 
-def edges(rows: list[float]) -> tuple[float, float]:
-    """Where a glyph begins and ends, down the screen, by how much of each row it covers."""
-    on = [y for y, covered in enumerate(rows) if covered > 0.08]
-    return on[0] + 1 - min(rows[on[0]], 1), on[-1] + min(rows[on[-1]], 1)
+def off_its_middle(shot: Image.Image, scale: int, box: list[float]) -> float | None:
+    """How far a bar's capital is from its middle as painted (screen pixels, + lower), by where its
+    color begins and ends, and by how much of each of its rows the letter covers; None if it isn't
+    painted yet. (``box``: the bar's left, top and bottom, and its text's left.)"""
+    left, top, bottom, text = (value * scale for value in box)
+    px, beside = shot.load(), int(left + 50 * scale)  # (clear of the letter)
+    first = last = int((top + bottom) / 2)
+    own = px[beside, first]
+
+    def unlike(x: int, y: int) -> int:
+        return sum(abs(a - b) for a, b in zip(px[x, y], own, strict=True))
+
+    while unlike(beside, first - 1) < 8:
+        first -= 1
+    while unlike(beside, last + 1) < 8:
+        last += 1
+    rows = [max(unlike(x, y) for x in range(int(text), beside)) for y in range(first, last + 1)]
+    ink = [y for y, value in enumerate(rows) if value > 0.08 * max(rows)]
+    if not ink:
+        return None
+    over = ink[0] + 1 - rows[ink[0]] / max(rows)
+    under = len(rows) - ink[-1] - rows[ink[-1]] / max(rows)
+    return (over - under) / 2
 
 
 @pytest.mark.parametrize("scale", [1, 2, 3])
@@ -218,42 +236,27 @@ def test_a_status_bars_text_is_on_its_middle(browser, scale):
     looks = ("running", "queued", "paused", "failed", "cancelled", "completed")
     title = "A title that takes both of the lines it may on a phone's screen, and then some more"
     more = {"running": {"stats": {"bytes_done": 3 << 30}}, "paused": {"title": title}}
+    tall = {**PHONE, "height": 1600}  # (all of them in view: what's scrolled to is painted late)
     with serve(finished=len(looks)) as site:
-        page = open_page(browser, site.url, PHONE, device_scale_factor=scale)
+        page = open_page(browser, site.url, tall, device_scale_factor=scale)
         page.wait_for_selector(card("done00"))
-        off = {}
         for i, status in enumerate(looks):
             page.evaluate(SAYS, [f"done{i:02d}", {"status": status, **more.get(status, {})}])
         settled(page, RECT, f"{card('done00')} .foot")  # (the line over the queue: counted anew)
-        for i, status in enumerate(looks):
-            foot = f"{card(f'done{i:02d}')} .foot"
-            box = page.evaluate(
-                """(sel) => { const foot = document.querySelector(sel);
-                foot.scrollIntoView({ block: 'center', behavior: 'instant' });
-                for (const text of foot.children) text.textContent = 'H';
-                const [{ left, top, bottom }, text] = [foot, foot.firstElementChild]
-                  .map((el) => el.getBoundingClientRect());
-                return { left, top, bottom, at: text.left }; }""",
-                foot,
-            )
-            clip = {"x": box["left"], "y": int(box["top"]) - 3, "width": 60, "height": 34}
-            shot = Image.open(io.BytesIO(page.screenshot(clip=clip))).convert("RGB")
-            px, middle = shot.load(), int((box["top"] + box["bottom"]) / 2 - clip["y"]) * scale
-            own = px[shot.width - 1, middle]  # (its color, clear of the text)
-
-            def unlike(x: int, y: int, px: Any = px, own: Any = own) -> int:
-                return sum(abs(a - b) for a, b in zip(px[x, y], own, strict=True))
-
-            top, bottom = middle, middle + 1
-            while unlike(shot.width - 1, top - 1) < 8:
-                top -= 1
-            while unlike(shot.width - 1, bottom) < 8:
-                bottom += 1
-            columns = range(int((box["at"] - box["left"]) * scale), shot.width - 1)
-            rows = [max(unlike(x, y) for x in columns) for y in range(top, bottom)]
-            first, last = edges([value / max(rows) for value in rows])
-            off[status] = round((first - (bottom - top - last)) / 2, 2)
-        assert all(abs(by) <= 0.6 for by in off.values()), off  # (screen pixels, + lower)
+        boxes = page.evaluate(
+            """() => [...document.querySelectorAll('.job .foot')].map((foot) => {
+              for (const text of foot.children) text.textContent = 'H';
+              const { left, top, bottom } = foot.getBoundingClientRect();
+              return [left, top, bottom, foot.firstElementChild.getBoundingClientRect().left]; })"""
+        )
+        off = [None]
+        for _ in range(20):
+            shot = Image.open(io.BytesIO(page.screenshot())).convert("RGB")
+            off = [off_its_middle(shot, scale, box) for box in boxes]
+            if None not in off:
+                break
+            page.wait_for_timeout(100)
+        assert len(off) == len(looks) and all(abs(by) <= 0.6 for by in off), off
         page.context.close()
         assert not page.errors
 
