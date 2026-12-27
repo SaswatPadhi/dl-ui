@@ -817,3 +817,11 @@ def test_a_file_being_written_says_so_whatever_its_name(client, settings, monkey
                 "big.iso": True, "done.iso": False
             }  # fmt: skip
     assert client.delete("/api/files/host/big.iso").status_code == 409
+
+
+def test_a_partial_file_thats_whole_by_now_is_found_by_its_old_name(client, settings):
+    """By that one alone, however many ".part"s are asked for."""
+    (settings.download_dir / "a.txt").write_text("whole")
+    assert client.get("/api/files/a.txt.part").text == "whole"
+    for more in (2, 5000):
+        assert client.get("/api/files/a.txt" + ".part" * more).status_code == 404

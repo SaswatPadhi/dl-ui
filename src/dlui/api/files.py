@@ -204,15 +204,14 @@ async def get_download(path: str, request: Request, svc: Svc, size: Size = None)
     now; one a download is writing: ``no-store``). A partial file that's whole by now ("x.mp4",
     no longer "x.mp4.part") is found by its old name too: it may be playing."""
     base = svc.settings.download_dir.resolve()
-    writing = await svc.manager.files.writing_now()  # (before it's opened: not, it's whole then)
-    if (found := await asyncio.to_thread(browse.opened, base, path)) is None:
-        if one := await svc.archives.file(path):
+    for at in dict.fromkeys((path, path.removesuffix(".part"))):
+        writing = await svc.manager.files.writing_now()  # (before it's opened: not, it's whole)
+        if found := await asyncio.to_thread(browse.opened, base, at):
+            cache = "no-store" if at in writing else "private, no-cache"
+            return await shown(*found, PurePosixPath(at).name, cache, request, size)
+        if one := await svc.archives.file(at):
             return await inside(one, request)
-        if not path.endswith(".part"):
-            raise HTTPException(404, "No such file")
-        return await get_download(path.removesuffix(".part"), request, svc, size)
-    cache = "no-store" if path in writing else "private, no-cache"
-    return await shown(*found, PurePosixPath(path).name, cache, request, size)
+    raise HTTPException(404, "No such file")
 
 
 @router.delete("/files/{path:path}")
