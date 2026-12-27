@@ -23,9 +23,10 @@ from dlui.queue import compared, copies
 from dlui.queue.copies import Copies
 from dlui.queue.tasks import Tasks
 from dlui.store import Store
+from tests.api.common import _dupes, _pictured
 from tests.conftest import wait_until
+from tests.support.servers import scene
 from tests.test_alike import every_pair, prints
-from tests.test_api import _dupes, _pictured, scene
 
 
 def _counted(client, folder: str) -> dict:
