@@ -77,6 +77,17 @@ def test_each_kinds_headers_are_firefoxs(name, over):
     assert look.headers(ask["kind"], link, **how) == wanted
 
 
+def by_curl(ask: dict, over: str, link: str, page: str | None, *more: str) -> None:
+    """A link asked for by curl, as Firefox's is, from the page at ``page``."""
+    argv, headers = look.curl(ask["kind"], link, **way(ask, over)[1] | {"page": page})
+    argv += [arg for name, value in headers.items() for arg in ("-H", f"{name}: {value}")]
+    argv += ["--range", part.removeprefix("bytes=")] if (part := said(ask[over], "range")) else []
+    argv += ["--head"] if ask["method"] == "HEAD" else []
+    argv += ["-sS", "--insecure", "--noproxy", "*", "--max-time", "20", "-o", os.devnull, link]
+    done = subprocess.run([*argv, *more], capture_output=True, text=True)
+    assert done.returncode == 0, done.stderr
+
+
 @pytest.mark.parametrize("over", ["h2", "h1", "plain"])
 @pytest.mark.parametrize("name", ASKED)
 def test_curl_asks_as_firefox_does(name, over):
@@ -84,18 +95,40 @@ def test_curl_asks_as_firefox_does(name, over):
     built()
     ask = ASKED[name]
     link, how = way(ask, over)
-    argv, headers = look.curl(ask["kind"], link, **how)
-    argv += [arg for name, value in headers.items() for arg in ("-H", f"{name}: {value}")]
-    argv += ["--cookie", cookie] if (cookie := said(ask[over], "cookie")) else []
-    argv += ["--range", part.removeprefix("bytes=")] if (part := said(ask[over], "range")) else []
-    argv += ["--head"] if ask["method"] == "HEAD" else []
-    argv += ["--data", "{}"] if ask["method"] == "POST" else []
-    argv += ["-sS", "--insecure", "--noproxy", "*", "--max-time", "20", "-o", os.devnull, link]
+    more = ["--cookie", cookie] if (cookie := said(ask[over], "cookie")) else []
+    more += ["--data", "{}"] if ask["method"] == "POST" else []
     with Site(over) as site:
-        argv += ["--connect-to", f"::127.0.0.1:{site.port}"]
-        done = subprocess.run(argv, capture_output=True, text=True)
-        assert done.returncode == 0, done.stderr
+        by_curl(ask, over, link, how["page"], *more, "--connect-to", f"::127.0.0.1:{site.port}")
         is_firefoxs(site.asked.get(timeout=5), ask, over)
+
+
+@pytest.mark.parametrize(
+    ("over", "to"),
+    [
+        ("plain", "https://site.test/there"),
+        ("plain", "https://cdn.test/there"),
+        ("h2", "http://site.test/there"),
+        ("h2", "https://img.site.test/there"),
+        ("h2", "https://cdn.test/there"),
+    ],
+)
+@pytest.mark.parametrize(
+    "name", ["a link typed in", "a link clicked", "a picture", "a video", "a script's HEAD"]
+)
+def test_a_site_thats_sent_on_to_is_asked_as_firefox_does(name, over, to):
+    """What it's told is the same as if it was asked at once (as from the real one, seen to): how
+    far it is from the page, not what the first one was; what's for https alone, or none of it."""
+    built()
+    ask = ASKED[name]
+    link, how = way(ask, over)
+    with Site(over, to) as here, Site("h2" if to.startswith("https") else "plain") as there:
+        at = [f"site.test:{443 if over == 'h2' else 80}:127.0.0.1:{here.port}"]
+        at += [f"::127.0.0.1:{there.port}"]
+        more = [arg for one in at for arg in ("--connect-to", one)]
+        by_curl(ask, over, link, how["page"], "--location", *more)
+        by_curl(ask, over, to, how["page"], *more)
+        sent_on, at_once = there.asked.get(timeout=5), there.asked.get(timeout=5)
+    assert sent_on.headers == at_once.headers
 
 
 PYTHON = """

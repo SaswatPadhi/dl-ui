@@ -42,10 +42,10 @@ class Asked:
 
 class Site:
     """The site, on 127.0.0.1: ``over`` HTTP/2 ("h2"), HTTP/1.1 ("h1"), or that in plain text
-    ("plain"). Each request gets the same few bytes."""
+    ("plain"). Each request gets the same few bytes, or is sent on to the link ``to``."""
 
-    def __init__(self, over: str) -> None:
-        self.over = over
+    def __init__(self, over: str, to: str = "") -> None:
+        self.over, self.to = over, to
         self.asked: queue.Queue[Asked] = queue.Queue()
 
     def __enter__(self) -> Site:
@@ -74,6 +74,13 @@ class Site:
             with self._tls.wrap_socket(conn, server_side=True) as secure:
                 (self._http2 if self.over == "h2" else self._http1)(secure, hello)
 
+    def _answer(self, path: str) -> tuple[list[tuple[str, str]], bytes]:
+        if self.to and not self.to.endswith(path):
+            return [(":status", "302"), ("content-length", "0"), ("location", self.to)], b""
+        body = b"here\n"
+        what = [("content-type", "image/png"), ("content-length", str(len(body)))]
+        return [(":status", "200"), *what], body
+
     def _http1(self, conn: socket.socket, hello: dict[str, Any] | None) -> None:
         said = b""
         while data := conn.recv(65536):
@@ -87,10 +94,10 @@ class Site:
                     said += conn.recv(65536)
                 said = said[size:]
                 self.asked.put(Asked(headers, method, path, hello))
-                conn.sendall(
-                    b"HTTP/1.1 200 OK\r\nContent-Type: image/png\r\nContent-Length: 5\r\n\r\n"
-                )
-                conn.sendall(b"" if method == "HEAD" else b"here\n")
+                [(_, status), *more], body = self._answer(path)
+                lines = [f"HTTP/1.1 {status} OK", *(f"{name}: {value}" for name, value in more)]
+                conn.sendall("\r\n".join([*lines, "", ""]).encode())
+                conn.sendall(b"" if method == "HEAD" else body)
 
     def _http2(self, conn: socket.socket, hello: dict[str, Any]) -> None:
         line = H2Connection(H2Configuration(client_side=False))
@@ -116,8 +123,9 @@ class Site:
                 headers = [f"{k}: {v}" for k, v in pairs if not k.startswith(":")]
                 method, path = (dict(pairs)[name] for name in (":method", ":path"))
                 self.asked.put(Asked(headers, method, path, hello, [*opens], stream, weight))
-                line.send_headers(stream, [(":status", "200"), ("content-type", "image/png")])
-                line.send_data(stream, b"" if method == "HEAD" else b"here\n", end_stream=True)
+                answer, body = self._answer(path)
+                line.send_headers(stream, answer)
+                line.send_data(stream, b"" if method == "HEAD" else body, end_stream=True)
             conn.sendall(line.data_to_send())
 
 

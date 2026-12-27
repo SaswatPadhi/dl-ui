@@ -1,7 +1,8 @@
 /* The rest of Firefox's ways, where curl_cffi's libcurl (its TLS, its HTTP/2 settings) stops short:
- * the order of its headers, each kind of request's weight, its first stream's number, and what it
- * says over HTTP/2 alone. Loaded before that library (LD_PRELOAD, for curl as for Python), these
- * functions stand in for libcurl's and its nghttp2's, and call them.
+ * the order of its headers, what they say where a site sends a request on, each kind of request's
+ * weight, its first stream's number, and what it says over HTTP/2 alone. Loaded before that library
+ * (LD_PRELOAD, for curl as for Python), these functions stand in for libcurl's and its nghttp2's,
+ * and call them.
  *
  * Only requests that say they're Firefox's (their User-Agent) are changed.
  */
@@ -10,6 +11,7 @@
 #include <link.h>
 #include <stdarg.h>
 #include <stdint.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
@@ -17,8 +19,9 @@
 struct slist { char *data; struct slist *next; };
 enum { /* curl/curl.h's, and curl-impersonate's */
 	HTTP_VERSION = 84, URL = 10002, HTTPHEADER = 10023, ACCEPT_ENCODING = 10102,
-	SSL_EC_CURVES = 10298, ECH = 10325, HTTPHEADER_ORDER = 11030,
-	HTTP_2_OVER_TLS = 4
+	SSL_EC_CURVES = 10298, PREREQDATA = 10313, ECH = 10325, HTTPHEADER_ORDER = 11030,
+	PREREQFUNCTION = 20312, HTTP_2_OVER_TLS = 4,
+	EFFECTIVE_URL = 0x100001, REDIRECT_COUNT = 0x200014 /* (curl_easy_getinfo's) */
 };
 
 static int is_curl_cffi(struct dl_phdr_info *loaded, size_t size, void *path)
@@ -53,6 +56,13 @@ static const char SCRIPT[] = "Host,User-Agent,Accept,Accept-Language,Accept-Enco
 static const char MEDIA[] = "Host,User-Agent,Accept,Accept-Language,Range,*,"
 	"Sec-Fetch-Storage-Access,Connection,Referer,Cookie,"
 	"Sec-Fetch-Dest,Sec-Fetch-Mode,Sec-Fetch-Site,Accept-Encoding,Priority";
+
+/* Each kind of request, by what it takes (its Accept): what it's for, and how it's asked for. */
+static const struct kind { const char *takes, *dest, *mode, *order; } KINDS[] = {
+	{ "text/html", "document", "navigate", PAGE }, { "image/", "image", "no-cors", PAGE },
+	{ "video/", "video", "no-cors", MEDIA }, { "audio/", "audio", "no-cors", MEDIA },
+	{ "", "empty", "cors", SCRIPT }
+};
 
 /* Files that are compressed themselves: a server that says so of one (Content-Encoding: gzip, for
  * a .tar.gz) doesn't mean it's to be undone. */
@@ -90,14 +100,19 @@ static const char *value(const struct slist *headers, const char *name)
 	return "";
 }
 
+static const struct kind *kind_of(const struct slist *headers)
+{
+	const char *takes = value(headers, "Accept");
+	const struct kind *kind = KINDS;
+	while (strncmp(takes, kind->takes, strlen(kind->takes)))
+		kind++;
+	return kind;
+}
+
 /* The order of a request's headers: their kind's, any others in their place. */
 static void write_order(char *order, size_t room, const struct slist *headers)
 {
-	const char *accept = value(headers, "Accept"), *kind = SCRIPT;
-	if (!strncmp(accept, "video/", 6) || !strncmp(accept, "audio/", 6))
-		kind = MEDIA;
-	else if (!strncmp(accept, "text/html", 9) || !strncmp(accept, "image/", 6) || *value(headers, "X-Requested-With"))
-		kind = PAGE;
+	const char *kind = *value(headers, "X-Requested-With") ? PAGE : kind_of(headers)->order;
 	size_t len = strchr(kind, '*') - kind;
 	memcpy(order, kind, len);
 	for (const struct slist *h = headers; h; h = h->next) {
@@ -133,12 +148,118 @@ static void join_priority(struct slist *headers)
 	}
 }
 
+/* How long the start of a link is that says where it is ("https://a.example.com:8443"). */
+static int origin(const char *link)
+{
+	const char *host = strstr(link, "://");
+	return host ? host + 3 - link + strcspn(host + 3, "/?#") : 0;
+}
+
+/* Its site, near enough: the last two names of its host ("example.com"). How long they are. */
+static int site(const char *link, const char **names)
+{
+	const char *host = strstr(link, "://") + 3, *end = host + strcspn(host, ":/?#");
+	int dots = 0;
+	for (*names = end; *names > host && ((*names)[-1] != '.' || ++dots < 2);)
+		--*names;
+	return end - *names;
+}
+
+enum { SAME_ORIGIN, SAME_SITE, CROSS_SITE };
+static const char *const AWAY[] = { "same-origin", "same-site", "cross-site" };
+
+/* How far a link is from the page that asks for it. */
+static int away(const char *page, const char *link)
+{
+	const char *here, *there;
+	int len = origin(page), scheme = strcspn(page, ":") + 1;
+	if (!len || !origin(link))
+		return CROSS_SITE;
+	if (len == origin(link) && !strncasecmp(page, link, len))
+		return SAME_ORIGIN;
+	len = site(page, &here);
+	return len == site(link, &there) && !strncasecmp(here, there, len) && !strncasecmp(page, link, scheme)
+		? SAME_SITE : CROSS_SITE;
+}
+
+/* A transfer whose headers are Firefox's: as it was given them, and as they are where it's asked for
+ * now; and how far from its page that is, or was on the way there. */
+struct transfer {
+	void *curl;
+	const struct slist *given;
+	struct slist *now;
+	int away;
+	struct transfer *next;
+};
+
+static struct transfer *transfer(void *curl)
+{
+	static _Thread_local struct transfer *all;
+	struct transfer *one = all;
+	while (one && one->curl != curl)
+		one = one->next;
+	if (!one && (one = calloc(1, sizeof *one))) {
+		one->curl = curl;
+		one->next = all;
+		all = one;
+	}
+	return one;
+}
+
+/* libcurl's */
+static int (*setopt)(void *, int, ...), (*getinfo)(void *, int, ...);
+static struct slist *(*append)(struct slist *, const char *);
+static void (*free_all)(struct slist *);
+
+/* Before a request goes: the first says what it was given. Where a site sends it on, it says what
+ * Firefox does there: how far that is from its page, of which another site isn't told more than its
+ * own; and what's for https alone, or none of it (that it's from a page of https, too). */
+static int before(void *of, char *to, char *from, int port, int own_port)
+{
+	struct transfer *t = of;
+	const struct kind *kind = kind_of(t->given);
+	const char *page = value(t->given, "Referer"), *link = "";
+	char header[1024];
+	long sent_on = 0;
+	(void)to, (void)from, (void)port, (void)own_port;
+	getinfo(t->curl, EFFECTIVE_URL, &link);
+	getinfo(t->curl, REDIRECT_COUNT, &sent_on);
+	int secure = !strncasecmp(link, "https:", 6), far = away(page, link);
+	t->away = sent_on && t->away > far ? t->away : far;
+	free_all(t->now);
+	t->now = NULL;
+#define SAY(...) (snprintf(header, sizeof header, __VA_ARGS__), t->now = append(t->now, header))
+	for (const struct slist *h = t->given; h; h = h->next) {
+		if (sent_on && !strncasecmp(h->data, "Accept-Encoding: g", 18))
+			SAY("Accept-Encoding: gzip, deflate%s", secure ? ", br, zstd" : "");
+		else if (sent_on && far && !strncasecmp(h->data, "Referer:", 8)) {
+			if (secure || strncasecmp(page, "https:", 6))
+				SAY("Referer: %.*s/", origin(page), page);
+		} else if (!sent_on || strncasecmp(h->data, "Sec-Fetch-", 10))
+			t->now = append(t->now, h->data);
+	}
+	if (sent_on && *page && t->away && kind->order == SCRIPT && !*value(t->given, "Origin"))
+		SAY("Origin: %.*s", origin(page), page);
+	if (sent_on && secure) {
+		SAY("Sec-Fetch-Dest: %s", kind->dest);
+		SAY("Sec-Fetch-Mode: %s", kind->mode);
+		SAY("Sec-Fetch-Site: %s", *page || kind != KINDS ? AWAY[t->away] : "none");
+		if (kind == KINDS)
+			SAY("Sec-Fetch-User: ?1");
+		if (far == CROSS_SITE && (*kind->dest == 'i' || *kind->dest == 'v'))
+			SAY("Sec-Fetch-Storage-Access: none");
+	}
+	join_priority(t->now);
+	setopt(t->curl, HTTPHEADER, t->now);
+	return 0;
+}
+
 /* The last request of this thread's whose headers are Firefox's, and their order. */
 static _Thread_local struct { void *curl; char order[4096]; } last;
 
 /* What goes with them: their order, HTTP/2 over TLS alone, and no key of the site's to say hello
  * with (ECH), as through a proxy: each connection would wait for what DNS says of one. */
-static void set_ways(int (*setopt)(void *, int, ...), void *curl)
+static void set_ways(void *curl)
 {
 	setopt(curl, HTTPHEADER_ORDER, last.order);
 	setopt(curl, HTTP_VERSION, HTTP_2_OVER_TLS);
@@ -147,25 +268,32 @@ static void set_ways(int (*setopt)(void *, int, ...), void *curl)
 
 int curl_easy_setopt(void *curl, int option, ...)
 {
-	static int (*real)(void *, int, ...);
 	va_list args;
 	va_start(args, option);
 	void *to = va_arg(args, void *);
 	va_end(args);
-	REAL("curl_easy_setopt");
+	if (!setopt) {
+		getinfo = (__typeof__(getinfo))next("curl_easy_getinfo");
+		append = (__typeof__(append))next("curl_slist_append");
+		free_all = (__typeof__(free_all))next("curl_slist_free_all");
+		setopt = (__typeof__(setopt))next("curl_easy_setopt");
+	}
 	if (option == URL)
 		packed = is_packed(to);
 	else if (option == ACCEPT_ENCODING && packed)
 		to = NULL;
 	else if (option == HTTPHEADER) {
-		last.curl = strstr(value(to, "User-Agent"), "Firefox/") ? curl : NULL;
-		if (last.curl) {
+		struct transfer *t = strstr(value(to, "User-Agent"), "Firefox/") ? transfer(curl) : NULL;
+		last.curl = t ? curl : NULL;
+		if (t) {
+			t->given = to;
 			write_order(last.order, sizeof last.order, to);
-			set_ways(real, curl);
-			join_priority(to);
+			set_ways(curl);
+			setopt(curl, PREREQDATA, t);
 		}
+		setopt(curl, PREREQFUNCTION, t ? before : NULL);
 	}
-	return real(curl, option, to);
+	return setopt(curl, option, to);
 }
 
 /* Python's come before it says whom to pose as, which has an order of its own. */
@@ -175,7 +303,7 @@ int curl_easy_impersonate(void *curl, const char *target, int default_headers)
 	REAL("curl_easy_impersonate");
 	int result = real(curl, target, default_headers);
 	if (last.curl == curl)
-		set_ways((int (*)(void *, int, ...))curl_easy_setopt, curl);
+		set_ways(curl);
 	return result;
 }
 

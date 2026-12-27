@@ -86,7 +86,7 @@ def asked_from(own: Mapping[str, str] | None, page: str) -> tuple[dict[str, str]
     """A file's ``own`` headers but for the page they say it's on (a Referer), and what sites are
     told of that page, or else of the one at ``page``: its site alone. Which page it is (a key in
     its address, say), no site's told, not its own, which may send what's asked for on to another:
-    curl says the same there."""
+    curl by itself says the same there."""
     own = dict(own or {})
     for name in [name for name in own if name.lower() == "referer"]:
         if (said := own.pop(name)).lower().startswith(("http://", "https://")):
