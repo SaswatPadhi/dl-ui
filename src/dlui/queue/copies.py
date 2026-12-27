@@ -31,6 +31,7 @@ import contextlib
 import functools
 import json
 import logging
+import os
 import time
 from collections import Counter
 from collections.abc import Awaitable, Callable, Collection, Coroutine, Iterable, Mapping
@@ -184,6 +185,10 @@ class Copies:
         self.rules = alike.DEFAULT  # (Settings': ``choose``)
         self.index = Index(self.rules)
         self.pairs: dict[str, dict[str, Likeness]] = {}  # by file: its copies, how alike each is
+        # By file: when it last got a copy (or became one of a group: ``Index.group``). And as
+        # jobs' files are downloaded, the copies each has, by its path, till it's compared by that
+        self._updated: dict[str, float] = {}
+        self._renamed: dict[str, dict[str, Likeness]] = {}
         self.ignored: set[tuple[str, str]] = set()  # pairs said not to be copies (the lesser first)
         self._told: set[str] = set()  # (the files in them)
         # As of which version: how many of a group's files are downloaded (``counts``)
@@ -329,6 +334,7 @@ class Copies:
         kept = await asyncio.to_thread(compared.unpacked, *await store.compared())
         self._from_jobs, self._listed = kept.from_jobs, kept.listed
         self._from_disk, self._disk, self._sums = kept.from_disk, kept.disk, kept.sums
+        self._updated = kept.updated
         began = asyncio.get_running_loop().time()
         for key in kept.from_jobs.keys() | kept.from_disk.keys():
             if p := _merged(self._from_jobs.get(key), self._from_disk.get(key)):
@@ -349,10 +355,36 @@ class Copies:
             with self._comparing() as task:
                 for n, key in enumerate(keys := list(there)):
                     task.far(n, len(keys), "file")
-                    self._pair(there[key])
+                    self._pair(there[key], kept.pairs.get(key, {}))
                     began = await _rested(began)
+        await self._date()
         self.version += 1
         self.recalled = bool(there)
+
+    async def _date(self) -> None:
+        """When those with copies last got one, where that wasn't kept (3.8 didn't): as the last of
+        them was saved, as far as it's known."""
+        old = {
+            key: [key, *self.pairs.get(key, ())]
+            for key, p in self.index.prints.items()
+            if key not in self._updated and (self.pairs.get(key) or self.index.group(p))
+        }
+        if not old:
+            return
+        saved = await asyncio.to_thread(self._saved, {k for keys in old.values() for k in keys})
+        for key, keys in old.items():
+            times = [saved[k] for k in keys if k in saved]
+            self._updated.setdefault(key, max(times, default=time.time()))
+        self._change(*old)
+
+    def _saved(self, keys: Iterable[str]) -> dict[str, float]:
+        """When those of these files that are downloaded were saved. (In a thread.)"""
+        base, saved = self.manager.settings.download_dir.resolve(), {}
+        for key in keys:
+            with contextlib.suppress(OSError):  # (gone meanwhile)
+                if key.startswith("p:") and (real := browse.resolve(base, key[2:])):
+                    saved[key] = os.stat(real).st_ctime
+        return saved
 
     def _change(self, *keys: str) -> None:
         """Files to be kept again: they, or their copies, changed."""
@@ -390,6 +422,7 @@ class Copies:
                             *self._disk.get(key[2:], (None, None)),
                             *self._sums.get(key[2:], (None, None)),
                         ),
+                        self._updated.get(key),
                     )
                 )
                 copies += [
@@ -446,8 +479,7 @@ class Copies:
                 for n, key in enumerate(keys := list(self.index.prints)):
                     task.far(n, len(keys), "file")
                     if (p := self.index.prints.get(key)) is not None:
-                        self._unpair(key)
-                        self._pair(p)
+                        self._pair(p, self._unpair(key))
                     began = await _rested(began)
         finally:
             if self._rematching is asyncio.current_task():
@@ -579,9 +611,17 @@ class Copies:
             self._reframe_later(unframed)
             self._wake()  # (more to do: those under way go on, and there may be room)
             by_idx = {item.idx: key for item in items if (key := key_of(job_id, item)) in prints}
-            for idx, key in self._keys.get(job_id, {}).items():  # downloaded since: its path now
-                if key.startswith("j:") and (now := by_idx.get(idx)) and now.startswith("p:"):
-                    await self._rekey(key, now)
+            come = {  # (downloaded since: by their paths now)
+                key: now
+                for idx, key in self._keys.get(job_id, {}).items()
+                if key.startswith("j:") and (now := by_idx.get(idx)) and now.startswith("p:")
+            }
+            for key, now in come.items():
+                await self._rekey(key, now)
+                had = self.pairs.get(key, {})
+                self._renamed[now] = {come.get(other, other): how for other, how in had.items()}
+                if (at := self._updated.get(key)) is not None:
+                    self._updated.setdefault(now, at)
             if job_id in self._removed:  # (as what was ignored was carried over)
                 return
             self._keys[job_id] = by_idx
@@ -599,6 +639,7 @@ class Copies:
                 self._from_jobs[key] = p
             self._files[job_id] = set(prints)
             await self._shown([*gone, *prints])
+            self._renamed.clear()
             self._took[job_id] = asyncio.get_running_loop().time() - began
 
     def _prints(
@@ -1198,6 +1239,7 @@ class Copies:
         if (p := _merged(self._from_jobs.get(key), self._from_disk.get(key))) is None:
             if key in self.index.prints:
                 self._unpair(key)
+                self._updated.pop(key, None)
                 others = self.index.remove(key)
                 if self._indexing is not None:
                     self._indexing.remove(key)
@@ -1208,11 +1250,11 @@ class Copies:
 
     def _put(self, p: Print) -> None:
         """A file compared as it is now: its copies anew."""
-        self._unpair(p.key)
+        had = {**self._unpair(p.key), **self._renamed.pop(p.key, {})}
         others = self.index.add(p)
         if self._indexing is not None:
             self._indexing.add(p)
-        self._pair(p)
+        self._pair(p, had)
         self._pair_again(others)
 
     def _pair_again(self, keys: Iterable[str]) -> None:
@@ -1221,21 +1263,35 @@ class Copies:
             self._unpair(key)
             self._pair(self.index.prints[key])
 
-    def _pair(self, p: Print) -> None:
-        """A file's copies, as the index finds them, both ways."""
+    def _pair(self, p: Print, had: Mapping[str, Likeness] | None = None) -> None:
+        """A file's copies, as the index finds them, both ways. Found now: those it hadn't
+        (``had``), or that only may have been, by their names. (None: no file is another than it
+        was. Then, those that had none yet.)"""
         self.version += 1
         copies = self.index.copies(p)
         self.pairs[p.key] = copies
         for other, likeness in copies.items():
             self.pairs.setdefault(other, {})[p.key] = likeness
+        if had is None:
+            found = [other for other in copies if other not in self._updated]
+        else:
+            found = [
+                other
+                for other, how in copies.items()
+                if other not in had or (had[other].overall is None and how.overall is not None)
+            ]
+        if found or (p.key not in self._updated and (copies or self.index.group(p))):
+            self._updated |= dict.fromkeys((p.key, *found), time.time())
         self._change(p.key, *copies)
 
-    def _unpair(self, key: str) -> None:
+    def _unpair(self, key: str) -> dict[str, Likeness]:
+        """A file's copies, no longer: those it had."""
         copies = self.pairs.pop(key, {})
         for other in copies:
             if (theirs := self.pairs.get(other)) is not None:
                 theirs.pop(key, None)
         self._change(key, *copies)
+        return copies
 
     def _disown(self, key: str, job_id: str) -> None:
         """A file no longer a job's: what's compared of it, no longer its listing's, if it's no
@@ -1321,6 +1377,13 @@ class Copies:
             return alike.compare(there[a], there[b], self.rules).overall
 
         return await asyncio.to_thread(sets_of, pairs, files, groups, self.ignored, overall)
+
+    def updated(self, one: CopySet) -> float | None:
+        """When a set last got a copy, or one that only may have been was found to be one (a POSIX
+        time; None: not known yet)."""
+        p = self.index.prints.get(one.kept)  # (each of the others is a copy of it, or of its group)
+        files = (one.kept, *(self.index.group(p) if p else ()))
+        return max((self._updated[k] for k in files if k in self._updated), default=None)
 
     def _known(self, key: str) -> File:
         """What tells how good a file is, as far as it's known."""

@@ -21,7 +21,8 @@ VERSION = 1
 class Compared:
     """The files compared, as they were kept, by which each is: what their jobs' listings say of
     them, and their names and sizes there; what the download folder does, and (by path) their
-    sizes and times there, and their checksums; and the copies each has."""
+    sizes and times there, and their checksums; and the copies each has, and when it last got
+    one."""
 
     from_jobs: dict[str, Print] = field(default_factory=dict)
     listed: dict[str, tuple[str, int | None]] = field(default_factory=dict)
@@ -29,6 +30,7 @@ class Compared:
     disk: dict[str, tuple[int, str]] = field(default_factory=dict)
     sums: dict[str, tuple[str, str | None]] = field(default_factory=dict)
     pairs: dict[str, dict[str, Likeness]] = field(default_factory=dict)
+    updated: dict[str, float] = field(default_factory=dict)
 
 
 def packed(p: Print | None, *more: Any) -> str | None:
@@ -49,7 +51,9 @@ def _unpacked(key: str, said: str) -> tuple[Print, list[Any]]:
 def unpacked(files: Iterable[Mapping[str, Any]], copies: Iterable[tuple[Any, ...]]) -> Compared:
     """The files compared, from the rows kept of them (``Store.compared``)."""
     kept = Compared()
-    for key, job, disk in files:
+    for key, job, disk, updated in files:
+        if updated is not None:
+            kept.updated[key] = updated
         if job is not None:
             kept.from_jobs[key], listed = _unpacked(key, job)
             if listed[0] is not None:

@@ -3,15 +3,18 @@
 from __future__ import annotations
 
 import asyncio
+import itertools
 import json
 import random
 from collections import Counter
 from dataclasses import replace
+from types import SimpleNamespace
 
 import pytest
 
 from dlui import alike
 from dlui.alike import Clip, Index, Likeness, Print, Rules, compare, name_of, named
+from dlui.queue import copies as queue_copies
 from dlui.queue.copies import Copies
 
 
@@ -314,6 +317,36 @@ def test_sets_of_files_that_are_all_the_same(rules, monkeypatch):
         copies.ignore({tuple(sorted(pair)) for pair in apart})
         found.append(asyncio.run(copies.sets()))
     assert found[0] != found[1] and found[:2] == found[2:]
+
+
+def test_a_set_is_updated_as_a_copy_is_found(monkeypatch):
+    """A set of copies is updated as another of them is found, or is found to be one that only may
+    have been, by its name; one of files that are all the same too, too many to be each one's. Not
+    as anything else of them changes, nor as one goes."""
+    monkeypatch.setattr(alike, "MANY", 4)
+    found = itertools.count(1)  # (each time something is)
+    monkeypatch.setattr(queue_copies, "time", SimpleNamespace(time=lambda: next(found)))
+    copies = Copies(None)
+
+    def updated(key: str, **known) -> float | None:
+        """A file as it is now (no longer there, if nothing's known of it): the set's, by that."""
+        copies._from_jobs[key] = Print(key, False, "harbour", **known) if known else None
+        copies._show(key)
+        sets = asyncio.run(copies.sets())
+        return copies.updated(sets[0]) if sets else None
+
+    assert updated("a", width=9, height=6) is None
+    assert updated("b", width=9, height=6) == 1  # (by their names alone)
+    assert updated("a", width=9, height=6, picture=1) == 1  # (what b looks like isn't known)
+    assert updated("b", width=9, height=6, picture=1) == 2
+    assert updated("a", width=9, height=6, picture=1, checksum="x") == 2
+    assert updated("c", width=9, height=6, picture=1, checksum="x") == 3
+    assert updated("b") == 3
+    for n, key in enumerate("defgh", start=4):  # (from f on, they're MANY)
+        assert updated(key, checksum="x") == n
+    assert updated("d", checksum="x", width=9, height=6) == 8
+    assert updated("h") == 7  # (the last of those there)
+    assert [updated(key) for key in "gfe"] == [6, 5, 5]  # (from f on, they're not)
 
 
 def test_a_name_that_matches_many_files_says_nothing_of_them():

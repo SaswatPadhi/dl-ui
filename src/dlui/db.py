@@ -356,6 +356,10 @@ MIGRATIONS: list[str] = [
     ) HAVING count(*) > 0;
     DELETE FROM settings WHERE key IN ('auto_prefer', 'auto_except');
     """,
+    """
+    -- When each file compared last got a copy (3.9; queue.copies says it of those of old).
+    ALTER TABLE compared ADD COLUMN updated REAL;
+    """,
 ]
 
 

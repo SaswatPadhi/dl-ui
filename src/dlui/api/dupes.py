@@ -258,10 +258,11 @@ async def get_sets(request: Request, svc: Svc) -> Response:
     ``job`` and ``idx``), its ``name`` and ``size`` (null while that isn't known), how alike it
     is to the file kept, 0 to 1 (``overall``: null while only their names are known to be), and
     its ``twin``, the first file of the set that's the same bytes, if one before it is (0: the
-    file kept; 1: the first copy...): it's one too many, whatever else goes. ``comparing``:
-    whether there are files still to be compared. It answers at once, with the sets as they were
-    last listed, and lists them again meanwhile if they may have changed (but what a window did
-    shows at once). It's tagged (``ETag``): asked again with that tag, 304 while it's the same."""
+    file kept; 1: the first copy...): it's one too many, whatever else goes; and when the set was
+    ``updated``: the last of its copies found. ``comparing``: whether there are files still to be
+    compared. It answers at once, with the sets as they were last listed, and lists them again
+    meanwhile if they may have changed (but what a window did shows at once). It's tagged
+    (``ETag``): asked again with that tag, 304 while it's the same."""
     copies = svc.manager.copies
     copies.asked()
     was = _listed.get(copies)
@@ -336,6 +337,7 @@ async def _sets(svc: Services) -> list[dict[str, Any]]:
                 | {"size": extra.size, "overall": extra.overall, "twin": extra.twin}
                 for extra in one.extras
             ],
+            "updated": browse.stamp_at(at) if (at := copies.updated(one)) else None,
         }
         for one in sets
         if (file := files.get(one.kept)) is not None  # (else it went meanwhile)

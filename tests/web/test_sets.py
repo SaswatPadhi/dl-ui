@@ -62,10 +62,12 @@ MOON = {
         here("b/moon.jpg", 9_000_000, overall=1, twin=0),
         here("c/moon (1).jpg", 9_000_000, overall=1, twin=0),
     ],
+    "updated": "2024-03-05T10:00:00.000000+00:00",
 }
 HARBOUR = {
-    "file": here("a/harbour.jpg", 12_000_000),
+    "file": here("a/harbour.jpg", 5_000_000),
     "copies": [to_be("done00", 1, "x/Harbour at dusk.jpg", None, overall=0.91, twin=None)],
+    "updated": "2025-11-02T10:00:00.000000+00:00",
 }
 AURORA = {
     "file": to_be("done00", 2, "x/aurora.jpg", 8_000_000),
@@ -73,10 +75,12 @@ AURORA = {
         to_be("done01", 0, "aurora (2).jpg", 2_000_000, overall=0.95, twin=None),
         here("a/aurora small.jpg", 1_000_000, overall=0.88, twin=None),
     ],
+    "updated": "2024-12-24T10:00:00.000000+00:00",
 }
 SUNRISE = {
     "file": to_be("done00", 3, "sunrise.jpg", 1_000_000),
     "copies": [to_be("done01", 3, "sunrise.jpg", 900_000, overall=None, twin=None)],
+    "updated": "2023-07-01T10:00:00.000000+00:00",
 }
 
 
@@ -110,9 +114,9 @@ OWN = "() => document.querySelector('#files-list .dupe-pill.own')?.textContent"
 def test_the_sets_of_copies_in_their_orders_searched_and_as_a_list(browser):
     """The button in the page's bar, as big as the others, shows every set of copies: a stack each,
     those with the most extra first; the title says how many there are, and how much they take (a
-    "+" while a size isn't known), of those searched for alone. By how much space all of each
-    takes (each says that, then), how alike they are (exact ones before any), how many, or their
-    names, too; and as a list, as every file window's are."""
+    "+" while a size isn't known), of those searched for alone. By how alike they are (exact ones
+    before any), how many, their names, or when they were last updated (each says when, then), too;
+    and as a list, as every file window's are."""
     with serve() as site:
         page = open_page(browser, site.url, DESKTOP)
         planned(page, [SUNRISE, AURORA, HARBOUR, MOON])
@@ -137,28 +141,26 @@ def test_the_sets_of_copies_in_their_orders_searched_and_as_a_list(browser):
             ["91%", "2 copies"],  # (how much isn't known)
             ["", "2 copies"],  # (nor whether they are)
         ]
-        page.click("#files-sort [data-sort=space]")
-        shown(page, ["moon.jpg", "harbour.jpg", "aurora.jpg", "sunrise.jpg"])
-        assert page.evaluate(marks) == [
-            ["Exact", "3 copies · 25.7 MB total"],
-            ["91%", "2 copies · 11.4 MB+ total"],
-            ["88%", "3 copies · 10.5 MB total"],
-            ["", "2 copies · 1.8 MB total"],
-        ]
         for order, names in {
             "alike": ["moon.jpg", "harbour.jpg", "aurora.jpg", "sunrise.jpg"],
             "copies": ["aurora.jpg", "moon.jpg", "harbour.jpg", "sunrise.jpg"],
+            "updated": ["harbour.jpg", "aurora.jpg", "moon.jpg", "sunrise.jpg"],
             "name": ["aurora.jpg", "harbour.jpg", "moon.jpg", "sunrise.jpg"],
         }.items():
             page.click(f"#files-sort [data-sort={order}]")
             shown(page, names)
+            if order == "updated":
+                assert page.evaluate(marks)[:2] == [
+                    ["91%", "2 copies · Nov 2, 2025"],
+                    ["88%", "3 copies · Dec 24, 2024"],
+                ]
         page.click("#files-sort [data-sort=name]")  # (again: the other way round)
         shown(page, ["sunrise.jpg", "moon.jpg", "harbour.jpg", "aurora.jpg"])
         buttons = page.evaluate(
             "() => [...document.querySelectorAll('#files-sort button')].filter((b) => !b.hidden)"
             ".map((b) => b.textContent.trim())"
         )
-        assert buttons == ["Extra", "Space", "Alike", "Copies", "Name"]
+        assert buttons == ["Extra", "Alike", "Copies", "Name", "Updated"]
         assert page.evaluate(CORNERS) == rounded(5)
 
         page.fill("#files-filter", "dusk")  # (one of its copies' names)

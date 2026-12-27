@@ -3886,10 +3886,20 @@ def _at(file: dict) -> str:
 def test_every_file_that_has_copies_is_in_a_set(client, file_server, monkeypatch):
     """The files that have copies, in sets of them, chosen or downloaded: the one to keep as its
     window lists it, the others by where they are, with how alike they are to it and how big they
-    are, if that's known. One that's downloaded is kept unless another's clearly bigger."""
+    are, if that's known; and when it was last updated: as a copy was found, whatever became of its
+    files since. One that's downloaded is kept unless another's clearly bigger."""
+
+    def updated() -> list[str]:
+        """When the sunsets' set was, and the cat's and the dog's."""
+        sets = client.get("/api/dupes/sets").json()["sets"]
+        return [one["updated"] for one in sorted(sets, key=lambda one: one["file"]["idx"])]
+
+    began = browse.stamp_at(time.time())
     jobs = _pictured(client, file_server, monkeypatch, paths=True)
     a, b = jobs["a"], jobs["b"]
     wait_until(lambda: len(_sets(client)) == 2)  # (the sunsets, the cat and the dog)
+    first = updated()
+    assert min(first) > began
     asked = client.get("/api/dupes/sets")
     assert asked.json()["comparing"] in (True, False)
     again = {"If-None-Match": asked.headers["ETag"]}
@@ -3927,6 +3937,7 @@ def test_every_file_that_has_copies_is_in_a_set(client, file_server, monkeypatch
     wait_until(lambda: copies() == [(f"{a}:0", 5000, 1)])  # (its size, once that's gathered too)
     client.portal.call(services.store.update_items, a, {0: {"size": 9000}})
     wait_until(lambda: f"{a}:0" in _sets(client))  # (clearly bigger: that one is)
+    assert updated() == first
 
     cats = {"file": {"job": a, "idx": 1}, "copies": [{"job": b, "idx": 1}]}
     client.post("/api/dupes/ignore", json=cats)
@@ -3937,8 +3948,35 @@ def test_every_file_that_has_copies_is_in_a_set(client, file_server, monkeypatch
     wait_until(lambda: list(_sets(client)) == [f"{a}:0"])
     client.put("/api/settings", json={"duplicates": {"overall": 0.7}})
     wait_until(lambda: len(_sets(client)) == 2)
+    assert (updated()[0], updated()[1] > first[1]) == (first[0], True)  # (found again)
     client.delete(f"/api/jobs/{b}")
     wait_until(lambda: _sets(client) == {})
+
+
+def test_a_set_isnt_updated_as_its_files_are_downloaded(client, file_server, monkeypatch):
+    """Copies found as they were listed are none found anew as they're downloaded, and known by
+    their paths from then on: two of a set at once, too."""
+    monkeypatch.setitem(_LISTED, "a", [("sunset.jpg", 1)])
+    monkeypatch.setitem(_LISTED, "b", [("Sunset (1).jpg", 1), ("Sunset (2).jpg", 1)])
+    jobs = _pictured(client, file_server, monkeypatch, paths=True)
+
+    def copies() -> dict[str, float | None]:
+        """The set's, but the one kept: how alike each is to it."""
+        return {_at(copy): copy["overall"] for them in _sets(client).values() for copy in them}
+
+    wait_until(lambda: [*copies().values()] == [1, 1])  # (by what they look like)
+    [was] = client.get("/api/dupes/sets").json()["sets"]
+    services = client.app.state.services
+    paths = {0: "b/Sunset (1).jpg", 1: "b/Sunset (2).jpg"}
+    (services.settings.download_dir / "b").mkdir()
+    for path in paths.values():
+        (services.settings.download_dir / path).write_bytes(b"its bytes")
+    client.portal.call(services.store.update_items, jobs["b"], {0: {"size": 9}})
+    client.portal.call(services.store.mark_done, jobs["b"], {"k0", "k1"})
+    client.portal.call(services.store.found_at, jobs["b"], paths)
+    wait_until(lambda: copies().keys() == {f"{jobs['a']}:0", paths[1]})
+    [now] = client.get("/api/dupes/sets").json()["sets"]
+    assert (_at(now["file"]), now["updated"]) == (paths[0], was["updated"])
 
 
 def test_the_sets_of_copies_are_there_before_theyre_asked_for(client, file_server, monkeypatch):

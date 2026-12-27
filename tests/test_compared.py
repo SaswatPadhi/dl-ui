@@ -6,6 +6,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import random
+import sqlite3
 from dataclasses import replace
 from types import SimpleNamespace
 
@@ -16,7 +17,7 @@ from dlui.alike import Rules
 from dlui.api import dupes
 from dlui.app import create_app
 from dlui.db import Database
-from dlui.disk import sums
+from dlui.disk import browse, sums
 from dlui.media import thumbs
 from dlui.queue import compared, copies
 from dlui.queue.copies import Copies
@@ -40,6 +41,15 @@ def _sets(client) -> list:
     return client.get("/api/dupes/sets").json()["sets"]
 
 
+def _updated(client) -> dict[str, str]:
+    """When each set was updated: by the names of all of its files."""
+    return {
+        file.get("path") or file["name"]: one["updated"]
+        for one in _sets(client)
+        for file in (one["file"], *one["copies"])
+    }
+
+
 def _done(client) -> bool:
     return not client.app.state.services.manager.copies.comparing()
 
@@ -49,7 +59,8 @@ def test_nothing_is_compared_again_as_dlui_starts_again(
 ):
     """As dl-ui starts again, the files compared before are there with their copies, from the start:
     neither read again from what's kept of each (a small file), nor compared again. What changed
-    meanwhile is: a file that's gone, one that's new, one that's another now."""
+    meanwhile is: a file that's gone, one that's new, one that's another now; the sets with a copy
+    more are updated, no others."""
     monkeypatch.setattr(copies, "FIRST_WALK", 0)
     monkeypatch.setattr(dupes, "READY", 0.02)
     folder = settings.download_dir / "x"
@@ -97,6 +108,20 @@ def test_nothing_is_compared_again_as_dlui_starts_again(
         wait_until(lambda: _counted(client, "x") == now and _done(client))
         assert _of(client, jobs) == {"a": [[3, 1], [2, 0], [3, 2]], "b": [[3, 1], [2, 0], None]}
         assert {*looked} <= {"p:x/five.png", "p:x/two.png"}
+        last = max(one["updated"] for one in listed)
+        anew = {"x/two.png", "x/three.jpg", "x/four.jpg", "x/five.png", "beach.jpg"}
+        wait_until(lambda: {name for name, at in _updated(client).items() if at > last} == anew)
+        was = _updated(client)
+
+    # (3.8 didn't keep that: as the last of each set's was saved, as far as that's known)
+    with contextlib.closing(sqlite3.connect(settings.db_path)) as db, db:
+        db.execute("UPDATE compared SET updated = NULL")
+    with TestClient(create_app(settings, registry)) as client:
+        wait_until(lambda: client.app.state.services.manager.copies.recalled)
+        now = _updated(client)
+        assert now.keys() == was.keys() and None not in now.values()
+        saved = [(folder / name).stat().st_ctime for name in ("two.png", "three.jpg")]
+        assert now["x/two.png"] == browse.stamp_at(max(saved))
 
 
 def test_copies_are_kept_whole_or_found_again(tmp_path, monkeypatch):

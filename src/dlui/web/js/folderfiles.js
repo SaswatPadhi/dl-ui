@@ -24,8 +24,8 @@ export const numberOf = (key) => numbers.get(key) ?? numbers.set(key, numbers.si
 const lasts = new Map(); // a kind of files and a place of its (last) -> what it was (kept), the oldest first
 const LASTS = 20;
 
-/** When a file finished downloading or was deleted, as a time today ("4:48 PM"), month/day/time
- * this year ("Dec 14, 12:15 AM"), or calendar date in prior years ("Nov 2, 2025"). */
+/** When a file finished downloading or was deleted (or copies of one were found), as a time today
+ * ("4:48 PM"), month/day/time this year ("Dec 14, 12:15 AM"), or calendar date in prior years ("Nov 2, 2025"). */
 export function savedAt(iso) {
   const d = new Date(iso);
   return d.getFullYear() === new Date().getFullYear() ? clock(iso, true) : day(iso);

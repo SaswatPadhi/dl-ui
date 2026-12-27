@@ -12,11 +12,12 @@
 // From the server: GET /dupes/sets, ``sets`` of {file, copies}: the best one, as its own window lists it,
 // and the others, where each is, how big, how alike it is to that one (``overall``, null while only their
 // names are known to be) and the first of the set that's the same bytes (``twin``: 0, the best one; 1, the
-// first copy); and POST /dupes/sets/trash, ``sets`` of {file, copies}: what stays, and what goes for it.
+// first copy); and when the last of them was found (``updated``). And POST /dupes/sets/trash, ``sets`` of
+// {file, copies}: what stays, and what goes for it.
 
 import { clipOf, keyOf, likeness, openDupes, pictureOf, refOf, sayGone } from "./dupes.js";
 import { baseName, current, hollow, keyOf as keyOrder, nameQuery, openWindow, plural, put, UNFOUND } from "./files.js";
-import { FolderFiles, numberOf, POLL } from "./folderfiles.js";
+import { FolderFiles, numberOf, POLL, savedAt } from "./folderfiles.js";
 import { layers } from "./layers.js";
 import { on, state } from "./state.js";
 import { $, api, bytes, compact, inParts, same, storage, toast } from "./util.js";
@@ -37,22 +38,18 @@ function setOf(said) {
   const placed = (copy) => { const ref = refOf(copy); return { ...copy, ref, at: keyOf(ref) }; };
   const rest = copies.map(placed);
   const sure = rest.filter((copy) => copy.overall != null); // (else by their names alone, so far)
-  const known = (copies) => copies.map((copy) => copy.size).filter((size) => size != null);
-  const sum = (sizes) => (sizes.length ? sizes.reduce((all, size) => all + size, 0) : null);
-  const sizes = known(sure);
-  const all = known([file, ...copies]);
+  const sizes = sure.map((copy) => copy.size).filter((size) => size != null);
   const names = [file, ...copies].map((copy) => baseName(copy.name).toLowerCase());
   return {
     ...placed(file), said, key, idx: numberOf(key), name: baseName(file.name), rest,
     names: [...new Set(names)],
     copies: 1 + rest.length,
     dupes: [1 + rest.length, [file, ...copies].filter((copy) => copy.path != null).length],
-    extra: sum(sizes),
+    extra: sizes.length ? sizes.reduce((sum, size) => sum + size, 0) : null,
     more: sizes.length < sure.length, // (some aren't known to be so big)
-    space: sum(all), // (all of them take)
-    bigger: all.length < 1 + copies.length,
     alike: sure.length ? Math.min(...sure.map((copy) => copy.overall)) : null,
     exact: rest.every((copy) => copy.twin != null),
+    updated: said.updated,
   };
 }
 
@@ -64,7 +61,7 @@ function extras(sets) {
 }
 
 /** "918 MB+ extra": a "+" while it isn't known how big some of them are; nothing while none is. */
-const extraOf = (size, more, word = "extra") => (size ? `${bytes(size)}${more ? "+" : ""}<span class="word"> ${word}</span>` : "");
+const extraOf = (size, more) => (size ? `${bytes(size)}${more ? "+" : ""}<span class="word"> extra</span>` : "");
 
 /** What goes of some sets (``exact``: the same bytes as another alone; else all but the best), each once:
  * {copy, left}, it and what stays for it. */
@@ -109,7 +106,7 @@ class Sets extends FolderFiles {
 
   get prefs() { return "dlui.sets"; }
 
-  get orders() { return ["extra", "space", "alike", "copies", "name"]; }
+  get orders() { return ["extra", "alike", "copies", "name", "updated"]; }
 
   get firstOrder() { return "-extra"; }
 
@@ -205,11 +202,12 @@ class Sets extends FolderFiles {
   }
 
   /** "4 copies · 12.4 MB extra" (on a narrow tile, how much alone: its icon tells how many); in the order
-   * of how much space they take, that: "4 copies · 16.5 MB total". */
+   * they were updated in, when: "4 copies · Dec 14, 12:15 AM". */
   meta(it) {
-    const size = keyOrder(this.drawn) === "space" ? extraOf(it.space, it.bigger, "total") : extraOf(it.extra, it.more);
+    const when = keyOrder(this.drawn) === "updated" && it.updated;
+    const said = when ? savedAt(when) : extraOf(it.extra, it.more);
     const copies = `${it.copies.toLocaleString()} copies`;
-    return size ? `<span class="fits">${copies} · </span>${size}` : copies;
+    return said ? `<span class="fits${when ? " wide" : ""}">${copies} · </span>${said}` : copies;
   }
 
   icon(it) { return it.duration != null || it.preview || it.kind === "video" ? "bi-film" : "bi-image"; }
