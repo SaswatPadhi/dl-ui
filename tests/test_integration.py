@@ -22,7 +22,7 @@ import subprocess
 import sys
 import time
 from pathlib import Path
-from urllib.parse import quote
+from urllib.parse import quote, unquote
 
 import httpx2
 import pytest
@@ -217,6 +217,36 @@ def test_ytdlps_videos_of_a_page_with_a_password_dont_say_it(
             saved = (settings.download_dir / name).read_bytes()
             assert b"/gallery.html" in saved and b"s3cret" not in saved  # (its comment)
     assert seen and not [argv for argv in seen if "s3cret" in argv]
+
+
+@pytest.mark.parametrize("players", [1, 2])
+def test_a_player_in_a_page_with_a_password_isnt_told_it(client, file_server, players):
+    """A link's ``user:password@``, to a page whose videos play in another site's player (one of
+    them, which yt-dlp asks for as it lists the page; or two, asked for as they're downloaded):
+    that site's told which page it's in, as browsers do (some play nowhere else), without the
+    password, as they're listed, shown and downloaded."""
+    port = file_server.port
+    page = f"127.0.0.1:{port}/player.html?players={players}&at=http://localhost:{port}"
+    body = {"url": f"http://me:s3cret@{page}", "tool": "ytdlp", "paused": True}
+    job = wait_listed(client, client.post("/api/jobs", json=body).json()[0]["id"])
+    log = f"/api/jobs/{job['id']}/log"
+    assert job["listing"]["state"] == "ready", client.get(log).text
+    res = client.get(f"/api/jobs/{job['id']}/items/0/preview/0")
+    assert res.status_code == 200, client.get(log).text
+    client.post(f"/api/jobs/{job['id']}/resume")
+    done = wait_job(client, job["id"], timeout=90)
+    assert done["status"] == "completed", client.get(log).text
+    assert len(done["files"]) == players
+    asked = [
+        (at, {k.lower(): v for k, v in h.items()})
+        for _, at, h in file_server.requests
+        if h.get("Host") == f"localhost:{port}"
+    ]
+    told = [json.loads(h["body"])["getPlayerOptionsRequest"] for _, h in asked if "body" in h]
+    assert {it["UrlReferrer"] for it in told} == {f"http://{page}"}
+    assert len({it["ResourceId"] for it in told}) == players
+    assert "s3cret" not in unquote(json.dumps(asked))
+    assert not [h for _, h in asked if "authorization" in h]
 
 
 def test_direct_ignores_proxy_environment(client, settings, file_server, monkeypatch):

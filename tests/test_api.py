@@ -3590,7 +3590,7 @@ def test_a_video_whose_listed_link_expired_has_its_files_listed_again(client, mo
     monkeypatch.setattr(Dummy, "list_items", list_items)
     monkeypatch.setattr(Dummy, "previews", lambda self, item: True)
     monkeypatch.setattr(Dummy, "preview_source", source)
-    monkeypatch.setattr(Dummy, "listed_source", lambda self, item: True)
+    monkeypatch.setattr(Dummy, "listed_source", lambda self, item, link: bool(link))
     monkeypatch.setattr(previews.Relay, "serving", _serving)
     monkeypatch.setattr(previews.Relay, "check", check)
     monkeypatch.setattr(pictures, "cut", cut)
@@ -3690,7 +3690,7 @@ def test_a_picture_whose_listed_link_expired_has_its_files_listed_again(
         ]
 
     monkeypatch.setattr(Dummy, "list_items", list_items)
-    monkeypatch.setattr(Dummy, "listed_source", lambda self, item: True)
+    monkeypatch.setattr(Dummy, "listed_source", lambda self, item, link: bool(link))
     monkeypatch.setattr(previews, "chosen", previews.Choice(prefetch=0))  # (asked for alone)
     db = client.app.state.services.store.db
     sql = "UPDATE jobs SET listing = json_set(listing, '$.listed_at', ?) WHERE id = ?"
@@ -5192,7 +5192,7 @@ def test_a_run_from_links_listed_a_while_ago_lists_them_again_first(client, monk
 
     monkeypatch.setattr(Dummy, "list_items", list_items)
     assert run(1, old=True) == 1  # (its tool reads them again)
-    monkeypatch.setattr(Dummy, "downloads_listed", lambda self, item: True)
+    monkeypatch.setattr(Dummy, "downloads_listed", lambda self, item, link: bool(link))
     assert run(2, old=False) == 1
     assert run(3, old=True) == 2
 
@@ -5295,7 +5295,7 @@ def test_nothing_is_asked_for_by_links_listed_through_another_profile(
         path.write_bytes(b"clip")
         return True
 
-    monkeypatch.setattr(Dummy, "listed_source", lambda self, item: True)
+    monkeypatch.setattr(Dummy, "listed_source", lambda self, item, link: bool(link))
     monkeypatch.setattr(Dummy, "reads_again", True)
     monkeypatch.setattr(Dummy, "previews", lambda self, item: True)
     monkeypatch.setattr(Dummy, "preview_source", source)

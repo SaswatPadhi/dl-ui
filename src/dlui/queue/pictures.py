@@ -241,7 +241,7 @@ class Pictures:
             ctx = replace(ctx, own=own, headers=headers)
 
         async def expired() -> None:  # (its link as its listing found it: listed again)
-            if tool and tool.listed_source(item):
+            if tool and tool.listed_source(item, job.url):
                 await self.manager.listings.relist(job.id)
 
         fetch = functools.partial(
@@ -345,7 +345,7 @@ class Pictures:
         except OSError as exc:
             if isinstance(exc, Refused) and exc.stale:  # (its link may have expired: found again)
                 self._sources.pop((job.id, preview_id(item)), None)
-                if tool.listed_source(item):  # (as its listing found it: listed again)
+                if tool.listed_source(item, job.url):  # (as its listing found it: listed again)
                     await self.manager.listings.relist(job.id)
             raise
         except Exception as exc:
@@ -488,7 +488,8 @@ class Pictures:
                     except Refused as exc:  # (its link may have expired: found again next time)
                         if exc.stale:
                             self._sources.pop((job.id, preview_id(item)), None)
-                            if tool.listed_source(item):  # (as its listing found it: listed again)
+                            # (as its listing found it: listed again)
+                            if tool.listed_source(item, job.url):
                                 await self.manager.listings.relist(job.id)
                         raise
                 except Unseekable as exc:  # none, for good: not asked for again and again
@@ -740,11 +741,11 @@ class Pictures:
         """Where a job's files' pictures (``thumbs``) and clips (``previews``) are kept."""
         return self.settings.previews_dir / job_id
 
-    def renewed(self, job_id: str, tool: Downloader, items: list[Item]) -> None:
+    def renewed(self, job: Job, tool: Downloader, items: list[Item]) -> None:
         """A job's files, listed again (``items``): videos found as listed before are as listed now
         (their links, renewed)."""
-        if found := [key for key in self._sources if key[0] == job_id]:
-            listed = {preview_id(item) for item in items if tool.listed_source(item)}
+        if found := [key for key in self._sources if key[0] == job.id]:
+            listed = {preview_id(item) for item in items if tool.listed_source(item, job.url)}
             for key in (key for key in found if key[1] in listed):
                 del self._sources[key]
 

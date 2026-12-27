@@ -575,7 +575,7 @@ class Listings:
                     item.thumb = item.thumb or fetched.get(item.key)
                 added = await self.store.merge_items(job_id, items, chosen)
                 await self.pictures.carry(job_id, fetched, items)
-                self.pictures.renewed(job_id, downloader, items)
+                self.pictures.renewed(job, downloader, items)
                 if (job.listing or {}).get("looked_up"):  # (else the rest are looked up too)
                     only = set(added)
                     listing["looked_up"] = not added  # nothing new: nothing to look up

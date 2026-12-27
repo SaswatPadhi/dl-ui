@@ -495,7 +495,7 @@ class GalleryDl(Downloader):
         """The link's credentials, for a picture on its server (``credentials_on``)."""
         return credentials_on(url, ctx.url), {}
 
-    def listed_source(self, item: Item) -> bool:
+    def listed_source(self, item: Item, link: str = "") -> bool:
         return True  # (its listed URL)
 
     def parse_line(

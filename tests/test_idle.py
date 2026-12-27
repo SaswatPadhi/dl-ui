@@ -114,7 +114,7 @@ def test_a_site_that_turns_them_down_is_left_alone(client, file_server, monkeypa
     is one download whose links have expired: its files aren't listed again for that, but once
     they are, they're asked for again. The other downloads get theirs."""
     monkeypatch.setattr("dlui.queue.listings.RELIST_AFTER", 0)
-    monkeypatch.setattr(Dummy, "listed_source", lambda self, item: True)
+    monkeypatch.setattr(Dummy, "listed_source", lambda self, item, link: bool(link))
     listed, list_items = [], Dummy.list_items
 
     async def listing(self, url, *args, **kwargs):

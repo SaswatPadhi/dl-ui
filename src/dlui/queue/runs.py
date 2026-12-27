@@ -598,7 +598,8 @@ class Run:
         again = elsewhere or (job.listing or {}).get("again", False)  # (for what it lacked)
         if not again and self.listings.links_old(job):
             pending = await self.store.list_items(job.id, pending=True)
-            again = any(map(tool.downloads_listed, pending))  # (by their links as they're now)
+            # (by their links as they're now)
+            again = any(tool.downloads_listed(item, job.url) for item in pending)
         if again:
             log.info("job %s: its files listed again before it runs", job.id)
             self.listings.stop(job.id, clips=False)

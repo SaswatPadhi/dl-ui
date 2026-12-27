@@ -272,7 +272,7 @@ class Cyberdl(ListedFiles):
         """The file's own: it may not be the one that had its place before (another of its name)."""
         return hashlib.sha256(f"{same_key(ctx.url)} {item.key}".encode()).hexdigest()[:10]
 
-    def listed_source(self, item: Item) -> bool:
+    def listed_source(self, item: Item, link: str = "") -> bool:
         return True
 
     # --- the files, on disk -----------------------------------------------------------------------

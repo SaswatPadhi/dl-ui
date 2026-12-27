@@ -8,6 +8,7 @@ import json
 import os
 import re
 import shlex
+import sys
 import zipfile
 from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime
@@ -117,6 +118,11 @@ _FILES, _PLAYLIST, _LISTED = "files.tsv", "playlist.json", "listed.json"
 # with them, to their server alone), and go from all else (a Referer: what it sends with a video
 # found on its page, to that video's server; the page, as what its files say they're from)
 _FETCHED = frozenset({"url", "manifest_url", "fragment_base_url"})
+_SCHEME = re.compile(r"[a-z][a-z0-9+.-]*://", re.I)
+_ONWARD = ("url", "url_transparent")  # its types for a link that a page leads to, not a video
+_RUN = Path(__file__).with_name("ytdlp_run.py")
+# How yt-dlp is given a file of what it said: all of it (else it'd drop a playlist's entries)
+_LOAD = ("--no-clean-info-json", "--load-info-json")
 _CREDENTIALS = re.compile(r"\b([a-z][a-z0-9+.-]*://)[^\s/?#@]*@", re.I)
 # What it leaves of a video it didn't finish, "<title> [<id>].<what>" (its id as its files are
 # named): a part (".mp4.part", a format's ".f137.mp4.part", their fragments, "-Frag3"), what it
@@ -344,6 +350,12 @@ class YtDlp(Downloader):
             argv += ["--downloader", "dash,m3u8:native"]
         return argv
 
+    def _flat(self, options: dict[str, Any], ctx: RunContext, url: str) -> list[str]:
+        """yt-dlp for what ``url`` has: a playlist's videos by their links alone. Of one with a
+        password, what its page leads to isn't asked for either (``ytdlp_run``)."""
+        argv = [*self._shared(options, ctx), "--flat-playlist"]
+        return [sys.executable or "python3", "-I", str(_RUN), *argv[1:]] if _login(url) else argv
+
     def build_command(self, url: str, options: dict[str, Any], ctx: RunContext) -> list[str]:
         argv = self._shared(options, ctx)
         argv += ["--newline", "--progress-delta", "0.5"]
@@ -403,10 +415,21 @@ class YtDlp(Downloader):
         kept for its downloads too, the password taken out (``_cleaned``)."""
         login = _login(url)
 
-        async def flat(target: str) -> dict[str, Any]:
-            argv = [*self._shared(options, ctx), "--flat-playlist", "-J", *_link(target)]
+        async def flat(target: str, further: bool = True) -> dict[str, Any]:
+            argv = [*self._flat(options, ctx, target), "-J", *_link(target)]
             info = mended(json.loads(await run(argv)))
-            return _cleaned(info, login) if login else info
+            if not login:
+                return info
+            info = _cleaned(info, login)
+            if not _login(target) or info.get("_type") not in _ONWARD:
+                return info
+            # All that its page has is a link: to another on its server (once), or to a player of
+            # another site's, which is asked for without the password
+            if further and f"://{login}" in info["url"]:
+                return await flat(info["url"], further=False)
+            argv = [*self._shared(options, ctx), "--flat-playlist", "-J"]
+            onward = Secret("link.json", json.dumps(_without(info, login)))
+            return mended(json.loads(await run([*argv, *_LOAD, onward])))
 
         info = await flat(url)
         if "entries" not in info:
@@ -425,7 +448,7 @@ class YtDlp(Downloader):
             # (a page on the link's server, which yt-dlp would extract anew as it downloads,
             # what it found there saying the password: listed in full now, a video too)
             ours = login is not None and f"://{login}" in str(entry.get("url"))
-            if (nested or ours) and entry.get("_type") in ("url", "url_transparent"):
+            if (nested or ours) and entry.get("_type") in _ONWARD:
                 async with turns:
                     listed = await flat(entry["url"])
                 expanded.append(listed)
@@ -447,13 +470,7 @@ class YtDlp(Downloader):
                     break
         safefs.write(ctx.job_dir / _PLAYLIST, ctx.job_dir, json.dumps(header))
         if login:  # (a page further down than that: extracted anew without the password)
-            entries = [
-                entry | {"url": entry["url"].replace(f"://{login}", "://")}
-                if entry.get("_type") in ("url", "url_transparent")
-                and f"://{login}" in str(entry.get("url"))
-                else entry
-                for entry in entries
-            ]
+            entries = [_without(entry, login) for entry in entries]
             safefs.write(
                 ctx.job_dir / _LISTED, ctx.job_dir, json.dumps(header | {"entries": entries})
             )
@@ -507,7 +524,7 @@ class YtDlp(Downloader):
         ctx: RunContext,
         run: Callable[[list[str]], Awaitable[str]],
     ) -> str | None:
-        argv = [*self._shared(options, ctx), "--flat-playlist", "-I", "1"]
+        argv = [*self._flat(options, ctx, url), "-I", "1"]
         fields = "%(.{playlist_index,playlist_title,playlist_channel,playlist_uploader,title})j"
         out = await run([*argv, "--print", fields, *_link(url)])
         try:
@@ -633,7 +650,7 @@ class YtDlp(Downloader):
         alone, as its site has it for now), for its clips to be tried again later."""
         argv = [*self._shared(options, ctx, quality=False), "-f", _PREVIEW, "--print", _SOURCE]
         if item.data is None:  # the job's only video
-            argv += _link(ctx.url)
+            argv += _listed(ctx) if _login(ctx.url) else _link(ctx.url)
         else:
             argv += _playlist_of([item], ctx, f"preview-{item.idx}.json")
         try:
@@ -672,10 +689,13 @@ class YtDlp(Downloader):
         """The link's credentials, for a picture on its server (``credentials_on``)."""
         return credentials_on(url, ctx.url), {}
 
-    def listed_source(self, item: Item) -> bool:
+    def listed_source(self, item: Item, link: str = "") -> bool:
         # A playlist's video as its listing found it, its formats' links and all; not one listed
-        # as a link to it (url, url_transparent: extracted anew each time)
-        return item.data is not None and item.data.get("_type", "video") == "video"
+        # as a link to it (extracted anew each time). Nor the only one of a link, but of one with
+        # a password (``_cleaned``)
+        if item.data is None:
+            return _login(link) is not None
+        return item.data.get("_type", "video") == "video"
 
     def listed_link(self, item: Item, link: str = "") -> bool:
         # (that link too: its entry's what a run's given; of a link with a password, a single
@@ -912,21 +932,46 @@ def _login(url: str) -> str | None:
     return f"{user}@" if user else None
 
 
-def _cleaned(value: Any, login: str, key: str | None = None) -> Any:
+def _cleaned(value: Any, login: str) -> Any:
     """What yt-dlp says of a link with a password (``login``: its ``user:password@``), with the
-    password but in the links it fetches (``_FETCHED``). Its downloads go from that, never from
-    the link: else what it finds on the link's page goes with the page's link as its Referer,
-    password and all, to the server of each."""
-    if isinstance(value, dict):
-        return {name: _cleaned(each, login, name) for name, each in value.items()}
-    if isinstance(value, list):
-        return [_cleaned(each, login, key) for each in value]
-    if isinstance(value, str) and key not in _FETCHED:
-        value = value.replace(f"://{login}", "://")  # (whatever is in it: an "@", say)
+    password but where it signs in with it, in the links it fetches (``_FETCHED``). Its downloads
+    go from that, never from the link: else what it finds on the link's page goes with the page's
+    link as its Referer, password and all, to the server of each. (That's in a link to another
+    site's player too, percent-encoded, for what asks for it.)"""
+    said = re.compile(f"({_encoded('://')}){_encoded(login)}", re.I)
+
+    def clean(value: Any, key: str | None = None) -> Any:
+        if isinstance(value, dict):
+            return {name: clean(each, name) for name, each in value.items()}
+        if isinstance(value, list):
+            return [clean(each, key) for each in value]
+        if not isinstance(value, str):
+            return value
+        if key in _FETCHED:  # (but as it begins: who signs in)
+            start = scheme.end() if (scheme := _SCHEME.match(value)) else 0
+            return value[:start] + said.sub(r"\1", value[start:])
+        value = said.sub(r"\1", value)  # (whatever is in it: an "@", say)
         if value.startswith(login):  # (its site's name: "user:password@host")
             value = value[len(login) :]
         return _CREDENTIALS.sub(r"\1", value)
-    return value
+
+    return clean(value)
+
+
+def _encoded(text: str) -> str:
+    """A pattern for ``text`` in a link: as it is, or percent-encoded, once or more (in a link
+    that's in another's query, say)."""
+    return "".join(
+        f"(?:{re.escape(char)}|{''.join(f'%(?:25)*{byte:02X}' for byte in char.encode())})"
+        for char in text
+    )
+
+
+def _without(info: dict[str, Any], login: str) -> dict[str, Any]:
+    """What yt-dlp says of a page or a video, without the link's password if it's a link to one."""
+    if info.get("_type") not in _ONWARD or f"://{login}" not in str(info.get("url")):
+        return info
+    return info | {"url": info["url"].replace(f"://{login}", "://")}
 
 
 def _listed(ctx: RunContext) -> list[str]:
@@ -934,7 +979,7 @@ def _listed(ctx: RunContext) -> list[str]:
     path = ctx.job_dir / _LISTED
     if not safefs.is_file(path, ctx.job_dir):  # (listed by an older dl-ui: listed anew by Retry)
         raise UserError("Its files weren't listed")
-    return ["--no-clean-info-json", "--load-info-json", str(path)]
+    return [*_LOAD, str(path)]
 
 
 def _playlist_of(items: list[Item], ctx: RunContext, name: str) -> list[str]:
@@ -945,10 +990,10 @@ def _playlist_of(items: list[Item], ctx: RunContext, name: str) -> list[str]:
     playlist["entries"] = [item.data for item in items]
     if login := _login(ctx.url):  # (listed by an older dl-ui, maybe)
         playlist = _cleaned(playlist, login)
+        playlist["entries"] = [_without(entry, login) for entry in playlist["entries"]]
     path = ctx.job_dir / name
     safefs.write(path, ctx.job_dir, json.dumps(playlist))
-    # Without --no-clean-info-json, yt-dlp would drop the entries it is given.
-    return ["--no-clean-info-json", "--load-info-json", str(path)]
+    return [*_LOAD, str(path)]
 
 
 def _thumb(info: dict[str, Any]) -> str | None:

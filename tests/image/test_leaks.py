@@ -37,6 +37,8 @@ LINKS = {
         f"https://{LOGIN}{{site}}:{{secure}}/locked/videos/{{site}}.mp4?seconds=2",
         f"http://{LOGIN}{{site}}:{{port}}/locked/videos/a.mp4"
         f"?redirect=https://{ELSEWHERE}:{{secure}}/videos/{{site}}.mp4%3Fseconds%3D2",
+        # (and a page there with another site's player, which is told what page it's in)
+        f"https://{LOGIN}{{site}}:{{secure}}/locked/player.html?at=https://{ELSEWHERE}:{{secure}}",
     ],
     "gallerydl": [
         f"{SITE}/gallery.html?redirect={SAFE}/gallery.html%3Fvideo%3D1",

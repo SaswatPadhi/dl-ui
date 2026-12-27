@@ -23,6 +23,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
+from urllib.parse import quote
 
 import pytest
 from PIL import Image
@@ -605,11 +606,11 @@ def test_curl_keeps_a_links_credentials_off_its_command_line(tmp_path):
 
 
 async def test_ytdlp_and_gallerydl_keep_a_links_credentials_off_their_command_lines(tmp_path):
-    """``user:password@``, as it's listed and named, and its videos' clips are found (and
-    gallery-dl's downloaded): yt-dlp's link in a file of their own (a command line is anyone's to
-    read), which it keeps to the link's server; gallery-dl's without them (its direct link's
-    Referer would send them on), and they go apart, in its config, for a direct link's request
-    alone. (yt-dlp's downloads go from its listing: ``test_ytdlp_downloads_…``.)"""
+    """``user:password@``, as it's listed and named (and gallery-dl's downloaded): yt-dlp's link
+    in a file of their own (a command line is anyone's to read), which it keeps to the link's
+    server; gallery-dl's without them (its direct link's Referer would send them on), and they go
+    apart, in its config, for a direct link's request alone. (yt-dlp's downloads and clips go
+    from its listing: ``test_ytdlp_downloads_…``.)"""
     url = "https://me:s3cret@ex.com/a/pic.jpg"
     c, asked = ctx(tmp_path, url=url), []
 
@@ -625,10 +626,7 @@ async def test_ytdlp_and_gallerydl_keep_a_links_credentials_off_their_command_li
             asked.append(tool.build_command(url, options, c))
         await tool.list_items(url, options, c, run)
         await tool.find_title(url, options, c, run)
-        if tool is YT:
-            with contextlib.suppress(Exception):  # (its answer: not one, here)
-                await tool.preview_source(Item("a", "a.jpg"), options, c, run)
-        assert len(asked) == 3
+        assert len(asked) == (3 if tool is GDL else 2)
         for argv in asked:
             assert "s3cret" not in " ".join(argv), argv
             if tool is YT:
@@ -4404,12 +4402,16 @@ def test_a_links_credentials_are_its_servers_alone_whichever_tool_has_it(tmp_pat
 async def test_ytdlps_links_on_a_links_server_dont_say_its_credentials(tmp_path):
     """yt-dlp keeps a link's ``user:password@`` in its videos' links on that server: a video's
     clip and picture are fetched by those links without them (a command line is anyone's to
-    read), with them apart for that server alone (nor in the page's link that it says they need);
-    and its videos, without the listed playlist, are handed to yt-dlp in a file of their own."""
+    read), with them apart for that server alone (nor in the page's link that it says they need),
+    as the page's listing has them; and its videos, without the listed playlist, are handed to
+    yt-dlp in a file of their own."""
     c = ctx(tmp_path, url="https://me:s3cret@files.test/page")
+    (c.job_dir / "listed.json").write_text("{}")
 
     def printing(line: str):  # (yt-dlp, printing a video's link and the rest)
         async def run(argv: list[str], **_: Any) -> str:
+            assert argv[-2:] == ["--load-info-json", str(c.job_dir / "listed.json")]
+            assert "--batch-file" not in argv  # (its page never asked for again)
             return line
 
         return run
@@ -4492,14 +4494,66 @@ async def test_ytdlp_downloads_a_password_links_videos_from_its_listing_without_
     assert argv[-3:] == ["--no-clean-info-json", "--load-info-json", str(c.job_dir / "listed.json")]
     assert "--batch-file" not in argv and "s3cret" not in " ".join(argv)
     assert YT.lists_first(link) and not YT.lists_first("https://files.test/page")
-    single = Item("v", "v.mp4")  # (a single video: its listing's too, through its profile)
-    assert YT.listed_link(single, link) and not YT.listed_link(single, "https://files.test/page")
-    before = Item("v4", "v4.mp4", data=video(4))  # (listed by an older dl-ui)
-    assert ytdlp._playlist_of([before], c, "chosen.json")[-1] == str(c.job_dir / "chosen.json")
-    assert set(said(json.loads((c.job_dir / "chosen.json").read_text()))) == {"url"}
+    single = Item("v", "v.mp4")  # (a single video: its listing's too, through its profile, and
+    for by in (YT.listed_link, YT.listed_source, YT.downloads_listed):  # listed again once old)
+        assert by(single, link) and not by(single, "https://files.test/page")
+    before = [Item("v4", "v4.mp4", data=video(4)), Item("on", "on", data=there("on"))]
+    assert ytdlp._playlist_of(before, c, "chosen.json")[-1] == str(c.job_dir / "chosen.json")
+    chosen = json.loads((c.job_dir / "chosen.json").read_text())  # (listed by an older dl-ui)
+    assert set(said(chosen)) == {"url"} and chosen["entries"][1]["url"] == "https://files.test/on"
     (c.job_dir / "listed.json").unlink()
     with pytest.raises(UserError, match="weren't listed"):
         YT.build_command(link, YT.validate({}), c)
+
+
+@pytest.mark.parametrize("times", [0, 1, 2])
+async def test_a_player_in_a_page_behind_a_password_is_asked_for_without_it(tmp_path, times):
+    """yt-dlp tells another site's player in a page that page's link, password and all, as it asks
+    for it: so it's to say what's in a page behind a password, not to follow it. What that is, or
+    where its page leads on (once), is asked for without it, but to sign in to its own server:
+    however many times over it's encoded in there."""
+    login, clean = "me:p%40s3cret@", "https://files.test/page"
+    link = f"https://{login}files.test/page"
+    c, given = ctx(tmp_path, url=link), []
+
+    def saying(link: str, page: str) -> str:  # (which page it's in)
+        for _ in range(times):
+            page = quote(page, safe="")
+        return f"{link}?in={page}&x=1#page={page}"
+
+    next_ = f"https://{login}files.test/next"
+    leads = {
+        link: saying(next_, link),
+        saying(next_, clean): saying("https://player.test/1", next_),
+        (round_ := f"https://{login}files.test/round"): round_,
+    }
+
+    async def run(argv: list[str], **_: Any) -> str:
+        if "--batch-file" in argv:
+            assert Path(argv[2]).name == "ytdlp_run.py"
+            return json.dumps({"_type": "url", "url": leads[secret(argv, "--batch-file").strip()]})
+        assert Path(argv[0]).name == "yt-dlp"
+        given.append(json.loads(secret(argv, "--load-info-json"))["url"])
+        return json.dumps({"id": "1", "title": "Lecture"})
+
+    items = await YT.list_items(link, YT.validate({}), c, run)
+    assert [item.key for item in items] == ["1"]
+    await YT.list_items(round_, YT.validate({}), c, run)
+    player = saying("https://player.test/1", "https://files.test/next")
+    assert given == [player, "https://files.test/round"]
+
+
+async def test_ytdlp_follows_nothing_from_a_page_behind_a_password_for_its_title(tmp_path):
+    """Its title's looked up as it waits: a player in the page would be told the password too."""
+    ran = []
+
+    async def run(argv: list[str], **_: Any) -> str:
+        ran.append(Path(argv[2]).name == "ytdlp_run.py")
+        return '{"title": "Page"}'
+
+    for link in ("https://me:s3cret@files.test/page", "https://files.test/page"):
+        assert await YT.find_title(link, YT.validate({}), ctx(tmp_path, url=link), run) == "Page"
+    assert ran == [True, False]
 
 
 @pytest.mark.parametrize(

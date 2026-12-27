@@ -115,6 +115,13 @@ class _FileHandler(http.server.BaseHTTPRequestHandler):
     def do_GET(self) -> None:
         self._serve(head=False)
 
+    def do_POST(self) -> None:  # (a player's page asking what to play: ``_player``)
+        body = self.rfile.read(int(self.headers.get("Content-Length") or 0)).decode()
+        self.server.requests.append((self.command, self.path, {**self.headers, "body": body}))
+        video = json.loads(body)["getPlayerOptionsRequest"]["ResourceId"]
+        plays = json.dumps(_plays(self.headers.get("Host", ""), video))
+        self._send_bytes(plays.encode(), "application/json", head=False)
+
     def _serve(self, head: bool) -> None:
         parts = urlsplit(self.path)
         query = parse_qs(parts.query)
@@ -203,6 +210,16 @@ class _FileHandler(http.server.BaseHTTPRequestHandler):
                 blue = "/pics/blue/pic.png"
                 page = re.sub(rf'src="[^"]*{blue}', f'src="{blue}?redirect={on[0]}{blue}', page)
             self._send_bytes(page.encode(), "text/html", head)
+            return
+        if parts.path == "/player.html":  # its videos in players of another site's (``at``)
+            page = "".join(  # (in single quotes: links as they are, for the image's checks)
+                f"<iframe src='{query['at'][0]}/Mediasite/Play/{n:032x}'></iframe>"
+                for n in range(int(query.get("players", ["1"])[0]))
+            )
+            self._send_bytes(page.encode(), "text/html", head)
+            return
+        if parts.path.startswith("/Mediasite/Play/"):  # (a kind of player that any site may have)
+            self._send_bytes(b"<title>Player</title>", "text/html", head)
             return
         if match := re.fullmatch(r"/pics/(\w+)/\w+\.(?:png|v\d+)", parts.path):  # in that color
             self._send_bytes(picture(match[1]), "image/png", head)
@@ -447,6 +464,13 @@ def picture(color: str, size: tuple[int, int] = (800, 600)) -> bytes:
     buf = io.BytesIO()
     Image.new("RGB", size, color).save(buf, "PNG")
     return buf.getvalue()
+
+
+def _plays(host: str, video: str) -> dict[str, Any]:
+    """What a player (``/player.html``'s) plays, as Mediasite says it."""
+    file = {"Location": f"http://{host}/videos/{video[-4:]}.mp4?seconds=2", "MimeType": "video/mp4"}
+    streams = [{"StreamType": 0, "VideoUrls": [file | {"MediaType": "MP4"}]}]
+    return {"d": {"Presentation": {"Title": f"Lecture {video[-1]}", "Streams": streams}}}
 
 
 def _feed(host: str, query: dict[str, list[str]]) -> str:

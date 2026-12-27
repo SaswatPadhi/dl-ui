@@ -605,11 +605,12 @@ class Downloader:
         can't say. ``run`` is as for ``list_items``."""
         return None
 
-    def listed_source(self, item: Item) -> bool:
+    def listed_source(self, item: Item, link: str = "") -> bool:
         """Whether a file's video (for its clips: ``preview_source``) and picture come from the
         links its listing found, which may expire (sites sign theirs): one turned down as if it
         had is found again by listing the job's files again. Not where its tool finds the video
-        anew each time (a playlist's listed as a link to it: yt-dlp extracts it again)."""
+        anew each time (a playlist's listed as a link to it: yt-dlp extracts it again). ``link``:
+        its job's."""
         return False
 
     def listed_link(self, item: Item, link: str = "") -> bool:
@@ -617,12 +618,12 @@ class Downloader:
         picture's, or its page's, which doesn't expire, but which a site may have made for who
         asked all the same: not for another profile, so (``RunContext.anothers``). ``link``: its
         job's."""
-        return self.listed_source(item)
+        return self.listed_source(item, link)
 
-    def downloads_listed(self, item: Item) -> bool:
+    def downloads_listed(self, item: Item, link: str = "") -> bool:
         """Whether a run downloads a file from the links its listing found, which may expire:
         found again by listing the job's files again before it runs, once they're old."""
-        return self.listed_source(item) and not self.reads_again
+        return self.listed_source(item, link) and not self.reads_again
 
     def gone_keys(self, ctx: RunContext) -> dict[str, str]:
         """Keys of the items whose site no longer has them, with why: they aren't
