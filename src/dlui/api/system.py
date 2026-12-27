@@ -15,6 +15,7 @@ from pydantic import BaseModel, Field
 
 from dlui import __version__
 from dlui.api.common import MAX_URLS, Route, Svc, is_link, list_cookies, with_scheme
+from dlui.api.dupes import sets_count
 from dlui.api.proxies import proxies_payload
 from dlui.downloaders.auto import Preference
 from dlui.events import CLOSED
@@ -70,6 +71,7 @@ async def state_payload(svc: Services) -> dict[str, Any]:
         "auto_defaults": Preference().public(),
         "trash": await svc.trash.summary(),
         "tasks": await svc.manager.tasks.count(),  # (the navbar's; then as it changes: "tasks")
+        "sets": sets_count(svc),  # (the navbar's too; then "sets")
     }
 
 

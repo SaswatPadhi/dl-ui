@@ -11,6 +11,7 @@ from typing import Any
 
 from PIL import Image
 
+from dlui.api import dupes
 from dlui.queue import copies
 from tests.support.servers import scene
 from tests.web.conftest import (
@@ -38,6 +39,9 @@ SETS = """() => [...document.querySelectorAll('#files-list [data-idx]')]
 SAID = """() => { const btn = document.querySelector('#sets-trash');
   return [document.querySelector('#sets-summary').textContent, btn.disabled ? null : btn.innerText]
     .map((said) => said && said.trim().replaceAll('\\u00a0', ' ')); }"""
+# What the navbar's button for them says on its corner ('': nothing)
+BADGE = """() => { const badge = document.querySelector('#dupes-count');
+  return badge.classList.contains('d-none') ? '' : badge.textContent; }"""
 
 
 def here(path: str, size: int, **more: Any) -> dict:
@@ -563,6 +567,34 @@ def test_exact_extras_go_and_come_back_as_the_server_has_them(browser, monkeypat
         page.click("#sets-trash")
         page.wait_for_selector("#files-none :text-is('No duplicates')")
         assert there() == ["a/sunset.png"]
+        page.context.close()
+        assert not page.errors
+
+
+def test_the_navbar_counts_the_sets_as_the_server_says(browser, monkeypatch):
+    """The navbar's count of the sets of copies is the server's: as they're found, as the page
+    opens, then as they change (a copy deleted, then another's); the page never asks for them."""
+    monkeypatch.setattr(copies, "FIRST_WALK", 0)
+    monkeypatch.setattr(copies, "AGAIN_AFTER", 0.05)
+    monkeypatch.setattr(dupes, "READY", 0.05)
+    kept = {}
+    for name, n in (("sunset", 1), ("harbour", 3)):
+        scene(n).save(pic := io.BytesIO(), "PNG")
+        kept |= {f"a/{name}.png": pic.getvalue(), f"b/{name}.png": pic.getvalue()}
+    with serve(kept=kept) as site:
+        page = open_page(browser, site.url, DESKTOP)
+        asked: list[Any] = []
+        page.on("request", lambda request: "/api/dupes" in request.url and asked.append(request))
+        until(page, f"() => ({BADGE})() === '2'", timeout=20000)
+        assert page.get_attribute("#open-dupes", "title") == "Duplicates (2)"
+        page.reload()  # (told as it opens)
+        page.wait_for_selector("#conn.ok")
+        until(page, f"() => ({BADGE})() === '2'")
+        for path, said in (("b/sunset.png", "1"), ("b/harbour.png", "")):
+            page.evaluate("(path) => fetch(`api/files/${path}`, { method: 'DELETE' })", path)
+            until(page, f"() => ({BADGE})() === '{said}'", timeout=10000)
+        assert page.get_attribute("#open-dupes", "title") == "Duplicates"
+        assert not asked
         page.context.close()
         assert not page.errors
 

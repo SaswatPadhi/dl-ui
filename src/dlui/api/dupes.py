@@ -219,12 +219,14 @@ async def get_dupes(
 
 @dataclass
 class _Sets:
-    """The sets of copies as they were last listed (since ``at``; it took ``took`` s)."""
+    """The sets of copies as they were last listed (since ``at``; it took ``took`` s), and how many
+    there were."""
 
     answer: Tagged
     as_of: tuple[int, bool, int]
     at: float
     took: float
+    count: int
 
     def same(self, copies: Copies) -> bool:
         """Whether they're the same still."""
@@ -297,10 +299,21 @@ def _again(svc: Services) -> asyncio.Task[_Sets]:
 async def _list(svc: Services) -> _Sets:
     copies = svc.manager.copies
     as_of, began = _as_of(copies), time.monotonic()
-    answer = await asyncio.to_thread(Tagged, {"sets": await _sets(svc), "comparing": as_of[1]})
+    sets = await _sets(svc)
+    answer = await asyncio.to_thread(Tagged, {"sets": sets, "comparing": as_of[1]})
     now = time.monotonic()
-    was = _listed[copies] = _Sets(answer, as_of, now, now - began)
+    told = sets_count(svc)
+    was = _listed[copies] = _Sets(answer, as_of, now, now - began, len(sets))
+    if was.count != told:
+        svc.bus.publish("sets", {"count": was.count})
     return was
+
+
+def sets_count(svc: Services) -> int:
+    """How many sets of copies there are, as they were last listed: the navbar's count (in the
+    state that a page is sent first, then as it changes: "sets")."""
+    was = _listed.get(svc.manager.copies)
+    return was.count if was else 0
 
 
 async def _sets(svc: Services) -> list[dict[str, Any]]:

@@ -18,7 +18,8 @@ import { clipOf, keyOf, likeness, openDupes, pictureOf, refOf, sayGone } from ".
 import { baseName, current, hollow, keyOf as keyOrder, nameQuery, openWindow, plural, put, UNFOUND } from "./files.js";
 import { FolderFiles, numberOf, POLL } from "./folderfiles.js";
 import { layers } from "./layers.js";
-import { $, api, bytes, inParts, same, storage, toast } from "./util.js";
+import { on, state } from "./state.js";
+import { $, api, bytes, compact, inParts, same, storage, toast } from "./util.js";
 
 const POLL_MOST = 5000;
 const MANY = 5000; // sets: looked through once typing stops a moment
@@ -281,6 +282,17 @@ class Sets extends FolderFiles {
   }
 }
 
-$("#open-dupes").innerHTML = ICON;
+$("#open-dupes").insertAdjacentHTML("afterbegin", ICON);
 $("#open-dupes").addEventListener("click", () => openWindow(new Sets()));
+
+/** How many sets of copies there are, on the navbar's button for them (short, as Tasks' count): as the
+ * server says, in the state it sends first, then as that changes. */
+on("sets", () => {
+  const badge = $("#dupes-count");
+  const button = badge.closest("button");
+  badge.textContent = compact(state.sets);
+  badge.classList.toggle("d-none", !state.sets);
+  button.title = state.sets ? `Duplicates (${state.sets.toLocaleString()})` : "Duplicates";
+  button.setAttribute("aria-label", button.title);
+});
 $("#sets-trash").addEventListener("click", () => current.clean());

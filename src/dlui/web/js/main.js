@@ -104,7 +104,7 @@ document.addEventListener("focusin", (ev) => {
 const HANDLERS = {
   state(s) {
     Object.assign(state, s, { jobs: new Map(s.jobs.map((j) => [j.id, came(j)])), ahead: Date.parse(s.now) - Date.now() });
-    ["tools", "proxies", "queue", "jobs", "auto", "trash", "tasks"].forEach((topic) => emit(topic));
+    ["tools", "proxies", "queue", "jobs", "auto", "trash", "tasks", "sets"].forEach((topic) => emit(topic));
     opened = performance.now();
     setConnected(true);
   },
@@ -143,6 +143,10 @@ const HANDLERS = {
   tasks({ count }) { // (how many, as that changes)
     state.tasks = count;
     emit("tasks");
+  },
+  sets({ count }) { // (how many sets of copies, as that changes)
+    state.sets = count;
+    emit("sets");
   },
   browser(status) { // (dl-ui's own, for file hosts: it's there, or gone)
     state.tools = state.tools.map((tool) => (tool.status ? { ...tool, status } : tool));
