@@ -100,20 +100,20 @@ main *:not(.urls *, .urls-layer *) { scroll-margin-top: calc(var(--banner-height
   background-size: 10px 8px; text-overflow: ellipsis; } /* (a name cut short: … where the browser does it) */
 /* Its chip in a button that looks like the browser's own list, and a menu of chips (a list can't
    show them). A name too long is cut short with "…". */
-.proxy-picker { min-width: 0; }
-.proxy-picker > .form-select { display: flex; align-items: center; white-space: nowrap; overflow: hidden; text-align: start;
+.chip-picker { min-width: 0; }
+.chip-picker > .form-select { display: flex; align-items: center; white-space: nowrap; overflow: hidden; text-align: start;
   min-height: calc(1.5em + .5rem + 2px); } /* (as tall as a list of its size, whose line is taller than a chip) */
-.proxy-picker > .form-select > span { display: flex; min-width: 0; }
-.proxy-picker .form-select .badge { font-size: inherit; --bs-badge-padding-y: .2em; --bs-badge-padding-x: .45em; min-width: 0;
+.chip-picker > .form-select > span { display: flex; min-width: 0; }
+.chip-picker .form-select .badge { font-size: inherit; --bs-badge-padding-y: .2em; --bs-badge-padding-x: .45em; min-width: 0;
   overflow: hidden; text-overflow: ellipsis; }
-.proxy-menu { --bs-dropdown-min-width: 100%; max-width: min(20rem, calc(100vw - 1.5rem)); font-size: .8125rem; }
-.proxy-menu .dropdown-item { display: flex; align-items: center; gap: .4rem; padding: .35rem .75rem .35rem .5rem; }
-.proxy-menu .dropdown-item[aria-checked="true"] { background: var(--bs-tertiary-bg); color: var(--bs-body-color); }
-.proxy-menu .dropdown-item:active { background: var(--bs-secondary-bg); color: var(--bs-body-color); }
-.proxy-menu .check { visibility: hidden; flex: none; }
-.proxy-menu [aria-checked="true"] .check { visibility: visible; }
-.proxy-menu .badge { font-size: .75rem; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-.proxy-menu .star { color: var(--bs-warning); font-size: .75rem; flex: none; }
+.chip-menu { --bs-dropdown-min-width: 100%; max-width: min(20rem, calc(100vw - 1.5rem)); font-size: .8125rem; }
+.chip-menu .dropdown-item { display: flex; align-items: center; gap: .4rem; padding: .35rem .75rem .35rem .5rem; }
+.chip-menu .dropdown-item[aria-checked="true"] { background: var(--bs-tertiary-bg); color: var(--bs-body-color); }
+.chip-menu .dropdown-item:active { background: var(--bs-secondary-bg); color: var(--bs-body-color); }
+.chip-menu .check { visibility: hidden; flex: none; }
+.chip-menu [aria-checked="true"] .check { visibility: visible; }
+.chip-menu .badge { font-size: .75rem; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.chip-menu .star { color: var(--bs-warning); font-size: .75rem; flex: none; }
 
 /* Tool options carry their label inside the box, like the proxy picker. */
 .opt.input-group { width: auto; flex: 0 1 auto; }

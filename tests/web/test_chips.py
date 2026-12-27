@@ -315,7 +315,7 @@ def test_chips_hold_what_they_hold_on_their_middle_line(browser, monkeypatch):
         check("#tasks-modal")
         page.keyboard.press("Escape")
         page.wait_for_selector("#tasks-modal", state="hidden")
-        page.click(".proxy-picker > .form-select")
+        page.click("#proxy-toggle")
         page.wait_for_selector("#proxy-menu.show")
         check("#proxy-menu")
         page.keyboard.press("Escape")
