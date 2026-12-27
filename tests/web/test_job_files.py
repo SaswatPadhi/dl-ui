@@ -137,6 +137,51 @@ def test_a_file_tapped_opens_its_window_and_its_box_chooses_it(browser):
         assert not page.errors
 
 
+def test_a_pictures_window_shows_what_the_server_knows_of_it(browser):
+    """A picture's window asks the server what it knows of it past its listing, once, and shows
+    it as it comes: its size, when, with which camera and lens, its exposure, where. A PDF's asks
+    nothing."""
+    said = {
+        "width": 4080, "height": 3072, "taken": "2026-07-01T10:29:00", "camera": "Google Pixel 8",
+        "lens": "Pixel 8 back camera 6.9mm f/1.68", "aperture": 1.7, "shutter": 1 / 640,
+        "iso": 45, "place": [36.62, -121.9],
+    }  # fmt: skip
+    files = [Item("a", "a.jpg"), Item("b", "b.pdf")]
+    with serve(jobs=[gallery()], items={"done00": files}) as site:
+        page = open_page(browser, site.url, DESKTOP)
+        asks = []
+
+        def about(route):
+            asks.append(route.request.url)
+            route.fulfill(json=said)
+
+        page.route("**/items/*/about", about)
+        page.evaluate("() => localStorage.setItem('dlui.files.view', '\"list\"')")
+        page.click(CARD)
+        page.click(f"{row('a.jpg')} .name-clamp")
+        until(page, f"() => ({FACTS})().includes('Pixel 8 back camera 6.9mm f/1.68')")
+        facts = page.evaluate(FACTS)
+        for shown in (
+            "4080",
+            "3072",
+            "2026",
+            "Google Pixel 8",
+            "1.7",
+            "1/640",
+            "45",
+            "36.62",
+            "121.90",
+        ):
+            assert shown in facts, facts
+        page.keyboard.press("ArrowRight")
+        until(page, f"() => ({ABOUT})() === 'b.pdf'")
+        page.keyboard.press("ArrowLeft")
+        until(page, f"() => ({FACTS})().includes('Google Pixel 8')")
+        assert len(asks) == 1 and "/items/0/about" in asks[0]
+        page.context.close()
+        assert not page.errors
+
+
 def test_a_jobs_files_and_folders_go_to_the_trash_and_back(browser):
     """🗑 on a job's downloaded file, and on its folder: to the trash, no longer chosen, those of
     the folder left to download neither; each one's Undo puts it back as it was. ⚡ downloads a

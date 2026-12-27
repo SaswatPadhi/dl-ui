@@ -498,6 +498,13 @@ class GalleryDl(Downloader):
     def listed_source(self, item: Item, link: str = "") -> bool:
         return True  # (its listed URL)
 
+    def picture_source(self, item: Item, ctx: RunContext) -> Media | None:
+        """The file itself, at its listed link, with the link's credentials there."""
+        if not (item.url and _web(item.url)):
+            return None
+        own, headers = self.asks_with(item, item.url, ctx)
+        return Media(item.url, headers, args=own)
+
     def parse_line(
         self, line: str, stream: str, state: JobState, ctx: RunContext
     ) -> bool | str | None:

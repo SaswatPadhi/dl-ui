@@ -183,6 +183,19 @@ async def get_thumb(job_id: str, idx: IndexParam, svc: Svc) -> FileResponse:
     return await kept(await svc.manager.pictures.thumbnail(job_id, idx), svc, "image/webp")
 
 
+@router.get("/jobs/{job_id}/items/{idx}/about")
+async def get_about(job_id: str, idx: IndexParam, svc: Svc) -> dict[str, Any]:
+    """What's known of a listed file past its listing, for its window. Of a picture: ``width``
+    and ``height`` (as it's shown, turned as it says), and from its EXIF ``taken`` (as its
+    camera's clock said: "2026-07-01T10:29:00"), ``camera``, ``lens``, ``aperture`` (its
+    f-number), ``shutter`` (in seconds), ``iso`` and ``place`` ([latitude, longitude]), those it
+    says: looked at as its picture is fetched from its site (its first 64 KB, and a part further
+    on where those say), else now, before anything else of its job's pictures and clips. Of a
+    video: its ``width`` and ``height``, found as its clips are cut, else now. Empty where nothing
+    is known, or can be (its server sends nothing but all of a file, say)."""
+    return await svc.manager.pictures.known(job_id, idx)
+
+
 @router.get("/jobs/{job_id}/items/{idx}/preview/{n}")
 async def get_preview(
     job_id: str, idx: IndexParam, n: Annotated[int, PathParam(ge=0, lt=MOST_CLIPS)], svc: Svc

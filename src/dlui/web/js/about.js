@@ -1,9 +1,11 @@
 // A file of a download that isn't downloaded, nor being downloaded, tapped in its file picker: what's
 // known of it, in a window over the picker. Above, a video's clips play one after another, as its tile's
 // do (its strip under them: a segment tapped, that clip over and over), else its picture shows, whole,
-// else an icon of its kind; under that, what's known of it: its name, its folder, its kind, size, length
-// and date, what's become of it (failed; unavailable, and why; deleted; in the trash; new), and its
-// duplicates (tapped: their window). At its foot, Choose (as its box) and Download now (as its ⚡). ←/→,
+// else an icon of its kind; under that, what's known of it: its name, its folder, its kind, size, length,
+// resolution and date; a picture's EXIF (when it was taken, by which camera and lens, its exposure,
+// where), as the server says (GET .../about: kept, else looked at as it's asked for, first); what's
+// become of it (failed; unavailable, and why; deleted; in the trash; new), and its duplicates (tapped:
+// their window). At its foot, Choose (as its box) and Download now (as its ⚡). ←/→,
 // a swipe sideways or the arrows at its sides (where there's a mouse) go through the others the picker
 // shows whose windows these are, in its order. ✕, Esc, back or a click beside it close it: the file shown
 // last has the focus in the picker then (in view).
@@ -13,7 +15,7 @@ import { dotsOf } from "./clips.js";
 import { openDupes } from "./dupes.js";
 import { baseName, clips, noPreview, tiles } from "./files.js";
 import { copiesOf } from "./layers.js";
-import { $, bytes, day, duration, esc, format } from "./util.js";
+import { $, api, bytes, day, duration, esc, format } from "./util.js";
 
 const dialog = $("#about");
 const title = $("#about-name");
@@ -27,6 +29,7 @@ let files = null; // the picker it's over (jobfiles.js)
 let list = []; // the files to go through, by their numbers, as the picker shows them
 let at = 0; // the one shown
 const asked = new Set(); // those downloaded now (⚡) since it opened: its ⚡ is gone
+const known = new Map(); // idx -> what the server knows of it past its listing (its about), since it opened
 
 // A file's kind, by its name's extension: its word and its icon (as Downloads' for the same kinds); a few
 // formats by their own names
@@ -64,13 +67,14 @@ function dated(iso) {
   return Number.isNaN(date.getTime()) ? "" : format(date, { year: "numeric", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
 }
 
-const said = (word) => word.charAt(0).toUpperCase() + word.slice(1);
+const capital = (word) => word.charAt(0).toUpperCase() + word.slice(1);
 
 /** Open it on ``idxs[start]`` of the picker ``picker``, the others of ``idxs`` to go through. */
 export function openAbout(picker, idxs, start) {
   files = picker;
   list = idxs;
   asked.clear();
+  known.clear();
   if (!dialog.open) {
     dialog.showModal();
     opened(dialog);
@@ -91,6 +95,7 @@ function show(i) {
   draw(it);
   tell(it);
   foot(it);
+  learn(it);
   for (const btn of dialog.querySelectorAll("[data-go]")) {
     const to = at + Number(btn.dataset.go);
     btn.disabled = to < 0 || to >= list.length;
@@ -113,21 +118,58 @@ function draw(it) {
   else clips.stop(); // (another's: a tile's, or the file's before)
 }
 
-/** What's known of it: name, folder, kind, size, length, date, what's become of it, its duplicates. */
+/** What the server knows of a picture or a video past its listing, asked for once: shown as it comes. */
+function learn(it) {
+  if (known.has(it.idx) || !(it.preview || /-(image|play)$/.test(kindOf(it.name)[1]))) return;
+  known.set(it.idx, {}); // (asked for)
+  const picker = files;
+  api(`/jobs/${picker.jobId}/items/${it.idx}/about`).then((said) => {
+    if (files !== picker || !said || typeof said !== "object") return;
+    known.set(it.idx, said);
+    const shown = files.entry(list[at]);
+    if (shown?.idx === it.idx) tell(shown);
+  }).catch(() => known.delete(it.idx)); // (asked again as it's shown again)
+}
+
+/** "ƒ/1.7 · 1/640 s · ISO 45", of what it says of its exposure. */
+function exposure({ aperture, shutter, iso }) {
+  const time = shutter >= 1 ? `${+shutter.toFixed(1)} s` : shutter > 0 ? `1/${Math.round(1 / shutter)} s` : "";
+  return [aperture && `ƒ/${aperture}`, time, iso && `ISO ${iso}`].filter(Boolean).join(" · ");
+}
+
+/** "36.62° N, 121.90° W". */
+const place = ([lat, lon]) => `${Math.abs(lat).toFixed(2)}° ${lat < 0 ? "S" : "N"}, ${Math.abs(lon).toFixed(2)}° ${lon < 0 ? "W" : "E"}`;
+
+/** When a picture was taken, as its camera's clock said (no time zone: as it is). */
+function taken(iso) {
+  const [y, mo, d, h, mi] = String(iso).split(/\D/).map(Number);
+  const date = new Date(y, mo - 1, d, h, mi);
+  return Number.isNaN(date.getTime()) ? "" : format(date, { year: "numeric", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
+}
+
+/** What's known of it: name, folder, kind, size, length, resolution, date, its EXIF's, what's become
+ * of it, its duplicates. */
 function tell(it) {
   const folder = files.folderOf(it);
   const [icon, word, color] = files.mark(it);
   const dupes = files.dupesOf(it);
+  const said = known.get(it.idx) || {};
   const rows = [
     ["Name", esc(baseName(it.name))],
     folder && ["In", esc(folder)],
     ["Type", esc(kindOf(it.name)[0])],
     it.size != null && ["Size", esc(bytes(it.size))],
     it.duration && ["Duration", esc(duration(it.duration))],
+    said.width && said.height && ["Resolution", esc(`${said.width} × ${said.height}`)],
     it.date && ["Date", esc(dated(it.date))],
-    word && ["Status", `<span class="${color}"><i class="bi ${icon}" aria-hidden="true"></i> ${esc(said(word))}${
+    said.taken && ["Taken", esc(taken(said.taken))],
+    said.camera && ["Camera", esc(said.camera)],
+    said.lens && ["Lens", esc(said.lens)],
+    (said.aperture || said.shutter || said.iso) && ["Exposure", esc(exposure(said))],
+    Array.isArray(said.place) && ["Location", esc(place(said.place))],
+    word && ["Status", `<span class="${color}"><i class="bi ${icon}" aria-hidden="true"></i> ${esc(capital(word))}${
       typeof it.gone === "string" && it.gone ? `: ${esc(it.gone)}` : ""}</span>`],
-    dupes && ["Duplicates", `<button type="button" class="btn btn-link p-0 about-dupes">${esc(said(copiesOf(...dupes)))}</button>`],
+    dupes && ["Duplicates", `<button type="button" class="btn btn-link p-0 about-dupes">${esc(capital(copiesOf(...dupes)))}</button>`],
   ];
   facts.innerHTML = rows.filter(Boolean).map(([name, value]) => `<div><dt>${name}</dt><dd>${value}</dd></div>`).join("");
 }

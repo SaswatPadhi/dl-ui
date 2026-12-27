@@ -1,7 +1,9 @@
 """A job's files' pictures and clips: those a page asks for, and the first files' ahead of time. A
 picture comes from its site (thumbs), and a clip is cut from the video there (previews); a
-downloaded file's are made from it, once for every window (peeks). All are kept with the
-downloads."""
+downloaded file's are made from it, once for every window (peeks). What's known of a file past its
+listing comes with them: what a picture says of itself (its size, its EXIF: about), looked at as
+its picture is fetched from its site, and a video's size, as its clips are cut. All are kept with
+the downloads."""
 
 from __future__ import annotations
 
@@ -10,8 +12,10 @@ import collections
 import contextlib
 import functools
 import itertools
+import json
 import logging
 import math
+import os
 import time
 from collections import deque
 from collections.abc import Awaitable, Callable, Iterator
@@ -25,7 +29,8 @@ from dlui.disk import browse, peeks
 from dlui.downloaders import Downloader, Item, Media, RunContext, mega
 from dlui.downloaders.base import downloaded_path
 from dlui.errors import JobError, NoSourceNow, OverQuota
-from dlui.media import previews
+from dlui.media import about, previews
+from dlui.media.ends import Part
 from dlui.media.previews import (
     NO_CLIPS,
     Choice,
@@ -152,6 +157,10 @@ class Pictures:
         self._profile_gen: dict[str, int] = {}  # bumped when a profile's proxy changes
         self.peeks: peeks.Peeks | None = None  # the downloaded files' own, by path
         self.quiet: set[Path] = set()  # being fetched while their profiles are idle (quietly)
+        # What pictures say of themselves, being looked at (by job id and file key: known), and
+        # those of them that a window asks for, which go first
+        self._learning: dict[tuple[str, str], asyncio.Task] = {}
+        self._first: set[tuple[str, str]] = set()
 
     async def thumbnail(self, job_id: str, idx: int, rank: int = 0) -> Path:
         """A small picture of a listed file (see _picture), fetched or made once: before those
@@ -230,6 +239,8 @@ class Pictures:
             return await thumbnail(
                 f"video:{item.key}", ctx, folder, slots, item.name, fallback=fallback
             )
+        if tool and not item.done and not tool.whole(item):  # (its picture isn't the file itself)
+            self._learn_later(job, tool, ctx, item)
         if tool and tool.own_picture(item):  # (MEGA's: encrypted)
             get = functools.partial(tool.fetch_picture, item, ctx)
             return await thumbnail(
@@ -367,6 +378,197 @@ class Pictures:
             with contextlib.suppress(JobError):  # (removed meanwhile)
                 await self.manager.listings.recount(job_id)
 
+    # --- what's known of a file past its listing ------------------------------------------------
+
+    async def known(self, job_id: str, idx: int) -> dict[str, object]:
+        """What's known of a listed file past its listing, for its window: a picture's size and
+        EXIF (``about.look``: looked at as its picture's fetched from its site, else now, before
+        anything else of its job's pictures and clips), a video's size (as its clips are cut).
+        Empty where nothing is, or can be."""
+        job = await self.manager.get_job(job_id)
+        item = await self.store.get_item(job_id, idx)
+        if not item:
+            raise JobError("No such file", 404)
+        if (kept := await asyncio.to_thread(self._known, job.id, item)) is not None:
+            return kept
+        tool = self.registry.find(job.tool)
+        if not (tool and (about.picture(item.name) or tool.previews(item))):
+            return {}
+        _, ctx = await self.commands.context(job)
+        return await self._learn(job, tool, ctx, item, first=True) or {}
+
+    def _known_path(self, job_id: str, item: Item) -> Path:
+        return self.folder(job_id) / "about" / f"{thumb_id(f'about:{item.key}')}.json"
+
+    def _known(self, job_id: str, item: Item) -> dict[str, object] | None:
+        """What's kept of what's known of a file; None if nothing has been looked at."""
+        with contextlib.suppress(OSError, ValueError):
+            if data := safefs.read(self._known_path(job_id, item), self.settings.download_dir):
+                said = json.loads(data)
+                return said if isinstance(said, dict) else None
+        return None
+
+    def _keep_known(self, job_id: str, item: Item, said: dict[str, object]) -> None:
+        path, root = self._known_path(job_id, item), self.settings.download_dir
+        with contextlib.suppress(OSError):  # (no download folder: looked at again next time)
+            makedirs(path.parent, root)
+            safefs.write(path, root, json.dumps((self._known(job_id, item) or {}) | said))
+
+    def _learn_later(self, job: Job, tool: Downloader, ctx: RunContext, item: Item) -> None:
+        """What a picture says of itself, looked at in the background (``_learn``)."""
+        if about.picture(item.name):
+            self._learning_of(job, tool, ctx, item)
+
+    async def _learn(
+        self, job: Job, tool: Downloader, ctx: RunContext, item: Item, first: bool = False
+    ) -> dict[str, object] | None:
+        """What a picture says of itself (``_looked``), looked at once, however often it's asked:
+        ``first``, its window's asking, before whatever else of its job's pictures and clips
+        waits (also if it was waiting already), else after them all."""
+        key = (job.id, item.key)
+        if first:
+            self._first.add(key)
+        task = self._learning_of(job, tool, ctx, item)
+        try:
+            return await asyncio.shield(task)  # (looked at on, for later, if this asking goes away)
+        except asyncio.CancelledError:
+            if (me := asyncio.current_task()) and me.cancelling():
+                raise
+            return None  # (its job's route changed, say)
+
+    def _learning_of(self, job: Job, tool: Downloader, ctx: RunContext, item: Item) -> asyncio.Task:
+        key = (job.id, item.key)
+        if not (task := self._learning.get(key)):
+            task = self._learning[key] = asyncio.create_task(self._looked(job, tool, ctx, item))
+
+            def done(_: asyncio.Task) -> None:
+                self._learning.pop(key, None)
+                self._first.discard(key)
+
+            task.add_done_callback(done)
+        return task
+
+    async def _looked(
+        self, job: Job, tool: Downloader, ctx: RunContext, item: Item
+    ) -> dict[str, object] | None:
+        """What a picture says of itself, kept (nothing, of one whose server sends nothing but all
+        of it); None if it couldn't be looked at just now (its server refused, say)."""
+        key = (job.id, item.key)
+        if (kept := await asyncio.to_thread(self._known, job.id, item)) is not None:
+            return kept
+        look = self._look if about.picture(item.name) else self._measure
+        try:
+            async with self._turns_of(job.id, PICTURES)(lambda: -2 if key in self._first else 3):
+                said = await look(job, tool, ctx, item, first=key in self._first)
+        except Unseekable:
+            said = {}  # (for good)
+        except OverQuota as exc:  # its profile's MEGA downloads, clips and pictures wait
+            await self.manager.quotas.note(job.proxy_id, mega.quota_until(exc.wait))
+            return None
+        except Exception as exc:  # (its server refused, say: looked at again next time)
+            log.info("job %s: nothing known yet of %s: %s", job.id, item.name, exc)
+            return None
+        if said is not None:
+            await asyncio.to_thread(self._keep_known, job.id, item, said)
+        return said
+
+    async def _look(
+        self, job: Job, tool: Downloader, ctx: RunContext, item: Item, first: bool = False
+    ) -> dict[str, object] | None:
+        """``about.look`` of a picture: of its file, downloaded; else of its site's, its first
+        about.HEAD bytes fetched as its page would ask for it, then a part where those say (a
+        WebP's EXIF, say). Nothing of one its tool can't fetch a part of; None of one not to be
+        fetched now (another profile's link; MEGA's, as its clips: while Settings spares its
+        quota, or, but for its window's asking, ``first``, ahead of time without
+        ``prefetch_quota``)."""
+        root = ctx.download_dir
+        if item.done and (here := await asyncio.to_thread(downloaded_path, tool, ctx, item)):
+
+            def read_here(at: int, size: int) -> bytes:
+                fd = safefs.opened(here, root, resolve=safefs.LINKS)
+                try:
+                    return os.pread(fd, size, at)
+                finally:
+                    os.close(fd)
+
+            def look_here() -> dict[str, object]:
+                fd = safefs.opened(here, root, resolve=safefs.LINKS)
+                try:
+                    size = os.fstat(fd).st_size
+                finally:
+                    os.close(fd)
+                return about.look(read_here, size)
+
+            return await asyncio.to_thread(look_here)
+        if ctx.anothers(item) or self._spared(tool, first):
+            return None
+        if tool.quota and self.manager.quotas.until(job.proxy_id):
+            return None  # (over MEGA's transfer quota: its download waits too)
+        media = await tool.file_source(
+            item,
+            job.options,
+            ctx,
+            lambda argv: self.commands.capture(
+                job.id, argv, ctx, "finding a file", quiet=True, idle=True
+            ),
+        ) or tool.picture_source(item, ctx)
+        if media is None or media.size == 0:
+            return {}
+        start = Part(start=0, stop=min(about.HEAD, media.size or about.HEAD))  # (MEGA's: no more)
+        data, _, total = await previews.fetch_part(media, ctx, start, about.HEAD, "image")
+        loop = asyncio.get_running_loop()
+
+        def read(at: int, size: int) -> bytes:  # (its start, fetched already; then a part)
+            if at == 0 and size <= len(data):
+                return data[:size]
+            part = Part(start=at, stop=at + size)
+            asked = previews.fetch_part(media, ctx, part, size, "image")
+            try:
+                return asyncio.run_coroutine_threadsafe(asked, loop).result(timeout=120)[0]
+            except (OSError, TimeoutError):  # (what its start said stands)
+                return b""
+
+        return await asyncio.to_thread(about.look, read, total)
+
+    async def _measure(
+        self, job: Job, tool: Downloader, ctx: RunContext, item: Item, first: bool = False
+    ) -> dict[str, object] | None:
+        """A video's size (``previews.dimensions``): of its file, downloaded; else of the video its
+        tool finds, through the relay. None where it isn't to be fetched now (as ``_look``)."""
+        root = ctx.download_dir
+        if item.done and (here := await asyncio.to_thread(downloaded_path, tool, ctx, item)):
+            return dict(await previews.dimensions(f"file:{here}", root))
+        if ctx.anothers(item) or self._spared(tool, first):
+            return None
+        if tool.quota and self.manager.quotas.until(job.proxy_id):
+            return None
+        if (video := await self._source(job, tool, ctx, item)) is None:
+            return {}
+        async with self.relay.serving(video, ctx) as url:
+            return dict(await previews.dimensions(url, root))
+
+    @staticmethod
+    def _spared(tool: Downloader, first: bool) -> bool:
+        """Whether a site's quota (MEGA's) is spared what's known of its files, as their clips:
+        unless Settings has those clips (``spared``), and, ahead of time (not ``first``, for a
+        window), unless it has them ahead of time too (``prefetch_quota``)."""
+        chosen = previews.chosen
+        return previews.spared(tool.quota, done=False) or (
+            tool.quota and not first and not chosen.prefetch_quota
+        )
+
+    async def _measured(self, job_id: str, item: Item, url: str, root: Path) -> None:
+        """A video's size, found once (a clip of it just cut: what it says of itself is in the
+        relay's hands still, or in its file) and kept."""
+        if await asyncio.to_thread(self._known, job_id, item) is not None:
+            return
+        try:
+            said = await previews.dimensions(url, root)
+        except Exception as exc:  # (never its clip's: that's cut)
+            log.info("job %s: no size of %s yet: %s", job_id, item.name, exc)
+            return
+        await asyncio.to_thread(self._keep_known, job_id, item, dict(said))
+
     async def preview(self, job_id: str, idx: int, n: int) -> Path:
         """Clip ``n`` of a listed video, from across it (cut first if need be, through the
         job's proxy); there are a few, or one of a short video. The file asked for last goes
@@ -461,6 +663,7 @@ class Pictures:
                         if not (n < len(at) and await cut(file, at[n], path, root)):
                             return None
                         frames_later(path, root, at[n], what)  # (once it's shown)
+                        await self._measured(job.id, item, file, root)
                         return path
                     if previews.spared(tool.quota, done=False):  # (Settings: not MEGA's)
                         return None
@@ -482,6 +685,7 @@ class Pictures:
                                 await self.relay.fetched(url, at[n], root)
                                 if await cut(url, at[n], path, root):
                                     frames_later(path, root, at[n], what)  # (once it's shown)
+                                    await self._measured(job.id, item, url, root)
                                     return path
                             self.relay.check(url)  # (a part that didn't come: not none, for now)
                             return None  # (none from past its end)
@@ -591,6 +795,8 @@ class Pictures:
         stop_fetching(self.folder(job_id) / "thumbs")
         for key in [key for key in self._clips if key[0] == job_id]:
             self._clips[key].cancel()
+        for key in [key for key in self._learning if key[0] == job_id]:
+            self._learning[key].cancel()
         for key in [key for key in self._sources if key[0] == job_id]:
             del self._sources[key]
         self.relay.forget()

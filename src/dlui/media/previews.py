@@ -744,6 +744,27 @@ async def length(url: str, root: Path) -> float | None:
     raise OSError(f"ffprobe couldn't read the video: {err}")
 
 
+async def dimensions(url: str, root: Path) -> dict[str, int]:
+    """How big the picture of the video at ``url`` (the relay's, or a downloaded file's, in the
+    downloads: ``root``) is, as it's shown (turned as it says): ``width`` and ``height``; nothing
+    if it doesn't say. Raises OSError if ffprobe couldn't read it."""
+    shown = "stream=width,height:stream_side_data=rotation:stream_tags=rotate"
+    args = ["-v", "error", *_only(url), "-select_streams", "v:0", "-show_entries", shown]
+    code, out, err = await _run("ffprobe", *args, "-of", "json", url, url=url, root=root)
+    if code:
+        raise OSError(f"ffprobe couldn't read the video: {err}")
+    with contextlib.suppress(ValueError, TypeError, KeyError, IndexError, AttributeError):
+        stream = json.loads(out)["streams"][0]
+        width, height = int(stream["width"]), int(stream["height"])
+        turns = [side.get("rotation") for side in stream.get("side_data_list", [])]
+        turns.append(stream.get("tags", {}).get("rotate"))
+        turn = next((int(float(t)) for t in turns if t is not None), 0)
+        if width > 0 and height > 0:
+            width, height = (height, width) if turn % 180 else (width, height)
+            return {"width": width, "height": height}
+    return {}
+
+
 async def frame(url: str, at: float, path: Path | int, size: int, root: Path) -> bool:
     """Write a picture from ``at`` seconds into the video at ``url`` (a downloaded file's) to
     ``path`` (dl-ui's, in the downloads: ``root``; or a file in memory: its descriptor), as PNG,

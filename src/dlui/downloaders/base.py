@@ -605,6 +605,12 @@ class Downloader:
         can't say. ``run`` is as for ``list_items``."""
         return None
 
+    def picture_source(self, item: Item, ctx: RunContext) -> Media | None:
+        """Where a listed picture can be fetched from, part by part, for what it says of itself
+        (``media.about``), by a tool with no ``file_source``: at its listed link, as its picture
+        would be fetched (``asks_with``), where that's the file itself. None where it isn't."""
+        return None
+
     def listed_source(self, item: Item, link: str = "") -> bool:
         """Whether a file's video (for its clips: ``preview_source``) and picture come from the
         links its listing found, which may expire (sites sign theirs): one turned down as if it

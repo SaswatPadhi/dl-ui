@@ -425,6 +425,10 @@ def test_pictures_and_clips_before_its_files_are_downloaded(client, settings, me
     assert any(start % (16 * 1024) for start, _ in spans), spans  # (where FFmpeg seeks)
     asked = [command.get("a") for command in api_commands(mega)]
     assert asked.count("ufa") == 2 and asked.count("g") == 1, asked  # (a source: kept a while)
+    # What a picture says of itself, not looked at ahead of time (its quota): its window's asking,
+    # its start, as its clips are (Settings' clips_quota)
+    assert client.get(f"{base}/{files['red.jpg']['idx']}/about").status_code == 200
+    assert (red.handle, (0, 3)) in parts(mega)
     assert not (settings.download_dir / "mega").exists() or not any(
         path.is_file() for path in (settings.download_dir / "mega").rglob("*")
     )
