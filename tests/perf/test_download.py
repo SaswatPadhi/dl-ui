@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 import http.server
+import itertools
 import json
 import math
 import random
 import shutil
+import statistics
 import threading
 import time
 from collections.abc import Callable
@@ -65,23 +67,25 @@ def test_the_last_files_of_thousands(
         job = dlui.ask("/api/jobs", link)[0][0]["id"]
 
         def work(of: Callable[[], float], start: int, end: int) -> float:
-            """The seconds of a core that a hundred files take, from one that comes to another."""
+            """The seconds of a core that a hundred files take, from one that comes to another: the
+            median of three parts (in one of them, dl-ui may find the folder's other files)."""
             marks = []
-            for count in (start, end):
+            for count in (start, (2 * start + end) // 3, (start + 2 * end) // 3, end):
                 while site.sent < count:
                     assert not (said := dlui.ask(f"/api/jobs/{job}")[0])["error"], said["error"]
                     time.sleep(0.1)
                 marks.append((site.sent, of()))
-            (first, before), (last, after) = marks
-            if first == last:  # (so slow that they had all come before it was there)
-                return math.inf
-            return 100 * (after - before) / (last - first)
+            return statistics.median(  # (none came: it was so slow that they all had by then)
+                100 * (after - before) / (last - first) if last > first else math.inf
+                for (first, before), (last, after) in itertools.pairwise(marks)
+            )
 
         of_dlui = work(dlui.cpu, 30, COMING // 2)
         steps = Steps(browser, dlui.url, "")
         steps.page.click(f".job[data-id='{job}'] .job-open")
         steps.settles(THERE, FADED_IN)
-        of_page = work(steps.busy, site.sent + 10, COMING - 10)
+        late = site.sent > COMING - 60  # (its window took so long that nearly all had come)
+        of_page = math.inf if late else work(steps.busy, site.sent, COMING - 10)
         while (said := dlui.ask(f"/api/jobs/{job}")[0])["status"] != "completed":
             time.sleep(0.2)
         assert said["listing"]["done"] == FILES
