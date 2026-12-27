@@ -6,6 +6,7 @@ keeps, whatever the tool does. This is dl-ui's side of it:
 - ``spawn``: start a process in its jail.
 - ``Secret``: an argument that names a file in memory, for what a command line mustn't say
   (any process can read one).
+- ``Held``: an argument that names a file dl-ui has open already (one in memory, say).
 - ``Listener``: an argument that names a socket on 127.0.0.1, for a process to serve what's in its
   own jail (``downloaders.httpproxy``).
 - ``Broker``: answers the jails' ``connect()`` calls. Where the jail may go, it connects a
@@ -34,6 +35,7 @@ import json
 import logging
 import os
 import platform
+import resource
 import select
 import shutil
 import site
@@ -583,6 +585,19 @@ class Secret(str):
         return secret
 
 
+class Held(str):
+    """An argument that names a file dl-ui has open already (``fd``, dl-ui's to close), after
+    ``option``, if it's one's; or, of a folder, what's in it (``rest``). The process has it open
+    too, as /proc/self/fd/N."""
+
+    fd: int
+
+    def __new__(cls, fd: int, option: str = "", rest: str = "") -> Held:
+        held = super().__new__(cls, f"{option}/proc/self/fd/{fd}{rest}")
+        held.fd = fd
+        return held
+
+
 class Listener(str):
     """An argument that names a socket (its descriptor) on 127.0.0.1, listening, for the process
     to serve another it starts in its jail (an HTTP proxy, for a tool that can't use SOCKS):
@@ -608,11 +623,13 @@ def _memfd(secret: Secret) -> int:
 
 
 async def spawn(
-    argv: list[str], jail: Jail, *, env: dict[str, str], **kwargs
+    argv: list[str], jail: Jail, *, env: dict[str, str], memory: int | None = None, **kwargs
 ) -> asyncio.subprocess.Process:
     """``asyncio.create_subprocess_exec(*argv, env=env, **kwargs)``, in ``jail``. A tool
     that isn't installed raises ``FileNotFoundError``, as it does. Each ``Secret`` in
-    ``argv`` becomes a file of the process's own, each ``Listener`` a socket it listens at."""
+    ``argv`` becomes a file of the process's own, each ``Listener`` a socket it listens at, and
+    each ``Held`` stays open in it. ``memory``: the bytes it may have, at most; where the machine
+    has none left all the same, it's the first to go."""
     if not shutil.which(argv[0], path=env.get("PATH")):
         raise FileNotFoundError(errno.ENOENT, os.strerror(errno.ENOENT), argv[0])
     jail.loop = asyncio.get_running_loop()
@@ -624,6 +641,8 @@ async def spawn(
                 given.append(fd := _memfd(arg))
                 stack.callback(os.close, fd)
                 arg = f"/proc/self/fd/{fd}"
+            elif isinstance(arg, Held):
+                given.append(arg.fd)
             elif isinstance(arg, Listener):
                 listener = stack.enter_context(socket.create_server(("127.0.0.1", 0)))
                 given.append(listener.fileno())
@@ -666,11 +685,20 @@ async def spawn(
                 pass_fds=(theirs.fileno(), *given, *held),
                 **kwargs,
             )
+            if memory is not None:
+                _bounded(proc.pid, memory)
         finally:
             theirs.close()
         for listener in await _listener(ours):
             broker.watch(listener, jail)
     return proc
+
+
+def _bounded(pid: int, memory: int) -> None:
+    """A process's memory (its own from here on, the tool's too), as ``spawn`` has it."""
+    with contextlib.suppress(OSError):  # (gone already)
+        resource.prlimit(pid, resource.RLIMIT_AS, (memory, memory))
+        Path(f"/proc/{pid}/oom_score_adj").write_text("1000")
 
 
 async def _listener(sock: socket.socket) -> list[int]:

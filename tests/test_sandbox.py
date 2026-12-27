@@ -767,6 +767,27 @@ def test_viewings_work_has_the_lowest_priorities(monkeypatch):
 
 
 @jailed
+def test_a_process_has_so_much_memory_and_a_file_thats_open():
+    """What unpacks a stranger's archive: it has no more than it's given, and is the first to go
+    where the machine has none left. It reads a file dl-ui has open, which has no name."""
+
+    held = os.memfd_create("held")
+    os.write(held, b"held ")
+
+    async def run(memory: int | None) -> str:
+        takes = "dd if=/dev/zero of=/dev/null bs=300M count=1 2>/dev/null && echo 300 MB"
+        reads = 'cat "$1"; cat /proc/self/oom_score_adj'
+        argv = ["/bin/sh", "-c", f"{reads}; {takes}", "sh", sandbox.Held(held)]
+        jail, pipe = sandbox.Jail(to=frozenset(), what="the jail's tests"), asyncio.subprocess.PIPE
+        proc = await sandbox.spawn(argv, jail, env=ENV, memory=memory, stdout=pipe)
+        return (await proc.communicate())[0].decode()
+
+    assert asyncio.run(run(200 << 20)) == "held 1000\n"
+    assert asyncio.run(run(None)).endswith("\n300 MB\n")
+    os.close(held)
+
+
+@jailed
 def test_a_secret_is_its_process_own_to_read():
     """A ``Secret`` (a proxy's password, in a tool's config file) is a file in memory, which
     its process reads as often as it likes, and those it starts if it passes them it: off
