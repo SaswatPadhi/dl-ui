@@ -18,7 +18,6 @@ let raw = ""; // the log as shown
 let cut = false; // only its last lines are shown (TAIL)
 const TAIL = 2000;
 let folds = new Map(); // a run's heading -> open, as the user left it
-let drawnFiles = "[]"; // the files shown with it
 let live = false; // it's refreshed as it goes
 let shownText = ""; // the runs shown, as text (to copy)
 // Which runs are shown, by kind: those that went well (exit code 0), and lookups of its title,
@@ -44,7 +43,6 @@ export function openLog(id) {
   current = id;
   raw = null;
   cut = false;
-  drawnFiles = "[]";
   folds = new Map();
   shownText = "";
   showShown([]);
@@ -149,7 +147,7 @@ function draw(text) {
   // Every run hidden by the eyes (how many, their button says: "0 of 9 runs")
   const empty = runs.some((r) => r.head) ? `<p class="text-body-secondary">No runs to show. <button type="button"
     class="btn btn-link btn-sm p-0 align-baseline" data-show-all>Show all</button></p>` : "";
-  box.innerHTML = files() + earlier + (shown.map((run) => {
+  box.innerHTML = earlier + (shown.map((run) => {
     if (!run.head) return run.lines.length ? `<pre>${body(run.lines)}</pre>` : "";
     const open = folds.get(run.head) ?? run === last;
     return `<details data-head="${esc(run.head)}"${open ? " open" : ""}>
@@ -203,23 +201,6 @@ $("#log-show-all").addEventListener("click", () => {
 });
 showEyes();
 
-/** Where the job's files were saved (in /downloads), folded first; as many as the queue knows of. */
-function files() {
-  const job = state.jobs.get(current);
-  const paths = job?.files || [];
-  if (!paths.length) return "";
-  const count = Math.max(job.file_count || 0, paths.length);
-  const more = count > paths.length ? `<li class="text-body-secondary">… and ${(count - paths.length).toLocaleString()} more</li>` : "";
-  const open = folds.get("files") ?? false;
-  // A listed job's are its last run's: the file picker has all of them
-  const last = job.listing?.state === "ready" && job.listing.done > count;
-  const what = last ? `Saved by its last run (${count.toLocaleString()} of ${job.listing.done.toLocaleString()})`
-    : count === 1 ? "Its file" : `Its files (${count.toLocaleString()})`;
-  return `<details data-head="files" class="log-files"${open ? " open" : ""}>
-    <summary>${what}<span class="log-when">In /downloads:</span></summary>
-    <ul>${paths.map((path) => `<li>${esc(path)}</li>`).join("")}${more}</ul></details>`;
-}
-
 /** Whether text in the log is selected (to copy, say): it isn't drawn anew meanwhile. */
 function selecting() {
   const selection = getSelection();
@@ -240,19 +221,17 @@ async function refresh(scrollToEnd) {
     const { body: text, headers } = await api(`/jobs/${id}/log?tail=${TAIL}`, { withHeaders: true });
     if (id !== current) return;
     const atEnd = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 40;
-    const saved = JSON.stringify(state.jobs.get(id)?.files || []);
-    const changed = text !== raw || saved !== drawnFiles;
+    const changed = text !== raw;
     held = changed && selecting();
     if (changed && !held) {
       raw = text;
       cut = headers.get("X-Log-Cut") === "1";
-      drawnFiles = saved;
       if (text.trim()) draw(text);
       else {
         shownText = "";
         showShown([]);
         updateCopy();
-        box.innerHTML = `${files()}(no output yet)`;
+        box.textContent = "(no output yet)";
       }
     } else if (live) { // how long runs have been running, in place
       for (const el of box.querySelectorAll("[data-since]")) el.textContent = took(el.dataset.since, new Date());

@@ -13,11 +13,9 @@ from dlui.serverlog import ServerLog
 from tests.web.conftest import DESKTOP, PHONE, finished_job, open_page, serve, settled, until
 
 
-def test_a_logs_runs_all_hidden_say_so_after_its_files(browser):
-    """A download's log, each of its runs hidden by the eyes: it says so, with Show all, after its
-    files as ever."""
+def test_a_logs_runs_all_hidden_say_so(browser):
+    """A download's log, each of its runs hidden by the eyes: it says so, with Show all."""
     job = finished_job(0)
-    job.files = ["got/00.bin"]
     with serve(jobs=[job]) as site:
         logs = site.downloads.parent / "config" / "logs"
         logs.mkdir(parents=True, exist_ok=True)
@@ -27,12 +25,11 @@ def test_a_logs_runs_all_hidden_say_so_after_its_files(browser):
         page = open_page(browser, site.url, DESKTOP)
         page.click('#jobs .job[data-id="done00"] .job-tool')
         page.click("#job-sheet-log")
-        runs = "() => document.querySelector('#log-text details:not(.log-files)')"
+        runs = "() => document.querySelector('#log-text details')"
         until(page, runs)
         page.click("#log-shown")
         page.click("#log-show-ok")
         until(page, "() => document.querySelector('#log-text [data-show-all]')")
-        assert page.is_visible("#log-text .log-files")
         page.click("#log-text [data-show-all]")
         until(page, runs)
         page.context.close()
