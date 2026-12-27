@@ -15,6 +15,7 @@ from PIL import Image
 from dlui.downloaders import Item
 from tests.web.conftest import (
     DESKTOP,
+    MORNING,
     NAMES,
     PHONE,
     add,
@@ -192,7 +193,7 @@ def test_a_wait_counts_down_once_its_close(browser):
     """A job that's to be tried again says when; from 5 minutes before, how long is left, each
     second; then that it's soon. By dl-ui's clock: this device's is an hour ahead."""
     with serve(finished=1) as site:
-        page = open_page(browser, site.url, DESKTOP, locale="en-US")
+        page = open_page(browser, site.url, DESKTOP, locale="en-US", timezone_id=MORNING)
         ahead = datetime.now(UTC) + timedelta(hours=1)
         page.clock.install(time=ahead)
         page.reload()

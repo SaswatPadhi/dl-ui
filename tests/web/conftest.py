@@ -13,6 +13,7 @@ import tempfile
 from collections.abc import Iterable, Iterator
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, NamedTuple
 
@@ -35,6 +36,8 @@ except ImportError:
 PASSWORD = "web-tests-pass"
 DESKTOP = {"width": 1280, "height": 900}
 PHONE = {"width": 390, "height": 844}
+# A time zone where it's 11 in the morning now: an hour from now is today there
+MORNING = f"Etc/GMT{datetime.now(UTC).hour - 11:+}"
 NOWHERE = "http://127.0.0.1:9/files/{}.bin"  # (nothing listens there: a lookup fails at once)
 # In CI's web jobs, no browser is a failure, not a skip
 REQUIRED = bool(os.environ.get("DLUI_WEB_TESTS"))

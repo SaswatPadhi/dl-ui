@@ -27,7 +27,7 @@ from dlui.filehosts.hosts import KNOWN, PLUGINS
 from dlui.jail import sandbox
 from tests.support.browser import StandIn, Visit
 from tests.support.servers import FileServer, picture, serve_app
-from tests.web.conftest import DESKTOP, PASSWORD, PHONE, Page, open_page, until
+from tests.web.conftest import DESKTOP, MORNING, PASSWORD, PHONE, Page, open_page, until
 
 LINKS = r"^https?://[^/]+/{}/(?<id>\w+)(/(?<name>[^/?#]+))?$"
 ASKS = "() => document.querySelector('#solve-box img') !== null"
@@ -384,7 +384,7 @@ def test_a_countdowns_end_is_when_it_is(solving: Solving) -> None:
         assert over.wait(30)
 
     solving.script = script
-    page = solving.page(DESKTOP)
+    page = solving.page(DESKTOP, timezone_id=MORNING)
     one, two = solving.add(page, "/one/a/a.rar", "/two/b/b.rar")
     page.click(f'.job[data-id="{one}"] .solve')
     feet = [page.locator(f'.job[data-id="{job}"] .foot') for job in (one, two)]
