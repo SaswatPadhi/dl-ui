@@ -51,8 +51,10 @@ const TITLES = {
 };
 // Shown among the files, numbered past them: ".." (this one), and a job's folders
 export const EXTRA = 2 ** 30;
-// A tile that plays as it's tapped (or Enter)
+// A tile that plays as it's tapped (or Enter); and an archive's, which opens, as a folder does (its
+// ``marks``)
 export const PLAYS = ' data-play tabindex="0"';
+export const OPENS = { keys: ' data-open tabindex="0"', icon: "bi-file-earmark-zip-fill" };
 
 export const parentOf = (path) => path.slice(0, Math.max(0, path.lastIndexOf("/")));
 export const join = (folder, name) => (folder && name ? `${folder}/${name}` : folder || name);
@@ -407,11 +409,12 @@ export class Files {
 
   /** A file. ``marks``, what's its kind's own: its class; its box, ticked (``on``) or one that can't be
    * (``off``); its buttons, ``top`` and ``bottom``; ``keys``, what it does as it's tapped, or has the
-   * focus; its ``name``; and in the list, a line ``under`` what's said of it. */
+   * focus; its ``name``; and in the list, an ``icon`` before that, and a line ``under`` what's said of
+   * it. */
   draw(it) {
     if (it.up) return this.drawUp(it);
     if (it.folder) return this.drawFolder(it);
-    const { cls = "", on = this.chosen.has(it.idx), off = false, top = "", bottom = "", keys = PLAYS, name = it.name, under = "" } = this.marks(it);
+    const { cls = "", on = this.chosen.has(it.idx), off = false, top = "", bottom = "", keys = PLAYS, name = it.name, icon = "", under = "" } = this.marks(it);
     const box = (of = "") => (`<input class="form-check-input ${of}" type="checkbox" id="file-${it.idx}"
     ${on ? "checked" : ""} ${off ? "disabled" : ""}>`);
     const dupes = this.dupesOf(it);
@@ -433,7 +436,7 @@ export class Files {
     </label>`;
     }
     // (its box and buttons centred on its lines; its copies' icon after its name)
-    const named = `<span class="name-clamp" title="${esc(it.name)}">${esc(name)}</span>`;
+    const named = `<span class="name-clamp" title="${esc(it.name)}">${icon && `<i class="bi ${icon} folder-icon" aria-hidden="true"></i>`}${esc(name)}</span>`;
     return `<label class="list-group-item d-flex gap-2 align-items-center file-row${cls}" data-idx="${it.idx}"${keys}>
       ${box("flex-shrink-0")}
       <span class="min-w-0 flex-grow-1">

@@ -5,11 +5,18 @@
 // folder has how big it is; pictures and clips are made as they come into view. Hidden items (a name
 // that starts with ".") and the tools' partial files are shown only by their eyes (in every folder); a
 // file still being written can't be chosen (Delete leaves it).
+//
+// An archive (a zip, a 7z, a RAR) opens as a folder, whose files are shown from inside it, nothing
+// unpacked: looked through, searched and played as any other, but nothing in it can be chosen, as nothing
+// in it can go. One with a password asks for it, once.
 
-import { address, baseName, current, folderDepth, hollow, join, keyOf, nameQuery, openWindow, parentOf, plural, show, stepBack, stepIn, UNFOUND } from "./files.js";
+import {
+  address, baseName, current, folderDepth, hollow, join, keyOf, modalEl, nameQuery, OPENS, openWindow, parentOf, plural, put, show, stepBack,
+  stepIn, tiles, UNFOUND,
+} from "./files.js";
 import { FolderFiles, listedSize, numberOf, POLL, savedAt } from "./folderfiles.js";
 import { Trash } from "./trash.js";
-import { $, api, bytes, failures, storage, toast, trashed } from "./util.js";
+import { $, api, bytes, esc, failures, storage, toast, trashed } from "./util.js";
 
 const POLL_MOST = 5000;
 const POLL_SEARCH = 3000;
@@ -22,6 +29,12 @@ const eyes = {
 const EYES = { hidden: "hidden items", partial: "partial items" };
 /** The eyes, as the server's asked for them ("&hidden=1"). */
 const shownBy = () => Object.entries(eyes).filter(([, on]) => on).map(([kind]) => `&${kind}=1`).join("");
+
+/** What an archive with a password asks for, in place of what's in it. In plain sight, as it's typed off
+ * a page, mostly, and is no one's own. */
+const LOCKED = hollow("bi-file-earmark-lock", '<span class="lock-said">This archive has a password</span>', `<form class="input-group input-group-sm unlock">
+  <input class="form-control" type="text" name="password" placeholder="Password" aria-label="Password" autocomplete="off" autocapitalize="off"
+    autocorrect="off" spellcheck="false" required><button class="btn btn-primary" type="submit">Open</button></form>`);
 
 /** Of files and folders chosen (a search's, from all over), those not in a folder that's chosen too:
  * they go with it. */
@@ -41,13 +54,16 @@ class Downloads extends FolderFiles {
   tag = null; // {of: "path\nsearch\neyes", etag}: its listing as last taken
   unchanged = 0; // the times in a row it was listed as it was
   counts = null; // how many there are, shown or not: {all, hidden, partial}, as the server says
+  archive = null; // the archive it's in, if it is, as the server says: {path, locked, error, missing, more}
 
   /** ``here``: the folder shown ("": the top), as the server names it; ``job``, where it's opened at a job's:
-   * {id, folder}. Else it's the one shown next time. */
-  constructor(here, job = null) {
+   * {id, folder}; ``visit``: come to from a job's files, to look into an archive of it. Else it's the one
+   * shown next time. */
+  constructor(here, job = null, visit = false) {
     super();
     this.here = here;
     this.job = job;
+    this.visit = visit;
   }
 
   get kind() { return "downloads"; }
@@ -62,11 +78,29 @@ class Downloads extends FolderFiles {
 
   get last() { return `${super.last}\n${nameQuery()}${shownBy()}`; } // (the server's asked for a search's finds)
 
-  kept(part) { return { ...super.kept(part), counts: this.counts }; }
+  kept(part) { return { ...super.kept(part), counts: this.counts, archive: this.archive }; }
 
   recall(was) {
     this.counts = was.counts;
+    this.inside(was.archive);
     super.recall(was);
+  }
+
+  /** In an archive now (or not, anymore): nothing to choose there, nor to delete; and what of it isn't
+   * there. */
+  inside(archive) {
+    this.archive = archive ?? null;
+    modalEl.classList.toggle("in-archive", Boolean(archive));
+    modalEl.classList.toggle("locked", Boolean(archive?.locked));
+    const { missing, more } = archive ?? {};
+    const lacks = [missing && `${missing} is missing`, more && `Only its first ${more.toLocaleString()} files are listed`].filter(Boolean).join(" · ");
+    $("#files-cut").classList.toggle("d-none", !lacks);
+    put("#files-cut", lacks && `<i class="bi bi-exclamation-triangle" aria-hidden="true"></i> ${esc(lacks)}`);
+  }
+
+  leave() {
+    super.leave();
+    modalEl.classList.remove("in-archive", "locked");
   }
 
   /** A file being written, chosen while it wasn't: no longer. */
@@ -76,12 +110,13 @@ class Downloads extends FolderFiles {
   }
 
   /** The same folder, opened again. */
-  anew() { return new Downloads(this.at, this.job); }
+  anew() { return new Downloads(this.at, this.job, this.visit); }
 
   get whose() { return this.job?.id ?? ""; }
 
   /** (A job's: in its folder, or below it, as that's where it's opened again.) */
   keepSearch(text) {
+    if (this.visit) return;
     const { folder } = this.job ?? {};
     if (!folder || `${this.at}/`.startsWith(`${folder}/`)) super.keepSearch(text);
   }
@@ -125,10 +160,11 @@ class Downloads extends FolderFiles {
     if (query !== nameQuery() || eyed !== shownBy()) return; // (another's typed, or an eye: on its way)
     this.unchanged = 0;
     this.counts = answer.counts;
+    this.inside(answer.archive);
     this.going = null;
     const moved = answer.path !== this.here;
     this.here = answer.path;
-    if (!this.job) { // (shown next time, with what's searched for there)
+    if (!this.job && !this.visit) { // (shown next time, with what's searched for there)
       storage.set(PATH, this.here);
       if (moved) this.keepSearch($("#files-filter").value);
     }
@@ -161,10 +197,13 @@ class Downloads extends FolderFiles {
   found() { return this.items; }
 
   none() {
+    if (this.archive?.locked) return LOCKED;
+    if (this.archive?.error) return hollow("bi-file-earmark-x", esc(this.archive.error));
     if (nameQuery()) return UNFOUND;
     if (this.counts?.all) { // (all of it hidden: how many, the eyes' button says)
       return hollow("bi-eye-slash", "No items to show", '<button type="button" class="btn btn-link btn-sm" data-show-everything>Show all</button>');
     }
+    if (this.archive?.path === this.here) return hollow("bi-file-earmark-zip", "This archive is empty");
     return hollow("bi-folder2-open", this.here ? "This folder is empty" : "Downloads is empty");
   }
 
@@ -201,19 +240,28 @@ class Downloads extends FolderFiles {
   // A file still being written (as its download says; of the tools' partial files, one of the same file's
   // too): no box to tick, Delete (nor the viewer's 🗑) leaves it
 
-  marks(it) { return it.writing ? { off: true } : {}; }
+  marks(it) {
+    if (it.later) return { cls: " later", keys: "" };
+    return { ...(it.writing && { off: true }), ...(it.kind === "archive" && !this.archive && OPENS) };
+  }
 
-  choosable(it) { return super.choosable(it) && !it.writing; }
+  mark(it) { return it.later ? ["bi-hourglass-split", "not downloaded yet", ""] : super.mark(it); }
 
-  flips(it) { return super.flips(it) && !it.writing; }
+  playable(it) { return !it.later && (it.kind !== "archive" || Boolean(this.archive)); }
 
-  pressable(it) { return super.pressable(it) && !it.writing; }
+  choosable(it) { return super.choosable(it) && !it.writing && !this.archive; }
 
-  deleting(it) { return it.writing && !this.chosen.size ? null : super.deleting(it); }
+  choosing(ev) { return !this.archive && super.choosing(ev); }
+
+  flips(it) { return super.flips(it) && !it.writing && !this.archive; }
+
+  pressable(it) { return super.pressable(it) && !it.writing && !this.archive; }
+
+  deleting(it) { return this.archive || (it.writing && !this.chosen.size) ? null : super.deleting(it); }
 
   partial(it) { return Boolean(it.writing); }
 
-  stays(it) { return Boolean(it.writing); }
+  stays(it) { return Boolean(it.writing || this.archive); }
 
   /** "All 12 items · 1.2 GB", or "5 of 12 shown · 1.1 GB" (and its eye shut) while some are hidden, on
    * the eyes' button, each eye with how many are of its kind; "Delete 1 folder, 2 files · 1.1 GB" (what's
@@ -280,6 +328,24 @@ export function openDownloads(job = null) {
   openWindow(new Downloads(job?.folder ?? storage.get(PATH, ""), job));
 }
 
+/** An archive of a job's, looked into where it is in the download folder, a step from the job's files:
+ * back, those again, as they were left. */
+export async function openArchive(files, it) {
+  let path;
+  try {
+    ({ path } = await api(`/jobs/${files.jobId}/items/${it.idx}/path`));
+  } catch (e) {
+    toast(e);
+    return;
+  }
+  if (current !== files) return; // (another window's shown by now)
+  files.was = { query: $("#files-filter").value, spot: tiles.spot(it.idx) };
+  stepIn({ kind: files.kind, key: files.key(files.at), depth: files.depth(files.at), back: () => show(files) });
+  const inside = new Downloads(path, null, true);
+  inside.was = { query: "" }; // (what's searched for there is another's)
+  show(inside);
+}
+
 /** Each eye: open while its items are shown, shut while they're hidden. */
 function showEyes() {
   for (const [kind, on] of Object.entries(eyes)) {
@@ -307,3 +373,23 @@ $("#downloads-show-all").addEventListener("click", () => setShown(Object.keys(ey
 $("#files-none").addEventListener("click", (ev) => {
   if (ev.target.closest("[data-show-everything]")) setShown(Object.keys(eyes), true);
 });
+// An archive's password, given: it's listed then, or it's the wrong one
+$("#files-none").addEventListener("submit", async (ev) => {
+  ev.preventDefault();
+  const { password } = ev.target.elements;
+  const { archive } = current;
+  password.classList.remove("is-invalid");
+  ev.submitter.disabled = true;
+  try {
+    await api("/files/unlock", { method: "POST", body: { path: archive.path, password: password.value } });
+    if (current.archive === archive) await current.list();
+  } catch (e) {
+    if (e.status !== 403) return toast(e);
+    ev.target.parentElement.querySelector(".lock-said").textContent = "Wrong password";
+    password.classList.add("is-invalid");
+    password.select();
+  } finally {
+    ev.submitter.disabled = false;
+  }
+});
+$("#files-none").addEventListener("input", (ev) => ev.target.classList.remove("is-invalid"));

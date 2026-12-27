@@ -677,7 +677,8 @@ dialog.viewer.zoomed .viewer-stage, dialog.viewer.zoomed .viewer-text { touch-ac
 .file-row { padding: .4rem .75rem; }
 /* A folder among the files: its icon (in the grid, as its picture), what's in it under its name;
    "..", the folder above, by name, with no box */
-.folder-row .folder-icon { margin-right: .4rem; color: #e0a526; }
+.file-row .folder-icon { margin-right: .4rem; color: var(--bs-secondary-color); } /* (an archive's) */
+.folder-row .folder-icon { color: #e0a526; }
 .up-row, .file-tile.up-tile, .file-tile.folder-tile { cursor: pointer; }
 .up-row .up-icon { flex-shrink: 0; width: 1em; text-align: center; color: var(--bs-secondary-color); }
 .file-tile:is(.up-tile, .folder-tile) .pic { font-size: 2.75rem; }
@@ -729,6 +730,12 @@ dialog.viewer.zoomed .viewer-stage, dialog.viewer.zoomed .viewer-text { touch-ac
 .hollow > .bi, .hollow > .layers { display: block; margin: 0 auto .5rem; font-size: 2.5rem; line-height: 1.2; }
 .hollow > .layers { width: 1em; height: 1.2em; }
 .hollow > .spinner-border { --bs-spinner-width: 2.5rem; --bs-spinner-height: 2.5rem; margin-bottom: .5rem; }
+.hollow > .unlock { width: 16rem; margin: .75rem auto 0; }
+/* In an archive nothing is chosen, as nothing in it can go: no boxes, no Delete, no trash. What of one
+   still downloading isn't there yet, faint */
+#files-modal.in-archive :is([aria-label="Select"], #files-trash, #files-delete, #files-list .form-check-input) { display: none; }
+#files-modal.locked .modal-footer > * { visibility: hidden; }
+.later { opacity: .5; cursor: default; }
 .files-grid { padding: .75rem; } /* its blocks: grids of --cols to a row (chosen) */
 .files-grid.bare { padding-block: 0; }
 .files-grid .files-block { display: grid; grid-template-columns: repeat(var(--cols, 4), minmax(0, 1fr)); gap: .5rem; }

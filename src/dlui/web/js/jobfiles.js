@@ -15,8 +15,9 @@
 // titles may have a "/": its tool says, ``folders``).
 
 import { ask } from "./ask.js";
+import { openArchive } from "./downloads.js";
 import {
-  address, baseName, current, entryAt, EXTRA, Files, hollow, join, list, modal, modalEl, nameQuery, noPreview, openWindow, parentOf, PLAYS,
+  address, baseName, current, entryAt, EXTRA, Files, hollow, join, list, modal, modalEl, nameQuery, noPreview, OPENS, openWindow, parentOf, PLAYS,
   plural, put, tiles, UNFOUND,
 } from "./files.js";
 import { endedWell, leftOut, on, profile, proxyBadge, siteBadge, state, toolBadge, UNTITLED } from "./state.js";
@@ -403,13 +404,14 @@ class JobFiles extends Files {
 
   marks(it) {
     const now = this.underWay(it);
+    const there = it.done || now; // (the one being downloaded, as far as it's there)
     return {
       cls: it.done ? " done" : now ? " busy" : it.gone ? " gone" : it.trashed ? " trashed" : it.deleted ? " deleted" : "",
       on: this.chosen.has(it.idx) || now,
       off: it.done || now || it.gone || this.one,
       top: it.done ? BIN : "",
       bottom: now ? this.ring(it) : nowable(this.job) && !it.done && !it.gone ? NOW : "",
-      keys: it.done || now ? PLAYS : "", // (the one being downloaded, as far as it's there)
+      ...(there && it.archive ? OPENS : { keys: there ? PLAYS : "" }),
       name: this.baseOf(it),
     };
   }
@@ -443,7 +445,7 @@ class JobFiles extends Files {
   /** A file as its copies are asked for (dupes.js): its job's, by its number. */
   copyOf(it) { return { job: this.jobId, idx: it.idx }; }
 
-  icon(it) { return it.duration || it.preview ? "bi-film" : "bi-file-earmark"; }
+  icon(it) { return it.duration || it.preview ? "bi-film" : it.archive ? "bi-file-earmark-zip" : "bi-file-earmark"; }
 
   where(it) {
     if (!nameQuery()) return "";
@@ -575,7 +577,12 @@ class JobFiles extends Files {
 
   clear() { return false; }
 
-  playable(it) { return (it.done || this.busy(it)) && !this.hides(it)[1]; }
+  playable(it) { return (it.done || this.busy(it)) && !it.archive && !this.hides(it)[1]; }
+
+  into(it) {
+    if (it.archive) openArchive(this, it);
+    else super.into(it);
+  }
 
   partial(it) { return !it.done; }
 

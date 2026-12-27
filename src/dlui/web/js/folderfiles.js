@@ -11,7 +11,7 @@ export const POLL = 1000; // ms between listings
 // A file with no picture: its kind's icon
 const ICONS = {
   image: "bi-file-earmark-image", video: "bi-file-earmark-play", audio: "bi-file-earmark-music",
-  pdf: "bi-file-earmark-pdf", page: "bi-filetype-html", text: "bi-file-earmark-text",
+  pdf: "bi-file-earmark-pdf", page: "bi-filetype-html", text: "bi-file-earmark-text", archive: "bi-file-earmark-zip",
 };
 
 // Each file and folder is numbered once for all (by its path, or its trash entry's id), so that what
