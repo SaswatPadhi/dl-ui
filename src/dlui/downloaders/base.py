@@ -32,6 +32,7 @@ from dlui.downloaders.rates import kept_rate, parse_rate
 from dlui.errors import UserError
 from dlui.jail import sandbox
 from dlui.proxies import ProxyProfile, curl_proxy_args, curl_quoted, redact, scrubbed_env
+from dlui.reasons import known
 
 _T = TypeVar("_T")
 
@@ -182,6 +183,28 @@ class RunContext:
 Details = tuple[list[str], Callable[[str], tuple[Item, dict[str, Any] | None] | None]] | None
 
 
+@dataclass(frozen=True)
+class LeftOut:
+    """A part of a link that its tool couldn't get at, so that its files aren't known: a folder its
+    server doesn't open, a post its site doesn't let it see."""
+
+    what: str  # in a word: "folder", "post"
+    why: str  # as its tool says it
+    some: bool = False  # one or more: how many isn't known (all that was left, say)
+
+
+def told(parts: Iterable[LeftOut]) -> list[dict[str, Any]]:
+    """What was left out, as a job's listing has it: how many (None: not known), of what, and why
+    in a few words (None: its log says), the most first."""
+    kinds: dict[tuple[str, str | None], int | None] = {}
+    for part in parts:
+        kind = part.what, known(part.why)
+        had = kinds.get(kind, 0)
+        kinds[kind] = None if part.some or had is None else had + 1
+    most_first = sorted(kinds.items(), key=lambda kind: -(kind[1] or sys.maxsize))
+    return [{"what": what, "count": count, "why": why} for (what, why), count in most_first]
+
+
 @dataclass
 class JobState:
     """Live state of a running job, updated by ``parse_line``."""
@@ -199,11 +222,13 @@ class JobState:
     failed: int = 0
     gone: dict[str, str] = field(default_factory=dict)
     failed_files: dict[str, str] = field(default_factory=dict)
+    left_out: list[LeftOut] = field(default_factory=list)  # (for a job whose files aren't listed)
     notes: dict[str, Any] = field(default_factory=dict)
     pid: int | None = None  # the tool's process, as it runs (its open files: /proc/<pid>/fd)
 
     def new_run(self) -> None:
         self.failed, self.gone, self.failed_files, self.notes, self.pid = 0, {}, {}, {}, None
+        self.left_out = []
 
     def update(self, **stats: Any) -> None:
         for key, value in stats.items():
@@ -448,6 +473,11 @@ class Downloader:
         """Where its last listing stopped short, by its limits, each with how far it went
         (an open directory's: ``{"files": 100000}``); none if it didn't."""
         return {}
+
+    def left_out(self, ctx: RunContext, said: list[str]) -> list[LeftOut]:
+        """What its last listing couldn't tell of (``said``: its commands' lines, but their
+        output): none if it went through all of its link."""
+        return []
 
     def listing_title(self, items: list[Item], ctx: RunContext) -> str | None:
         """The job's title, from what ``list_items`` found: a playlist's or gallery's

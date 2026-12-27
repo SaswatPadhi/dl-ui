@@ -368,11 +368,13 @@ def test_a_removed_downloads_part_is_carried_on_by_its_link(client, settings, fi
 
 
 def test_an_s3_bucket(client, settings, file_server):
-    """A bucket's keys, a page at a time; its folders' markers and a key that can't be a path left
-    out; each saved where it is: ``127.0.0.1/s3/<key>``."""
+    """A bucket's keys, a page at a time, but its folders' markers, each saved where it is:
+    ``127.0.0.1/s3/<key>``; a key that can't be a path is left out, and the download failed for
+    it."""
     job = queue(client, file_server.url("/s3/"))
     done = wait_job(client, job["id"], timeout=60)
-    assert done["status"] == "completed", client.get(f"/api/jobs/{job['id']}/log").text
+    left_out = [{"what": "file", "count": 1, "why": "Name can't be saved"}]
+    assert (done["status"], done["stats"]["left_out"]) == ("failed", left_out), done
     names = [item["name"] for item in items(client, job["id"])]
     assert names == ["docs/c d.txt", "photos/2024/b.bin", "photos/a.png", "top.txt"]
     top = settings.download_dir / "127.0.0.1" / "s3"
@@ -381,6 +383,51 @@ def test_an_s3_bucket(client, settings, file_server):
     assert not list(settings.download_dir.rglob("evil.txt"))
     log = client.get(f"/api/jobs/{job['id']}/log").text
     assert "/s3/x/../evil.txt: left out: its name can't be saved" in log
+
+
+@pytest.mark.parametrize(
+    ("status", "why", "waits"), [(403, "Access denied", False), (503, "Server error", True)]
+)
+def test_a_folder_that_isnt_opened_fails_the_download(client, file_server, status, why, waits):
+    """The rest of it downloaded, it's failed for the folder, and says why; or it waits to ask for
+    it again, if its server was busy; and it stays so, its choice saved again as it was. Its next
+    run lists its files again first, and gets those of the folder, opened meanwhile; listed again
+    by hand before that, they come chosen."""
+    file_server.refused["/od/nginx/sub/deep/d3/"] = status
+    job = queue(client, file_server.url("/od/nginx/sub/deep/"))
+    ended = (wait_retry if waits else wait_job)(client, job["id"])
+    assert (ended["status"], ended["error"]) == ("queued" if waits else "failed", None)
+    left_out = [{"what": "folder", "count": 1, "why": why}]
+    assert ended["stats"]["left_out"] == ended["listing"]["left_out"] == left_out
+    assert [(i["name"], i["done"]) for i in items(client, job["id"])] == [("x.bin", True)]
+    saved = client.put(f"/api/jobs/{job['id']}/items", json={"selected": [0]}).json()
+    assert (saved["status"], saved["retry_at"]) == (ended["status"], ended["retry_at"])
+
+    file_server.refused.clear()
+    if not waits:
+        refresh_listing(client, job["id"], ended["listing"])
+    client.post(f"/api/jobs/{job['id']}/retry", json={})
+    done = wait_job(client, job["id"])
+    assert (done["status"], done["listing"]["done"]) == ("completed", 2), done
+    assert "left_out" not in done["stats"]
+
+
+def test_a_folder_of_which_nothing_is_opened_says_why(client, file_server):
+    """No files to list: the folder in it that its server doesn't open is why."""
+    file_server.refused["/od/nginx/sub/deep/d3/d4/"] = 403
+    job = queue(client, file_server.url("/od/nginx/sub/deep/d3/"))
+    assert wait_retry(client, job["id"])["why"] == "Access denied"
+
+
+def test_a_choice_of_files_isnt_after_a_folder_that_isnt_opened(client, file_server):
+    """With files of the listing left out by choice, the download has all it's after."""
+    file_server.refused["/od/nginx/sub/"] = 403
+    job = queue(client, file_server.url("/od/nginx/"), paused=True)
+    assert wait_listed(client, job["id"])["listing"]["left_out"]
+    client.put(f"/api/jobs/{job['id']}/items", json={"selected": [0]})
+    client.post(f"/api/jobs/{job['id']}/resume")
+    done = wait_job(client, job["id"])
+    assert (done["status"], done["listing"]["done"]) == ("completed", 1), done
 
 
 def test_an_s3_buckets_folder(client, file_server):

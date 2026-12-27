@@ -14,7 +14,7 @@ import shlex
 import sys
 import time
 from collections.abc import Awaitable, Callable
-from dataclasses import replace
+from dataclasses import astuple, replace
 from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qsl, quote, unquote, urlsplit
@@ -29,6 +29,7 @@ from dlui.downloaders.base import (
     Folders,
     Item,
     JobState,
+    LeftOut,
     Media,
     RunContext,
     Unsuited,
@@ -72,7 +73,8 @@ from dlui.proxies import curl_proxy_args, curl_quoted
 # Runs the listing and the downloads for dl-ui (see there)
 _RUN = Path(__file__).with_name("opendir_run.py")
 _DONE = "done.jsonl"  # in the job's folder: the files saved (or there already), a JSON line each
-_CUT = "listing.json"  # in the job's folder: where its last listing stopped, if it did
+# In the job's folder: where its last listing stopped, if it did, and what it couldn't list
+_SHORT = "listing.json"
 _LIMITS = ("depth", "files", "folders")  # (its options': a listing stops at them)
 _VIDEOS = frozenset("mp4 m4v mov webm mkv ogv flv avi wmv".split())  # (gallery-dl's)
 # Pictures a browser shows (and dl-ui's jail decodes): fetched whole, they're downloads.
@@ -246,19 +248,21 @@ class OpenDirectory(Downloader):
             raise Unsuited(f"Not an open directory: {listing.unsuited}")
         if listing.error:
             raise UserError(f"Couldn't list the files: {listing.error}")
-        safefs.write(ctx.job_dir / _CUT, ctx.job_dir, json.dumps({"cut": listing.cut}))
+        short = {"cut": listing.cut, "left": [astuple(part) for part in listing.left_out]}
+        safefs.write(ctx.job_dir / _SHORT, ctx.job_dir, json.dumps(short))
         return items
 
     def cut_short(self, ctx: RunContext) -> dict[str, int]:
         """Where its last listing stopped, by its limits: {"files": 100000}, say."""
-        try:
-            said = json.loads(safefs.text(ctx.job_dir / _CUT, ctx.job_dir) or "{}")
-        except ValueError:
-            return {}
-        cut = said.get("cut") if isinstance(said, dict) else None
+        cut = _short(ctx).get("cut")
         if not isinstance(cut, dict):
             return {}
         return {k: v for k, v in cut.items() if k in _LIMITS and isinstance(v, int)}
+
+    def left_out(self, ctx: RunContext, said: list[str]) -> list[LeftOut]:
+        """The folders its server didn't list (all but links back to those above), and files whose
+        names can't be saved."""
+        return [LeftOut(*part) for part in _short(ctx).get("left", ())]
 
     def details_command(
         self, options: dict[str, Any], ctx: RunContext, items: list[Item]
@@ -526,6 +530,15 @@ class OpenDirectory(Downloader):
 # --- helpers ----------------------------------------------------------------------------------
 
 
+def _short(ctx: RunContext) -> dict[str, Any]:
+    """What a job's last listing fell short by (``_SHORT``)."""
+    try:
+        short = json.loads(safefs.text(ctx.job_dir / _SHORT, ctx.job_dir) or "{}")
+    except ValueError:
+        return {}
+    return short if isinstance(short, dict) else {}
+
+
 class _Listing:
     """The runner's listing, read a line at a time."""
 
@@ -534,6 +547,7 @@ class _Listing:
         self.unsuited: str | None = None
         self.error: str | None = None
         self.cut: dict[str, int] = {}
+        self.left_out: list[LeftOut] = []
         self.refused = 0  # files whose names can't be saved
 
     def read(self, line: str) -> Item | None:
@@ -554,6 +568,9 @@ class _Listing:
             self.error = str(said["error"])
         elif "cut" in said and isinstance(said["cut"], dict):
             self.cut = {str(k): int(v) for k, v in said["cut"].items()}
+        elif "left" in said:
+            some = said.get("some") is True
+            self.left_out.append(LeftOut(str(said["left"]), str(said.get("why")), some))
         elif "file" in said and self.base:
             return self.item(said)
         return None

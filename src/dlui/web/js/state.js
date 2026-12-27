@@ -84,10 +84,18 @@ export const secondsLeft = ({ solve, came: at }) =>
 export const here = (iso) => Date.parse(iso) - state.ahead;
 
 export const ACTIVE = new Set(["queued", "running"]);
-/** Whether a job's last run went through all of its files, though some failed, or its site no longer has them:
- * completed, failed for those alone (no error of its own), or waiting to try them again. */
+/** Whether a job's last run went through all of its files, though some failed, or its site no longer has them, or
+ * its tool couldn't get at some of its link: completed, failed for those alone (no error of its own), or waiting to
+ * try them again. */
 export const endedWell = (job) => job.status === "completed" || (job.status === "failed" && !job.error)
   || (job.status === "queued" && Boolean(job.stats?.retry_files));
+
+/** What of a job's link its tool couldn't get at (left_out, of its last run's stats or its listing), and why: "3 folders:
+ * access denied", "Some posts: members only"; or just "1 post skipped" (why, its log says). */
+export const leftOut = (parts) => (parts || []).map(({ what, count: n, why }, i) => {
+  const which = `${n == null ? (i ? "some" : "Some") : n.toLocaleString()} ${what}${n === 1 ? "" : "s"}`;
+  return why ? `${which}: ${why.replace(/^[A-Z](?=[a-z])/, (letter) => letter.toLowerCase())}` : `${which} skipped`;
+}).join(", ");
 
 /** Jobs in the queue's order, top first: new ones go on top, and only sorting moves them. */
 export const sortedJobs = () => [...state.jobs.values()].sort((a, b) => a.position - b.position);

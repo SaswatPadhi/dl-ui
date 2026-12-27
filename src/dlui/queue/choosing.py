@@ -181,11 +181,13 @@ class Choosing:
     async def _failed_no_more(self, job_id: str) -> None:
         """A job whose files that failed aren't chosen any more, none of them: ended, with the
         rest, completed (or failed, for those its site no longer has), if it was failed for them
-        or waits to try them again (unless it's running them meanwhile). Held as it is
-        (``JobManager.as_it_is``), by the caller."""
+        or waits to try them again (unless it's running them meanwhile, or it's so for a part of
+        its link that was left out). Held as it is (``JobManager.as_it_is``), by the caller."""
         counts = await self.store.item_counts(job_id)
         job = await self.manager.get_job(job_id)
         if counts["failed"] or not job.ended_well or job_id in self.manager.active:
+            return
+        if job.stats.get("left_out"):
             return
         if job.status == QUEUED:
             if await self.store.list_items(job_id, pending=True):  # (put back from the trash, say)

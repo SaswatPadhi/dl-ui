@@ -14,7 +14,8 @@ import { openFiles } from "./jobfiles.js";
 import { openOptions } from "./jobsheet.js";
 import { needsYou, openSolve } from "./solve.js";
 import {
-  ACTIVE, came, emit, endedWell, here, on, profile, proxyBadge, secondsLeft, siteBadge, sortedJobs, state, toolName, UNTITLED,
+  ACTIVE, came, emit, endedWell, here, leftOut, on, profile, proxyBadge, secondsLeft, siteBadge, sortedJobs, state, toolName,
+  UNTITLED,
 } from "./state.js";
 import {
   $, api, bytes, clock, compact, copyLink, duration, esc, eta, format, parseSpeed, speed, stamp, storage, toast,
@@ -168,11 +169,13 @@ function step(job) {
   return stage || pace || downloading?.length ? "Downloading" : "Starting";
 }
 
-/** Which of its files a job is without, and why: "1 file failed, 2 unavailable"; or passed by (there already). */
+/** Which of its files a job is without, and why: "1 file failed, 2 unavailable"; or passed by (there already); and what
+ * else of its link: "1 folder: access denied". */
 function lacking(job) {
   const passed = job.listing?.state !== "ready" && (job.status === "running" || endedWell(job)) ? job.stats?.files_skipped : 0;
-  return [[failedFiles(job), "failed"], [unavailable(job), "unavailable"], [passed, "skipped"]].filter(([n]) => n)
-    .map(([n, what], i) => `${i ? n.toLocaleString() : count(n, "file")} ${what}`).join(", ");
+  const files = [[failedFiles(job), "failed"], [unavailable(job), "unavailable"], [passed, "skipped"]].filter(([n]) => n)
+    .map(([n, what], i) => `${i ? n.toLocaleString() : count(n, "file")} ${what}`);
+  return [...files, leftOut(job.stats?.left_out)].filter(Boolean).join(", ");
 }
 
 /** What a file host's download says of its captcha: that it needs the user; where it is in line for its host
@@ -340,7 +343,8 @@ function actions(job) {
   const what = "Download the page it gave up on (to mend its host's recipe by)";
   const page = job.status === "failed" && job.stats?.page ? group(`<a class="btn btn-outline-secondary" href="api/jobs/${id}/page"
     download title="${what}" aria-label="${what}"><i class="bi bi-file-earmark-zip"></i></a>`) : "";
-  const again = [failedFiles(job) && "the files that failed", unavailable(job) && "the unavailable files"].filter(Boolean).join(" and ");
+  const again = [failedFiles(job) && "the files that failed", unavailable(job) && "the unavailable files",
+    job.stats?.left_out && "what was left out"].filter(Boolean).join(" and ");
   const toolItems = [{ id: "auto", name: "Auto" }, ...state.tools]
     .map((t) => `<li><button class="dropdown-item" type="button" data-action="retry" data-id="${id}" data-tool="${esc(t.id)}">
         ${esc(t.name)}${t.id === job.tool ? ' <span class="text-body-secondary">(same)</span>' : ""}</button></li>`)

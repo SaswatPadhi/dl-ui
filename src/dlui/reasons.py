@@ -17,7 +17,9 @@ _ROWS = (
     ("dl-ui out of date", r"^dl-ui is too old"),
     ("Web page, not a file", r"^a web page\b"),
     ("Not an open directory", r"^not an open directory"),
-    ("Can't read listing", r"^its listing isn't one\b|^not a bucket's listing"),
+    ("Can't read listing", r"^its listing isn't one\b|\bnot a (?:bucket's )?listing\b"),
+    ("Redirected", r"^it led elsewhere"),
+    ("Name can't be saved", r"^its name can't be saved"),
     ("Not installed", r"\bis(?:n't| not) installed$"),
     ("Too slow", r"^too slow\b"),
     ("Internal error", r"^internal error"),
@@ -94,9 +96,9 @@ _ROWS = (
     ("Certificate problem", r"certificate|\bSSL\b|\bTLS\b"),
     (
         "No answer",
-        r"timed? ?-?out|no answer|connection (?:refused|reset|aborted|error|broken)|unreachable"
-        r"|(?:could ?n.t|could not|failed to) connect|closed connection|\bETEMPUNAVAIL\b"
-        r"|\bEAGAIN\b",
+        r"\b408\b|timed? ?-?out|no answer|empty reply|unreachable"
+        r"|connection (?:refused|reset|aborted|error|broken)|closed connection"
+        r"|(?:could ?n.t|could not|failed to) connect|\bETEMPUNAVAIL\b|\bEAGAIN\b",
     ),
     ("Damaged", r"\bMAC mismatch\b"),
     (
@@ -116,6 +118,13 @@ _ROWS = (
     ("Can't list files", r"^couldn't list its files|^its files weren't listed"),
 )
 _MEANS = tuple((re.compile(words, re.I), means) for means, words in _ROWS)
+# Those that may be over by themselves, asked again a while later
+FOR_NOW = frozenset(
+    {
+        *("Too many requests", "Unavailable for now", "Proxy not answering", "Site not found"),
+        *("No answer", "Connection lost", "Server error"),
+    }
+)
 # Which part of the tool says so, of which video ("[youtube] dQw4w9WgXcQ: "), or as it did what; and
 # of an error that no row has words for, its kind ("HttpError: "), its links, and what to tell the
 # tool
@@ -128,15 +137,20 @@ _ADVICE = re.compile(
 _WORD = re.compile(r"[a-z]+(?![-\w])")  # (not a name: "gallery-dl")
 
 
+def known(error: str) -> str | None:
+    """What ``error`` means, by the words in it; None: none of the rows above has any."""
+    text = _FROM.sub("", error)
+    return next((means for words, means in _MEANS if words.search(text)), None)
+
+
 def short(error: str | None) -> str | None:
     """``error`` (a tool's, or dl-ui's own) in a few words, for people; None: there's none."""
     if not error:
         return None
-    text = _FROM.sub("", error)
-    for words, means in _MEANS:
-        if words.search(text):
-            return means
-    text = _LINK.sub("", _ADVICE.sub("", _KIND.sub("", text))).split("\n")[0].strip(" :.,;")
+    if means := known(error):
+        return means
+    text = _KIND.sub("", _FROM.sub("", error))
+    text = _LINK.sub("", _ADVICE.sub("", text)).split("\n")[0].strip(" :.,;")
     if len(text) > MOST:
         text = f"{text[:MOST].rsplit(' ', 1)[0].rstrip(' :.,;')}…"
     if _WORD.match(text):

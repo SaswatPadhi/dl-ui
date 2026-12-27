@@ -123,7 +123,8 @@ class _FileHandler(http.server.BaseHTTPRequestHandler):
             self.server.held.wait(30)
         if delay := float(query.get("delay", ["0"])[0]):  # a slow server
             time.sleep(delay)
-        if status := int(query.get("status", ["0"])[0]):  # a failing one
+        status = self.server.refused.get(parts.path) or int(query.get("status", ["0"])[0])
+        if status:  # a failing one
             self.send_error(status)
             return
         if head and "nohead" in query:  # one that only answers GET
@@ -475,6 +476,7 @@ class _FileHTTPServer(http.server.ThreadingHTTPServer):
     daemon_threads = True
     requests: list
     dropped: set[str]
+    refused: dict[str, int]
     held: threading.Event
 
     def handle_error(self, request: Any, client_address: Any) -> None:
@@ -498,12 +500,14 @@ class _Threaded:
 
 class FileServer(_Threaded):
     """Threaded HTTP file server on 127.0.0.1 with a random port. A request with ``hold`` in
-    its query is answered once ``held`` is set (30 s at most)."""
+    its query is answered once ``held`` is set (30 s at most); one for a path in ``refused``, with
+    the status that has for it."""
 
     def __init__(self) -> None:
         self._server = _FileHTTPServer(("127.0.0.1", 0), _FileHandler)
         self._server.requests = self.requests = []
         self._server.dropped = set()
+        self._server.refused = self.refused = {}
         self._server.held = self.held = threading.Event()
         self.port = self._server.server_address[1]
 

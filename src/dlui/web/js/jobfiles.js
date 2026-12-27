@@ -19,7 +19,7 @@ import {
   address, baseName, current, entryAt, EXTRA, Files, hollow, join, list, modal, modalEl, nameQuery, noPreview, openWindow, parentOf, PLAYS,
   plural, put, tiles, UNFOUND,
 } from "./files.js";
-import { endedWell, on, profile, proxyBadge, siteBadge, state, toolBadge, UNTITLED } from "./state.js";
+import { endedWell, leftOut, on, profile, proxyBadge, siteBadge, state, toolBadge, UNTITLED } from "./state.js";
 import { $, api, bytes, copyLink, esc, storage, toast } from "./util.js";
 
 const FINISHED = new Set(["completed", "failed", "cancelled"]);
@@ -383,8 +383,9 @@ class JobFiles extends Files {
       : `<span class="here${this.job?.title ? "" : " untitled"}">${title}</span>`;
   }
 
-  /** And its tag line: with which tool, from which site, on which profile; and where its listing's limits
-   * stopped it (more files are there): "Listed up to its limit: 100,000 files". */
+  /** And its tag line: with which tool, from which site, on which profile; and what its listing lacks: where its
+   * limits stopped it ("Listed up to its limit: 100,000 files"), and what it couldn't get at ("1 folder: access
+   * denied"). */
   heading() {
     const { job } = this;
     if (!this.shown || !job) return;
@@ -392,9 +393,10 @@ class JobFiles extends Files {
     const site = job.site ? ` from ${siteBadge(job.site)}` : "";
     put("#files-via", `with ${toolBadge(job.tool)}${site} on ${proxyBadge(profile(job.proxy))}`);
     const cut = Object.entries(job.listing?.cut || {}).map(([limit, n]) => `${n.toLocaleString()} ${CUT[limit] || limit}`);
-    $("#files-cut").classList.toggle("d-none", !cut.length);
-    put("#files-cut", cut.length ? `<i class="bi bi-exclamation-triangle" aria-hidden="true"></i> Listed up to its limit${
-      cut.length > 1 ? "s" : ""}: ${esc(cut.join(", "))}` : "");
+    const limits = cut.length && `Listed up to its limit${cut.length > 1 ? "s" : ""}: ${cut.join(", ")}`;
+    const lacks = [limits, leftOut(job.listing?.left_out)].filter(Boolean).join(" · ");
+    $("#files-cut").classList.toggle("d-none", !lacks);
+    put("#files-cut", lacks && `<i class="bi bi-exclamation-triangle" aria-hidden="true"></i> ${esc(lacks)}`);
   }
 
   marks(it) {

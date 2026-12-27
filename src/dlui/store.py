@@ -119,8 +119,8 @@ class Job:
     @property
     def ended_well(self) -> bool:
         """Whether its last run went through all of its files, though some failed, or its site no
-        longer has them: completed, failed for those alone (no error of its own), or waiting to
-        try them again."""
+        longer has them, or its tool couldn't get at some of its link: completed, failed for those
+        alone (no error of its own), or waiting to try them again."""
         if self.status == QUEUED:
             return RETRY_FILES in self.stats
         return self.status == COMPLETED or (self.status == FAILED and self.error is None)
@@ -381,10 +381,10 @@ class Store:
         return [Job.from_row(row) for row in rows]
 
     async def finish_waiting(self, job_id: str) -> Job | None:
-        """Mark a job that waits or is paused, and never ran, finished: its files listed and all
-        of those chosen downloaded (but unavailable ones: failed for those), any chosen.
-        Atomically, so not one claimed meanwhile. Its stats as a run's end has them (``saved``;
-        nothing asked for now). The job as it is then, or None if it isn't so."""
+        """Mark a job that waits or is paused, and never ran, finished: its files listed, nothing
+        of its link left out, and all of those chosen downloaded (but unavailable ones: failed for
+        those), any chosen. Atomically, so not one claimed meanwhile. Its stats as a run's end has
+        them (``saved``; nothing asked for now). The job as it is then, or None if it isn't so."""
         row = await self.db.fetchone(
             """
             UPDATE jobs
@@ -398,6 +398,7 @@ class Store:
                                        '$.grab', '$.first')
              WHERE id = ? AND status IN ('queued', 'paused') AND attempts = 0
                AND json_extract(listing, '$.state') = 'ready'
+               AND json_extract(listing, '$.left_out') IS NULL
                AND EXISTS (SELECT 1 FROM items WHERE job_id = jobs.id AND selected AND gone IS NULL)
                AND NOT EXISTS (SELECT 1 FROM items WHERE job_id = jobs.id
                                   AND selected AND NOT done AND gone IS NULL)

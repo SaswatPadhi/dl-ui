@@ -13,7 +13,7 @@ from collections.abc import Awaitable, Callable, Coroutine
 from typing import TYPE_CHECKING, Any
 
 from dlui.downloaders import Downloader, Item, RunContext
-from dlui.downloaders.base import Unsuited
+from dlui.downloaders.base import Unsuited, told
 from dlui.errors import JobError, UserError
 from dlui.jail import sandbox
 from dlui.jail.runner import run_process
@@ -470,6 +470,8 @@ class Listings:
             return None
         log.info("job %s: %d files listed from disk", job_id, len(items))
         listing = {"state": "ready", "listed_at": job.finished_at or now(), "looked_up": True}
+        if left_out := job.stats.get("left_out"):  # (by its run: its next one lists it first)
+            listing |= {"left_out": left_out, "again": True}
         return listing | await self.store.item_counts(job_id)
 
     async def _list_files(
@@ -546,8 +548,10 @@ class Listings:
             )
             if items is None:
                 return None, None  # the tool can't list this one
+            out = [line for *_, lines in held for text in lines for line in text.splitlines()]
+            left_out = downloader.left_out(ctx, out)
             if not items:
-                raise UserError("No files found")
+                raise UserError(left_out[0].why if left_out else "No files found")
             done, gone = downloader.done_keys(ctx), downloader.gone_keys(ctx)  # (by now)
             mark(items)
             downloaded = [i for i in items if i.done]
@@ -559,9 +563,13 @@ class Listings:
             listing: dict[str, Any] = {"state": "ready", "listed_at": now()}
             if cut := downloader.cut_short(ctx):  # (its limits stopped it: more are there)
                 listing["cut"] = cut
+            if left_out:  # (more are there, too, that it couldn't get at)
+                listing["left_out"] = told(left_out)
             only = None
             if refresh:  # new files: chosen if all of an unfinished job's are, and marked new
                 chosen = False if job.status in FINISHED else None
+                if (job.listing or {}).get("again"):  # (what was left out before: chosen too)
+                    chosen = True
                 fetched = await self.pictures.fetched(job_id)
                 for item in items:  # (a picture that's there keeps its link: it's kept by that)
                     item.thumb = item.thumb or fetched.get(item.key)

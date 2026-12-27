@@ -18,7 +18,7 @@ from typing import TYPE_CHECKING, Any, TextIO
 
 from dlui import safefs
 from dlui.downloaders import Downloader, Item, JobState, Outcome, RunContext
-from dlui.downloaders.base import Unsuited, size_in
+from dlui.downloaders.base import Unsuited, size_in, told
 from dlui.downloaders.matchers import same_key
 from dlui.downloaders.rates import format_rate
 from dlui.errors import UserError
@@ -30,6 +30,7 @@ from dlui.queue.files import finds_files, in_folder
 from dlui.queue.progress import TOO_SLOW, Pace, overall
 from dlui.queue.tasks import LISTING_FIRST
 from dlui.queue.writing import Writing
+from dlui.reasons import FOR_NOW
 from dlui.store import (
     CANCELLED,
     COMPLETED,
@@ -324,21 +325,23 @@ class Run:
         self.job.status, self.job.attempts = QUEUED, max(self.job.attempts - 1, 0)
 
     async def _complete(self) -> None:
-        """Its run ended well, but for files that failed, or that its site no longer has, if any:
-        it waits to try those that failed again, or is failed, for all of them."""
+        """Its run ended well, but for files that failed, or that its site no longer has, or what
+        of its link its tool couldn't get at, if any: it waits to try those that failed again (and
+        that, if it may yet come), or is failed, for all of them."""
         job = self.job
         job.stats.pop("cursor", None)  # (its files that failed: tried from the start)
         await self._saved_one()  # (counted as downloaded, first)
         job.stats["saved"] = await asyncio.to_thread(_saved, job, self.settings.download_dir)
+        await self._left_out()
         await self._retry_failed()
         if self.tool.remembers_saved:
             await self._note_saved()
         # Completed once its files that failed are counted and their retry set: never, as it's
         # asked about meanwhile, without them. It waits for that; none to come, it's failed, for
-        # them, or for any its site no longer has.
+        # them, for any its site no longer has, or for what of its link was left out.
         if job.retry_at:
             job.status = QUEUED
-        elif job.stats.get("files_failed") or job.stats.get("files_gone"):
+        elif any(job.stats.get(lacks) for lacks in ("files_failed", "files_gone", "left_out")):
             job.status = FAILED
         else:
             job.status, job.progress = COMPLETED, 100.0
@@ -576,15 +579,12 @@ class Run:
         if not self.listed:
             self.listings.start(job)  # (unless under way: since it was added, say)
         elsewhere = await self.listings.elsewhere(job, downloads=True)  # (another profile's)
-        again = elsewhere or (
-            self.listings.links_old(job)
-            and any(
-                # (the links it downloads from: as they're now)
-                map(tool.downloads_listed, await self.store.list_items(job.id, pending=True))
-            )
-        )
+        again = elsewhere or (job.listing or {}).get("again", False)  # (for what it lacked)
+        if not again and self.listings.links_old(job):
+            pending = await self.store.list_items(job.id, pending=True)
+            again = any(map(tool.downloads_listed, pending))  # (by their links as they're now)
         if again:
-            log.info("job %s: its files listed again before it runs, for their links", job.id)
+            log.info("job %s: its files listed again before it runs", job.id)
             self.listings.stop(job.id, clips=False)
             self.listings.again(job)
 
@@ -878,11 +878,27 @@ class Run:
         await self._mark()
         return True
 
+    async def _left_out(self) -> None:
+        """What of its link its tool couldn't get at, by its listing (or, not listed, its run):
+        what a job is without that's after all of its link, not one whose choice leaves out some
+        of the files listed. Its next run lists them again first, to get those too."""
+        job = self.job
+        left_out = told(self.state.left_out)
+        if self.listed:
+            left_out = job.listing.get("left_out")
+            if left_out and await self.store.all_chosen(job.id):
+                job.listing["again"] = True
+            else:
+                left_out = None
+        job.stats.pop("left_out", None)
+        if left_out:
+            job.stats["left_out"] = left_out
+
     async def _retry_failed(self) -> None:
         """A job's files that failed, as its run ended well but for them: tried again by
         themselves after 1, 5 and 30 min (by how many runs they failed in, the fewest), then
         only by hand; or when their site said (MEGA's transfer quota, used up), however
-        often."""
+        often. What of its link was left out for now (its server was busy, say): as often."""
         job, tool, ctx = self.job, self.tool, self.ctx
         job.stats.pop(RETRY_FILES, None)
         if self.listed:  # (never left out, unsaid)
@@ -904,4 +920,9 @@ class Run:
             job.stats[RETRY_FILES] = True
         elif left and (tries := min(tries for tries, _ in left.values())) <= len(RETRY_DELAYS):
             job.retry_at = now(RETRY_DELAYS[max(tries, 1) - 1])
+            job.stats[RETRY_FILES] = True
+        elif job.attempts <= len(RETRY_DELAYS) and any(
+            part["why"] in FOR_NOW for part in job.stats.get("left_out", ())
+        ):
+            job.retry_at = now(RETRY_DELAYS[job.attempts - 1])
             job.stats[RETRY_FILES] = True

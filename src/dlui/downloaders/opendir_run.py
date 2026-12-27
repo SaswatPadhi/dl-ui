@@ -855,7 +855,7 @@ class Crawl:
             return self.take(folder, entries, depth)
         effective = canonical(result.effective) or folder
         if folder_of(effective) != folder:  # (redirected elsewhere)
-            self.skip(folder, f"it led to {result.effective}")
+            self.skip(folder, "it led elsewhere", at=result.effective)
             return []
         if not re.match(r"\s*(?:text/html|application/xhtml)", result.kind, re.I):
             self.skip(folder, f"a file ({result.kind or 'of no type'}), not a listing")
@@ -870,12 +870,16 @@ class Crawl:
     def unnamed(self, url: str) -> None:
         """A file whose path has a part that can't be a name (``local``): left out."""
         self.skipped["its name can't be saved"] = self.skipped.get("its name can't be saved", 0) + 1
+        say(left="file", why="its name can't be saved")
         log(f"{url}: left out: its name can't be saved (a slash, a control character, ..)")
 
-    def skip(self, folder: str, why: str) -> None:
+    def skip(self, url: str, why: str, at: str = "", rest: bool = False) -> None:
+        """A folder that isn't listed (``at``: where it led), or the ``rest`` of a bucket's
+        files."""
         kind = why if len(why) < 60 else why[:57] + "..."
         self.skipped[kind] = self.skipped.get(kind, 0) + 1
-        log(f"{folder}: not listed: {why}")
+        say(left="file" if rest else "folder", why=why, some=rest)
+        log(f"{url}: not listed: {why}{at and f': {at}'}")
 
     def bucket(self, first: Fetched, root: str) -> int:
         """An S3 bucket's files under the link's prefix, a thousand at a time (by ``marker``)."""
@@ -901,7 +905,8 @@ class Crawl:
                 if not self.files:
                     say(error=result.why() if result.code else "Not a bucket's listing")
                     return 4
-                self.skip(url, result.why() if result.code else "not a bucket's listing")
+                why = result.why() if result.code else "not a bucket's listing"
+                self.skip(url, why, rest=True)
                 break
             self.folders += 1
             keys, more = page

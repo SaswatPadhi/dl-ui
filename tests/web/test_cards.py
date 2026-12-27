@@ -157,7 +157,7 @@ SAYS = """async ([id, change]) => {
 def test_a_card_says_what_its_download_lacks(browser):
     """How many of its files failed, and how many its site no longer has: as the others come, as it
     waits to try those that failed again, paused, and failed for those alone. With an error of its
-    own, that first."""
+    own, that first. And what of its link was left out, and why."""
     listing = {"state": "ready", "total": 12, "selected": 10, "gone": 2, "missing": 2}
     listing |= {"done": 9, "failed": 1, "size": 5 << 30, "done_size": 3 << 30}
     waits = {"status": "queued", "retry_at": "2020-01-01T00:00:00+00:00"}
@@ -171,6 +171,19 @@ def test_a_card_says_what_its_download_lacks(browser):
         assert says[0] == "No space left"
         says = page.evaluate(SAYS, ["done00", {"listing": listing, "status": "failed"}])
         assert says[0] == "1 file failed, 2 unavailable"
+        folders = {"what": "folder", "count": 3, "why": "Access denied"}
+        folder = {"what": "folder", "count": 1, "why": None}
+        posts = {"what": "post", "count": None, "why": "DRM-protected"}
+        for left_out, words in (
+            ([folders], "3 folders: access denied"),
+            ([posts], "Some posts: DRM-protected"),
+            ([folder, posts], "1 folder skipped, some posts: DRM-protected"),
+        ):
+            stats = {"left_out": left_out, "retry_files": True}
+            says = page.evaluate(SAYS, ["done00", {"status": "failed", "stats": stats}])
+            assert says[0] == words
+            says = page.evaluate(SAYS, ["done00", {**waits, "stats": stats}])
+            assert says[0] == f"{words}; retrying soon"
         page.context.close()
         assert not page.errors
 

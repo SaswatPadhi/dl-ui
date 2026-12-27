@@ -53,6 +53,8 @@ from dlui.reasons import MOST, short
         ("Couldn't list the files: Its listing isn't one dl-ui reads (neither MLSD's nor as ls -l"
          " writes it)", "Can't read listing"),
         ("Couldn't list its files again, through its profile", "Can't list files"),
+        ("a file (application/zip), not a listing", "Can't read listing"),
+        ("it led elsewhere", "Redirected"),
         ("no-such-tool is not installed", "Not installed"),
         ("Its page: free: nothing to press", "Can't read page"),
         # In none of those words: its own, without its link, nor what to tell the tool
