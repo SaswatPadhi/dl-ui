@@ -57,7 +57,6 @@ Downloading from the web to a home server, from a phone as easily as from a desk
 
 ## Next
 
-- **3.8:** download groups.
 - **Ideas** (nothing promised): per-site proxy rules; a profile's health, and a queue held while it's down; fallback profiles; presets (*Music: m4a, Direct*); subscriptions; a share target, an iOS Shortcut, a bookmarklet; notifications (ntfy, Apprise, a webhook); more tools as plugins (aria2c, spotdl, gdown, wget); cookie files uploaded in Settings.
 
 ## Decisions
