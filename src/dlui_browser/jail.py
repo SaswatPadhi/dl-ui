@@ -30,8 +30,6 @@ from dlui.jail import jailer, sandbox
 
 spawn = sandbox.spawn
 
-_SO_ATTACH_FILTER, _SO_LOCK_FILTER = 26, 44  # (asm-generic/socket.h)
-_LD_HALF = 0x28  # as jailer.LD_ABS, but two bytes
 _STUN = 0x2112A442  # in every message of STUN's, from its 5th byte (RFC 5389)
 
 
@@ -56,15 +54,12 @@ class Jail(sandbox.Jail):
 def deafen(sock: socket.socket, hears: tuple[int, ...]) -> None:
     """Have a UDP socket hear nothing, for good: a filter of the kernel's, locked, drops whatever
     it's sent but STUN's messages from the ports ``hears``."""
-    ops = [(_LD_HALF, 0, 0, 0)]  # the sender's port (the first of UDP's header)
+    ops = [(sandbox.LD_HALF, 0, 0, 0)]  # the sender's port (the first of UDP's header)
     ops += [(jailer.JEQ, len(hears) - i, 0, port) for i, port in enumerate(hears)]
     ops += [(jailer.RET, 0, 0, 0)]  # from none of them: nothing of it
     ops += [(jailer.LD_ABS, 0, 0, 8 + 4), (jailer.JEQ, 0, 1, _STUN)]
     ops += [(jailer.RET, 0, 0, 0xFFFFFFFF), (jailer.RET, 0, 0, 0)]
-    code = ctypes.create_string_buffer(b"".join(struct.pack("=HBBI", *op) for op in ops))
-    program = struct.pack("@HP", len(ops), ctypes.addressof(code))  # struct sock_fprog
-    sock.setsockopt(socket.SOL_SOCKET, _SO_ATTACH_FILTER, program)
-    sock.setsockopt(socket.SOL_SOCKET, _SO_LOCK_FILTER, 1)
+    sandbox.hears_only(sock, ops)
 
 
 def whose(sock: socket.socket) -> int:

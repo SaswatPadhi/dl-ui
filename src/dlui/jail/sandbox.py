@@ -73,6 +73,11 @@ IDLE = True
 _F_ADD_SEALS = 1033
 _SEALED = 0x1 | 0x2 | 0x4 | 0x8  # F_SEAL_SEAL, _SHRINK, _GROW, _WRITE
 
+# A socket's own filter, and that it stays (asm-generic/socket.h); and an instruction of its, which
+# loads two bytes of what's come (jailer.LD_ABS: four)
+_SO_ATTACH_FILTER, _SO_LOCK_FILTER = 26, 44
+LD_HALF = 0x28
+
 # seccomp's listener (linux/seccomp.h)
 _RECV, _SEND, _ID_VALID, _ADDFD = 0xC0502100, 0xC0182101, 0x40082102, 0x40182103
 _ADDFD_FLAG_SETFD, _ADDFD_FLAG_SEND = 1, 2
@@ -540,6 +545,15 @@ def _name(pid: int) -> str:
             return comm.read().strip()
     except OSError:
         return f"pid {pid}"
+
+
+def hears_only(sock: socket.socket, program: list[tuple[int, int, int, int]]) -> None:
+    """Have a UDP socket be given what ``program`` (BPF, as the jailer's) lets through, and nothing
+    else, for good: it's locked, so its process can't take it off."""
+    code = ctypes.create_string_buffer(b"".join(struct.pack("=HBBI", *op) for op in program))
+    given = struct.pack("@HP", len(program), ctypes.addressof(code))  # struct sock_fprog
+    sock.setsockopt(socket.SOL_SOCKET, _SO_ATTACH_FILTER, given)
+    sock.setsockopt(socket.SOL_SOCKET, _SO_LOCK_FILTER, 1)
 
 
 broker = Broker()
