@@ -4321,6 +4321,18 @@ def test_over_megas_transfer_quota_the_files_are_tried_again_when_it_said(tmp_pa
     }
 
 
+def test_a_mega_file_damaged_twice_isnt_tried_again(tmp_path):
+    """A file that isn't what its link's checksum says may have been damaged on its way: it's
+    tried again. The same again, it was uploaded so, and it's given up, as one that's gone."""
+    c, damaged = ctx(tmp_path), _note(failed="aaaaaaaa", why="MAC mismatch")
+    for why in ("size mismatch", "MAC mismatch"):  # (another error before it doesn't count)
+        MEGA.parse_line(_note(failed="aaaaaaaa", why=why), "out", JobState(), c)
+        assert MEGA.failed_keys(c)["aaaaaaaa"][1] == why and not MEGA.gone_keys(c)
+    MEGA.parse_line(damaged, "out", state := JobState(), c)
+    assert MEGA.gone_keys(c) == {"aaaaaaaa": "Damaged"}
+    assert MEGA.finish(1, state, c).permanent
+
+
 def test_megas_answers_over_the_transfer_quota():
     """MEGA's word that its transfer quota is used up, and how long to wait where it says: its
     API's (EOVERQUOTA, "tl"), and its storage's (509, X-MEGA-Time-Left, as curl says it)."""

@@ -63,6 +63,7 @@ _EXACT = re.compile(r"(?:^|\()(\d+) bytes?\)?$")  # "512 bytes", "1.0 MiB (10485
 # MEGA's answers that a file (or folder) is no longer there: why, as the listing says
 _GONE = {"ENOENT": "Removed", "EBLOCKED": "Taken down"}
 _ANSWER = re.compile(r"Server returned error (E[A-Z]+)\b")
+_DAMAGED = "MAC mismatch"  # (its bytes aren't those that its link's checksum is of)
 # What MEGA's answers mean, said along with them
 _MEANS = {
     "ENOENT": "not on MEGA: removed, or the link is wrong",
@@ -400,6 +401,9 @@ class Megatools(Downloader):
             answer = _ANSWER.search(why)
             if answer and answer[1] in _GONE:
                 self.note_gone(state, ctx, note["failed"], _GONE[answer[1]])
+            elif why == _DAMAGED == self.failed_keys(ctx).get(note["failed"], (0, ""))[1]:
+                # Again: it was uploaded so, and each try takes all of it, of MEGA's quota too
+                self.note_gone(state, ctx, note["failed"], "Damaged")
             elif why == OVER_QUOTA:  # (its site's, not the file's: not a try of its)
                 self.note_failed(state, ctx, note["failed"], why, tried=False)
             else:  # this time: tried again
