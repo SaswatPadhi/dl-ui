@@ -124,6 +124,7 @@ Downloading from the web to a home server, from a phone as easily as from a desk
 - **The trash.** Delete moves to `.trash` for 30 days; Restore puts it back; Purge is for good. The download folder's Delete takes what's downloaded alone, downloads going on; a download's own, all of it.
 - **Partial files held.** A removed download's, for 30 days, hidden beside themselves: the same link carries on from them.
 - **Downloads follow the disk.** Watched (inotify, and a sweep for shares): a file deleted anywhere is deleted for its download; put back, it's downloaded again. Nothing is locked.
+- **Archives open where they are.** Looked through as folders, nothing extracted. 7-Zip reads them in a jail, its author's own build (a distribution's may leave RAR out), rather than a library in dl-ui's own process: an archive comes from anywhere. Nothing in one can be deleted.
 - **Unfinished files hidden.** What the tools are still writing isn't listed or counted, told by name and by what's beside it, so a finished file is never taken for one.
 - **Saved** is when a file came (its change time); deleting and restoring it count.
 

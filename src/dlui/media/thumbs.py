@@ -233,19 +233,50 @@ async def from_file(file: Path, path: Path, duration: float | None, root: Path) 
     return await _make(file, path, duration, root)
 
 
+async def from_memory(fd: int, path: Path, root: Path) -> bool:
+    """Keep a small copy of the picture in ``fd`` (a file in memory) in ``path`` (dl-ui's, in the
+    downloads: ``root``); False if it isn't one."""
+    return await _shrink(fd, path, root)
+
+
+async def shrunk(fd: int) -> bytes | None:
+    """A small copy of the picture in ``fd`` (a file in memory), kept nowhere; None if it isn't
+    one."""
+    jail = sandbox.Jail(to=frozenset(), what="a picture's decoder", idle=True)
+    argv = [sys.executable, "-I", str(_SHRINK), "-", "-", str(SIZE), str(MAX_PIXELS)]
+    code, out, _ = await _decoded(argv, jail, fd)
+    return out if code == 0 else None
+
+
+def _places(duration: float | None) -> list[float]:
+    """Where a video's picture is from: the first clip place (default 10% into it), else its
+    start."""
+    return [previews.chosen.clip_places[0] * duration, 0.0] if duration else [0.0]
+
+
 async def from_url(url: str, path: Path, duration: float | None, root: Path) -> bool:
     """Keep a small picture from a video at ``url`` (a local ``file:`` or the relay's HTTP URL)
-    in ``path`` (dl-ui's, in the downloads: ``root``): a frame at the first clip place (default
-    10% into it), else from its start; False if none could be extracted."""
+    in ``path`` (dl-ui's, in the downloads: ``root``); False if none could be extracted."""
     shot = path.with_name(f"{path.stem}-{secrets.token_hex(4)}.png")
-    places = [previews.chosen.clip_places[0] * duration, 0.0] if duration else [0.0]
     try:
-        for at in places:
+        for at in _places(duration):
             if await frame(url, at, shot, SIZE, root):
                 return await _shrink(shot, path, root)
         return False
     finally:
         safefs.unlink(shot, root)
+
+
+async def shrunk_from(url: str, duration: float | None, root: Path) -> bytes | None:
+    """As ``from_url``, kept nowhere."""
+    shot = os.memfd_create("dl-ui-picture", os.MFD_CLOEXEC)
+    try:
+        for at in _places(duration):
+            if await frame(url, at, shot, SIZE, root):
+                return await shrunk(shot)
+        return None
+    finally:
+        os.close(shot)
 
 
 async def _make(file: Path, path: Path, duration: float | None, root: Path) -> bool:
@@ -346,27 +377,43 @@ async def _fetch(
 
 
 async def _shrink(
-    source: Path, dest: Path, root: Path, links: bool = False, idle: bool = True
+    source: Path | int, dest: Path, root: Path, links: bool = False, idle: bool = True
 ) -> bool:
     """Save a small copy of the picture in ``source`` (in the downloads, ``root``: a downloaded
-    file's, or one fetched for it), in dl-ui's own ``dest``; False if it isn't one (or its
-    decoder died of it). Decoded in a jail that reaches nothing (``shrink.py``), and reads that
-    file alone (``links``: a downloaded file's way, its links in the downloads too); at the
-    lowest priorities (``idle``), but where the picture is a download too (whole: it's kept as
-    the download once it's found to be a picture here)."""
+    file's, or one fetched for it; or a file in memory: its descriptor), in dl-ui's own ``dest``;
+    False if it isn't one (or its decoder died of it). Decoded in a jail that reaches nothing
+    (``shrink.py``), and reads that file alone (``links``: a downloaded file's way, its links in
+    the downloads too); at the lowest priorities (``idle``), but where the picture is a download
+    too (whole: it's kept as the download once it's found to be a picture here)."""
+    here = isinstance(source, Path)
     jail = sandbox.Jail(
         to=frozenset(),
-        read=(sandbox.Beneath(root, source, links),),
+        read=(sandbox.Beneath(root, source, links),) if here else (),
         write=(sandbox.Beneath(root, dest.parent),),
         what="a picture's decoder",
         idle=idle,  # (viewing's: what downloads leave of the CPU and the disk; but a download's)
     )
-    argv = [sys.executable, "-I", str(_SHRINK), str(source), str(dest), str(SIZE), str(MAX_PIXELS)]
+    argv = [sys.executable, "-I", str(_SHRINK), str(source) if here else "-", str(dest)]
+    argv += [str(SIZE), str(MAX_PIXELS)]
+    given = asyncio.subprocess.DEVNULL if here else source
+    code, out, err = await _decoded(argv, jail, given)
+    if code == 2:  # (the disk: maybe next time)
+        raise OSError(err.decode(errors="replace").strip() or "couldn't save a picture")
+    if code:
+        return False
+    await _keep_fingerprint(out, dest, root)
+    return True
+
+
+async def _decoded(
+    argv: list[str], jail: sandbox.Jail, stdin: int
+) -> tuple[int | None, bytes, bytes]:
+    """The picture's decoder, run: its exit code, and what it printed."""
     proc = await sandbox.spawn(
         argv,
         jail,
         env=scrubbed_env(dict(os.environ)),
-        stdin=asyncio.subprocess.DEVNULL,
+        stdin=stdin,
         stdout=asyncio.subprocess.PIPE,
         stderr=asyncio.subprocess.PIPE,
     )
@@ -376,12 +423,7 @@ async def _shrink(
         if proc.returncode is None:  # stopped
             proc.kill()
             await proc.wait()
-    if proc.returncode == 2:  # (the disk: maybe next time)
-        raise OSError(err.decode(errors="replace").strip() or "couldn't save a picture")
-    if proc.returncode:
-        return False
-    await _keep_fingerprint(out, dest, root)
-    return True
+    return proc.returncode, out, err
 
 
 async def _keep_fingerprint(said: bytes, picture: Path, root: Path) -> None:

@@ -4,22 +4,28 @@ given, and files as they're sent."""
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import hashlib
 import json
+import logging
 import os
 import re
-from collections.abc import Callable, Coroutine
+from collections.abc import AsyncGenerator, Callable, Coroutine
 from pathlib import Path
 from typing import Annotated, Any
-from urllib.parse import urlsplit
+from urllib.parse import quote, urlsplit
 
 from fastapi import Depends, HTTPException, Query, Request, Response
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, StreamingResponse
 from fastapi.routing import APIRoute
 
 from dlui import safefs
 from dlui.disk import browse
+from dlui.disk.archives import Inside
+from dlui.media.unpack import Source, Unreadable
 from dlui.services import Services
+
+log = logging.getLogger(__name__)
 
 
 def _unicode(value: Any) -> bool:
@@ -205,16 +211,104 @@ async def shown(
         media_type=kind,
         filename=name,
         content_disposition_type="inline",
-        headers={
-            "Content-Type": kind,  # (as it is: no charset of Starlette's added)
-            "Cache-Control": cache,
-            "Content-Security-Policy": browse.policy(kind),
-            "X-Content-Type-Options": "nosniff",
-            "Vary": "Sec-Fetch-Dest",  # (an SVG: a picture only as one)
-            # A page, sent as its text: the viewer shows it as it looks (viewer.js: page())
-            **({"X-Page": "1"} if browse.kind(name) == "page" else {}),
-        },
+        headers={**_shown_as(name, kind), "Cache-Control": cache},
     )
+
+
+def _shown_as(name: str, kind: str) -> dict[str, str]:
+    """What's said of a file a browser shows, called ``name``, as ``kind``."""
+    return {
+        "Content-Type": kind,  # (as it is: no charset of Starlette's added)
+        "Content-Security-Policy": browse.policy(kind),
+        "X-Content-Type-Options": "nosniff",
+        "Vary": "Sec-Fetch-Dest",  # (an SVG: a picture only as one)
+        # A page, sent as its text: the viewer shows it as it looks (viewer.js: page())
+        **({"X-Page": "1"} if browse.kind(name) == "page" else {}),
+    }
+
+
+class Cut(Exception):
+    """A file in an archive that ended before it should have."""
+
+
+class Unpacked(StreamingResponse):
+    """A file in an archive, sent as it's read; what reads it is told as it's no longer wanted."""
+
+    async def __call__(self, scope: Any, receive: Any, send: Any) -> None:
+        async with contextlib.aclosing(self.body_iterator):
+            await super().__call__(scope, receive, send)
+
+
+async def _said(
+    source: Source, start: bytes, begin: int, stop: int, name: str
+) -> AsyncGenerator[bytes]:
+    """A part of a file in an archive, its ``start`` read already: as many bytes as it's said to
+    have, or a Cut."""
+    if piece := start[begin:stop]:
+        yield piece
+        begin += len(piece)
+    try:
+        async with contextlib.aclosing(source.read(begin, stop)) as pieces:
+            async for piece in pieces:
+                yield piece
+                begin += len(piece)
+    except (OSError, Unreadable) as exc:
+        log.warning("%s was cut short: %s", name, exc)
+        raise Cut from None
+    if begin < stop:
+        log.warning("%s was cut short: its archive is damaged, or not all there", name)
+        raise Cut
+
+
+_WANTED = re.compile(r"bytes=(\d*)-(\d*)", re.I)
+
+
+def wanted(request: Request, size: int, tag: str) -> tuple[int, int] | None:
+    """The part of a file asked for (``Range``: from, up to), None if it's all of it; of another
+    file by now (``If-Range``), all of it. A 416 if there's nothing there."""
+    found = _WANTED.fullmatch(request.headers.get("range", "").strip())
+    if not found or not any(found.groups()) or not size:
+        return None
+    if (of := request.headers.get("if-range")) and of != tag:
+        return None
+    if not found[1]:
+        start, stop = max(0, size - int(found[2])), size
+    else:
+        start, stop = int(found[1]), min(size, int(found[2]) + 1 if found[2] else size)
+    if start >= stop:
+        raise HTTPException(416, "Nothing there", headers={"Content-Range": f"bytes */{size}"})
+    return start, stop
+
+
+async def inside(one: Inside, request: Request) -> Response:
+    """A file in an archive, as ``shown`` answers one of the disk's: all of it, or the part asked
+    for; nothing (a 304) where the browser has it as it is."""
+    headers = {"ETag": one.tag, "Cache-Control": "private, no-cache"}
+    if names_tag(request.headers.get("if-none-match"), one.tag):
+        return Response(status_code=304, headers=headers)
+    dest = request.headers.get("sec-fetch-dest")
+    source, start = await one.source(), b""
+    if browse.needs_start(one.name, dest):
+        try:
+            async for piece in _said(source, b"", 0, min(source.size, browse.TEXT_HEAD), one.rel):
+                start += piece
+        except Cut as exc:
+            raise HTTPException(422, "This archive is damaged") from exc
+    if not (kind := browse.media_type(one.name, lambda: start, dest)):
+        raise HTTPException(415, "This file can't be shown here")
+    part = wanted(request, source.size, one.tag)
+    begin, stop = part or (0, source.size)
+    headers |= {
+        **_shown_as(one.name, kind),
+        "Content-Disposition": f"inline; filename*=UTF-8''{quote(one.name, safe='')}",
+        "Content-Length": str(stop - begin),
+        "Accept-Ranges": "bytes",
+        **({"Content-Range": f"bytes {begin}-{stop - 1}/{source.size}"} if part else {}),
+    }
+    if request.method == "HEAD":
+        return Response(headers=headers)
+    pieces = _said(source, start, begin, stop, one.rel)
+    return Unpacked(pieces, 206 if part else 200, headers)
 
 
 def names_tag(header: str | None, tag: str) -> bool:

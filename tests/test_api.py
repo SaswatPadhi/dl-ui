@@ -4221,13 +4221,18 @@ def test_pictures_and_videos_are_told_as_the_downloads_window_tells_them(
     client, file_server, monkeypatch
 ):
     """Pictures and videos are told by their names as the Downloads window tells them, whatever
-    Python's types say; a job's file of a name that says nothing, a video if its tool says it may
-    be (yt-dlp's, named by their titles); music not, whatever its tool says."""
+    Python's types say; a job's file of a name that says nothing, or that it's an archive, a video
+    if its tool says it may be (yt-dlp's, named by their titles); music not, whatever its tool
+    says."""
     monkeypatch.setattr(Dummy, "previews", lambda self, item: True)
-    monkeypatch.setitem(_LISTED, "a", [("My clip", 1), ("song.mp3", 2), ("a.jxl", 3)])
-    monkeypatch.setitem(_LISTED, "b", [("My clip (1)", 1), ("song (1).mp3", 2), ("a (1).jxl", 3)])
+    names = ("My clip{}", "song{}.mp3", "a{}.jxl", "What's in my{}.zip")
+    for album, more in (("a", ""), ("b", " (1)")):
+        monkeypatch.setitem(_LISTED, album, [(name.format(more), 1) for name in names])
     jobs = _pictured(client, file_server, monkeypatch, fetched=False)
-    wait_until(lambda: _dupes(client, jobs["a"]) == [[2, 0], None, [2, 0]])  # (by their names)
+    dupes = [[2, 0], None, [2, 0], [2, 0]]  # (by their names)
+    wait_until(lambda: _dupes(client, jobs["a"]) == dupes)
+    listed = client.get(f"/api/jobs/{jobs['a']}/items").json()
+    assert not any(item.get("archive") for item in listed)
 
 
 def test_a_clip_is_shown_before_its_frames_are_fingerprinted(

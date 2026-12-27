@@ -12,10 +12,12 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from dlui import safefs
+from dlui.disk.archives import Growing
 from dlui.disk.browse import downloads_path, within
 from dlui.downloaders import Downloader, Item, RunContext
 from dlui.downloaders.base import Folders, common_folder, downloaded_path, size_in
 from dlui.errors import JobError
+from dlui.media.unpack import Tail
 from dlui.store import Job
 
 if TYPE_CHECKING:
@@ -209,6 +211,17 @@ class Files:
         found = await asyncio.to_thread(tool.partial, ctx, item, run.state)
         return (Path(found), item.name) if found and in_folder(found, ctx.download_dir) else None
 
+    async def place(self, job_id: str, idx: int) -> str:
+        """Where a listed file is in the downloads (as they name it): one downloaded, or one being
+        downloaded, by the name it's to have there (``growing``)."""
+        if coming := await self.downloading(job_id, idx):
+            path = coming[0].with_name(os.path.basename(coming[1]))
+        else:
+            path = await self.downloaded(job_id, idx)
+        if (at := downloads_path(str(path), self.settings.download_dir)) is None:
+            raise JobError("This file isn't in the download folder", 404)
+        return at
+
     async def changed(self, job_id: str) -> None:
         """Show a job with its listing's counts as they are now (its files put in the trash, or
         back, say), unless it's gone; and where its files are, found again (``on_change``)."""
@@ -236,6 +249,27 @@ class Files:
         the downloads, as the page names it), as the downloads name them: left as they are as
         the download folder's Delete takes what's downloaded there (``Trash.delete``)."""
         return {at for at in await self.writing_now() if within(at, rel)}
+
+    async def growing(self) -> dict[str, Growing]:
+        """The files running downloads' tools are writing now, by the names they're to have there
+        (as the downloads name them): each with where it's written, and its end, where that's
+        fetched already (``ends``): an archive's list of what's in it."""
+        root = self.settings.download_dir
+        found: dict[str, Growing] = {}
+        for run in list(self.manager.active.values()):
+            for path, idx in (await run.writing.now()).items():
+                if (at := downloads_path(path, root)) is None:
+                    continue
+                item = None if idx is None else await self.store.get_item(run.job.id, idx)
+                name = os.path.basename(item.name if item else path)
+                ends = run.ends.kept
+                if item:
+                    end = ends.get(item.key)
+                else:  # (its one file's)
+                    end = next(iter(ends.values())) if len(ends) == 1 else None
+                tail = Tail(end.path, end.start, end.total) if end else None
+                found[os.path.join(os.path.dirname(at), name)] = Growing(at, tail)
+        return found
 
     async def writing_now(self) -> set[str]:
         """The files running downloads' tools are writing now, as the downloads name them: the

@@ -16,7 +16,7 @@ from dlui import safefs
 from dlui.api.common import MOST_AT_ONCE, Route, Size, Svc, kept, shown
 from dlui.downloaders import Downloader, Item
 from dlui.errors import JobError
-from dlui.media import previews
+from dlui.media import previews, unpack
 from dlui.media.previews import MOST_CLIPS, preview_id
 from dlui.media.thumbs import thumb_id
 from dlui.queue.copies import key_of
@@ -66,7 +66,8 @@ async def get_items(job_id: str, svc: Svc, check: bool = False) -> list[dict[str
     or purged from it; not downloaded, nor chosen: chosen again, it's downloaded again).
     ``trashed``: its file is in the trash (not downloaded, nor chosen: chosen again, it's put
     back). ``dupes``: how many copies of it there are, itself among them, and how many of those
-    are downloaded (``queue.copies``); null if it has none."""
+    are downloaded (``queue.copies``); null if it has none. ``archive``: true, of one that opens
+    (``GET /files``)."""
     if check:
         await svc.manager.files.check(job_id)
     seen = await seen_of(svc, job_id)
@@ -124,6 +125,7 @@ def shown_item(job_id: str, item: Item, seen: Seen, svc: Services) -> dict[str, 
         | {"thumb": thumb, "pictured": bool(thumb) and f"{thumb}.webp" in pictures}
         | {"preview": preview, "clips": cut, "trashed": item.idx in seen.trashed}
         | {"dupes": svc.manager.copies.counts(key_of(job_id, item))}
+        | ({"archive": True} if unpack.is_archive(item.name) and not video else {})
     )
 
 
@@ -217,6 +219,13 @@ async def get_file(
     except FileNotFoundError:
         raise HTTPException(404, "This file isn't there anymore") from None
     return await shown(fd, info, name, cache, request, size)
+
+
+@router.get("/jobs/{job_id}/items/{idx}/path")
+async def get_file_path(job_id: str, idx: IndexParam, svc: Svc) -> dict[str, str]:
+    """Where a downloaded file is in the download folder, or one being downloaded is to be: an
+    archive's looked into there (``GET /files?path=``)."""
+    return {"path": await svc.manager.files.place(job_id, idx)}
 
 
 @router.delete("/jobs/{job_id}/items/{idx}/file")

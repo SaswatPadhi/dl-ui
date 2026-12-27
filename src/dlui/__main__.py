@@ -45,6 +45,24 @@ class QuietAccess(logging.Filter):
         return True
 
 
+class CutShort(logging.Filter):
+    """Says in a line that an answer was cut short, what it was made of having ended early (a
+    damaged archive's file, or one deleted as it's sent): uvicorn has it (h11's words, or its own)
+    as a failure of dl-ui's, with all that led there."""
+
+    SAID = (
+        "Response content shorter than Content-Length",
+        "Too little data for declared Content-Length",
+    )
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        if record.exc_info and str(record.exc_info[1]) in self.SAID:
+            record.levelno, record.levelname = logging.WARNING, "WARNING"
+            record.msg, record.args = "An answer was cut short: its file ended early", ()
+            record.exc_info = None
+        return True
+
+
 def harden() -> None:
     """Keep dl-ui's memory and environment from the processes it starts, which run as its
     user: a process that isn't dumpable has them to itself (and root), whatever the kernel's
@@ -84,6 +102,7 @@ def main() -> None:
         # For requests still under way when shutting down (event streams end at once).
         timeout_graceful_shutdown=5,
     )
+    logging.getLogger("uvicorn.error").addFilter(CutShort())
     if level > logging.DEBUG:
         logging.getLogger("uvicorn.access").addFilter(QuietAccess())
     server = Server(config, app)

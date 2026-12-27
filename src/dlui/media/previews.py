@@ -25,7 +25,7 @@ import re
 import secrets
 import shutil
 import tempfile
-from collections.abc import AsyncIterator
+from collections.abc import AsyncGenerator, AsyncIterator, Coroutine
 from dataclasses import asdict, dataclass, field, replace
 from http import HTTPStatus
 from pathlib import Path
@@ -40,6 +40,7 @@ from dlui.downloaders.base import fetch_args, find_binary, header_args, side_arg
 from dlui.errors import OverQuota
 from dlui.jail import sandbox
 from dlui.media.ends import Part
+from dlui.media.unpack import Source
 from dlui.proxies import redact, scrubbed_env
 
 log = logging.getLogger(__name__)
@@ -334,6 +335,7 @@ class Relay:
         # What's read of a video first (its index, say), whichever clip it's for: kept for its
         # next clip, the last video's alone
         self._opening: tuple[Media, list[_Part]] | None = None
+        self._given: dict[str, Source] = {}
         self._failed: dict[str, OSError] = {}  # why a part FFmpeg asked for didn't come
         self._server: asyncio.Server | None = None
         self.port = 0
@@ -389,6 +391,17 @@ class Relay:
         """Nothing's kept of a video for its next clip."""
         self._opening = None
 
+    @contextlib.asynccontextmanager
+    async def giving(self, source: Source) -> AsyncIterator[str]:
+        """A local URL of a file that's read some other way (one in an archive, as it's unpacked),
+        for FFmpeg, while in the block."""
+        token = secrets.token_urlsafe(16)
+        self._given[token] = source
+        try:
+            yield f"http://127.0.0.1:{self.port}/{token}"
+        finally:
+            del self._given[token]
+
     def check(self, url: str) -> None:
         """Raise why a part FFmpeg asked for at ``url`` (``serving``'s) didn't come, if one
         didn't (as ``serving`` does): FFmpeg can make nothing of a part cut short and say
@@ -402,21 +415,24 @@ class Relay:
             head = (await asyncio.wait_for(reader.readuntil(b"\r\n\r\n"), 10)).decode("latin-1")
             method, target = [*head.split(" ", 2), ""][:2]
             token = target.lstrip("/")
-            if method not in ("GET", "HEAD") or not (served := self._files.get(token)):
+            served, given = self._files.get(token), self._given.get(token)
+            if method not in ("GET", "HEAD") or not (served or given):
                 return _reply(writer, "404 Not Found")
-            media, ctx = served.media, served.ctx
-            size = media.size or 0
+            size = served.media.size or 0 if served else given.size
             wanted = _RANGE.search(head)
             start = int(wanted[1]) if wanted else 0
             end = min(int(wanted[2]), size - 1) if wanted and wanted[2] else size - 1
             if start > end:
                 return _reply(writer, "416 Range Not Satisfiable", f"Content-Range: bytes */{size}")
-            if start == served.cut_short:  # (FFmpeg asks once more: its site isn't)
+            if served and start == served.cut_short:  # (FFmpeg asks once more: its site isn't)
                 return _reply(writer, "502 Bad Gateway")
             part = f"Content-Range: bytes {start}-{end}/{size}\r\nContent-Length: {end - start + 1}"
             _reply(writer, "206 Partial Content", part)
             if method == "HEAD":
                 return
+            if not served:
+                return await _until_gone(reader, _give(writer, given.read(start, end + 1)))
+            media, ctx = served.media, served.ctx
             here = [kept for kept in served.parts if kept.start <= start < kept.stop]
             if here:  # fetched already: as far as that goes (FFmpeg asks on, if it needs more)
                 kept = max(here, key=lambda one: one.stop)
@@ -477,6 +493,24 @@ class _Decrypted:
         if self._skip:
             plain, self._skip = plain[self._skip :], max(0, self._skip - len(plain))
         return plain
+
+
+async def _give(writer: asyncio.StreamWriter, pieces: AsyncGenerator[bytes]) -> None:
+    async with contextlib.aclosing(pieces):
+        async for piece in pieces:
+            writer.write(piece)
+            await writer.drain()
+
+
+async def _until_gone(reader: asyncio.StreamReader, giving: Coroutine[Any, Any, None]) -> None:
+    """What's given to FFmpeg, no longer once it goes away: it may be a while in coming."""
+    gone, given = asyncio.ensure_future(reader.read(1)), asyncio.ensure_future(giving)
+    try:
+        await asyncio.wait({gone, given}, return_when=asyncio.FIRST_COMPLETED)
+    finally:
+        gone.cancel()
+        given.cancel()
+        await asyncio.gather(gone, given, return_exceptions=True)
 
 
 def _reply(writer: asyncio.StreamWriter, status: str, headers: str = "") -> None:
@@ -701,16 +735,21 @@ async def length(url: str, root: Path) -> float | None:
     raise OSError(f"ffprobe couldn't read the video: {err}")
 
 
-async def frame(url: str, at: float, path: Path, size: int, root: Path) -> bool:
+async def frame(url: str, at: float, path: Path | int, size: int, root: Path) -> bool:
     """Write a picture from ``at`` seconds into the video at ``url`` (a downloaded file's) to
-    ``path`` (dl-ui's, in the downloads: ``root``), as PNG, its sides at most ``size``; False
-    if there's none (not a video, or nothing there)."""
+    ``path`` (dl-ui's, in the downloads: ``root``; or a file in memory: its descriptor), as PNG,
+    its sides at most ``size``; False if there's none (not a video, or nothing there)."""
     fit = f"scale=min({size}\\,iw):min({size}\\,ih):force_original_aspect_ratio=decrease"
     args = ["-hide_banner", "-loglevel", "error", "-nostdin", "-y", *_only(url), *_ONE_THREAD]
     args += ["-ss", f"{at:.2f}", "-i", url, "-map", "0:v:0", "-frames:v", "1", "-an", "-sn"]
     args += ["-vf", fit, *_ONE_THREAD, "-filter_threads", "1"]
     args += ["-f", "image2", "-c:v", "png", "-progress", "pipe:1", "-nostats"]
-    code, out, _ = await _run("ffmpeg", *args, str(path), url=url, root=root, output=path)
+    if isinstance(path, Path):
+        args.append(str(path))
+    else:
+        args.append(sandbox.Held(path))
+    output = path if isinstance(path, Path) else None
+    code, out, _ = await _run("ffmpeg", *args, url=url, root=root, output=output)
     return code == 0 and max(map(int, re.findall(r"^frame=(\d+)", out, re.M)), default=0) > 0
 
 

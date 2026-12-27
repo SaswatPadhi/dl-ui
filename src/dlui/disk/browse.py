@@ -25,6 +25,7 @@ from pathlib import Path, PurePosixPath
 from typing import Any, NamedTuple
 
 from dlui import safefs
+from dlui.media import unpack
 
 log = logging.getLogger(__name__)
 
@@ -93,7 +94,8 @@ def _ext(name: str) -> str:
 
 def kind(name: str) -> str | None:
     """What a file is, by its name alone: "image", "video", "audio", "pdf", "page" (shown as
-    its text) or "text"; None for others (some of them text all the same: see media_type)."""
+    its text), "text" or "archive" (opened as a folder: ``archives``); None for others (some of
+    them text all the same: see media_type)."""
     ext = _ext(name)
     if ext in TEXT:
         return "text"
@@ -102,32 +104,38 @@ def kind(name: str) -> str | None:
     if ext == SVG:
         return "image"
     if not (shown := SHOWN.get(ext)):
-        return None
+        return "archive" if unpack.is_archive(name) else None
     return "pdf" if shown == "application/pdf" else shown.split("/")[0]
 
 
-def media_type(name: str, fd: int, dest: str | None = None) -> str | None:
+def media_type(name: str, start: int | Callable[[], bytes], dest: str | None = None) -> str | None:
     """What a file is shown as (its ``Content-Type``), or None if it isn't: a picture, a video,
     music or a PDF by its extension (its ``name``'s), an SVG picture where it's one alone
     (``dest``: the request's ``Sec-Fetch-Dest``, PICTURES); else text, by its extension (a
     page's too) or if its start reads as text (no NULs, hardly a control character): UTF-8 if
     it reads as that, else as the web reads old text (Windows-1252). Its start is read from
-    ``fd``."""
+    ``start``, its descriptor, or what gives it."""
     ext = _ext(name)
     if ext == SVG and dest in PICTURES:
         return "image/svg+xml"
     if shown := SHOWN.get(ext):
         return shown
-    charset = _charset(fd)
+    charset = _charset(start)
     if charset is None and not (ext in TEXT or ext in PAGES or ext == SVG):
         return None
     return f"text/plain; charset={charset or 'windows-1252'}"
 
 
-def _charset(fd: int) -> str | None:
+def needs_start(name: str, dest: str | None = None) -> bool:
+    """Whether ``media_type`` reads a file's start, called ``name``."""
+    ext = _ext(name)
+    return ext not in SHOWN and not (ext == SVG and dest in PICTURES)
+
+
+def _charset(start: int | Callable[[], bytes]) -> str | None:
     """A file's charset if it reads as text, else None."""
     try:
-        head = os.pread(fd, TEXT_HEAD, 0)
+        head = os.pread(start, TEXT_HEAD, 0) if isinstance(start, int) else start()
     except OSError:
         return None
     if b"\0" in head or 100 * (len(head) - len(head.translate(None, CONTROLS))) > len(head):
@@ -500,7 +508,7 @@ def _marked(entry: dict[str, Any], what: int, written: set[str]) -> dict[str, An
     return entry
 
 
-def _listed(found: list[tuple[dict[str, Any], int]], shows: int, written: set[str]) -> Listed:
+def listed_as(found: list[tuple[dict[str, Any], int]], shows: int, written: set[str]) -> Listed:
     """Of what's ``found`` (each entry, and what it is: ``HIDDEN``, ``PARTIAL``), those that
     ``shows`` lets through, each saying what it is (``_marked``), and how many there were."""
     listed = Listed()
@@ -532,7 +540,7 @@ def folder(
     unless ``hidden``, nor what the tools are still writing (``partials``; a folder of only that
     too: one where ``finished``, from the downloads' last walk, ``Walked``, has a finished file
     still there isn't looked through), unless ``partial``: each of those says what it is
-    (``_listed``), and so does a file still being written: one of those downloads are writing
+    (``listed_as``), and so does a file still being written: one of those downloads are writing
     now (``writing``: as the downloads name them; curl's by its finished file's name), and of the
     tools' partial files where they're shown, one of the same file's (``busy``). Never dl-ui's
     own folders (``OURS``)."""
@@ -540,7 +548,7 @@ def folder(
         if found is None:
             return None
         fd, real = found
-        everything: list[tuple[dict[str, Any], int]] = []  # (each, and what it is: _listed)
+        everything: list[tuple[dict[str, Any], int]] = []  # (each, and what it is: listed_as)
         own: list[str] = []
         others: list[str] = []
         seen: list[tuple[str, _Work]] = []
@@ -592,7 +600,7 @@ def folder(
     near = _writing_in(writing, walked)
     if partial and stamps:
         near |= busy(stamps, near, time.time())
-    entries = _listed(everything, HIDDEN * hidden | PARTIAL * partial, near)
+    entries = listed_as(everything, HIDDEN * hidden | PARTIAL * partial, near)
     entries.sort(key=lambda entry: (not entry.get("folder"), entry["name"].casefold()))
     return entries
 

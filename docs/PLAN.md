@@ -24,8 +24,8 @@ How dl-ui is built, and the rules its code keeps. Why it's so is in [GOALS.md](G
 Modules, in `src/dlui/`: `app.py` (the app, request guard), `config.py`, `store.py` and `db.py`, `auth.py`, `events.py`, `proxies.py`, `look.py`, `safefs.py`; and packages, each importing only from those after it (but one, inside a function: MEGA's quota is asked through `media/`), and from these:
 - `api/`: a module for each part of the API.
 - `queue/`: the jobs (`JobManager`), and all that's done for them.
-- `disk/`: the download folder looked through and watched, the trash, whether there's room and what's mounted.
-- `media/`: pictures and clips.
+- `disk/`: the download folder looked through and watched, its archives opened, the trash, whether there's room and what's mounted.
+- `media/`: pictures and clips, and archives' files unpacked.
 - `downloaders/`: a module for each tool, and what they share.
 - `filehosts/`: file hosts' recipes (the user's plugins), the line to dl-ui's browser, and each browser's way out.
 - `jail/`: how every other program is run.
@@ -122,6 +122,17 @@ A site can tell who asks by more than an address: a name (the User-Agent), how t
 - **Downloads follow the disk** (`disk/watch.py`, `queue/files.py`): the downloads are watched (inotify, and a sweep for what it can't see, on a network share: every minute, or a tenth of the time at most). A downloaded file deleted by anything (the page, a file manager, a shell, Samba) is *deleted* for its job at once: not downloaded, nor chosen. Put back, it's downloaded again; purged from the trash, *purged*. The file a running tool is writing, deleted, is no longer chosen, and the tool goes on without it. Nothing is locked.
 - **Sizes and dates** of the download folder's folders come from one walk of it, cached for at least 10 s (`browse.Totals`); a file's *saved* time is its change time (when it came; a delete and a restore count).
 
+## Archives
+
+A zip, a 7z, a RAR or a tar in the downloads opens as a folder does, and what's in it is shown from where it is: nothing is extracted. A file in one goes by its path there (`site/photos.zip/Day 1/a.jpg`), so all that takes a path of the download folder takes it: listings, search, a file in parts, its picture and clips. Nothing in one can be changed.
+
+- **7-Zip reads them** (`7zz`: its author's build, as Alpine's reads no RAR), in a jail that reaches nothing and reads that archive's files alone. What it lists is kept while the archive's looked in (the last 8 of them), and each request goes by that. Names that aren't in UTF-8 (an old zip's) are read as code page 437, as zips say.
+- **A file's bytes** (`media/unpack.py`) come the quickest way there is. One that's in the archive as it is (a zip's *Store*, a RAR's `m0`, a 7z's *Copy*; where, the zip's list, the RAR's headers or the sizes of the 7z's blocks say: `media/stored.py`) is read from there, any part of it at once. One a zip deflated is inflated in a jail of its own (`media/inflate.py`), which keeps a place to go on from every 16 MB. Any other comes from 7-Zip, from its start; what unpacks it is kept for 30 s, for what's read of it next. Pictures packed as one (a 7z's block, a solid RAR) come in one go, for all that ask for them on the way, their small copies or the viewer's next.
+- **In volumes** (`x.part1.rar`, `x.r00`, `x.7z.001`, `x.z01`), it's one archive, whichever's opened; the first that's missing is named.
+- **A password** goes to 7-Zip on its input, and is kept in memory alone, till dl-ui stops. Nothing of a locked archive stays on the disk: its files' small pictures are made each time they're asked for (the browser keeps them for an hour), and its videos have no clips, nor have those that are all to be unpacked to be jumped in.
+- **Still downloading,** one opens as far as it's there, by the name it's to have, and stays open as it's whole. A zip's list, and a 7z's, come from its end, fetched ahead of the rest (*Files' ends*, below); else it's listed as far as its headers have come. What's in it but not there yet is listed, and says so.
+- **One made to do harm** (`disk/archives.py`): its files' paths are looked up in what it lists, never on the disk, with no `..` in them; its links aren't listed. At most 100,000 files and folders are, for a minute at most. What unpacks goes no further than it's read, and no further than the file says it goes on, and stops as its reader leaves. It may have the memory that the archive's dictionary takes, all of them together 2 GB, and is the first to go where the machine has none left. Nothing's made by itself (pictures, clips) of what unpacks to a hundred times what it is, past 1 GB.
+
 ## Previews
 
 - **Pictures** are what the tools tell of (a site's smaller sizes, a video's cover), fetched with curl through the job's profile, shrunk by Pillow in a jail and kept at 720 px as WebP, with the downloads (`.dl-ui/<job>/thumbs`), with what each looks like beside it (`.phash`: 64 bits, as imagehash's phash, said by its decoder as it's made; a picture kept before then gets it from itself, in that jail too). A downloaded picture's or video's is made from it (no other file's: an archive has none to make). Where a file's only picture is the file itself, fetching it is downloading it: only for a chosen file, kept as its download. A video without a picture gets a frame of it. A picture fetched stays its file's as its link changes, its files listed again (sites sign theirs anew).
@@ -167,7 +178,7 @@ Static files with no build step: Bootstrap 5.3, Bootstrap Icons and plain ES mod
 
 ## Tests
 
-`tests/`: unit tests (each tool's command lines and parsers, on real captured output), the API, integration with the real tools through local proxies and test servers (MEGA's stand-in included), resilience (tools that crash or hang, full disks, restarts), leaks (two profiles that reach the same hosts, so a request going the wrong way shows), links the tools could make, file hosts' captchas with a stand-in for the browser's container, and the jail itself. `tests/image/`: dl-ui's own image, on a network that leads nowhere: every tool's downloads (a new one needs its link there), each packet that leaves noted, what sites give marked by the way it was given, secrets planted for them to find, and a plugin that turns hostile. `tests/browser/`: the browser's image, on stand-in hosts: what a page and a host can tell of it, and both containers together. `tests/web/`: the page itself, in Chromium and in WebKit, Safari's engine (Playwright): the links box, the sheets, options, the cards and the navbar, the file windows, the captchas' sheet, a finger's touch (in Chromium). The screenshots in the README come from `scripts/screenshots.py`.
+`tests/`: unit tests (each tool's command lines and parsers, on real captured output), the API, integration with the real tools through local proxies and test servers (MEGA's stand-in included), resilience (tools that crash or hang, full disks, restarts), leaks (two profiles that reach the same hosts, so a request going the wrong way shows), links the tools could make, file hosts' captchas with a stand-in for the browser's container, archives of each kind and some made to do harm, and the jail itself. `tests/image/`: dl-ui's own image, on a network that leads nowhere: every tool's downloads (a new one needs its link there), each packet that leaves noted, what sites give marked by the way it was given, secrets planted for them to find, and a plugin that turns hostile. `tests/browser/`: the browser's image, on stand-in hosts: what a page and a host can tell of it, and both containers together. `tests/web/`: the page itself, in Chromium and in WebKit, Safari's engine (Playwright): the links box, the sheets, options, the cards and the navbar, the file windows, the captchas' sheet, a finger's touch (in Chromium). The screenshots in the README come from `scripts/screenshots.py`.
 
 ## Invariants
 
@@ -183,3 +194,4 @@ What every change keeps:
 8. A finished file is never hidden as an unfinished one.
 9. Jobs stay where they are in the queue until the user sorts it.
 10. The page loads nothing from anywhere but dl-ui.
+11. Nothing of an archive is extracted to the disk, and nothing in one is changed.

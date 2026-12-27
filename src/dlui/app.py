@@ -34,6 +34,7 @@ from dlui.api.system import publish_tools
 from dlui.auth import SESSION_COOKIE, Authenticator
 from dlui.config import ConfigError, Settings, get_settings
 from dlui.db import Database
+from dlui.disk.archives import Archives
 from dlui.disk.browse import Totals
 from dlui.disk.peeks import Peeks
 from dlui.disk.trash import Trash
@@ -247,6 +248,7 @@ def create_app(settings: Settings | None = None, registry: Registry | None = Non
         totals = Totals(base)
         peeks = Peeks(base, settings.download_dir, settings.previews_dir, manager.pictures.viewing)
         manager.copies.downloads(peeks)
+        archives = Archives(base, settings.download_dir, manager.files.growing)
         watcher = Watcher(manager)
         svc = app.state.services = Services(
             settings,
@@ -260,6 +262,7 @@ def create_app(settings: Settings | None = None, registry: Registry | None = Non
             upstream,
             totals,
             peeks,
+            archives,
             watcher,
         )
         upstream.changed = functools.partial(publish_tools, svc)
@@ -267,6 +270,7 @@ def create_app(settings: Settings | None = None, registry: Registry | None = Non
         await trash.start()
         await upstream.start()
         await peeks.start()
+        await archives.start()
         await watcher.start()
         ready = asyncio.create_task(dupes.keep_ready(svc))
 
@@ -286,6 +290,7 @@ def create_app(settings: Settings | None = None, registry: Registry | None = Non
             ready.cancel()
             await watcher.stop()
             await peeks.stop()
+            await archives.stop()
             await totals.stop()
             await upstream.stop()
             await trash.stop()

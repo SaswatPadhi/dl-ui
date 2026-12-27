@@ -16,14 +16,18 @@ import logging
 import os
 import stat
 import time
-from collections.abc import Awaitable, Callable
-from contextlib import AbstractContextManager
+from collections.abc import AsyncIterator, Awaitable, Callable
+from contextlib import AbstractAsyncContextManager, AbstractContextManager
+from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
-from typing import Any
+from typing import TYPE_CHECKING, Any, Protocol
 
 from dlui import safefs
 from dlui.disk import browse
 from dlui.media import previews, thumbs
+
+if TYPE_CHECKING:
+    from dlui.disk.archives import Inside
 
 log = logging.getLogger(__name__)
 
@@ -38,6 +42,54 @@ def key_of(rel: str, size: int, modified: str) -> str:
     """A file's name for its pictures and clips: of its path (as listings name it), size and
     time (as they say it)."""
     return hashlib.sha256(f"{rel}\0{size}\0{modified}".encode()).hexdigest()[:24]
+
+
+class Seen(Protocol):
+    """A file that has a picture and clips: one of the download folder's (``Here``), or one in an
+    archive there (``archives.Inside``)."""
+
+    @property
+    def name(self) -> str: ...
+    @property
+    def kind(self) -> str: ...
+    @property
+    def clips(self) -> bool:
+        """Whether it has clips, if it's a video."""
+        ...
+
+    @property
+    def packed(self) -> bool:
+        """Whether it's to be unpacked first, which may take a while."""
+        ...
+
+    def url(self) -> AbstractAsyncContextManager[str]:
+        """Where FFmpeg reads it, while in the block."""
+        ...
+
+    async def picture(self, path: Path, duration: float | None, root: Path) -> bool:
+        """Its small picture, made in ``path`` (``thumbs.from_file``): False if it has none."""
+        ...
+
+
+@dataclass(frozen=True)
+class Here:
+    """A file of the download folder: where it really is, and what it is."""
+
+    real: Path
+    kind: str
+    clips = True
+    packed = False
+
+    @property
+    def name(self) -> str:
+        return self.real.name
+
+    @contextlib.asynccontextmanager
+    async def url(self) -> AsyncIterator[str]:
+        yield f"file:{self.real}"
+
+    async def picture(self, path: Path, duration: float | None, root: Path) -> bool:
+        return await thumbs.from_file(self.real, path, duration, root)
 
 
 class Peeks:
@@ -62,6 +114,7 @@ class Peeks:
         self._reading: asyncio.Task[None] | None = None
         self._work: dict[tuple[str, ...], asyncio.Task[Any]] = {}
         self._pictures = asyncio.Semaphore(4)  # made at once (by FFmpeg)
+        self._packed = asyncio.Semaphore(4)  # (so that a big archive's don't hold up the others)
         self._cuts = asyncio.Semaphore(2)
         self._pruner: asyncio.Task[None] | None = None
 
@@ -107,7 +160,7 @@ class Peeks:
         (no such file, nor one of those)."""
         if not (found := await asyncio.to_thread(self._file, rel)):
             return None
-        return await self._pictured(*found)
+        return await self.pictured(*found)
 
     async def picture_of(self, real: Path, rel: str, info: os.stat_result) -> Path | None:
         """As ``picture``, of a file found otherwise: one in the trash (``real``: where it is,
@@ -117,32 +170,38 @@ class Peeks:
         if browse.kind(rel) not in SHOWN or not stat.S_ISREG(info.st_mode):
             return None
         key = key_of(rel, info.st_size, browse.stamp(info))
-        return await self._pictured(real, key, browse.kind(rel) or "")
+        return await self.pictured(Here(real, browse.kind(rel) or ""), key)
 
-    async def _pictured(self, real: Path, key: str, kind: str) -> Path | None:
+    async def pictured(self, one: Seen, key: str) -> Path | None:
+        """A file's small picture, kept under ``key`` (``key_of``), made first if need be."""
         path = self.folder / f"{key}.webp"
         if await asyncio.to_thread(safefs.exists, path, self.root):
             return path
         if key in self._unpictured:
             return None
-        return await self._once(("picture", key), lambda: self._picture(real, key, kind, path))
+        return await self._once(("picture", key), lambda: self._picture(one, key, path))
 
     async def clip(self, rel: str, n: int) -> Path | None:
         """Clip ``n`` of the video at ``rel`` (as a job's are: from across it, a short one's
         alone), cut first if need be. None if there's none; TimeoutError if it couldn't be cut
         in time (no CPU to spare, as downloads run), for now."""
-        if not (found := await asyncio.to_thread(self._file, rel)) or found[2] != "video":
+        if not (found := await asyncio.to_thread(self._file, rel)):
             return None
-        real, key, _ = found
+        return await self.clip_of(*found, n)
+
+    async def clip_of(self, one: Seen, key: str, n: int) -> Path | None:
+        """As ``clip``, of a file whose clips are kept under ``key``."""
+        if one.kind != "video" or not one.clips:
+            return None
         cut = previews.clips_id(key)  # (as Settings has them now)
         path = self.folder / f"{cut}-{n}.mp4"
         if await asyncio.to_thread(safefs.exists, path, self.root):
             return path
-        return await self._once(("clip", cut, str(n)), lambda: self._cut(real, key, n, path))
+        return await self._once(("clip", cut, str(n)), lambda: self._cut(one, key, n, path))
 
-    def _file(self, rel: str) -> tuple[Path, str, str] | None:
-        """The file at ``rel``: where it really is, its name here, and its kind (a picture or a
-        video); None if there's no such file, or it's neither."""
+    def _file(self, rel: str) -> tuple[Here, str] | None:
+        """The file at ``rel``, and what it's known by here; None if there's no such file, or it's
+        neither a picture nor a video."""
         rel = "/".join(PurePosixPath(rel).parts)
         if browse.kind(rel) not in SHOWN or not (real := browse.resolve(self.base, rel)):
             return None
@@ -152,7 +211,7 @@ class Peeks:
             return None
         if not stat.S_ISREG(info.st_mode):
             return None
-        return real, key_of(rel, info.st_size, browse.stamp(info)), browse.kind(rel) or ""
+        return Here(real, browse.kind(rel) or ""), key_of(rel, info.st_size, browse.stamp(info))
 
     async def _once(
         self, what: tuple[str, ...], make: Callable[[], Awaitable[Path | None]]
@@ -163,17 +222,32 @@ class Peeks:
             task.add_done_callback(lambda _: self._work.pop(what, None))
         return await asyncio.shield(task)
 
-    async def _picture(self, real: Path, key: str, kind: str, path: Path) -> Path | None:
+    async def _picture(self, one: Seen, key: str, path: Path) -> Path | None:
         with self._viewing():
-            return await self._picture_made(real, key, kind, path)
+            return await self._picture_made(one, key, path)
 
-    async def _picture_made(self, real: Path, key: str, kind: str, path: Path) -> Path | None:
-        async with self._pictures:
+    async def shrunk(self, one: Inside, key: str) -> bytes | None:
+        """The small picture of a file in a locked archive: made each time, kept nowhere."""
+        if key in self._unpictured:
+            return None
+        try:
+            with self._viewing():
+                async with self._packed:
+                    if picture := await one.shrunk():
+                        return picture
+        except OSError as exc:
+            log.warning("no picture of %s for now: %s", one.name, exc)
+            return None
+        self._unpictured.add(key)
+        return None
+
+    async def _picture_made(self, one: Seen, key: str, path: Path) -> Path | None:
+        async with self._packed if one.packed else self._pictures:
             try:
-                duration = await self._length(real, key) if kind == "video" else None
-                made = await thumbs.from_file(real, path, duration, self.root)
+                duration = await self._length(one, key) if one.kind == "video" else None
+                made = await one.picture(path, duration, self.root)
             except OSError as exc:  # (the disk, say, or no CPU to spare in time: maybe next time)
-                log.warning("no picture of %s for now: %s", real.name, exc)
+                log.warning("no picture of %s for now: %s", one.name, exc)
                 return None
         if made:
             return path
@@ -182,17 +256,18 @@ class Peeks:
             safefs.create(self.folder / f"{key}.none", self.root)
         return None
 
-    async def _length(self, real: Path, key: str) -> float | None:
+    async def _length(self, one: Seen, key: str) -> float | None:
         """A video's length, found once (kept beside its pictures); TimeoutError, not kept, if
         ffprobe had no CPU to spare in time (at the lowest priority, as downloads run)."""
         if key in self._lengths:
             return self._lengths[key]
         try:
-            seconds = await previews.length(f"file:{real}", self.root)
+            async with one.url() as url:
+                seconds = await previews.length(url, self.root)
         except TimeoutError:  # (no CPU to spare for it in time, as downloads run: next time)
             raise
         except OSError as exc:  # (not one FFmpeg reads)
-            log.warning("couldn't tell how long %s is: %s", real.name, exc)
+            log.warning("couldn't tell how long %s is: %s", one.name, exc)
             seconds = None
         self._lengths[key] = seconds
         with contextlib.suppress(OSError):
@@ -201,28 +276,32 @@ class Peeks:
             safefs.write(self.folder / f"{key}.len", self.root, said)
         return seconds
 
-    async def _cut(self, real: Path, key: str, n: int, path: Path) -> Path | None:
+    async def _cut(self, one: Seen, key: str, n: int, path: Path) -> Path | None:
         with self._viewing():
-            return await self._cut_made(real, key, n, path)
+            return await self._cut_made(one, key, n, path)
 
-    async def _cut_made(self, real: Path, key: str, n: int, path: Path) -> Path | None:
+    async def _cut_made(self, one: Seen, key: str, n: int, path: Path) -> Path | None:
         async with self._cuts:
             try:
-                at = previews.starts(await self._length(real, key) or 0.0)
+                at = previews.starts(await self._length(one, key) or 0.0)
                 if n >= len(at):
                     return None
                 thumbs.makedirs(self.folder, self.root)
-                cut = await previews.cut(f"file:{real}", at[n], path, self.root)
+                async with one.url() as url:
+                    cut = await previews.cut(url, at[n], path, self.root)
             except TimeoutError as exc:  # (no CPU to spare for it in time, as downloads run)
-                log.warning("no clip %d of %s for now: %s", n + 1, real.name, exc)
+                log.warning("no clip %d of %s for now: %s", n + 1, one.name, exc)
                 raise
             except OSError as exc:
-                log.warning("couldn't cut clip %d of %s: %s", n + 1, real.name, exc)
+                log.warning("couldn't cut clip %d of %s: %s", n + 1, one.name, exc)
                 return None
         if not cut:
             return None
         self._clips.setdefault(path.stem.rpartition("-")[0], set()).add(n)  # (its clips_id)
-        thumbs.frames_later(path, self.root, at[n], f"{real.name} · clip {n + 1}")
+        if not one.packed:  # (compared with other files': one in an archive isn't)
+            thumbs.frames_later(path, self.root, at[n], f"{one.name} · clip {n + 1}")
+        else:
+            safefs.unlink(path.with_suffix(".gray"), self.root)
         return path
 
     async def _find(self) -> None:

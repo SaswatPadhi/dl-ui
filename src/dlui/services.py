@@ -6,6 +6,7 @@ from dataclasses import dataclass
 
 from dlui.auth import Authenticator
 from dlui.config import Settings
+from dlui.disk.archives import Archives
 from dlui.disk.browse import Totals
 from dlui.disk.peeks import Peeks
 from dlui.disk.trash import Trash
@@ -31,4 +32,5 @@ class Services:
     upstream: Upstream
     totals: Totals  # each folder's size, for the Downloads window
     peeks: Peeks  # the downloaded files' pictures and clips, by path
+    archives: Archives  # the downloaded archives, opened as folders
     watcher: Watcher  # the downloads' changes, for the jobs' files to follow

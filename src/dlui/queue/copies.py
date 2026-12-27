@@ -136,9 +136,10 @@ class _Crew:
 def video(name: str, tool: Downloader | None = None, item: Item | None = None) -> bool | None:
     """Whether a file is a video (True) or a picture (False) by its name, as the Downloads window
     has them (``browse.kind``: whatever Python's types say there); None for neither. A job's file
-    of a name that says nothing (yt-dlp's, named by their titles), a video if its tool says it
-    may be (as its picture's made of it: ``pictures.pictured``)."""
-    if (kind := browse.kind(name)) is None and tool and item and tool.previews(item):
+    of a name that says nothing (yt-dlp's, named by their titles: "x.zip" too), a video if its
+    tool says it may be (as its picture's made of it: ``pictures.pictured``)."""
+    kind = browse.kind(name)
+    if kind in (None, "archive") and tool and item and tool.previews(item):
         return True
     return True if kind == "video" else False if kind == "image" else None
 

@@ -5,8 +5,9 @@
 Pictures come from anywhere, so they're decoded here, never in dl-ui: a bug of a decoder's
 (Pillow's, or a library's of its) gets no further than this jail, which connects nowhere,
 reads SOURCE and writes DEST's folder alone. The longer side SIZE pixels at most, as WebP.
-Exit code 0: DEST written, whole, and its fingerprint printed (``phash``: 16 hex digits), then
-its own width and height (as it's shown: turned as its EXIF says); 1:
+SOURCE "-" is its input (a file in memory: one in an archive), and DEST "-" its output, that alone
+(kept nowhere). Exit code 0: DEST written, whole, and its fingerprint printed (``phash``: 16 hex
+digits), then its own width and height (as it's shown: turned as its EXIF says); 1:
 SOURCE isn't a picture that Pillow reads, or has more than MAX_PIXELS; 2: DEST couldn't be
 written (a full disk: maybe next time). Run as
 
@@ -23,10 +24,12 @@ writes nothing: a downloaded picture compared, whose own small copy isn't needed
 
 from __future__ import annotations
 
+import io
 import math
 import secrets
 import sys
 from pathlib import Path
+from typing import BinaryIO
 
 from PIL import Image, ImageOps
 
@@ -50,7 +53,9 @@ def phash(image: Image.Image) -> int:
     return sum(1 << (63 - n) for n, value in enumerate(low) if value > median)
 
 
-def _shrunk(source: Path, size: int, max_pixels: int) -> tuple[Image.Image, int, int, int] | None:
+def _shrunk(
+    source: Path | BinaryIO, size: int, max_pixels: int
+) -> tuple[Image.Image, int, int, int] | None:
     """SOURCE, shrunk (its longer side SIZE pixels at most, turned as its EXIF says), with its
     fingerprint and its own width and height (as it's shown); None if it isn't a picture Pillow
     reads, or has more than MAX_PIXELS."""
@@ -69,10 +74,14 @@ def _shrunk(source: Path, size: int, max_pixels: int) -> tuple[Image.Image, int,
         return None
 
 
-def shrink(source: Path, dest: Path, size: int, max_pixels: int) -> int:
+def shrink(source: Path | BinaryIO, dest: Path | None, size: int, max_pixels: int) -> int:
     if (shrunk := _shrunk(source, size, max_pixels)) is None:
         return 1
     small, hashed, width, height = shrunk
+    if dest is None:
+        small.save(whole := io.BytesIO(), "WEBP", quality=80)
+        sys.stdout.buffer.write(whole.getvalue())
+        return 0
     part = dest.with_name(f"{dest.stem}-{secrets.token_hex(4)}.tmp")
     try:
         small.save(part, "WEBP", quality=80)
@@ -114,4 +123,5 @@ if __name__ == "__main__":
     if sys.argv[1] == "--measure":
         sys.exit(measure(Path(sys.argv[2]), int(sys.argv[3]), int(sys.argv[4])))
     source, dest, size, max_pixels = sys.argv[1:5]
-    sys.exit(shrink(Path(source), Path(dest), int(size), int(max_pixels)))
+    picture = sys.stdin.buffer if source == "-" else Path(source)
+    sys.exit(shrink(picture, None if dest == "-" else Path(dest), int(size), int(max_pixels)))

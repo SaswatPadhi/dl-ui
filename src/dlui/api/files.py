@@ -12,13 +12,20 @@ from fastapi import Path as PathParam
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field, StringConstraints
 
-from dlui.api.common import MOST_AT_ONCE, Route, Size, Svc, Tagged, kept, shown
+from dlui.api.common import MOST_AT_ONCE, Route, Size, Svc, Tagged, inside, kept, shown
 from dlui.disk import browse
+from dlui.disk.archives import Inside
+from dlui.disk.peeks import SHOWN, key_of
 from dlui.errors import UserError
 from dlui.media import previews
 from dlui.media.previews import MOST_CLIPS
 
 router = APIRouter(route_class=Route)
+
+
+class UnlockIn(BaseModel):
+    path: Annotated[str, StringConstraints(min_length=1, max_length=4096)]
+    password: Annotated[str, StringConstraints(min_length=1, max_length=1024)]
 
 
 class PathsIn(BaseModel):
@@ -70,6 +77,8 @@ async def list_folder(
     nothing more, while it's the same (the window lists its folder every second or so)."""
     base = svc.settings.download_dir.resolve()
     needle = search.strip()
+    if opened := await svc.archives.listing(path, needle, hidden):
+        return await _in_an_archive(request, svc, path, needle, opened)
     finished = svc.totals.finished()  # (a finished file in each folder, as last walked)
     writing = await svc.manager.files.writing_now()
     shown = (hidden, partial, writing)
@@ -104,15 +113,64 @@ async def list_folder(
     return Tagged(answer).to(request)
 
 
+async def _in_an_archive(
+    request: Request, svc: Svc, path: str, needle: str, opened: dict[str, Any]
+) -> Response:
+    """What's in an archive's folder, or found in it, as a folder of the disk's is answered."""
+    rel, entries = "/".join(Path(path).parts), opened["entries"]
+    await svc.peeks.known()
+    for entry in entries:
+        if entry.get("folder"):
+            continue
+        here = "/".join(part for part in (rel, entry.get("path"), entry["name"]) if part)
+        about = svc.peeks.about(here, entry | {"modified": entry["modified"] or ""})
+        if entry.get("later"):  # (nothing to make them from yet)
+            about = {name: None for name in about}
+        entry |= about
+    answer = {"path": rel, "entries": entries, "counts": entries.counts}
+    answer["archive"] = opened["archive"]
+    if needle:
+        answer |= {"search": needle, "more": opened["more"]}
+    return Tagged(answer).to(request)
+
+
+@router.post("/files/unlock", status_code=204)
+async def unlock(body: UnlockIn, svc: Svc) -> None:
+    """Give an archive's password (``path``: the archive's, in the download folder; any of its
+    volumes), for it to be opened: 403 if it isn't the right one. It's kept in memory alone, till
+    dl-ui stops."""
+    if not await svc.archives.unlock(body.path, body.password):
+        raise HTTPException(403, "Wrong password")
+
+
 @router.get("/thumbs/{path:path}")
-async def get_download_thumb(path: str, svc: Svc) -> FileResponse:
+async def get_download_thumb(path: str, svc: Svc) -> Response:
     """A small picture of a downloaded file (``path`` in the download folder, e.g.
     "site/gallery/1.jpg"): a picture's, or a frame of a video's, made from the file as it's
     first asked for (nothing fetched); 404 for a file that has none. Clients add ``?v=<thumb>``
     (as ``GET /files`` names it: it changes with the file)."""
-    if not (made := await svc.peeks.picture(path)):
+    if one := await svc.archives.file(path):
+        if one.kind not in SHOWN:
+            raise HTTPException(404, "No picture of this file")
+        if one.private:  # (its archive has a password: nothing of it is left on the disk)
+            if not (picture := await svc.peeks.shrunk(one, _key(path, one))):
+                raise HTTPException(404, "No picture of this file")
+            return Response(picture, media_type="image/webp", headers=_ONCE)
+        made = await svc.peeks.pictured(one, _key(path, one))
+    else:
+        made = await svc.peeks.picture(path)
+    if not made:
         raise HTTPException(404, "No picture of this file")
     return await kept(made, svc, "image/webp")
+
+
+_ONCE = {"Cache-Control": "private, max-age=3600"}
+
+
+def _key(path: str, one: Inside) -> str:
+    """What a file in an archive (at ``path``) is known by, as listings say it (``about``)."""
+    rel = "/".join(PurePosixPath(path).parts)
+    return key_of(rel, one.one.size, one.one.modified or "")
 
 
 @router.get("/clips/{n}/{path:path}")
@@ -126,7 +184,10 @@ async def get_download_clip(
     if n >= (count := len(previews.chosen.clip_places)):
         raise HTTPException(422, f"A video has {count} clips")
     try:
-        made = await svc.peeks.clip(path, n)
+        if one := await svc.archives.file(path):
+            made = await svc.peeks.clip_of(one, _key(path, one), n)
+        else:
+            made = await svc.peeks.clip(path, n)
     except TimeoutError:
         raise HTTPException(503, "Couldn't cut this clip just now") from None
     if not made:
@@ -136,7 +197,7 @@ async def get_download_clip(
 
 @router.head("/files/{path:path}", include_in_schema=False)  # (its type alone)
 @router.get("/files/{path:path}")
-async def get_download(path: str, request: Request, svc: Svc, size: Size = None) -> FileResponse:
+async def get_download(path: str, request: Request, svc: Svc, size: Size = None) -> Response:
     """A file of the download folder (``path`` in it, e.g. "site/gallery/1.jpg"), as the
     browser is to show it: as ``/jobs/{id}/items/{idx}/file`` serves a job's (415 for a file
     browsers don't show; its ``size``), but never kept (a file that changes is seen as it is
@@ -145,6 +206,8 @@ async def get_download(path: str, request: Request, svc: Svc, size: Size = None)
     base = svc.settings.download_dir.resolve()
     writing = await svc.manager.files.writing_now()  # (before it's opened: not, it's whole then)
     if (found := await asyncio.to_thread(browse.opened, base, path)) is None:
+        if one := await svc.archives.file(path):
+            return await inside(one, request)
         if not path.endswith(".part"):
             raise HTTPException(404, "No such file")
         return await get_download(path.removesuffix(".part"), request, svc, size)
