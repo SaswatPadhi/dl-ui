@@ -31,7 +31,9 @@ LINKS = {
         # (listed with all of the videos' own links)
         f"{SITE}/gallery.html?redirect={SAFE}/gallery.html%3Fvideo%3D2",
         f"{SITE}/feed.xml?video=1&pages=1",  # (with a link to each, and to pages)
-        # (behind a login: the video there, and one that its server sends on to another site)
+        # (behind a login: a page of videos there, the video itself, and one that its server sends
+        # on to another site)
+        f"https://{LOGIN}{{site}}:{{secure}}/locked/gallery.html?video=2",
         f"https://{LOGIN}{{site}}:{{secure}}/locked/videos/{{site}}.mp4?seconds=2",
         f"http://{LOGIN}{{site}}:{{port}}/locked/videos/a.mp4"
         f"?redirect=https://{ELSEWHERE}:{{secure}}/videos/{{site}}.mp4%3Fseconds%3D2",

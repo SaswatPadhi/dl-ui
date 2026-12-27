@@ -132,7 +132,8 @@ class _Gate(http.server.BaseHTTPRequestHandler):
         text = f"{self.requestline}\n{self.headers}{body.decode('latin-1')}"
         world.asked.append(Asked(way, name, text, self.server.secure))
         path = re.sub(r"^/given-to-\w+/", "/", self.path)
-        if path.startswith("/locked/"):  # (without its login: refused, as behind a password)
+        locked = path.startswith("/locked/")
+        if locked:  # (without its login: refused, as behind a password)
             token = base64.b64encode(login(name).encode()).decode()
             if self.headers.get("Authorization") != f"Basic {token}":
                 self.send_response_only(401)
@@ -143,6 +144,14 @@ class _Gate(http.server.BaseHTTPRequestHandler):
                 return
             path = path.removeprefix("/locked")
         port = world.servers.get(name, world.files).port
+
+        def ours(site: str) -> str:
+            """Where its links to ``site`` ("": its own) lead: by the way they were given, and
+            from a locked page to its own site, there too, as a site behind a password has all of
+            itself behind it."""
+            again = locked and urlsplit(site).hostname in (None, name)
+            return f"/{mark(way)}/{'locked/' if again else ''}"
+
         behind = http.client.HTTPConnection("127.0.0.1", port, timeout=60)
         behind.request(self.command, path, body or None, dict(self.headers.items()))
         answer = behind.getresponse()
@@ -153,12 +162,14 @@ class _Gate(http.server.BaseHTTPRequestHandler):
             its_own = rf"http(://[\w.-]+:{world.secure}\b)".encode()
             page = re.sub(its_own, rb"https\1", answer.read())
             sites = rf"https?://[\w.-]+:(?:{world.port}|{world.secure})"
-            links = rf'([=:] ?"(?:{sites})?/)'.encode()  # (in quotes)
-            page = re.sub(links, rb"\1" + mark(way).encode() + b"/", page)
+            links = rf'([=:] ?")((?:{sites})?)/'.encode()  # (in quotes)
+            page = re.sub(links, lambda at: at[1] + at[2] + ours(at[2].decode()).encode(), page)
             if self.command != "HEAD":
                 headers["Content-Length"] = str(len(page))
         if to := headers.get("Location"):
-            headers["Location"] = re.sub(r"^(https?://[^/]+)?/", rf"\g<0>{mark(way)}/", to)
+            site = re.match(r"(https?://[^/]+)?/", to)
+            if site:  # (its own, or another site's)
+                headers["Location"] = (site[1] or "") + ours(site[1] or "") + to[site.end() :]
         headers |= {"ETag": f'"{mark(way)}"', "Connection": "close"}  # (a request each, as proxied)
         if self.server.secure:  # (UDP: a profile's jail lets none out)
             headers["Alt-Svc"] = f'h3=":{world.secure}"; ma=86400'
