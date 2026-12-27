@@ -28,7 +28,7 @@ try:
 except ImportError:
     collect_ignore.append("web")
 # What a folder's tests share says as much as they do where an assert of its own fails.
-pytest.register_assert_rewrite("tests.api.common")
+pytest.register_assert_rewrite("tests.api.common", "tests.units.common")
 
 
 @pytest.fixture(autouse=True)

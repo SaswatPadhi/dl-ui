@@ -1,0 +1,470 @@
+"""Pictures, clips and fingerprints as they're made (``dlui.media``), and files compared by them."""
+
+from __future__ import annotations
+
+import asyncio
+import hashlib
+import os
+import random
+import subprocess
+import sys
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+from PIL import Image
+
+from dlui import alike
+from dlui.config import Settings
+from dlui.db import Database
+from dlui.disk import sums
+from dlui.downloaders import Item, Media, RunContext, default_registry
+from dlui.errors import NoSourceNow, UserError
+from dlui.jail import sandbox
+from dlui.media import previews, thumbs
+from dlui.proxies import ProxyProfile
+from dlui.queue import JobManager, copies, tasks
+from tests.support.servers import scene, video
+from tests.test_alike import prints
+from tests.units.common import GDL, YT, ctx, flag, runner
+
+
+def test_names_with_other_digits_sort_by_their_decimal_ones():
+    """Superscript, subscript and circled digits are no numbers to sort by ("2²": 2, then "²"),
+    so the files shown first are found whatever their names."""
+    names = ["10²", "2²", "①", "x²", "1₀2.png"]
+    assert sorted(names, key=previews._natural) == ["1₀2.png", "2²", "10²", "x²", "①"]
+    files = [Item(name, name, idx=n) for n, name in enumerate(names)]
+    assert {item.name for item in previews.firsts(files, 1)} >= {"1₀2.png", "①"}  # (either way)
+
+
+def test_the_files_shown_first_in_each_order():
+    """Their pictures and first clips are fetched as files are listed: whichever the order,
+    with downloaded and unavailable files or without, the first ones are there."""
+    names = ["b10", "a2", "B1", "c", "a10"]
+    items = [
+        Item(n, n, size=s, date=d, idx=i, done=i == 1)
+        for i, (n, s, d) in enumerate(zip(names, (5, 1, None, 3, 2), "54321", strict=True))
+    ]
+    shown = previews.firsts(items, 1)
+    # As listed (0, 4), by name (a2, c: 1, 3), size (1, 0) and date (4, 0); not B1 (2)
+    assert sorted(i.idx for i in shown) == [0, 1, 3, 4]
+    assert [i.idx for i in previews.firsts(items, 0)] == []
+    assert previews.starts(None) == previews.starts(11) == [0.0]  # short: from its start
+    assert previews.starts(100) == [10.0, 30.0, 50.0, 70.0, 90.0]
+
+
+async def test_where_videos_are_for_previews(tmp_path):
+    c = ctx(tmp_path, url="https://www.youtube.com/watch?v=a")
+    video, picture = Item("g/1", "clip.MP4", url="https://x/1.mp4"), Item("g/2", "2.jpg", url="u")
+    assert (GDL.previews(video), GDL.previews(picture)) == (True, False)
+    assert GDL.previews(Item("g/3", "3.mp4", url="ytdl:https://x")) is False  # not a file's
+    found = await GDL.preview_source(video, GDL.validate({}), c, runner({})[0])
+    assert found == Media("https://x/1.mp4")
+    # yt-dlp: the smallest format of the video, as one file over HTTP, from extracting it
+    run, calls = runner({c.url: 'https://v/a.mp4\t212.0\thttps\tavc1\t{"User-Agent": "UA"}'})
+    found = await YT.preview_source(Item("a", "A"), YT.validate({}), c, run)
+    assert found == Media("https://v/a.mp4", {"User-Agent": "UA"}, 212)
+    assert flag(calls[0], "-f").startswith("wv*[height>=480][protocol^=http]")
+    assert flag(calls[0], "-f").endswith("/wv*/w*")  # (else: what it has)
+    assert "-S" not in calls[0]  # not the job's quality
+    run, _ = runner({c.url: "https://v/a\tNA\thttp\tNA\tnull"})  # (what it is not said)
+    assert await YT.preview_source(Item("a", "A"), YT.validate({}), c, run) == Media("https://v/a")
+    for none in ("https://v/a.mp3\t30.0\thttps\tnone\t{}", "NA\tNA\thttps\tNA\tNA"):
+        run, _ = runner({c.url: none})  # its sound alone; no link of it
+        assert await YT.preview_source(Item("a", "A"), YT.validate({}), c, run) is None
+
+    async def nothing(argv: list[str]) -> str:  # no format of a video, nor of its sound
+        raise UserError("ERROR: [x] a: Requested format is not available. Use --list-formats")
+
+    assert await YT.preview_source(Item("a", "A"), YT.validate({}), c, nothing) is None
+    for parts in ("m3u8_native", "http_dash_segments"):  # none of one file: later, not none
+        run, _ = runner({c.url: f"https://v/a.m3u8\t30.0\t{parts}\tavc1\t{{}}"})
+        with pytest.raises(NoSourceNow, match=rf"just now \(streamed in parts: {parts}\)$"):
+            await YT.preview_source(Item("a", "A"), YT.validate({}), c, run)
+    # Videos as listed (whose links are found again by listing them again): a gallery's, and a
+    # playlist's listed formats and all; not one's extracted anew each time (from a link to it)
+    assert GDL.listed_source(video) and not YT.listed_source(Item("a", "A"))
+    assert YT.listed_source(Item("a", "A", data={"id": "a", "formats": []}))
+    for link in ("url", "url_transparent"):
+        listed = Item("a", "A", data={"_type": link, "url": "https://v/a"})
+        assert not YT.listed_source(listed) and YT.listed_link(listed)
+
+
+def test_pictures_that_cant_be_made(tmp_path, monkeypatch):
+    broken = tmp_path / "broken.jpg"
+    broken.write_bytes(b"\xff\xd8\xff\xe0 not a picture")
+    assert not asyncio.run(thumbs._shrink(broken, tmp_path / "a.webp", tmp_path))
+    big = tmp_path / "big.png"
+    Image.new("RGB", (1000, 750), "red").save(big)
+    monkeypatch.setattr(thumbs, "MAX_PIXELS", 100_000)  # 1000 x 750 is more
+    assert not asyncio.run(thumbs._shrink(big, tmp_path / "b.webp", tmp_path))
+    assert not list(tmp_path.glob("*.phash"))  # (no fingerprint of none)
+    monkeypatch.setattr(thumbs, "MAX_PIXELS", 1_000_000)
+    assert asyncio.run(thumbs._shrink(big, tmp_path / "c.webp", tmp_path))
+    with Image.open(tmp_path / "c.webp") as image:
+        assert image.size == (720, 540)
+
+
+def test_pictures_are_decoded_in_a_jail_of_their_own(tmp_path, monkeypatch):
+    """Never in dl-ui, which doesn't even load Pillow: in a jail that reaches nothing, reads
+    the picture and writes where its copy goes alone."""
+    code = "import sys, dlui.app; print('PIL' in sys.modules)"
+    out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=True)
+    assert out.stdout.strip() == "False"
+    jails = []
+    spawn = sandbox.spawn
+
+    async def spying(argv, jail, **kwargs):
+        jails.append(jail)
+        return await spawn(argv, jail, **kwargs)
+
+    monkeypatch.setattr(sandbox, "spawn", spying)
+    picture = tmp_path / "in" / "a.png"
+    picture.parent.mkdir()
+    Image.new("RGB", (100, 50), "red").save(picture)
+    (tmp_path / "out").mkdir()
+    assert asyncio.run(thumbs._shrink(picture, tmp_path / "out" / "a.webp", tmp_path))
+    [jail] = jails  # (each opened by dl-ui, in the downloads: never through a link)
+    read, write = sandbox.Beneath(tmp_path, picture), sandbox.Beneath(tmp_path, tmp_path / "out")
+    assert (jail.to, jail.read, jail.write) == (frozenset(), (read,), (write,))
+
+
+def test_a_pictures_fingerprint_is_kept_beside_it(tmp_path, monkeypatch):
+    """What a picture looks like is said by its decoder as it's made: alike for a copy of it,
+    smaller and saved again, unlike for another picture. Kept beside it; one made before
+    pictures had theirs gets it from itself, in the decoder's jail too, which writes nothing."""
+    scene(1).save(tmp_path / "big.png")
+    scene(1).resize((400, 300)).save(tmp_path / "small.jpg", quality=60)
+    scene(2).save(tmp_path / "other.png")
+    for name in ("big.png", "small.jpg", "other.png"):
+        made = tmp_path / Path(name).with_suffix(".webp")
+        assert asyncio.run(thumbs._shrink(tmp_path / name, made, tmp_path))
+    big, small, other = (
+        thumbs.fingerprint(tmp_path / f"{n}.webp", tmp_path) for n in ("big", "small", "other")
+    )
+    assert ((big.width, big.height), (small.width, small.height)) == ((800, 600), (400, 300))
+    turned = Image.Exif()
+    turned[0x0112] = 6  # (a quarter turn: shown 600 wide)
+    scene(1).save(tmp_path / "turned.jpg", exif=turned)
+    assert asyncio.run(thumbs._shrink(tmp_path / "turned.jpg", tmp_path / "turned.webp", tmp_path))
+    shown = thumbs.fingerprint(tmp_path / "turned.webp", tmp_path)
+    assert (shown.width, shown.height) == (600, 800)
+    assert (big.looks ^ small.looks).bit_count() <= 4 and (
+        big.looks ^ other.looks
+    ).bit_count() >= 16
+    (tmp_path / "big.phash").unlink()
+    assert thumbs.fingerprint(tmp_path / "big.webp", tmp_path) is None
+    jails = []
+    spawn = sandbox.spawn
+
+    async def spying(argv, jail, **kwargs):
+        jails.append(jail)
+        return await spawn(argv, jail, **kwargs)
+
+    monkeypatch.setattr(sandbox, "spawn", spying)
+    again = asyncio.run(thumbs.refingerprint(tmp_path / "big.webp", tmp_path))
+    assert again == thumbs.fingerprint(tmp_path / "big.webp", tmp_path)
+    assert (
+        again.looks ^ big.looks
+    ).bit_count() <= 2  # (from the picture kept: as it was, or nearly)
+    assert (again.width, again.height) == (None, None)  # (the picture kept's isn't its own)
+    [jail] = jails
+    read = sandbox.Beneath(tmp_path, tmp_path / "big.webp")
+    assert (jail.to, jail.read, jail.write) == (frozenset(), (read,), ())
+    assert asyncio.run(thumbs.refingerprint(tmp_path / "gone.webp", tmp_path)) is None
+
+
+def test_a_downloaded_pictures_fingerprint_is_kept_without_its_picture(tmp_path, monkeypatch):
+    """A downloaded picture gets the fingerprint (and its own size) that making its small copy
+    would keep, where that copy's would be, without that copy: in the decoder's jail, which
+    reads the file alone and writes nothing. None for one that isn't a picture, or isn't there."""
+    turned = Image.Exif()
+    turned[0x0112] = 6  # (a quarter turn: shown 600 wide)
+    scene(1).save(tmp_path / "a.jpg", exif=turned)
+    assert asyncio.run(thumbs._shrink(tmp_path / "a.jpg", tmp_path / "made.webp", tmp_path))
+    jails, spawn = [], sandbox.spawn
+
+    async def spying(argv, jail, **kwargs):
+        jails.append(jail)
+        return await spawn(argv, jail, **kwargs)
+
+    monkeypatch.setattr(sandbox, "spawn", spying)
+    kept = tmp_path / ".dl-ui" / "files" / "key.webp"
+    measured = asyncio.run(thumbs.measure(tmp_path / "a.jpg", kept, tmp_path))
+    assert measured == thumbs.fingerprint(kept, tmp_path)
+    assert measured == thumbs.fingerprint(tmp_path / "made.webp", tmp_path)
+    assert (measured.width, measured.height) == (600, 800)
+    [jail] = jails
+    read = sandbox.Beneath(tmp_path, tmp_path / "a.jpg", True)
+    assert (jail.to, jail.read, jail.write) == (frozenset(), (read,), ())
+    (tmp_path / "b.jpg").write_bytes(b"x")
+    assert asyncio.run(thumbs.measure(tmp_path / "b.jpg", kept.with_stem("b"), tmp_path)) is None
+    assert asyncio.run(thumbs.measure(tmp_path / "c.jpg", kept.with_stem("c"), tmp_path)) is None
+    assert [p.name for p in kept.parent.iterdir()] == ["key.phash"]
+
+
+def test_a_files_whole_checksum_is_its_alone(tmp_path):
+    """A downloaded file's whole checksum, made in a jail: its SHA-256. None for what isn't a file
+    of the downloads (a link out of them, or to itself), nor for a pipe (swapped in for a file,
+    say: nothing waits on it)."""
+    (folder := tmp_path / "downloads" / "x").mkdir(parents=True)
+    (folder / "a.mp4").write_bytes(data := os.urandom(300_000))
+    (tmp_path / "secret.txt").write_text("not the downloads'")
+    (folder / "out.mp4").symlink_to(tmp_path / "secret.txt")
+    (folder / "loop.mp4").symlink_to("loop.mp4")
+    os.mkfifo(folder / "pipe.mp4")
+
+    def whole(name: str) -> str | None:  # (30 s: a cap, for one that would wait forever)
+        return asyncio.run(asyncio.wait_for(sums.whole(tmp_path / "downloads", f"x/{name}"), 30))
+
+    assert whole("a.mp4") == hashlib.sha256(data).hexdigest()
+    assert [whole(name) for name in ("out.mp4", "loop.mp4", "pipe.mp4")] == [None] * 3
+
+
+def test_what_ffmpeg_began_of_a_clip_is_gone_as_its_stopped(tmp_path, monkeypatch):
+    """What FFmpeg had begun to write of a clip and its frames, cutting it or reading its frames
+    from it, is taken away as FFmpeg is stopped (it took too long, or what asked for the clip no
+    longer does)."""
+    kept = tmp_path / ".dl-ui"
+    thumbs.makedirs(kept, tmp_path)
+
+    async def stopped(name: str, *args: str, url: str, root: Path, output: Path) -> None:
+        for begun in (output, Path(args[-1])):  # (the clip's, and its frames')
+            begun.write_bytes(b"begun")
+        raise TimeoutError(f"{name} took more than 0 s")
+
+    monkeypatch.setattr(previews, "_run", stopped)
+    with pytest.raises(TimeoutError):
+        asyncio.run(previews.cut(f"file:{tmp_path / 'v.mp4'}", 0.0, kept / "v.mp4", tmp_path))
+    with pytest.raises(TimeoutError):
+        asyncio.run(previews.grays(kept / "v.mp4", tmp_path))
+    assert list(kept.iterdir()) == []
+
+
+async def test_fingerprints_and_checksums_under_way_stop_with_their_loop():
+    """Those under way (as many at once as Settings says) stop as their loop does (dl-ui stopping,
+    say): they aren't waited for."""
+    crew, under_way, both = copies._Crew(lambda: 2), [], asyncio.Event()
+
+    async def work() -> None:
+        under_way.append(asyncio.current_task())
+        if len(under_way) == 2:
+            both.set()
+        await asyncio.Event().wait()  # (till it's stopped)
+
+    async def loop() -> None:
+        async with crew:
+            crew.go(work())
+            crew.go(work())
+            await crew.room()  # (none: two are under way)
+
+    looping = asyncio.create_task(loop())
+    await both.wait()
+    looping.cancel()
+    await asyncio.wait_for(asyncio.gather(looping, return_exceptions=True), 5)
+    assert [task.cancelled() for task in under_way] == [True, True] and not crew.busy
+
+
+async def test_files_are_compared_anew_as_settings_change_and_as_they_come_and_go(monkeypatch):
+    """Settings changed, every file is compared anew, a slice at a time (in a new index, first,
+    where their fingerprints' parts change); files that come and go meanwhile are compared as they
+    are then: in the end, their copies are those the new rules make."""
+    monkeypatch.setattr(copies, "SLICE", -1)  # (a file at a time)
+    files = prints(random.Random(7), 60)
+    manager = SimpleNamespace(tasks=tasks.Tasks(None))
+    mine, rules = copies.Copies(manager), alike.Rules(overall=0.6, picture_apart=10)
+
+    def shown(p: alike.Print, there: bool) -> None:
+        if there:
+            mine._from_jobs[p.key] = p
+        else:
+            del mine._from_jobs[p.key]
+        mine._show(p.key)
+
+    for p in files[:50]:
+        shown(p, True)
+    mine.choose(rules)
+    await asyncio.sleep(0)
+    assert mine._indexing is not None  # (its new index begun)
+    for p in files[50:]:
+        shown(p, True)
+    for p in files[:5]:
+        shown(p, False)
+    await mine._rematching
+    kept = files[5:]
+    assert set(mine.index.prints) == {p.key for p in kept} and mine._indexing is None
+
+    def copies_of(p: alike.Print) -> set[str]:
+        return {
+            q.key for q in kept if q != p and (a := alike.compare(p, q, rules)) and a.copy(rules)
+        }
+
+    found = {key: set(them) for key, them in mine.pairs.items() if them}
+    assert found == {p.key: them for p in kept if (them := copies_of(p))}
+
+
+def test_a_clips_frames_fingerprinted_twice_at_once_end_quietly(tmp_path, monkeypatch):
+    """A clip cut again as its frames are still being fingerprinted: whichever run ends first,
+    the later one is among the running tasks while it's under way, and neither after; nothing
+    fails."""
+    clip, gates = tmp_path / "v.mp4", []
+
+    async def frames(clip: Path, root: Path, start: float) -> None:
+        gates.append(gate := asyncio.Event())
+        await gate.wait()
+
+    monkeypatch.setattr(thumbs, "_frames", frames)
+
+    async def twice(order: list[int]) -> tuple[list[dict], list[int | None]]:
+        failed: list[dict] = []
+        asyncio.get_running_loop().set_exception_handler(lambda _, said: failed.append(said))
+        gates.clear()
+        runs = []
+        for _ in range(2):
+            thumbs.frames_later(clip, tmp_path, 0.0, "v.mp4")
+            runs.append(thumbs.framing()[clip].task)
+        await asyncio.sleep(0)  # (both begun)
+        shown = []
+        for n in order:
+            gates[n].set()
+            await runs[n]
+            under_way = thumbs.framing().get(clip)
+            shown.append(None if under_way is None else runs.index(under_way.task))
+        return failed, shown
+
+    assert asyncio.run(twice([1, 0])) == ([], [None, None])
+    assert asyncio.run(twice([0, 1])) == ([], [1, None])
+
+
+def test_a_clips_frames_are_fingerprinted_once_its_cut(tmp_path):
+    """A clip's frames, FRAME_RATE a second, are left beside it as it's cut (FFmpeg's raw gray
+    pixels), to be fingerprinted after (``keep_frames``): as from the video itself at those
+    moments, each once, and whether the clip is from its start; then they're gone. None with
+    nothing in them (a black screen); none at all for a clip from past the video's end."""
+    for name, source in (("v.mp4", "testsrc"), ("black.mp4", "color=c=black")):
+        (tmp_path / name).write_bytes(video(20, source=source))
+    kept = tmp_path / ".dl-ui"
+    thumbs.makedirs(kept, tmp_path)
+
+    def cut(name: str, start: float) -> bool:
+        clip = kept / f"{name}-{start}.mp4"
+        if not asyncio.run(previews.cut(f"file:{tmp_path / name}", start, clip, tmp_path)):
+            return False
+        assert clip.with_suffix(".gray").exists() and not clip.with_suffix(".phash").exists()
+        return previews.keep_frames(clip, tmp_path, start)
+
+    assert cut("v.mp4", 4.0) and cut("v.mp4", 0.0) and cut("black.mp4", 4.0)
+    assert not cut("v.mp4", 30.0)
+    tiny = ["-vf", "fps=4,scale=32:32:flags=area,format=gray", "-f", "rawvideo", "-"]
+
+    def frames(start: float) -> tuple[int, ...]:
+        at = ["-ss", f"{start:.2f}", "-i", str(tmp_path / "v.mp4"), "-t", "2", *tiny]
+        said = subprocess.run(["ffmpeg", "-v", "error", *at], capture_output=True).stdout
+        looks = (alike.looks_of(said[n : n + 1024]) for n in range(0, len(said), 1024))
+        return tuple(dict.fromkeys(f for f in looks if f is not None))
+
+    def kept_of(clip: str) -> tuple[bool, tuple[int, ...]] | None:
+        return previews.frames_of(kept / f"{clip}.phash", tmp_path)
+
+    assert kept_of("v.mp4-4.0") == (False, frames(4.0)) and len(frames(4.0)) > 1
+    assert kept_of("v.mp4-0.0") == (True, frames(0.0)) and kept_of("black.mp4-4.0") is None
+    assert sorted(p.name for p in kept.iterdir()) == [
+        "black.mp4-4.0.mp4",
+        "black.mp4-4.0.phash",
+        "v.mp4-0.0.mp4",
+        "v.mp4-0.0.phash",
+        "v.mp4-4.0.mp4",
+        "v.mp4-4.0.phash",
+    ]
+
+
+async def test_a_downloaded_files_picture_is_made_from_it(tmp_path):
+    """A downloaded picture's own picture is the file itself, shrunk; a video's, a frame of it
+    (from its start, if its site said it was longer than it is); anything else has none."""
+    shot = tmp_path / "shot.png"
+    Image.new("RGB", (1600, 1200), "blue").save(shot)
+    clip = tmp_path / "clip.mp4"
+    clip.write_bytes(video(4))
+    notes = tmp_path / "notes.zip"
+    notes.write_bytes(b"PK\x03\x04 not a picture")
+    assert await thumbs._make(shot, tmp_path / "a.webp", None, tmp_path)
+    assert await thumbs._make(clip, tmp_path / "b.webp", 4.0, tmp_path)
+    assert await thumbs._make(clip, tmp_path / "c.webp", 600.0, tmp_path)  # past its end: start
+    assert not await thumbs._make(notes, tmp_path / "d.webp", None, tmp_path)
+    with Image.open(tmp_path / "a.webp") as image:
+        assert image.size == (720, 540) and image.convert("RGB").getpixel((5, 5))[2] > 200
+    with Image.open(tmp_path / "b.webp") as image:
+        assert image.size == (320, 240)  # (not made bigger)
+    assert sorted(p.name for p in tmp_path.iterdir()) == [
+        "a.phash",
+        "a.webp",
+        "b.phash",
+        "b.webp",
+        "c.phash",
+        "c.webp",
+        "clip.mp4",
+        "notes.zip",
+        "shot.png",
+    ]  # (no frames left behind)
+
+
+def test_pictures_never_make_the_download_folder(tmp_path):
+    """Kept with the downloads, pictures and clips don't make the download folder in place of
+    a volume that isn't mounted: the queue waits for it to be back."""
+    downloads = tmp_path / "nas" / "downloads"
+    folder = downloads / ".dl-ui" / "job" / "thumbs"
+    with pytest.raises(FileNotFoundError):
+        thumbs.makedirs(folder, downloads)
+    assert not downloads.exists()
+    downloads.mkdir(parents=True)
+    thumbs.makedirs(folder, downloads)
+    assert folder.is_dir()
+
+
+@pytest.mark.asyncio
+async def test_proxy_moved_evicts_cached_sources_and_video_frame_quota_msg(tmp_path):
+    """proxy_moved evicts idle _sources, bumps _profile_gen; _video_frame formats ISO quota."""
+    from dlui.events import EventBus
+    from dlui.store import Job, Store
+
+    downloads = tmp_path / "downloads"
+    config = tmp_path / "config"
+    downloads.mkdir()
+    config.mkdir()
+    db = Database(config / "dlui.db")
+    await db.connect()
+    try:
+        store = Store(db)
+        settings = Settings(download_dir=downloads, config_dir=config)
+        mgr = JobManager(settings, store, default_registry(), EventBus())
+        old = ProxyProfile("p1", "P1", "http://10.0.0.1:8080")
+        job = Job(
+            id="j1",
+            url="https://example.com/v",
+            requested_tool="ytdlp",
+            tool="ytdlp",
+            proxy_id="p1",
+        )
+        await store.add_job(job)
+        mgr.pictures._sources[("j1", "k1")] = (9999999999.0, Media("https://cdn.example/old-ip"))
+        await mgr.proxy_moved(old)
+        assert ("j1", "k1") not in mgr.pictures._sources
+        assert mgr.pictures._profile_gen["p1"] == 1
+
+        # _video_frame raises OSError (not ValueError) when quota_until is an ISO timestamp
+        await mgr.quotas.note("p1", "2099-01-01T00:00:00+00:00")
+        mega_tool = mgr.registry.get("megatools")
+        ctx = RunContext(
+            url="https://mega.nz/file/abc#key",
+            download_dir=downloads,
+            config_dir=config,
+            job_dir=config / "jobs" / "j1",
+            proxy=old,
+        )
+        with pytest.raises(OSError, match="2099-01-01T00:00:00"):
+            await mgr.pictures._video_frame(
+                job, mega_tool, ctx, Item("k1", "v.mp4"), downloads / "x.webp"
+            )
+    finally:
+        await db.close()
