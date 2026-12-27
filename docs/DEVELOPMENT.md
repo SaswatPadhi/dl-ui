@@ -116,7 +116,6 @@ uv run pytest tests/browser
 DLUI_BROWSER_IMAGE=dl-ui-browser uv run pytest tests/browser
 ```
 
-- One of them, over HTTP/2, needs `uv pip install h2` first.
 - With `DLUI_BROWSER_OPTIONS="-v $PWD/src/dlui_browser:/opt/dl-ui/dlui_browser:ro"`, they run the driver as it is in the folder, rather than the image's.
 
 Where it is:

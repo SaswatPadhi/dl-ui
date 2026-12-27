@@ -3,8 +3,9 @@
 # dl-ui on padhihomelab/alpine-base (tini, su-exec and a modular entrypoint).
 #
 # CI passes YTDLP_VERSION and GALLERYDL_VERSION (the newest releases on PyPI);
-# when they are empty, the versions pinned in uv.lock are used. Base images are
-# written out in full, so that Dependabot can update them.
+# when they are empty, the versions pinned in uv.lock are used. And FIREFOX_VERSION,
+# whom dl-ui's requests look like (dlui/look.py; empty: the one it was written with).
+# Base images are written out in full, so that Dependabot can update them.
 
 FROM ghcr.io/astral-sh/uv:0.14.0 AS uv
 
@@ -47,6 +48,15 @@ RUN --mount=type=cache,target=/root/.cache/uv \
     /opt/dl-ui/bin/gallery-dl --version
 
 
+# ---- curl with Firefox's ways, and what gives them to curl_cffi (dlui/look.py) ------------
+FROM build AS firefox
+
+RUN apk add --no-cache --update build-base
+
+COPY scripts/firefox/ /tmp/firefox/
+RUN sh /tmp/firefox/build.sh /opt/dl-ui/bin/python /usr/local /out
+
+
 # ---- megatools (MEGA), built from its source, signed by its author ------------------
 FROM padhihomelab/alpine-base:3.25.0_0.19.0_0.3 AS megatools
 
@@ -69,6 +79,7 @@ FROM padhihomelab/alpine-base:3.25.0_0.19.0_0.3 AS runtime
 
 ARG YTDLP_VERSION=""
 ARG GALLERYDL_VERSION=""
+ARG FIREFOX_VERSION=""
 
 # deno: the JavaScript runtime yt-dlp needs for YouTube; glib: megatools' (with curl's).
 RUN apk add --no-cache --update \
@@ -81,6 +92,7 @@ RUN apk add --no-cache --update \
             tzdata
 
 COPY --from=build /opt/dl-ui /opt/dl-ui
+COPY --from=firefox /out/usr/local /usr/local
 COPY --from=megatools /out/usr/bin/megatools /usr/local/bin/megatools
 COPY docker/dlui/dl-ui.sh \
      /usr/local/bin/dl-ui
@@ -89,13 +101,15 @@ COPY docker/dlui/entrypoint-scripts \
 
 RUN chmod +x /usr/local/bin/dl-ui \
              /etc/docker-entrypoint.d/99-dl-ui/*.sh \
- && megatools dl --version
+ && megatools dl --version \
+ && curl-firefox --version | grep -m1 IMPERSONATE
 
 ENV PATH=/opt/dl-ui/bin:$PATH \
     PYTHONUNBUFFERED=1 \
     XDG_CACHE_HOME=/config/cache \
     DENO_DIR=/config/cache/deno \
     DENO_NO_UPDATE_CHECK=1 \
+    DLUI_FIREFOX=${FIREFOX_VERSION} \
     DLUI_CONFIG_DIR=/config \
     DLUI_DOWNLOAD_DIR=/downloads \
     DLUI_PORT=8080
@@ -105,7 +119,8 @@ LABEL org.opencontainers.image.title="dl-ui" \
       org.opencontainers.image.source="https://github.com/SaswatPadhi/dl-ui" \
       org.opencontainers.image.licenses="MIT" \
       io.github.dl-ui.yt-dlp="${YTDLP_VERSION}" \
-      io.github.dl-ui.gallery-dl="${GALLERYDL_VERSION}"
+      io.github.dl-ui.gallery-dl="${GALLERYDL_VERSION}" \
+      io.github.dl-ui.firefox="${FIREFOX_VERSION}"
 
 
 EXPOSE 8080
@@ -136,7 +151,7 @@ COPY pyproject.toml uv.lock ./
 RUN --mount=type=cache,target=/root/.cache/uv \
     set -eu; \
     uv export --frozen --only-group dev --no-hashes --no-annotate --no-emit-project \
-      | grep -E '^(pytest|pytest-asyncio|pytest-xdist|execnet|httpx2)==' > /tmp/tests.txt; \
+      | grep -E '^(pytest|pytest-asyncio|pytest-xdist|execnet|httpx2|h2|hpack|hyperframe)==' > /tmp/tests.txt; \
     uv pip install --python /opt/dl-ui/bin/python -r /tmp/tests.txt
 COPY tests ./tests
 
@@ -145,7 +160,8 @@ COPY tests ./tests
 RUN adduser -D -u 4242 tester \
  && chown -R tester /src
 USER tester
-ENV PYTHONDONTWRITEBYTECODE=1
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    CI=1
 ENTRYPOINT []
 CMD [ "python", "-m", "pytest", "-q", "-rs", "-p", "no:cacheprovider", "-n", "auto" ]
 

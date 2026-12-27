@@ -17,6 +17,8 @@ on:
       - "tests/browser/**"
       - "src/dlui/jail/**"
       - "src/dlui/safefs.py"
+      - "src/dlui/look.py" # (what dl-ui's own requests say, compared with this Firefox)
+      - "scripts/firefox/**"
       - "src/dlui/filehosts/**" # (dl-ui's half, which the tests run it with)
       - "src/dlui/downloaders/filehost*.py"
       - "src/dlui/queue/solving.py"
@@ -151,8 +153,8 @@ jobs:
           DLUI_BROWSER_IMAGE: dl-ui-browser:test
         run: |
           uv sync --locked
-          uv pip install h2==4.3.0
-          uv run --no-sync pytest -q -rs tests/browser
+          sh scripts/firefox/build.sh .venv/bin/python .venv
+          uv run pytest -q -rs tests/browser
 
       - name: Log in to GHCR
         if: steps.firefox.outputs.build == 'true' && github.event_name != 'pull_request'

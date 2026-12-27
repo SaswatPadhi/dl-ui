@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import base64
 import contextlib
+import gzip
 import io
 import json
 import os
@@ -26,7 +27,7 @@ import pytest
 from fastapi.testclient import TestClient
 from PIL import Image
 
-from dlui import proxies
+from dlui import look, proxies
 from dlui.app import create_app
 from dlui.downloaders import RunContext
 from dlui.downloaders.gallerydl import GalleryDl
@@ -633,6 +634,50 @@ def test_a_web_page_isnt_saved_as_a_file(client, settings, file_server, tool):
         "A web page came, not the file (its link may have expired, or need a sign-in)",
     )
     assert not list((settings.download_dir / "127.0.0.1").iterdir()) and not done["files"]
+
+
+@pytest.mark.parametrize("tool", ["auto", "curl"])
+@pytest.mark.parametrize("path", ["/files/a.zip", "/cd/a.zip/download"])
+def test_a_site_that_shows_browsers_a_page_gives_curl_the_file(
+    client, settings, file_server, path, tool
+):
+    """Some do (a download page: "it starts in a moment"): asked as Firefox, then once more as curl
+    itself, where the link names a file; that isn't one of its tries."""
+    url = file_server.url(f"{path}?size=9000&page=browser")
+    job = auto(client, url) if tool == "auto" else queue(client, url, "curl")
+    done = wait_job(client, job["id"], timeout=30)
+    log = client.get(f"/api/jobs/{job['id']}/log").text
+    assert (done["status"], done["tool"], done["attempts"]) == ("completed", "curl", 1), log
+    name = "served-a.zip" if path.startswith("/cd/") else "a.zip"
+    folder = settings.download_dir / "127.0.0.1"
+    assert [path.name for path in folder.iterdir()] == [name]
+    assert (folder / name).read_bytes() == make_payload("a.zip", 9000)
+    agents = [headers["User-Agent"] for _, _, headers in file_server.requests]
+    assert agents[0] == look.AGENT and agents[-1].startswith("curl/"), agents
+
+
+def test_a_web_page_is_asked_for_as_a_browser_alone(client, file_server):
+    """Not as curl too: a link that names no file, and leads to a page, is one."""
+    wait_job(client, auto(client, file_server.url("/page?of=nothing"))["id"], timeout=60)
+    assert not [h for _, _, h in file_server.requests if h["User-Agent"].startswith("curl/")]
+
+
+@pytest.mark.skipif(not look.CURL, reason="scripts/firefox isn't built here")
+@pytest.mark.parametrize(
+    ("name", "packed"),
+    [("notes.txt", "gzip"), ("logs.tar.gz", "gzip,said"), ("notes.txt", "aws-chunked,said")],
+)
+def test_what_its_server_compresses_is_saved_as_it_was(client, settings, file_server, name, packed):
+    """Firefox takes files compressed: what's compressed as it's sent is undone. But a file that's
+    compressed itself, whose server says so, is saved as it is; as is one whose server names a way
+    nobody knows (asked for once more, by curl itself)."""
+    url = file_server.url(f"/files/{name}?size=30000&packed={packed}")
+    done = wait_job(client, queue(client, url, "curl")["id"], timeout=30)
+    log = client.get(f"/api/jobs/{done['id']}/log").text
+    assert (done["status"], done["attempts"]) == ("completed", 1), log
+    sent = make_payload(name, 30_000)
+    sent = gzip.compress(sent, mtime=0) if name.endswith(".gz") else sent
+    assert (settings.download_dir / "127.0.0.1" / name).read_bytes() == sent, log
 
 
 @pytest.mark.parametrize(

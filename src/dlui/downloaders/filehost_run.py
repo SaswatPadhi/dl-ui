@@ -1,6 +1,7 @@
 """A file host's file, downloaded once dl-ui's browser has got as far as the request for it: as that
 Firefox would have, by curl_cffi, which is curl saying hello as Firefox does, with the headers that
-Firefox had ready. So the host sees the same browser go on.
+Firefox had ready (and what goes with them over HTTP/2: ``look``). So the host sees the same browser
+go on.
 
     python filehost_run.py SPEC
 
@@ -55,7 +56,6 @@ _SAID = 1 << 16  # bytes of a page that comes instead of the file, to say what i
 _READING = 15  # seconds that such a page is read for, at most
 _SHORT = 4096  # a plain text no longer than that is a word of the host's, not a file
 _PORTS = {"http": ":80", "https": ":443"}  # that go without saying
-_URGENT = 42  # how much a page counts to Firefox over HTTP/2 (curl_cffi's has a frame's: 22)
 # What Firefox says over https alone
 _SECURE = frozenset({"sec-fetch-dest", "sec-fetch-mode", "sec-fetch-site", "sec-fetch-user"})
 
@@ -295,14 +295,7 @@ class Download:
         curl.setopt(CurlOpt.FOLLOWLOCATION, 0)  # (``sent_on``)
         sent = [f"{name}: {value}" if value else f"{name};" for name, value in lines]
         curl.setopt(CurlOpt.HTTPHEADER, [line.encode() for line in sent])
-        order = [name for name, _ in lines]
-        if urlsplit(url).scheme.lower() == "https":
-            order.append("TE")
-            curl.setopt(CurlOpt.VERBOSE, 1)
-            curl.setopt(CurlOpt.DEBUGFUNCTION, lambda _, said: self._heard(curl, said))
-            if any(n.lower() == "priority" and v.startswith("u=0") for n, v in lines):
-                curl.setopt(CurlOpt.STREAM_WEIGHT, _URGENT)
-        curl.setopt(CurlOpt.HTTPHEADER_ORDER, ",".join(order).encode())
+        curl.setopt(CurlOpt.HTTPHEADER_ORDER, ",".join(name for name, _ in lines).encode())
         if self.body is not None:
             curl.setopt(CurlOpt.POSTFIELDS, self.body)
             curl.setopt(CurlOpt.POSTFIELDSIZE, len(self.body))
@@ -326,13 +319,6 @@ class Download:
         curl.setopt(CurlOpt.BUFFERSIZE, 1 << 18)
         curl.setopt(CurlOpt.HEADERFUNCTION, self._header)
         curl.setopt(CurlOpt.WRITEFUNCTION, self._body)
-
-    @staticmethod
-    def _heard(curl: Curl, said: bytes) -> None:
-        """What curl says as it goes: that the host speaks HTTP/2, before anything's asked of it.
-        Firefox sends one header more then, last of all, once no extension sees them."""
-        if said.startswith(b"ALPN: server accepted h2"):
-            curl.setopt(CurlOpt.HTTPHEADER, [b"TE: trailers"])  # (after those there are)
 
     def _header(self, line: bytes) -> int:
         """A line of the answer's head."""

@@ -19,6 +19,7 @@ from __future__ import annotations
 import base64
 import contextlib
 import functools
+import gzip
 import http.server
 import io
 import json
@@ -216,7 +217,7 @@ class _FileHandler(http.server.BaseHTTPRequestHandler):
                 return
             kind, name, size, data = served
         else:
-            match = re.fullmatch(r"/(files|cd|videos)/([^/]+)", parts.path)
+            match = re.fullmatch(r"/(files|cd|videos)/([^/]+)(?:/download)?", parts.path)
             if not match:
                 self.send_error(404)
                 return
@@ -229,10 +230,17 @@ class _FileHandler(http.server.BaseHTTPRequestHandler):
                 else None
             )
             size = len(data) if data else size
+        # packed=gzip: compressed as it's sent, to who takes it so (but not a part of it);
+        # packed=gzip,said: a .gz itself, that it says is compressed so; or another way: said alone
+        packed, *said = query.get("packed", [""])[0].split(",")
+        if packed == "gzip" and said:
+            data = gzip.compress(make_payload(name, size), mtime=0)
+            size = len(data)
         # page=video: a web page in the file's place, with a video on it; page=later: once its
-        # download broke off (drop=N)
-        page = query.get("page", [""])[0]
-        if page and (page != "later" or parts.path in self.server.dropped):
+        # download broke off (drop=N); page=browser: to browsers alone
+        page, agent = query.get("page", [""])[0], self.headers.get("User-Agent", "")
+        shown = {"later": parts.path in self.server.dropped, "browser": "Mozilla/" in agent}
+        if page and shown.get(page, True):
             body = "<!-- hi -->\n<!DOCTYPE html>\n<title>Sign in</title>"
             body += '<video src="/videos/on-a-page.mp4?seconds=2"></video>'
             self._send_bytes(body.encode(), "text/html; charset=utf-8", head)
@@ -255,10 +263,17 @@ class _FileHandler(http.server.BaseHTTPRequestHandler):
         if (refuse := int(query.get("refuse", ["0"])[0])) and start >= refuse:  # refuse=N:
             self.send_error(429)  # parts from byte N on turned down, by a site limiting requests
             return
+        takes = packed in self.headers.get("Accept-Encoding", "") and status == 200
+        if packed and not said and takes:
+            typed = mimetypes.guess_type(name)[0] or "application/octet-stream"
+            self._send_bytes(gzip.compress(make_payload(name, size)), typed, head, packed)
+            return
 
         self.send_response(status)
         typed = query.get("typed", [mimetypes.guess_type(name)[0]])[0]  # (typed=text/html: any)
         self.send_header("Content-Type", typed or "application/octet-stream")
+        if said:
+            self.send_header("Content-Encoding", packed)
         self.send_header("Content-Length", str(end - start + 1))
         if ranges:
             self.send_header("Accept-Ranges", "bytes")
@@ -320,6 +335,8 @@ class _FileHandler(http.server.BaseHTTPRequestHandler):
                 return None
             if "page" in how:  # (its files all lead to web pages: a sign-in, say)
                 query["page"] = ["video"]
+            if packed := next((option[7:] for option in how if option.startswith("packed=")), ""):
+                query["packed"] = [packed]
             found = listings.find(unquote(rest))
             if found.kind == "redirect":
                 self.send_response(301)
@@ -351,10 +368,12 @@ class _FileHandler(http.server.BaseHTTPRequestHandler):
             if rate:
                 time.sleep(length / rate)
 
-    def _send_bytes(self, body: bytes, content_type: str, head: bool) -> None:
+    def _send_bytes(self, body: bytes, content_type: str, head: bool, encoding: str = "") -> None:
         self.send_response(200)
         self.send_header("Content-Type", content_type)
         self.send_header("Content-Length", str(len(body)))
+        if encoding:
+            self.send_header("Content-Encoding", encoding)
         self.end_headers()
         if not head:
             self.wfile.write(body)

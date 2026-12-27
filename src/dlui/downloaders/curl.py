@@ -15,6 +15,7 @@ from urllib.parse import unquote, urlsplit
 
 from dlui import safefs
 from dlui.downloaders.base import (
+    DIRECT_EXTENSIONS,
     RATE_LIMIT,
     Downloader,
     Item,
@@ -23,18 +24,20 @@ from dlui.downloaders.base import (
     Probed,
     RunContext,
     Unsuited,
-    bare_url,
     find_binary,
+    firefox,
     fit_name,
     host_folder,
     is_direct_file_url,
     is_web_url,
     limit_rate,
+    size_in,
     url_basename,
 )
 from dlui.downloaders.opendir_run import A_PAGE, PAGE_HEAD, page_instead, starts_page
 from dlui.downloaders.options import OptionSpec
 from dlui.jail.sandbox import Secret
+from dlui.look import bare_url
 from dlui.proxies import curl_proxy_args, curl_quoted
 
 _RESULT = "[dlui-result] "
@@ -61,6 +64,7 @@ SSL_WARNING = "Warning: --ssl is an insecure option"
 _RETRYING = re.compile(r"Will retry in (\d+) seconds?", re.I)
 _RANGES = re.compile(r"accept-ranges:\s*bytes\b", re.I)
 _PART = re.compile(r"content-range:\s*bytes\s+(\d+)-", re.I)  # where the part sent starts
+_ENCODED = re.compile(r"content-encoding:\s*\S", re.I)
 _TYPE = re.compile(r"content-type:\s*(\S.*)", re.I)
 _DISPOSED = re.compile(r"content-disposition:\s*(\S.*)", re.I)
 # The name a server gives a file, as curl -J takes it: filename= (not filename*=), its last part
@@ -77,8 +81,15 @@ _PLAYLISTS = frozenset(
     {"application/vnd.apple.mpegurl", "application/x-mpegurl", "audio/mpegurl", "audio/x-mpegurl"}
 )
 _XML = frozenset({"text/xml", "application/xml"})
+# A link that names a file it's to lead to: in its path (".../dl-ui-1.0.zip/download"), or so
+_NAMES_ONE = re.compile(rf"\.(?:{'|'.join(DIRECT_EXTENSIONS)})/|/download/?$", re.I)
+# In the job's folder, once its site gave Firefox a page in the file's place, or the file as Firefox
+# alone can take it: it's asked as curl itself from then on (``Curl._once_more``)
+_ITSELF = "as-itself"
 # A pre-proxy in curl's config file, which a profile's proxy would be reached through.
 _PREPROXY = re.compile(r"^[ \t]*(?:--)?preproxy\b.*\n?", re.M)
+# Whom it's to say it is, in there ("user-agent = ...", "-A ...")
+_AGENT = re.compile(r"^[ \t]*(?:(?:--)?user-agent\b|-A)", re.M)
 # A file's extensions that say it may be a video, which clips of can preview (gallery-dl's).
 _VIDEOS = frozenset("mp4 m4v mov webm mkv ogv flv avi wmv".split())
 
@@ -248,10 +259,35 @@ def credentials(url: str) -> list[str]:
     return ["-K", Secret("user.curlrc", f"user = {curl_quoted(user)}\n")]
 
 
-def _asked_as(options: dict[str, Any], ctx: RunContext) -> list[str]:
-    """How the job's requests go, as its download's and its server's questions alike: their
-    Referer and cookies, and its proxy (after any config file)."""
-    argv = ["--referer", options["referer"]] if options.get("referer") else []
+def as_itself(ctx: RunContext) -> bool:
+    """Whether curl asks as itself, not as Firefox: FTP servers (which browsers don't speak to),
+    where the user's config file says whom it is, and a site that Firefox didn't get the file from
+    (``_ITSELF``)."""
+    if ftp(ctx.url) or safefs.is_file(ctx.job_dir / _ITSELF, ctx.job_dir):
+        return True
+    try:
+        text = (ctx.config_dir / "curl" / "curlrc").read_text("utf-8", "replace")
+    except OSError:
+        return False
+    return bool(_AGENT.search(text))
+
+
+def _start(options: dict[str, Any], ctx: RunContext, part: bool = False) -> list[str]:
+    """How the job's requests start, its download's and its server's questions alike, with the
+    user's config file: as Firefox asks for a link typed in, or followed from the page that the
+    server is to be told (its Referer); else as curl itself (``as_itself``). ``part``: for the rest
+    of a file."""
+    page = options.get("referer")
+    if not as_itself(ctx):
+        argv = firefox("page", ctx.url, own={"Referer": page} if page else None, part=part)
+        return [*argv, *user_config(ctx)]
+    argv = [find_binary("curl"), "-q", *user_config(ctx)]  # (-q first: no ~/.curlrc)
+    return [*argv, *(["--referer", page] if page else [])]
+
+
+def _asked_as(ctx: RunContext) -> list[str]:
+    """How they go: with the job's cookies, and through its proxy (after any config file)."""
+    argv = []
     if ctx.cookies:
         argv += ["--cookie", str(ctx.cookies)]
     return argv + curl_proxy_args(ctx.proxy and ctx.proxy.url)
@@ -421,6 +457,8 @@ class Curl(OneFile):
         if name or disposition.strip().lower().startswith("attachment"):
             return Probed(name)  # to be saved, whatever it is
         kind = str(info.get("content_type") or "").split(";")[0].strip().lower()
+        if kind in _PAGES and _NAMES_ONE.search(urlsplit(url).path) and self._once_more(ctx):
+            return await self.probe(url, options, ctx, run)
         if kind in _PAGES:
             try:
                 at = urlsplit(str(info.get("url_effective") or url)).path or "/"
@@ -446,11 +484,11 @@ class Curl(OneFile):
         has a folder there (it can go to it: ``CWD``), that's ``Unsuited`` ("folder": open-dir
         lists it). None if it has neither (it's not there), or didn't say."""
         for folder in (False, True):
-            argv = [find_binary(self.binary), "-q", *user_config(ctx), "-sS", "--head"]
+            argv = [*_start(options, ctx), "-sS", "--head"]
             argv += ["--globoff", "--connect-timeout", "30", "--max-time", "60"]
             argv += [*protocols(url, options), "--write-out", f"{_RESULT}%{{json}}\n"]
             link = bare_url(url).rstrip("/") + ("/" if folder else "")
-            out = await run([*argv, *credentials(url), *_asked_as(options, ctx), "--", link])
+            out = await run([*argv, *credentials(url), *_asked_as(ctx), "--", link])
             said = [line[len(_RESULT) :] for line in out.splitlines() if line.startswith(_RESULT)]
             try:
                 done = len(said) == 1 and json.loads(said[0]).get("exitcode") == 0
@@ -469,12 +507,12 @@ class Curl(OneFile):
         the headers of its answer, with no file written; ``get``: a GET of its first byte, cut
         short once the answer says there's more (exit code 63, its write-out written all the
         same)."""
-        argv = [find_binary(self.binary), "-q", *user_config(ctx), "-sS", "--location"]
+        argv = [*_start(options, ctx, part=get), "-sS", "--location"]
         argv += ["--globoff", "--max-redirs", "10", "--connect-timeout", "30", "--max-time", "60"]
         argv += ["--proto", "=http,https", "--proto-redir", "=http,https", "-o", "/dev/null"]
         argv += ["--range", "0-0", "--max-filesize", "1"] if get else ["--head"]
         argv += ["--write-out", f"{_RESULT}%{{json}}\n{_RESULT}%header{{content-disposition}}\n"]
-        return [*argv, *credentials(url), *_asked_as(options, ctx), "--", bare_url(url)]
+        return [*argv, *credentials(url), *_asked_as(ctx), "--", bare_url(url)]
 
     def parse_version(self, first_line: str) -> str:
         parts = first_line.split()  # "curl 8.14.1 (x86_64-pc-linux-gnu) libcurl/..."
@@ -500,14 +538,8 @@ class Curl(OneFile):
         return self.output_name(url, options) or url_basename(url) or None
 
     def build_command(self, url: str, options: dict[str, Any], ctx: RunContext) -> list[str]:
-        argv = [find_binary(self.binary), "-q", *user_config(ctx)]  # -q first: no ~/.curlrc
-        argv += "--fail --location --max-redirs 10 --retry 3 --connect-timeout 30".split()
-        # A stalled transfer (no data for a minute) fails rather than hangs, and retries.
-        argv += ["--speed-limit", "1", "--speed-time", "60"]
-        argv += [*protocols(url, options), "--create-dirs"]
-        argv += ["--output-dir", str(ctx.download_dir / host_folder(url))]
-        argv += ["--write-out", f"\n{_said(ctx)}%{{json}}\n"]
-        argv += ["-D", "-", "--suppress-connect-headers"]  # whether the server can resume
+        folder = ctx.download_dir / host_folder(url)
+        part = False
         name = self.output_name(url, options)
         if name:
             # The job's own file: a name no other file had when it first ran, kept (stats.output),
@@ -516,14 +548,15 @@ class Curl(OneFile):
             # resumes) has the name as it was.
             own = ctx.last.get("output")
             if not (own and _named(own, name)):  # (none yet, or another name given on a retry)
-                folder = ctx.download_dir / host_folder(url)
                 if own:
                     _unlink_empty(folder / own, ctx.download_dir)  # the old name's, if none came
                 legacy = "ranges" in ctx.last and not own
                 own = name if legacy else _claim(folder, name, ctx.download_dir)
                 ctx.last["output"] = own  # kept for its next runs
             # Resume what's there, unless the server can't: then start over.
-            argv += ["-o", own, *(["-C", "-"] if ctx.last.get("ranges") is not False else [])]
+            resume = ctx.last.get("ranges") is not False
+            part = resume and bool(size_in(str(folder / own), ctx.download_dir))
+            saved = ["-o", own, *(["-C", "-"] if resume else [])]
         else:
             # Starting over: what the last run left keeps its own name, so that the file gets
             # the server's again (--no-clobber would add ".1").
@@ -531,9 +564,16 @@ class Curl(OneFile):
             if left and safefs.exists(Path(left), ctx.download_dir, safefs.LINKS):
                 aside = Path(f"{left}.partial.{time.strftime('%Y%m%d-%H%M%S')}")
                 safefs.rename(Path(left), aside, ctx.download_dir, safefs.LINKS)
-            argv += ["-O", "-J", "--no-clobber", "--remove-on-error"]
-        argv += limit_rate(options["rate_limit"])
-        return [*argv, *credentials(url), *_asked_as(options, ctx), "--", bare_url(url)]
+            saved = ["-O", "-J", "--no-clobber", "--remove-on-error"]
+        argv = _start(options, ctx, part)
+        argv += "--fail --location --max-redirs 10 --retry 3 --connect-timeout 30".split()
+        # A stalled transfer (no data for a minute) fails rather than hangs, and retries.
+        argv += ["--speed-limit", "1", "--speed-time", "60"]
+        argv += [*protocols(url, options), "--create-dirs", "--output-dir", str(folder)]
+        argv += ["--write-out", f"\n{_said(ctx)}%{{json}}\n"]
+        argv += ["-D", "-", "--suppress-connect-headers"]  # whether the server can resume
+        argv += [*saved, *limit_rate(options["rate_limit"])]
+        return [*argv, *credentials(url), *_asked_as(ctx), "--", bare_url(url)]
 
     @staticmethod
     def _writing(state: JobState, ctx: RunContext) -> str | None:
@@ -555,9 +595,12 @@ class Curl(OneFile):
         return stats.get("ranges") if self.output_name(url, options) else False
 
     @staticmethod
-    def _page_instead(name: str, state: JobState) -> bool:
+    def _page_instead(name: str, state: JobState, ctx: RunContext) -> bool:
         """Whether what its server sent (its last answer) is a web page by its word, where the
-        file it's saved as is none (``opendir_run.page_instead``)."""
+        file it's saved as is none (``opendir_run.page_instead``), nor what its link names, as far
+        as Firefox was told."""
+        if _NAMES_ONE.search(urlsplit(ctx.url).path) and not as_itself(ctx):
+            name = "a.file"
         return page_instead(name, state.notes.get("type"), state.notes.get("disposed", ""))
 
     def _got_a_page(self, state: JobState, ctx: RunContext) -> bool:
@@ -574,15 +617,28 @@ class Curl(OneFile):
             own
             and state.notes.get("cut")
             and state.notes.get("status") == 200
-            and self._page_instead(own, state)
+            and self._page_instead(own, state, ctx)
         ):
             state.update(ranges=ctx.last.get("ranges"))
             return True
         return False
 
+    @staticmethod
+    def _once_more(ctx: RunContext) -> bool:
+        """Whether a site that Firefox didn't get its file from is asked for it once more, as curl
+        itself: some give a browser a page (its download, in a moment), and curl the file."""
+        if as_itself(ctx):
+            return False
+        safefs.write(ctx.job_dir / _ITSELF, ctx.job_dir, "")
+        return True
+
     def finish(self, returncode: int, state: JobState, ctx: RunContext) -> Outcome:
         if self._got_a_page(state, ctx):
+            if self._once_more(ctx):
+                return Outcome(ok=False, error=A_PAGE, again=True)
             return Outcome(ok=False, error=A_PAGE, permanent=True, page=True)
+        if state.notes.get("packed") and self._once_more(ctx):
+            return Outcome(ok=False, again=True)
         outcome = super().finish(returncode, state, ctx)
         # The run's own file (ctx.last's, as it began): kept for its next runs, empty or
         # not, but a download that fails for good with none of the file gives it up.
@@ -650,7 +706,7 @@ class Curl(OneFile):
                 path = os.path.normpath(os.path.join(folder, path))
                 if os.path.dirname(path) != folder:  # (its file is in its folder, or none is)
                     return f"[curl] not its file: {path}"
-                if self._page_instead(path, state) and starts_page(_head(path, ctx)):
+                if self._page_instead(path, state, ctx) and starts_page(_head(path, ctx)):
                     state.notes["page"] = path
                     return f"[curl] a web page, not the file: {path} isn't kept"
                 # Finished: the meter's last line may come after this (its own stream), and
@@ -671,6 +727,8 @@ class Curl(OneFile):
                 state.notes |= {"type": "", "disposed": ""}
             elif _RANGES.match(line):
                 state.notes["ranges"] = True
+            elif _ENCODED.match(line):  # compressed as it's sent: its parts are, or aren't, sent
+                state.notes["ranges"] = state.notes.get("ranges") or None
             elif match := _PART.match(line):  # resumed: the file has what comes before
                 state.notes["offset"] = int(match[1])
             elif match := _TYPE.match(line):
@@ -705,7 +763,7 @@ class Curl(OneFile):
                 speed=_size(match["speed"]),
                 eta=_seconds(match["t_left"]),
             )
-            if told and not state.stats["ranges"]:
+            if told and state.stats["ranges"] is False:
                 return "[curl] the server can't resume downloads: paused, this one starts over"
             return True
         if "% Total" in line or line.lstrip().startswith("Dload") or line.startswith(SSL_WARNING):
@@ -722,4 +780,6 @@ class Curl(OneFile):
             if match[1] in ("31", "33", "36"):
                 state.notes["cut"] = True
                 state.update(ranges=False)
+            # Compressed in a way it doesn't know (a server's mistake: "aws-chunked", say)
+            state.notes["packed"] = match[1] == "61"
         return None

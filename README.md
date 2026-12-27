@@ -82,7 +82,7 @@ services:
 
 Start it with `docker compose up -d`, open `http://<host>:8080`, and sign in as `admin`.
 
-It needs Linux 6.0 or later with Landlock (on in Debian, Ubuntu, Fedora, Alpine and TrueNAS SCALE); without it, dl-ui won't start. `latest` is the newest release (also `padhi/dl-ui` on Docker Hub), rebuilt when yt-dlp or gallery-dl release. Update with `docker compose pull && docker compose up -d`.
+It needs Linux 6.0 or later with Landlock (on in Debian, Ubuntu, Fedora, Alpine and TrueNAS SCALE); without it, dl-ui won't start. `latest` is the newest release (also `padhi/dl-ui` on Docker Hub), rebuilt when yt-dlp, gallery-dl or Firefox release. Update with `docker compose pull && docker compose up -d`.
 
 **One container is all dl-ui needs.** A second one, its browser, is optional: only [file hosts](#file-hosts)' downloads go through it.
 

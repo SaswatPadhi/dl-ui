@@ -25,7 +25,7 @@ from typing import Any
 
 from Cryptodome.Cipher import AES
 
-from dlui.downloaders.base import Media, RunContext, fetch_args, mended
+from dlui.downloaders.base import Media, RunContext, find_binary, header_args, mended, side_args
 from dlui.downloaders.megatools_run import link_key
 from dlui.errors import OverQuota
 from dlui.jail import sandbox
@@ -35,6 +35,7 @@ API = "https://g.api.mega.co.nz/"  # (MEGATOOLS_API_URL, as megatools has it: a 
 # The User-Agent megatools sends (built in: Firefox's), which dl-ui's own requests to MEGA send too:
 # MEGA sees one program for each job, whoever asks
 AGENT = "Mozilla/5.0 (X11; Linux x86_64; rv:137.0) Gecko/20100101 Firefox/137.0"
+HEADERS = {"User-Agent": AGENT, "Referer": "https://mega.nz/"}
 PICTURE = "mega:"  # a listed file's ``thumb``: this, then MEGA's picture of it ("1*<handle>")
 PREVIEW, THUMBNAIL = 1, 0  # the pictures MEGA keeps of a file, by their types in its "fa"
 MAX_PICTURE = 16 << 20  # bytes MEGA may send for a picture (its SDK's own limit)
@@ -294,9 +295,7 @@ def media(reply: Any, key: bytes) -> Media | None:
         raise OSError("MEGA didn't say where the file is")
     if not isinstance(size, int) or size < 0:
         raise OSError("MEGA didn't say how big the file is")
-    # (as megatools asks for its files: from MEGA's site)
-    headers = {"User-Agent": AGENT, "Referer": "https://mega.nz/"}
-    return Media(url, headers, size=size, ctr=file_key(key)) if size else None
+    return Media(url, HEADERS, size=size, ctr=file_key(key)) if size else None
 
 
 def _node_key(node: dict[str, Any], share: bytes) -> bytes | None:
@@ -390,9 +389,10 @@ def _text(value: Any) -> str:
 
 
 def _curl(ctx: RunContext) -> list[str]:
-    """curl's options for MEGA, through the job's profile, as megatools asks: neither the link
-    (its key is after the "#") as the Referer, nor the job's cookies."""
-    return [*fetch_args(replace(ctx, url="https://mega.nz/", cookies=None)), "--user-agent", AGENT]
+    """curl's options for MEGA, through the job's profile, as megatools asks: with neither the link
+    (its key is after the "#") nor the job's cookies."""
+    argv = [find_binary("curl"), "-q", *header_args(HEADERS)]
+    return [*argv, *side_args(replace(ctx, cookies=None))]
 
 
 async def _run(ctx: RunContext, command: list[str], data: bytes | None = None) -> bytes:

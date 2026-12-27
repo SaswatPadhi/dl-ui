@@ -21,8 +21,9 @@ size is exact and differs: then it's saved beside it, numbered). On lines of its
 a record of those saved (or there); curl's progress comes between them, in order.
 
 Run by dl-ui as ``python -I opendir_run.py SPEC CURL [OPTION...]``, SPEC being a JSON file of
-what to do, CURL and its options the job's (its proxy, its cookies, the user's config). With the
-standard library only (``-I``); dl-ui's plugin imports the checks of URLs and names from here.
+what to do, CURL and its options the job's (its proxy, its cookies, the user's config). Each request
+is as Firefox's for a link typed in, or followed from the folder's page (``look``), unless SPEC has
+curl ask as ``itself``. dl-ui's plugin imports the checks of URLs and names from here.
 """
 
 from __future__ import annotations
@@ -42,6 +43,8 @@ from dataclasses import dataclass, field
 from html.parser import HTMLParser
 from typing import IO, Any
 from urllib.parse import parse_qsl, quote_from_bytes, unquote, unquote_to_bytes, urljoin, urlsplit
+
+from dlui import look
 
 NOTE = "[dlui] "  # its own lines, in a download
 _RESULT = "[dlui-result] "  # curl's word on each file, as it ends (--write-out)
@@ -613,21 +616,37 @@ class Fetched:
 
 
 class Curl:
-    """curl, as the job runs it (its argv: ``python -I opendir_run.py SPEC CURL...``)."""
+    """curl, as the job runs it (its argv: ``python -I opendir_run.py SPEC CURL...``), for its
+    ``link``; ``itself``: it asks as curl does, not as Firefox."""
 
-    def __init__(self, argv: list[str], scratch: str) -> None:
+    def __init__(self, argv: list[str], spec: dict[str, Any]) -> None:
         self.argv = argv
-        self.scratch = scratch  # (the job's folder: its configs and pages)
+        self.scratch: str = spec["dir"]  # (the job's folder: its configs and pages)
+        self.link: str = spec["link"]
+        # What the rest is asked for from, as sites are told (``base.fetch_args``)
+        self.page = f"{look.origin(self.link)}/"
+        self.itself: bool = spec["itself"]
         # Files dl-ui gave it in memory (its proxy's config), as /proc/self/fd/N: curl opens them
         self.fds = tuple(int(m[1]) for a in argv if (m := re.fullmatch(r"/proc/self/fd/(\d+)", a)))
 
+    def asks(self, *urls: str, page: str | None = None, plain: bool = False) -> str:
+        """A config file's lines, for how it asks for ``urls``: from the page at ``page``.
+        ``plain``: as they are, not compressed."""
+        if self.itself:
+            return ""
+        argv, headers = look.curl("page", *urls, page=page, part=plain)
+        lines = ["compressed"] if "--compressed" in argv else []
+        lines += [f"header = {_quoted(f'{name}: {value}')}" for name, value in headers.items()]
+        return "".join(f"{line}\n" for line in lines)
+
     def pages(self, urls: list[str], at_once: int, request: str | None = None) -> list[Fetched]:
         """Index pages (or FTP folders' listings, by ``request``: MLSD, else LIST), a few at once
-        over connections kept alive, as they were asked for."""
+        over connections kept alive, as they were asked for: the link typed in, the rest from it."""
         folder = os.path.join(self.scratch, "pages")
         os.makedirs(folder, exist_ok=True)
         config = os.path.join(folder, "pages.curlrc")
         with open(config, "w", encoding="utf-8") as file:
+            file.write(self.asks(*urls, page=None if urls == [self.link] else self.page))
             for n, url in enumerate(urls):
                 file.write(
                     f"url = {_quoted(url)}\noutput = {_quoted(os.path.join(folder, str(n)))}\n"
@@ -1007,12 +1026,16 @@ class Get:
         for asked in self.asked:
             if file := self.prepare(asked):
                 todo.append(file)
-        again: list[_File] = []
-        for start in range(0, len(todo), _FILES_AT_ONCE):
-            again += self.batch(todo[start : start + _FILES_AT_ONCE], resume=True)
-        for start in range(0, len(again), _FILES_AT_ONCE):  # (servers that can't resume)
-            self.batch(again[start : start + _FILES_AT_ONCE], resume=False)
+        # Those begun before are carried on; then the rest; and those that didn't come so, once more
+        again = self.batches([file for file in todo if file.had], resume=True)
+        again += self.batches([file for file in todo if not file.had])
+        self.batches(again, plain=True)
         return 1 if self.troubles else 0
+
+    def batches(self, files: list[_File], **how: bool) -> list[_File]:
+        """Some at a time, as ``batch`` has them."""
+        parts = [files[at : at + _FILES_AT_ONCE] for at in range(0, len(files), _FILES_AT_ONCE)]
+        return [again for part in parts for again in self.batch(part, **how)]
 
     def prepare(self, asked: dict[str, Any]) -> _File | None:
         """Where a file goes; None if it's there already, or can't be saved."""
@@ -1038,9 +1061,10 @@ class Get:
         self.failed(key, "No free name for it")
         return None
 
-    def batch(self, files: list[_File], resume: bool) -> list[_File]:
-        """Download ``files`` in one run of curl; those whose server couldn't carry them on, to
-        start over."""
+    def batch(self, files: list[_File], resume: bool = False, plain: bool = False) -> list[_File]:
+        """Download ``files`` in one run of curl; those to start over, ``plain`` (as they are: not
+        asked for compressed): whose server couldn't carry them on (``resume``), or compressed them
+        in a way curl doesn't know."""
         if not files:
             return []
         made = []
@@ -1055,6 +1079,8 @@ class Get:
             return []
         config = os.path.join(self.curl.scratch, "get.curlrc")
         with open(config, "w", encoding="utf-8") as out:
+            urls = [file.url for file in files]
+            out.write(self.curl.asks(*urls, page=self.curl.page, plain=resume or plain))
             for file in files:
                 out.write(f"url = {_quoted(file.url)}\noutput = {_quoted(file.part)}\n")
         argv = [*self.curl.argv, "--fail", *(["--continue-at", "-"] if resume else [])]
@@ -1079,7 +1105,7 @@ class Get:
                     if line.strip():  # (its progress, its errors: never one of its own notes)
                         print(f" {line}" if line.startswith(NOTE) else line, flush=True)
                     continue
-                if n < len(files) and self.ended(files[n], line[len(_RESULT) :], resume):
+                if n < len(files) and self.ended(files[n], line[len(_RESULT) :], not plain):
                     again.append(files[n])
                 n += 1
                 if n < len(files):
@@ -1093,8 +1119,9 @@ class Get:
         had = file.had if resume else 0
         self.note(file=file.key, had=had, path=os.path.relpath(file.path, self.root))
 
-    def ended(self, file: _File, result: str, resume: bool) -> bool:
-        """What curl says of a file, as it's done with it: whether to start it over."""
+    def ended(self, file: _File, result: str, anew: bool) -> bool:
+        """What curl says of a file, as it's done with it: whether to start it over (``anew``: if
+        need be)."""
         info, ranged, disposition = [*result.split("\t", 2), "", ""][:3]
         try:
             said = json.loads(info)
@@ -1118,9 +1145,9 @@ class Get:
         if code == 0:
             self.complete(file)
             return False
-        # Its server can't carry it on (FTP's: no REST, or a part bigger than its file): it starts
-        # over
-        if code in (31, 33, 36) and resume:
+        # Its server can't carry it on (FTP's: no REST, or a part bigger than its file), or it came
+        # compressed as curl can't undo (61): it starts over
+        if code in (31, 33, 36, 61) and anew:
             if have is not None:
                 os.unlink(file.part)
             return True
@@ -1187,7 +1214,7 @@ def main(argv: list[str]) -> int:
     sys.stdout.reconfigure(encoding="utf-8", errors="replace", line_buffering=True)  # type: ignore[union-attr]
     with open(argv[1], encoding="utf-8") as file:
         spec = json.load(file)
-    curl = Curl(argv[2:], spec["dir"])
+    curl = Curl(argv[2:], spec)
     if spec["mode"] == "list":
         return Crawl(spec, curl).run()
     return Get(spec, curl).run()

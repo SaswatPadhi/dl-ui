@@ -65,7 +65,7 @@ Downloading from the web to a home server, from a phone as easily as from a desk
 **Running it**
 - **Stack.** Python and FastAPI, a SQLite queue, one subprocess per run, Server-Sent Events, Bootstrap 5.3 and plain ES modules with no build step.
 - **Image.** `padhihomelab/alpine-base` (tini, su-exec, `DOCKER_UID`/`DOCKER_GID`), amd64 and arm64, on GHCR and Docker Hub.
-- **Releases.** `main` publishes `testing`; a tag `vX.Y` publishes `X.Y` and `latest`, and a GitHub release with the tag's message; rebuilt daily as yt-dlp or gallery-dl change.
+- **Releases.** `main` publishes `testing`; a tag `vX.Y` publishes `X.Y` and `latest`, and a GitHub release with the tag's message; rebuilt daily as yt-dlp, gallery-dl or Firefox change.
 - **Volumes are the user's.** `/downloads` is mounted, never made: dl-ui warns about a volume Docker made instead.
 - **Fully local pages.** Everything the page loads is vendored (Swagger UI too), under `default-src 'self'`; nothing calls home.
 - **One dl-ui per `/config`.** A lock; a second refuses to start.
@@ -104,6 +104,7 @@ Downloading from the web to a home server, from a phone as easily as from a desk
 **Proxies and security**
 - **Sign-in by default.** Session cookies for the page, hashed Bearer tokens for scripts; `DLUI_AUTH=none` only behind a proxy that signs in; a new password signs everyone out.
 - **No leaks between profiles.** Each profile has its own caches and cookies; never Direct by mistake (the default, or one in use, can't be deleted).
+- **Nothing stands out.** The tools go as their authors ship them, each one more of its users; what dl-ui asks for itself is as Firefox asks, its connection too, not a name alone; APIs are asked by plain curl.
 - **A killswitch the kernel keeps.** Every process dl-ui starts is jailed (Landlock, seccomp), its connections made by dl-ui to its proxy alone; Linux 6.0 or later.
 - **Direct reaches the Internet alone**: not dl-ui, the LAN or a cloud's metadata, but a link's own local host.
 - **socks5h, never socks5**, so no name is looked up around the proxy.

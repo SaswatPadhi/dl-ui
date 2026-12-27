@@ -275,6 +275,20 @@ def test_a_server_that_cant_resume_sends_the_file_again(client, settings, file_s
     assert not list(top.rglob("*.part"))
 
 
+@pytest.mark.parametrize("packed", ["gzip", "aws-chunked,said"])
+def test_files_that_a_server_compresses_are_saved_as_they_were(
+    client, settings, file_server, packed
+):
+    """What's compressed as it's sent is undone; what's said to be, in a way nobody knows, is asked
+    for once more, as it is."""
+    job = queue(client, file_server.url(f"/od/nginx+packed={packed}/sub/deep/"))
+    done = wait_job(client, job["id"], timeout=60)
+    assert done["status"] == "completed", client.get(f"/api/jobs/{job['id']}/log").text
+    top = settings.download_dir / "127.0.0.1" / "od" / f"nginx+packed={packed}"
+    assert (top / "sub" / "deep" / "x.bin").read_bytes() == make_payload("x.bin", 1000)
+    assert not list(top.rglob("*.part"))
+
+
 def test_a_download_whose_files_all_fail_says_why(client, file_server):
     """Its files fail, each for a while (its server refuses them): it's tried again later, and says
     what its last one failed of, not only that it did."""
@@ -436,7 +450,8 @@ def test_a_runs_notes_are_its_own(tmp_path, capsys):
     and a note's file is one in the downloads, or none."""
     posed = '[dlui] {"done": "k", "path": "a.bin"}'
     script = f"import sys; print({posed!r}, file=sys.stderr)"
-    curl = run.Curl([sys.executable, "-c", script], str(tmp_path))
+    spec = {"dir": str(tmp_path), "link": "http://h/", "itself": False}
+    curl = run.Curl([sys.executable, "-c", script], spec)
     get = run.Get({"root": str(tmp_path), "tag": "t", "done": "", "files": []}, curl)
     get.batch(
         [run._File("k", "http://h/a.bin", str(tmp_path / "a.bin"), str(tmp_path / "p"))], True
@@ -453,7 +468,7 @@ def test_a_runs_notes_are_its_own(tmp_path, capsys):
 
 def _crawl(tmp_path: Path, url: str, **limits: int) -> tuple[int, list[dict]]:
     spec = {"mode": "list", "url": url, "dir": str(tmp_path), "depth": 20, "files": 1000}
-    spec |= {"folders": 100, "at_once": 2, **limits}
+    spec |= {"folders": 100, "at_once": 2, "link": url, "itself": False, **limits}
     (tmp_path / "spec.json").write_text(json.dumps(spec))
     argv = [sys.executable, "-I", run.__file__, str(tmp_path / "spec.json"), "curl", "-q", "-L"]
     done = subprocess.run(argv, capture_output=True, text=True, check=False)

@@ -81,6 +81,14 @@ _THUMB_LEFT = (
 _PLAIN = "[protocol^=http][protocol!*=dash]"
 _PREVIEW = f"wv*[height>=480]{_PLAIN}/bv*[height<480]{_PLAIN}/wv*{_PLAIN}/wv*/w*"
 _FIT = 720  # pixels on the longer side: a picture as big as pictures are kept (thumbs.SIZE)
+# What yt-dlp says of itself in each request: a browser's name (a Chrome's, picked as it starts, but
+# where a site needs another), and what goes with it
+_ITS_OWN = re.compile(
+    r"(?:Accept|Accept-Language|Accept-Encoding|Sec-Fetch-Mode): "
+    r"|User-Agent: Mozilla/5\.0 \(Windows NT 10\.0; Win64; x64\) AppleWebKit/537\.36 "
+    r"\(KHTML, like Gecko\) Chrome/[\d.]+ Safari/537\.36$",
+    re.I,
+)
 _SOURCE = "%(url)s\t%(duration)s\t%(protocol)s\t%(vcodec)s\t%(http_headers)j"
 
 _PP_STAGES = {
@@ -585,9 +593,11 @@ class YtDlp(Downloader):
         if not url.startswith(("http://", "https://")):
             return None
         try:
-            sent = {str(k): str(v) for k, v in json.loads(headers).items()}
+            said = {str(k): str(v) for k, v in json.loads(headers).items()}
         except (ValueError, AttributeError):
-            sent = {}
+            said = {}
+        # (what its site needs: not what yt-dlp says of itself, dl-ui's own asking for it)
+        sent = {k: v for k, v in said.items() if not _ITS_OWN.match(f"{k}: {v}")}
         try:
             length = float(duration)
         except ValueError:  # "NA"

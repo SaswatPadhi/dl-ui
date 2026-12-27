@@ -1,7 +1,5 @@
 """A host that speaks HTTP/2 alone, and has one small file: what it's asked for, frame by frame and
-header by header, as it comes. (With ``h2``, which isn't one of dl-ui's dependencies: CI's browser
-workflow adds it.)
-"""
+header by header, as it comes."""
 
 from __future__ import annotations
 

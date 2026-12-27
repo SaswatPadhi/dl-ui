@@ -21,7 +21,7 @@ How dl-ui is built, and the rules its code keeps. Why it's so is in [GOALS.md](G
 - **One subprocess per run** (a download, a listing, a lookup, a picture's fetch, a clip), in its own process group and its own jail. A tool that hangs or crashes can't take dl-ui down; cancelling stops its whole group; the tools' command lines are the contract, so they update on their own.
 - **Live updates** go out as Server-Sent Events, at most twice a second per job; the page changes in place, only where something changed. The running tasks' count (the navbar's) goes out as it changes: what it's made of is looked at every second while a page is open, and counted again only once that changed.
 
-Modules, in `src/dlui/`: `app.py` (the app, request guard), `config.py`, `store.py` and `db.py`, `auth.py`, `events.py`, `proxies.py`, `safefs.py`; and packages, each importing only from those after it (but one, inside a function: MEGA's quota is asked through `media/`), and from these:
+Modules, in `src/dlui/`: `app.py` (the app, request guard), `config.py`, `store.py` and `db.py`, `auth.py`, `events.py`, `proxies.py`, `look.py`, `safefs.py`; and packages, each importing only from those after it (but one, inside a function: MEGA's quota is asked through `media/`), and from these:
 - `api/`: a module for each part of the API.
 - `queue/`: the jobs (`JobManager`), and all that's done for them.
 - `disk/`: the download folder looked through and watched, the trash, whether there's room and what's mounted.
@@ -101,6 +101,14 @@ A profile is a name, a proxy URL (`socks5h://`, `http://`, `https://`; never `so
 - **FTP** goes passive, its data's connections to the server's own address, whatever a config file says (active, the server would connect back, around the proxy); through an `http(s)://` proxy, tunneled (`CONNECT`). TLS as the link's tool's *FTP TLS* says: `ftp://` takes it if offered (any certificate: no worse than none), or requires it; `ftps://` has it from the start.
 - **dl-ui itself connects nowhere.** What it fetches (pictures, MEGA's API, the plugins' issues) is fetched by curl in a jail.
 
+## How requests look
+
+A site can tell who asks by more than an address: a name (the User-Agent), how the connection begins (TLS, HTTP/2), which headers come and in what order. A mix of two programs' is no one else's, so each request has all of one's, as many others have it (`look.py`):
+
+- **The tools as their authors ship them:** yt-dlp, gallery-dl and megatools (dl-ui's patches change nothing that MEGA sees of it, but for a collection's files, which it doesn't know). dl-ui gives them nothing that changes how they ask: each is one more of its users. dl-ui's own requests to MEGA are as megatools'.
+- **Firefox on Linux,** for what dl-ui asks for itself, as a browser could: curl's downloads, open directories, pictures, sizes and clips. As a link typed in or clicked, a page's picture or video, or its script's request, each with that kind's headers. curl_cffi's libcurl has its TLS and HTTP/2; `scripts/firefox/` is a small library, loaded before that one, for the rest (the headers' order, each request's weight), and `curl-firefox`, which is curl on both. `tests/test_look.py` compares each kind with the real one's, recorded, byte for byte, in the image too; each new Firefox is compared in its browser image's tests, and dl-ui's image says the version of the newest that passed.
+- **curl as itself,** to an API (a proxy's test, plugins' issues) and to FTP servers; where the user's `curlrc` has a `user-agent`; and once more for a link where Firefox gets a page in the file's place, or can't undo how the file comes (some sites give a browser a page, and curl the file).
+
 ## Files on disk
 
 - **Paths:** dl-ui never goes through a link a tool made where it writes: what's in the downloads and in its own folders is opened beneath a folder (`openat2`, `RESOLVE_BENEATH`, and no links at all in dl-ui's own), then used by its descriptor alone (`safefs.py`). Nothing hidden (a name starting with `.`) is listed or served, nor anything out of `/downloads`.
@@ -149,7 +157,7 @@ Static files with no build step: Bootstrap 5.3, Bootstrap Icons and plain ES mod
 - **The browser's image** (`docker/dlui_browser/`, amd64 alone) is built, tested and published by itself, as Firefox changes (`browser.yml`).
 - **Volumes:** `/config` (keep it on a local disk: SQLite needs working locks) and `/downloads` (may be a share); `/run/dl-ui-browser`, where there's a browser. The entrypoint takes ownership of `/config`, and of `/downloads`' top alone.
 - **CI** (every push): ruff and the tests on amd64 and arm64. **Docker:** a smoke test of the image (sign-in, a subpath, real downloads through a SOCKS5 profile), the whole suite in it, every tool's downloads through two profiles and Direct with nothing leaking (`tests/image`), a vulnerability scan, then the images.
-- **Tags:** `main` publishes `testing`; a tag `vX.Y` (annotated, on the commit that sets the version in `pyproject.toml`) publishes `X.Y` and `latest`, and a GitHub release with the tag's message as its notes. The latest release is rebuilt daily as yt-dlp or gallery-dl change.
+- **Tags:** `main` publishes `testing`; a tag `vX.Y` (annotated, on the commit that sets the version in `pyproject.toml`) publishes `X.Y` and `latest`, and a GitHub release with the tag's message as its notes. The latest release is rebuilt daily as yt-dlp, gallery-dl or Firefox change.
 
 ## Tests
 

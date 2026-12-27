@@ -19,9 +19,8 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qsl, quote, unquote, urlsplit
 
-from dlui import safefs
+from dlui import look, safefs
 from dlui.downloaders.base import (
-    BROWSER_AGENT,
     RATE_LIMIT,
     Details,
     Downloader,
@@ -31,7 +30,6 @@ from dlui.downloaders.base import (
     Media,
     RunContext,
     Unsuited,
-    bare_url,
     common_folder,
     fetch_args,
     find_binary,
@@ -48,6 +46,7 @@ from dlui.downloaders.curl import (
     Curl,
     _seconds,
     _size,
+    as_itself,
     credentials,
     ftp,
     protocols,
@@ -65,9 +64,10 @@ from dlui.downloaders.opendir_run import (
 )
 from dlui.downloaders.options import OptionSpec
 from dlui.errors import UserError
+from dlui.look import bare_url
 from dlui.proxies import curl_proxy_args, curl_quoted
 
-# Runs the listing and the downloads for dl-ui (see there), with the standard library only: -I.
+# Runs the listing and the downloads for dl-ui (see there)
 _RUN = Path(__file__).with_name("opendir_run.py")
 _DONE = "done.jsonl"  # in the job's folder: the files saved (or there already), a JSON line each
 _CUT = "listing.json"  # in the job's folder: where its last listing stopped, if it did
@@ -182,12 +182,14 @@ class OpenDirectory(Downloader):
 
     def _curl(self, options: dict[str, Any], ctx: RunContext) -> list[str]:
         """curl, with the options of all its runs for the job: the user's config file, its
-        proxy (last: over anything else), its cookies and its browser, and the link's
-        credentials, if it has any (in a file of its own: a command line is anyone's to read)."""
-        argv = [find_binary(self.binary), "-q", *user_config(ctx)]  # (-q first: no ~/.curlrc)
-        argv += ["--location", "--max-redirs", "10", "--connect-timeout", "30"]
-        argv += [*protocols(ctx.url, options), "--user-agent", BROWSER_AGENT]
-        argv += limit_rate(options.get("rate_limit") or "")
+        proxy (last: over anything else), its cookies, and the link's credentials, if it has any
+        (in a file of its own: a command line is anyone's to read). As Firefox, but for its
+        headers, which are each request's (``opendir_run.Curl``)."""
+        argv = [find_binary(self.binary), "-q"]  # (-q first: no ~/.curlrc)
+        if not as_itself(ctx):
+            argv = [look.CURL or argv[0], "-q", "--user-agent", look.AGENT]
+        argv += [*user_config(ctx), "--location", "--max-redirs", "10", "--connect-timeout", "30"]
+        argv += [*protocols(ctx.url, options), *limit_rate(options.get("rate_limit") or "")]
         if ctx.cookies:
             argv += ["--cookie", str(ctx.cookies)]
         argv += credentials(ctx.url)
@@ -196,6 +198,7 @@ class OpenDirectory(Downloader):
     def _run(self, options: dict[str, Any], ctx: RunContext, spec: dict[str, Any]) -> list[str]:
         """opendir_run, to do what ``spec`` says (written to the job's folder)."""
         path = ctx.job_dir / f"opendir-{spec['mode']}.json"
+        spec |= {"link": bare_url(ctx.url), "itself": as_itself(ctx)}  # (for its curl)
         safefs.write(path, ctx.job_dir, json.dumps(spec, ensure_ascii=False))
         python = sys.executable or "python3"
         return [python, "-I", str(_RUN), str(path), *self._curl(options, ctx)]

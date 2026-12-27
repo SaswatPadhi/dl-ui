@@ -47,10 +47,10 @@ def tls(record: bytes) -> dict:
     }
 
 
-def http2(data: bytes) -> tuple[list[tuple[int, int, str]], tuple[int, str] | None]:
+def http2(data: bytes) -> tuple[list[tuple[int, int, str]], tuple[int, int, str] | None]:
     """The frames it opens with, in their order (the settings, by how much more it takes at once,
     any that say which streams come first): the kind of each, its stream and what's in it. And its
-    first request's flags, and what it's to come before (its headers: ``two``)."""
+    first request's stream, its flags, and what it's to come before (its headers: ``two``)."""
     assert data.startswith(b"PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n")
     opens, at = [], 24
     while at + 9 <= len(data):
@@ -58,7 +58,7 @@ def http2(data: bytes) -> tuple[list[tuple[int, int, str]], tuple[int, str] | No
         at += 9 + int.from_bytes(long)
         said = data[at - int.from_bytes(long) : at]
         if kind == 1:
-            return opens, (flags, said[:5].hex() if flags & 0x20 else "")
+            return opens, (stream, flags, said[:5].hex() if flags & 0x20 else "")
         if said:  # (else it has seen the host's settings: sooner or later)
             opens.append((kind, stream, said.hex()))
     return opens, None

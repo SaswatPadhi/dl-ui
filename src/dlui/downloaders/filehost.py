@@ -18,7 +18,7 @@ from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
-from dlui import safefs
+from dlui import look, safefs
 from dlui.downloaders.base import (
     RATE_LIMIT,
     Item,
@@ -116,6 +116,9 @@ class FileHost(OneFile):
         return safefs.is_file(job_dir / _LINK, job_dir) and _kept(job_dir, via) is not None
 
     # --- downloading ------------------------------------------------------------------------------
+
+    def environment(self, ctx: RunContext) -> dict[str, str]:
+        return look.ENVIRONMENT
 
     def build_command(self, url: str, options: dict[str, Any], ctx: RunContext) -> list[str]:
         if not (link := self.kept_link(ctx)):

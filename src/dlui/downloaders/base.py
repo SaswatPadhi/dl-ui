@@ -19,18 +19,18 @@ import shutil
 import stat
 import sys
 import time
-from collections.abc import Awaitable, Callable, Iterable
+from collections.abc import Awaitable, Callable, Iterable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, TypeVar
-from urllib.parse import unquote, urlsplit, urlunsplit
+from urllib.parse import unquote, urlsplit
 
-from dlui import safefs
+from dlui import look, safefs
 from dlui.downloaders.options import OptionError, OptionSpec, validate_options
 from dlui.downloaders.rates import kept_rate, parse_rate
 from dlui.errors import UserError
 from dlui.jail import sandbox
-from dlui.proxies import ProxyProfile, curl_proxy_args, redact, scrubbed_env
+from dlui.proxies import ProxyProfile, curl_proxy_args, curl_quoted, redact, scrubbed_env
 
 _T = TypeVar("_T")
 
@@ -41,8 +41,6 @@ PERMANENT_STATUS = frozenset({400, 401, 404, 405, 410, 451})
 # yt-dlp: "HTTP Error 404: ...", gallery-dl: "'404 Not Found' for ...",
 # curl: "The requested URL returned error: 404"
 _HTTP_STATUS = re.compile(r"(?:HTTP Error |returned error: |')(\d{3})\b")
-# Some sites turn away curl's own User-Agent.
-BROWSER_AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:161.0) Gecko/20100101 Firefox/161.0"
 # In the job directory: the files that the site no longer has, "key\twhy" per line; and those
 # that failed to download, but not for good, "key\ttries\twhy" (how many runs they failed in).
 _GONE = "gone.tsv"
@@ -806,39 +804,55 @@ def limit_rate(rate: str) -> list[str]:
     return ["--limit-rate", str(limit)] if (limit := kept_rate(rate)) else []
 
 
-def bare_url(url: str) -> str:
-    """``url`` as a browser sends it as a Referer: without credentials (``user:password@``,
-    which a command line would show) or what's after its "#" (a key, say)."""
-    try:
-        parts = urlsplit(url.strip())
-    except ValueError:
-        return url.split("#")[0]
-    return urlunsplit((parts.scheme, parts.netloc.rsplit("@", 1)[-1], parts.path, parts.query, ""))
+def firefox(
+    kind: str,
+    *links: str,
+    page: str | None = None,
+    own: Mapping[str, str] | None = None,
+    part: bool = False,
+) -> list[str]:
+    """curl's start to ask for ``links`` as Firefox does (``look.curl``)."""
+    argv, headers = look.curl(kind, *links, page=page, own=own, part=part)
+    return [*argv, *header_args(headers)]
 
 
-def referer(url: str, links: Iterable[str]) -> str | None:
-    """What's said of where ``links`` are asked for from, the page at ``url``: its site alone, as
-    browsers tell another one, whose business the rest isn't (which page it is, a key in it). The
-    page's own site is told no more: it may send what's asked for on to another, and curl says
-    the same there. Nothing (None) from https:// to what isn't, as it'd be said in the clear."""
-    site = "/".join(bare_url(url).split("/", 3)[:3])  # (its scheme in lower case)
-    if site.startswith("https:") and not all(link.lower().startswith("https:") for link in links):
-        return None
-    return f"{site}/"
+def fetch_args(
+    ctx: RunContext,
+    *links: str,
+    kind: str = "script",
+    own: Mapping[str, str] | None = None,
+    part: bool = False,
+) -> list[str]:
+    """curl options to fetch a job's files (at ``links``) on the side (sizes, pictures, ``part`` of
+    a video) as a page of its site would, in a browser: through the job's proxy, with its cookies;
+    and with headers of the files' ``own``. Which page it is (a key in its address, say), no site's
+    told, not its own, which may send what's asked for on to another: curl says the same there. An
+    FTP server's: as curl itself."""
+    if any(link.lower().startswith(("ftp:", "ftps:")) for link in links):
+        return [find_binary("curl"), "-q", *side_args(ctx)]
+    argv = firefox(kind, *links, page=f"{look.origin(ctx.url)}/", own=own, part=part)
+    return [*argv, *side_args(ctx)]
 
 
-def fetch_args(ctx: RunContext, *links: str) -> list[str]:
-    """curl options to fetch a job's files (at ``links``) on the side (sizes, pictures) as its
-    page would: through the job's proxy, with its cookies."""
-    argv = [find_binary("curl"), "-q", "-sS", "--globoff", "--location", "--max-time", "30"]
+def side_args(ctx: RunContext) -> list[str]:
+    """What follows, however it asks (``fetch_args``)."""
+    argv = ["-sS", "--globoff", "--location", "--max-time", "30"]
     argv += ["--proto", "=http,https", "--proto-redir", "=http,https"]
-    argv += ["--user-agent", BROWSER_AGENT]
-    if said := referer(ctx.url, links):
-        argv += ["--referer", said]
     argv += curl_proxy_args(ctx.proxy and ctx.proxy.url)
     if ctx.cookies:
         argv += ["--cookie", str(ctx.cookies)]
     return argv
+
+
+def header_args(headers: Mapping[str, str]) -> list[str]:
+    """curl's options to send ``headers``, in a config file of their own: a command line is
+    anyone's to read."""
+    lines = [
+        f"header = {curl_quoted(f'{name}: {value}')}\n"
+        for name, value in headers.items()
+        if "\r" not in name + value and "\n" not in name + value
+    ]
+    return ["-K", sandbox.Secret("headers.curlrc", "".join(lines))] if lines else []
 
 
 _SAFE_SEGMENT = re.compile(r"[^A-Za-z0-9._\-]+")

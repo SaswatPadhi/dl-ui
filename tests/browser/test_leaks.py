@@ -16,10 +16,12 @@ from pathlib import Path
 import curl_cffi
 import pytest
 
+from dlui import look
 from dlui.downloaders import filehost_run
 from tests.browser.half import EXIT, SEALED, Relay, docker
 from tests.browser.hello import Listener
 from tests.browser.hosts import AUTHORITY, CERTIFICATE, HOSTS
+from tests.browser.two import Two
 from tests.support.servers import Socks5Proxy
 
 STAY = {"pages": "^https://media", "steps": [{"wait": "stays (\\d+) seconds"}]}  # (the page says)
@@ -143,13 +145,12 @@ def test_dl_uis_curl_says_hello_as_firefox_does(half):
     assert other.first() == said
 
 
-def test_dl_uis_curl_asks_as_firefox_does(half, tmp_path):
+def test_dl_uis_curl_asks_as_firefox_does(half, tmp_path, monkeypatch):
     """Over HTTP/2, which most hosts speak: the file's request, as Firefox made it, and as dl-ui
     makes it again: the same headers in the same order, as urgent, after the same frames, for its
-    host to see. (Its stream's number is another: Firefox begins at 3, curl at 1.)"""
-    pytest.importorskip("h2", reason="needs h2: uv run --with h2 pytest tests/browser")
-    from tests.browser.two import Two
-
+    host to see. And as dl-ui asks for any link (``look``), which a newer Firefox may ask for
+    otherwise."""
+    assert look.LIBRARY, "sh scripts/firefox/build.sh .venv/bin/python .venv"
     recipe = {"pages": r"^https://media\.test/", "steps": []}
     with Two() as host:
         with half.run("https://media.test/a.rar", recipe, host.port) as run:
@@ -161,11 +162,19 @@ def test_dl_uis_curl_asks_as_firefox_does(half, tmp_path):
             spec |= {"tag": "0", "name": None, "title": "a.rar", "resume": True, "limit": None}
             (tmp_path / "spec.json").write_text(json.dumps(spec))
             argv = [sys.executable, "-I", filehost_run.__file__, str(tmp_path / "spec.json")]
-            env = {**os.environ, "SSL_CERT_FILE": str(AUTHORITY)}
+            env = {**os.environ, **look.ENVIRONMENT, "SSL_CERT_FILE": str(AUTHORITY)}
             done = subprocess.run(argv, capture_output=True, text=True, env=env, timeout=60)
         assert done.returncode == 0, done.stdout + done.stderr
         assert host.asked.get(timeout=5) == firefox
     assert ("te", "trailers") in firefox[1]  # (which no extension sees)
+    said = {name: value for name, value in firefox[1] if not name.startswith(":")}
+    mozillas = said["user-agent"].replace("Ubuntu; ", "")  # (some of its desktops have Ubuntu's)
+    assert mozillas == look.agent(mozillas.rpartition("/")[2])
+    monkeypatch.setattr(look, "AGENT", said["user-agent"])
+    asked = {name.lower(): value for name, value in look.headers("page", link["url"]).items()}
+    assert asked == {name: said[name] for name in said if name != "te"} | {
+        "connection": "keep-alive"
+    }
 
 
 def test_a_browser_gets_to_nothing_of_anothers(half, watched):

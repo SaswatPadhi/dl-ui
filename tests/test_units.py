@@ -176,10 +176,19 @@ def values(argv: list[str], name: str) -> list[str]:
 
 
 def secret(argv: list[str], name: str) -> str:
-    """What the one file that dl-ui gives a command in memory after ``name`` says."""
+    """What the one file that dl-ui gives a command in memory after ``name`` says (but for the
+    headers it gives curl: ``sent``)."""
     found = [value for value in values(argv, name) if isinstance(value, Secret)]
+    found = [value for value in found if value != "<headers.curlrc>"]
     assert len(found) == 1, argv
     return found[0].text
+
+
+def sent(argv: list[str]) -> dict[str, str]:
+    """The headers that dl-ui gives a curl command, in a file in memory."""
+    text = next(value.text for value in values(argv, "-K") if value == "<headers.curlrc>")
+    lines = [json.loads(line.removeprefix("header = ")) for line in text.splitlines()]
+    return dict(line.split(": ", 1) for line in lines)
 
 
 def ytdlp_proxy(argv: list[str]) -> list[str]:
@@ -919,7 +928,7 @@ def test_curl_shows_no_error_page_as_the_file(tmp_path):
 def _tool(argv: list[str]) -> str:
     """The tool a command runs (megatools, also as megatools_run runs it)."""
     names = [Path(arg).name for arg in argv[:5]]
-    return "megatools" if "megatools" in names else names[0]
+    return "megatools" if "megatools" in names else names[0].removesuffix("-firefox")
 
 
 # Every command a tool runs for a job: its listing, title lookup and size lookup too.
@@ -1000,7 +1009,7 @@ def test_every_command_goes_only_through_its_profile(tmp_path, proxy):
             assert argv[1] == "-q"
             blank = {argv[i - 1] for i, arg in enumerate(argv) if arg == ""}
             assert not blank, blank  # curl turns down most empty values
-            configs = values(argv, "-K")
+            configs = [config for config in values(argv, "-K") if config != "<headers.curlrc>"]
             at = next(i for i, config in enumerate(configs) if isinstance(config, Secret))
             assert configs[:at] in ([], [str(c.config_dir / "curl" / "curlrc")]), configs
             assert all(re.search(r"/sizes-\d+\.curlrc$", f) for f in configs[at + 1 :]), configs
@@ -1019,9 +1028,9 @@ def test_curl_leaves_out_a_config_files_pre_proxy(tmp_path):
     rc.write_text("retry = 5\npreproxy = socks5h://elsewhere:1080\n  --preproxy x:1\n")
     opts = validate_options(CURL.options, {})
     argv = CURL.build_command("https://ex.com/a.zip", opts, ctx(tmp_path, SOCKS))
-    assert Path(values(argv, "-K")[0]).read_text() == "retry = 5\n"  # (then the profile's)
+    assert Path(values(argv, "-K")[1]).read_text() == "retry = 5\n"  # (then the profile's)
     argv = CURL.build_command("https://ex.com/a.zip", opts, ctx(tmp_path))  # no proxy at all
-    assert values(argv, "-K") == [str(rc), "<proxy.curlrc>"]
+    assert values(argv, "-K") == ["<headers.curlrc>", str(rc), "<proxy.curlrc>"]
 
 
 def test_tools_keep_a_cache_per_profile(tmp_path):
@@ -3129,7 +3138,7 @@ async def test_curl_asks_whether_a_link_on_a_hunch_is_a_file(tmp_path, answers, 
         and flag(head, "-o") == "/dev/null"
         and head[-2:] == ["--", "https://ex.com/d"]
     )
-    assert flag(head, "--referer") == "https://ex.com/"
+    assert sent(head)["Referer"] == "https://ex.com/"
     assert flag(head, "--cookie") == str(context.cookies)
     assert flag(head, "--proto-redir") == "=http,https" and "--location" in head
     assert "--globoff" in head  # (the link as it is, its brackets too)
@@ -3924,15 +3933,14 @@ def test_megas_answers_over_the_transfer_quota():
 def test_no_referer_carries_whats_after_a_links_hash(tmp_path):
     """A browser never sends what's after a page's "#" (MEGA's key, say), nor does dl-ui."""
     argv = fetch_args(ctx(tmp_path, url="https://mega.nz/folder/AbCdEfGh#SeCrEtKeY"))
-    assert argv[argv.index("--referer") + 1] == "https://mega.nz/"
+    assert sent(argv)["Referer"] == "https://mega.nz/"
     assert not any("SeCrEtKeY" in str(arg) for arg in argv)
 
 
 def test_no_referer_carries_a_links_credentials(tmp_path):
-    """Nor its credentials (``user:password@``), which a browser never sends either, and which a
-    command line would show."""
+    """Nor its credentials (``user:password@``), which a browser never sends either."""
     argv = fetch_args(ctx(tmp_path, url="https://me:s3cret@h/a/?x=1#key"))
-    assert argv[argv.index("--referer") + 1] == "https://h/"
+    assert sent(argv)["Referer"] == "https://h/"
     assert not any("s3cret" in str(arg) for arg in argv)
 
 
@@ -3956,7 +3964,8 @@ def test_a_site_is_told_a_pages_site_alone(tmp_path, page, links, told):
     """Which page a picture's asked for from (a key in its link, say) no site is told, not the
     page's own, which may send it on to another: curl says the same there. In the clear, to
     http:// from https://, nothing's said, as browsers have it."""
-    assert flag(fetch_args(ctx(tmp_path, url=page), *links), "--referer") == told
+    argv = fetch_args(ctx(tmp_path, url=page), *links)
+    assert (sent(argv).get("Referer") if "-K" in argv else None) == told
 
 
 @pytest.mark.parametrize("tool", [GDL, REG.get("opendir")], ids=lambda tool: tool.id)
@@ -3967,7 +3976,7 @@ def test_nor_is_it_as_sizes_are_looked_up_in_the_clear(tmp_path, tool):
     for scheme in ("https", "http"):
         item = Item("a", "a.bin", url=f"{scheme}://h.test/od/a.bin", idx=0)
         argv, _ = tool.details_command(tool.validate({}), c, [item])
-        told[scheme] = flag(argv, "--referer")
+        told[scheme] = sent(argv).get("Referer")
     assert told == {"https": "https://h.test/", "http": None}
 
 
@@ -4799,8 +4808,7 @@ async def test_mega_preview_curl_strips_cookies_and_job_referer(tmp_path, monkey
     await previews._curl(media, ctx, url=f"{media.url}/0-15")
     assert "--cookie" not in captured["argv"]
     assert captured["jail"].read == ()
-    ref_idx = captured["argv"].index("--referer")
-    assert captured["argv"][ref_idx + 1] == "https://mega.nz/"
+    assert sent(captured["argv"]) == media.headers
 
 
 @pytest.mark.asyncio

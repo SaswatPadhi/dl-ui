@@ -34,6 +34,10 @@ jobs:
       - name: Install
         run: uv sync --locked
 
+      # curl with Firefox's ways, and what gives them to curl_cffi, as in the image (tests/test_look.py)
+      - name: Firefox's ways
+        run: sh scripts/firefox/build.sh .venv/bin/python .venv
+
       # The tests of how FFmpeg keeps to proxy profiles need it.
       - name: FFmpeg
         run: command -v ffmpeg || { sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends ffmpeg; }

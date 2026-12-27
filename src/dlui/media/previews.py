@@ -34,10 +34,10 @@ from Cryptodome.Cipher import AES
 
 from dlui import alike, safefs
 from dlui.downloaders import Item, Media, RunContext
-from dlui.downloaders.base import fetch_args
+from dlui.downloaders.base import fetch_args, find_binary, header_args, side_args
 from dlui.errors import OverQuota
 from dlui.jail import sandbox
-from dlui.proxies import curl_quoted, redact, scrubbed_env
+from dlui.proxies import redact, scrubbed_env
 
 log = logging.getLogger(__name__)
 
@@ -384,17 +384,13 @@ async def _curl(
 ) -> asyncio.subprocess.Process:
     """curl, fetching (part of) ``media`` (at ``url``, if given: a part's own) as the job
     fetches its files: through its proxy, with its cookies, and the headers that the video
-    needs (in a config file of their own: a command line is anyone's to read)."""
-    if media.ctr is not None:  # MEGA storage: no cookies or job-URL referer (mega.media sets UA)
-        ctx = replace(ctx, cookies=None, url="https://mega.nz/")
-    argv = [*fetch_args(ctx, url or media.url), *media.args, "--fail", *args]
-    headers = [
-        f"header = {curl_quoted(f'{name}: {value}')}\n"
-        for name, value in media.headers.items()
-        if "\r" not in name + value and "\n" not in name + value
-    ]
-    if headers:
-        argv += ["-K", sandbox.Secret("headers.curlrc", "".join(headers))]
+    needs."""
+    if media.ctr is None:
+        argv = fetch_args(ctx, url or media.url, own=media.headers, part=True)
+    else:  # MEGA's storage: as megatools asks, with nothing of the job's
+        ctx = replace(ctx, cookies=None)
+        argv = [find_binary("curl"), "-q", *header_args(media.headers), *side_args(ctx)]
+    argv += [*media.args, "--fail", *args]
     cookies = ctx.cookies and ctx.cache_dir and sandbox.Beneath(ctx.cache_dir, ctx.cookies)
     jail = sandbox.Jail(to=ctx.reach, read=(cookies,) if cookies else (), what="a video's fetch")
     return await sandbox.spawn(
