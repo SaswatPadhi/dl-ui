@@ -7,7 +7,9 @@ from __future__ import annotations
 
 import io
 import random
+import re
 from typing import Any
+from urllib.parse import unquote
 
 from PIL import Image
 
@@ -32,6 +34,8 @@ from tests.web.conftest import (
 from tests.web.test_dupes import asked
 
 WINDOW = "() => document.querySelector('#files-modal').dataset.window"
+# The numbers of the files on the page
+IDXS = "() => [...document.querySelectorAll('#files-list [data-idx]')].map((el) => +el.dataset.idx)"
 # The names of the sets shown, in their order
 SETS = """() => [...document.querySelectorAll('#files-list [data-idx]')]
   .map((el) => el.querySelector('.name, .name-clamp').textContent)"""
@@ -437,12 +441,20 @@ def test_thousands_of_sets_take_no_more_than_those_in_view(browser):
         )
         page.wait_for_timeout(300)
         quiet()
+        before = set(fetched)
         fetched.clear()
         page.locator("#files-list .stack .pic").nth(20).click()
         until(page, f"() => ({WINDOW})() === 'dupes'")
         page.click("#files-path [data-to]")
         until(page, f"() => ({WINDOW})() === 'sets'")
-        assert quiet() <= 70  # (those on the page, and the set's own)
+        quiet()
+        on = page.evaluate(IDXS)
+        # Of those asked for again (new ones load ahead, as ever): none but of the sets near where
+        # it is, as many again either way as are on the page (drawn as it came back: none of the
+        # top's, say)
+        asked = before & set(fetched)
+        again = {int(n) for url in asked for n in re.findall(r"/a/(\d+)", unquote(url))}
+        assert all(min(on) - len(on) <= n <= max(on) + len(on) for n in again), (again, on)
         assert page.evaluate(there) <= 60
         page.context.close()
         assert not page.errors

@@ -43,6 +43,7 @@ export function tileList(list, files) {
   const tiles = new Map(); // idx -> its tile, of those on the page
   const shown = new Map(); // idx -> the markup shown for it, to redraw only what changed
   let measured = ""; // the view, number per row and kind whose files' height is known (--file-h)
+  const heights = new Map(); // each one measured (by its view, number per row and kind): a window come back to has its own
   let holding = 0; // how many times a file was held where it was (show): each stops the one before
   const loaded = new Set(); // pictures' URLs: drawn again, they show at once
   const asked = new Set(); // those on their way
@@ -187,7 +188,8 @@ export function tileList(list, files) {
     if (measured === as || !height) return false; // (not on the page: next time)
     const gap = parseFloat(getComputedStyle(block.el).rowGap) || 0; // (a list's rows have none)
     measured = as;
-    list.style.setProperty("--file-h", `${(height + gap) / block.rows - gap}px`);
+    heights.set(as, `${(height + gap) / block.rows - gap}px`);
+    list.style.setProperty("--file-h", heights.get(as));
     return true;
   }
 
@@ -200,7 +202,10 @@ export function tileList(list, files) {
 
   /** The files near what's in view on the page, all others as high as they'd be. */
   function draw() {
-    if (body.clientWidth !== wide) forget(); // (another width, other heights)
+    if (body.clientWidth !== wide) { // (another width, other heights: of every window)
+      heights.clear();
+      forget();
+    }
     wide = body.clientWidth;
     look();
     if (measure()) look();
@@ -234,14 +239,22 @@ export function tileList(list, files) {
     if (top) body.scrollTop = 0;
     list.className = view === "list" ? "list-group list-group-flush" : "files-grid";
     list.style.setProperty("--cols", cols);
-    if (measured !== `${view} ${cols} ${as.kind}`) forget(); // (another view's, or window's)
+    const kind = `${view} ${cols} ${as.kind}`;
+    if (measured !== kind) { // (another view's, or window's: its own, if it was measured before)
+      forget();
+      if (heights.has(kind)) {
+        measured = kind;
+        list.style.setProperty("--file-h", heights.get(kind));
+      }
+    }
     placed = idxs;
     split();
     redraw(); // (those on the page that stay there)
+    const back = at?.idxs.find((idx) => seen.has(idx));
+    if (back != null) reach(back, at.top); // (first: none drawn where it was before, the top, say)
     draw();
     if (was) (was[1] ? document.getElementById(`file-${was[0]}`) : tiles.get(was[0]))?.focus({ preventScroll: true });
     holding += 1;
-    const back = at?.idxs.find((idx) => seen.has(idx));
     if (back == null) return false;
     // Held there for a moment, till a hand's on the page: those above it have their own heights only once
     // they're there (a long name's two lines), and Safari moves what's under them then (other browsers
