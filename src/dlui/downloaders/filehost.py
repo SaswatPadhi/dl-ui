@@ -79,6 +79,10 @@ class FileHost(OneFile):
         host = KNOWN.of(url)
         return options.get("filename") or (host.file_name(url) if host else None)
 
+    def named(self, path: str, url: str) -> str:
+        """Its ``<name>.<tag>.part``'s name, once it's whole: ``<name>``."""
+        return os.path.basename(path).removesuffix(f".{_tag(url)}.part")
+
     def plugins(self, config_dir: Path) -> list[str]:
         """The recipes, those that aren't any too (``status`` says why)."""
         KNOWN.look(config_dir)
@@ -175,7 +179,7 @@ class FileHost(OneFile):
         part, had, size = str(said["file"]), said.get("had") or 0, said.get("size")
         state.notes["size"] = size
         state.update(ranges=bool(said.get("ranges")), partial=part, bytes_total=size)
-        state.set_title(os.path.basename(part).removesuffix(f".{_tag(ctx.url)}.part"))
+        state.set_title(self.named(part, ctx.url))
         self._how_far(state, had, None)
         if link := self.kept_link(ctx):
             safefs.write(ctx.job_dir / _LINK, ctx.job_dir, json.dumps({**link, "used": True}))

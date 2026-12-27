@@ -216,12 +216,13 @@ const hasFiles = (job) => job.file_count > 0 || job.files?.length > 0 || job.lis
 /** What tapping a job's title does: open its folder ("folder") once it's finished with nothing left to
  * choose (all of its listed files chosen, but those gone); else its file picker ("files"; one whose
  * files couldn't be listed says why there: its options, from its card, may be why, a password say);
- * null where it has neither (a tool that lists nothing; a curl download's, until its file is saved). */
+ * null where it has neither (a tool that lists nothing; a download of one file, curl's or a file
+ * host's, till its file comes: listed as it does, to play as it comes). */
 function pick(job) {
   const { total = 0, selected = 0, gone = 0 } = job.listing || {};
   if (job.status === "completed" && hasFiles(job) && total - selected - gone <= 0) return "folder";
   const tool = state.tools.find((t) => t.id === job.tool);
-  if (!tool?.can_list || (tool.one_file && !job.files?.length)) return null;
+  if (!tool?.can_list || (tool.one_file && !job.listing && !job.files?.length)) return null;
   return "files";
 }
 

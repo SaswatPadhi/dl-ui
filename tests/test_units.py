@@ -637,17 +637,31 @@ def test_names_with_other_digits_sort_by_their_decimal_ones():
     assert {item.name for item in previews.firsts(files, 1)} >= {"1₀2.png", "①"}  # (either way)
 
 
-async def test_curl_lists_its_one_file_once_saved(tmp_path):
-    """curl's listing is the one file a job's runs saved, once saved (nothing is run): to see and
-    play, found where it was saved, and a video's clips cut from it."""
+async def test_curl_lists_its_one_file_as_its_written_and_once_saved(tmp_path):
+    """curl's listing is the one file a job's runs write (nothing is run): as one writes it, by its
+    name then, to play as far as it's there (the file its run is on, as far as it is); then as it
+    was saved, found there, and a video's clips cut from it."""
     url, context = "https://ex.com/a/clip.mp4", ctx(tmp_path, url="https://ex.com/a/clip.mp4")
     options = validate_options(CURL.options, {})
     assert CURL.can_list and CURL.one_file
-    assert await CURL.list_items(url, options, context, run=None) is None  # nothing saved yet
+    assert await CURL.list_items(url, options, context, run=None) is None  # nothing there yet
     assert CURL.done_keys(context) == set()
     saved = tmp_path / "dl" / "ex.com" / "clip (1).mp4"  # (its name was taken)
     saved.parent.mkdir()
+    saved.write_bytes(b"x" * 4)
+    state = JobState()
+    state.update(partial=str(saved), bytes_done=4, bytes_total=10)  # (as its run writes it)
+    context.last = dict(state.stats)  # (its job's, as its listing has them)
+    [item] = await CURL.list_items(url, options, context, run=None)
+    assert (item.key, item.name, item.url, item.done) == (url, "clip (1).mp4", url, False)
+    CURL.poll(state, context)
+    assert [state.stats[k] for k in ("downloading", "file_bytes", "file_size")] == [[url], 4, 10]
+    assert CURL.partial(context, item, state) == str(saved) and CURL.done_keys(context) == set()
+    assert CURL.partial(context, replace(item, key="other"), state) is None
     saved.write_bytes(b"x" * 10)
+    state.update(partial=None)  # (saved)
+    CURL.poll(state, context)
+    assert state.stats["downloading"] == [] and CURL.partial(context, item, state) is None
     context.files = [str(saved)]
     [item] = await CURL.list_items(url, options, context, run=None)
     assert (item.key, item.name, item.url) == (url, "clip (1).mp4", url)

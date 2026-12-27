@@ -87,9 +87,9 @@ class Writing:
         ctx = self.commands.on_disk(job)
         keys = [key for key in state.stats.get("downloading") or () if isinstance(key, str)]
         found: dict[str, int | None] = {}
-        if not keys:
+        if not keys or tool.one_file:  # (its one file, listed or not: the job goes with it)
             if isinstance(partial := state.stats.get("partial"), str):
-                found[partial] = None  # (curl's)
+                found[partial] = None  # (curl's, a file host's)
             return found
         items = await self.store.undone(job.id, set(keys))
         for item in items or [Item(key=keys[0], name="")]:  # (a file not listed yet: by its key)

@@ -11,7 +11,7 @@ from datetime import UTC, datetime
 import pytest
 
 from dlui.downloaders import Item
-from tests.web.conftest import DESKTOP, add, finished_job, open_page, serve, settled, until
+from tests.web.conftest import DESKTOP, NAMES, add, finished_job, open_page, serve, settled, until
 
 RECT = """(selector) => { const r = document.querySelector(selector).getBoundingClientRect();
   return {top: r.top, bottom: r.bottom, left: r.left, right: r.right}; }"""
@@ -202,6 +202,26 @@ def test_a_finished_download_opens_its_folder_or_its_files_left_to_choose(browse
             page,
             """() => Boolean(document.querySelector('#files-modal [data-idx="1"] [data-now]'))""",
         )
+        page.context.close()
+        assert not page.errors
+
+
+def test_a_download_of_one_file_opens_its_file_picker_once_its_file_comes(browser):
+    """Tapped, a download of one file (curl's, a file host's) opens its file picker with that file
+    once it has come (paused as it came, say); before that, it opens nothing."""
+    coming, waiting = finished_job(0), finished_job(1)
+    for job in (coming, waiting):
+        job.status, job.finished_at = "paused", None
+    coming.listing = {"state": "ready", "looked_up": True}
+    listed = [Item(coming.url, "00.bin", url=coming.url)]
+    with serve(jobs=[coming, waiting], items={"done00": listed}) as site:
+        page = open_page(browser, site.url, DESKTOP)
+        page.wait_for_selector(card("done01"))
+        assert page.get_attribute(card("done01"), "data-open") is None
+        page.click(f"{card('done00')} .job-open")
+        window = "() => document.querySelector('#files-modal.show')?.dataset.window"
+        assert until(page, window) == "job"
+        until(page, f"() => ({NAMES})().join() === '00.bin'")
         page.context.close()
         assert not page.errors
 

@@ -35,6 +35,7 @@ from dlui.downloaders.gallerydl import GalleryDl
 from dlui.downloaders.ytdlp import YtDlp
 from dlui.jail import sandbox
 from dlui.media import previews
+from dlui.queue import progress
 from tests.conftest import refresh_listing, wait_job, wait_listed, wait_tasks
 from tests.support.servers import (
     FAKE_HOST,
@@ -1377,26 +1378,37 @@ def test_a_job_listed_from_disk_retries_its_unavailable_files(client, settings, 
         assert (done["listing"]["gone"], done["stats"]["files_gone"]) == (1, 1), log
 
 
-def test_a_curl_download_plays_once_saved(client, settings, file_server):
-    """A curl download's one file is listed once it's saved (nothing is run), with its picture
-    and clips made from it, and plays as it is; there's nothing to look for again. Retried, its
-    listing goes, to come again once it's saved anew."""
-    job = queue(client, file_server.url("/videos/clip.mp4?seconds=4"), "curl", paused=True)
-    assert job["listing"] is None  # (not as other tools' are, added paused: nothing saved yet)
+def test_a_curl_download_is_listed_as_it_comes(client, settings, file_server, monkeypatch):
+    """A curl download's one file is listed as it comes (nothing is run), and plays as far as it's
+    there; saved, it's the same file, downloaded, as big as it is, and plays as it is. However
+    slow it came (here, every file is too slow), it's all there is to it: nothing's left out for
+    now. There's nothing to look for again. Added paused, it isn't listed (nothing's there yet);
+    retried, its listing goes, to come again with its file, its picture and clips made from it."""
+    monkeypatch.setattr(progress, "TRICKLE_TIME", 1.0)
+    monkeypatch.setattr(progress, "TRICKLE_RATE", 10**9)
+    whole, job = (
+        video(4),
+        queue(
+            client, file_server.url("/videos/clip.mp4?seconds=4&rate=20000"), "curl", paused=True
+        ),
+    )
+    assert job["listing"] is None  # (not as other tools' are, added paused)
     client.post(f"/api/jobs/{job['id']}/resume")
-    done = wait_job(client, job["id"])
-    assert done["status"] == "completed" and done["listing"] is None, done
-    saved = settings.download_dir / done["files"][0]
-    client.post(f"/api/jobs/{job['id']}/list")
-    assert wait_listed(client, job["id"])["listing"]["total"] == 1
+    coming = wait_listed(client, job["id"], looked_up=False)
+    assert coming["status"] == "running" and coming["stats"]["downloading"] == [job["url"]]
     items = f"/api/jobs/{job['id']}/items"
     [item] = client.get(items).json()
-    assert (item["name"], item["done"], item["size"]) == ("clip.mp4", True, saved.stat().st_size)
-    assert item["thumb"] and item["preview"]  # made from the file, a video's
-    assert client.get(f"{items}/{item['idx']}/thumb?v={item['thumb']}").status_code == 200
+    assert (item["name"], item["done"]) == ("clip.mp4", False)
+    half = client.get(f"{items}/{item['idx']}/file")
+    assert (half.status_code, half.headers["cache-control"]) == (200, "no-store")
+    assert 0 < len(half.content) < len(whole) and whole.startswith(half.content)
+    done = wait_job(client, job["id"])
+    assert (done["status"], done["attempts"], done["listing"]["done"]) == ("completed", 1, 1), done
+    assert "under 10 KB/s" not in client.get(f"/api/jobs/{job['id']}/log").text
+    [saved] = client.get(items).json()  # (the same: a file picker playing it goes on with it)
+    assert (saved["idx"], saved["done"], saved["size"]) == (item["idx"], True, len(whole))
     res = client.get(f"{items}/{item['idx']}/file")
-    assert (res.status_code, res.headers["content-type"]) == (200, "video/mp4")
-    assert res.content == saved.read_bytes()
+    assert (res.status_code, res.headers["content-type"], res.content) == (200, "video/mp4", whole)
     assert client.patch(f"/api/jobs/{job['id']}", json={"refresh_hours": 6}).status_code == 409
     assert client.post(f"/api/jobs/{job['id']}/refresh").status_code == 409
     retried = client.post(f"/api/jobs/{job['id']}/retry").json()
@@ -1404,6 +1416,20 @@ def test_a_curl_download_plays_once_saved(client, settings, file_server):
     assert wait_job(client, job["id"])["status"] == "completed"
     client.post(f"/api/jobs/{job['id']}/list")
     assert wait_listed(client, job["id"])["listing"]["done"] == 1
+    [item] = client.get(items).json()
+    assert item["thumb"] and item["preview"]  # made from the file, a video's
+    assert client.get(f"{items}/{item['idx']}/thumb?v={item['thumb']}").status_code == 200
+
+
+def test_a_download_of_one_file_deleted_as_it_comes_is_cancelled(client, settings, file_server):
+    """Its file deleted from its file picker as it comes: in the trash, and the download is
+    cancelled, as there's nothing else for it to download."""
+    job = queue(client, file_server.url("/files/big.bin?size=400000&rate=40000"), "curl")
+    wait_listed(client, job["id"], looked_up=False)
+    [item] = client.get(f"/api/jobs/{job['id']}/items").json()
+    assert client.delete(f"/api/jobs/{job['id']}/items/{item['idx']}/file").status_code == 200
+    assert wait_job(client, job["id"])["status"] == "cancelled"
+    assert client.get("/api/trash").json()["count"] == 1
 
 
 async def test_a_clip_from_past_a_videos_end_is_none(file_server, tmp_path):

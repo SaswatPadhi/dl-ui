@@ -32,7 +32,7 @@ from dlui.queue.solving import Solving
 from dlui.store import Store
 from tests.conftest import wait_job
 from tests.support.browser import HEADERS, StandIn, Visit
-from tests.support.servers import Socks5Proxy, make_payload
+from tests.support.servers import Socks5Proxy, make_payload, video
 
 RECIPE = {
     "name": "Stand",
@@ -888,6 +888,28 @@ def test_dl_ui_started_again_carries_on_with_its_link(settings, registry, file_s
     asked = [h.get("Range") for _, path, h in file_server.requests if path.startswith("/files/a.")]
     assert asked[0] is None and len(asked) == 2 and int(asked[1][6:-1]) > 400_000
     assert saved(settings, "a.rar").read_bytes() == make_payload("a.rar", 2000000)
+
+
+def test_its_file_is_listed_and_played_as_it_comes(client, settings, file_server):
+    """Its file, listed as it comes, by the name it'll have (not its part's), plays as far as it's
+    there; saved, it's the same one, downloaded."""
+    whole, file = video(4), file_server.url("/videos/clip.mp4?seconds=4&rate=20000")
+    with StandIn(settings.browser_dir, solved(lambda visit: file)):
+        url = file_server.url("/stand/c/clip.mp4.html")
+        job = client.post("/api/jobs", json={"url": url}).json()[0]
+        solve(client, job)
+        tap(client, job)
+        coming = until(client, job, lambda now: (now["listing"] or {}).get("state") == "ready")
+        assert coming["status"] == "running" and coming["stats"]["downloading"] == [job["url"]]
+        items = f"/api/jobs/{job['id']}/items"
+        [item] = client.get(items).json()
+        assert (item["name"], item["done"]) == ("clip.mp4", False)
+        half = client.get(f"{items}/{item['idx']}/file")
+        assert (half.status_code, half.headers["content-type"]) == (200, "video/mp4")
+        assert 0 < len(half.content) < len(whole) and whole.startswith(half.content)
+        assert wait_job(client, job["id"])["status"] == "completed", log(client, job)
+    [saved] = client.get(items).json()
+    assert (saved["idx"], saved["done"], saved["size"]) == (item["idx"], True, len(whole))
 
 
 def test_resumed_with_its_link_it_waits_as_others_do(

@@ -327,6 +327,7 @@ class Run:
         """Its run ended well, but for files that failed, if any: failed, till they're in."""
         job = self.job
         job.stats.pop("cursor", None)  # (its files that failed: tried from the start)
+        await self._saved_one()  # (counted as downloaded, first)
         job.stats["saved"] = await asyncio.to_thread(_saved, job, self.settings.download_dir)
         await self._retry_failed()
         if self.tool.remembers_saved:
@@ -338,6 +339,38 @@ class Run:
             job.status = FAILED
         else:
             job.status, job.progress = COMPLETED, 100.0
+
+    async def _list_one(self) -> None:
+        """A one-file job's file, as its run writes it: listed, to see and play as it comes
+        (nothing is run). By the run, not its listings, so that it's marked downloaded once
+        saved (``_saved_one``), whatever else is listed meanwhile."""
+        job, tool = self.job, self.tool
+        ctx = self.commands.on_disk(job)
+        ctx.last = dict(job.stats)  # (the file it's writing)
+        if items := await tool.list_items(job.url, job.options, ctx, run=None):
+            await self.store.save_items(job.id, items)
+            counts = await self.store.item_counts(job.id)
+            job.listing = {"state": "ready", "listed_at": now(), "looked_up": True, **counts}
+
+    async def _saved_one(self) -> None:
+        """A one-file job's file, listed as it came: downloaded now, as it's saved, by its name
+        and size on disk. In place, so that a file picker playing it goes on with it."""
+        job, tool = self.job, self.tool
+        if not (tool.one_file and job.listing and job.listing["state"] == "ready"):
+            return
+        ctx = self.commands.on_disk(job)  # (with its file, as saved)
+        if new := await self.store.mark_done(job.id, tool.done_keys(ctx)):
+            self.manager.files.on_change(job.id)  # (where it is: to be watched)
+            paths, sizes = tool.paths(ctx, new), tool.sizes(ctx, new)
+            await self.store.update_items(
+                job.id,
+                {
+                    item.idx: {"size": sizes.get(item.key), "name": os.path.basename(path)}
+                    for item in new
+                    if (path := paths.get(item.key))
+                },
+            )
+        job.listing |= await self.store.item_counts(job.id)
 
     async def _saved_before(self) -> Outcome | None:
         """A job (none of its runs saved a file, nor has one under way) whose tool knows no
@@ -410,8 +443,11 @@ class Run:
 
     @property
     def listed(self) -> bool:
-        """Whether its job's files are listed."""
-        return bool(self.job.listing) and self.job.listing["state"] == "ready"
+        """Whether its job's files are listed, which its run goes by (what it gets, how far it is):
+        not a download of one file's, whose file is listed only to see and play."""
+        listing = self.job.listing
+        # (by its job's tool: ``tool`` isn't set yet as the job is first shown)
+        return bool(listing) and listing["state"] == "ready" and not self.manager.one_file(self.job)
 
     async def _download(self) -> tuple[Outcome, int | None]:
         """Run the tool for the chosen files: again with a new choice, a file asked for
@@ -710,6 +746,8 @@ class Run:
                         await self._mark()
                 titled = job.title
                 self._apply_state()
+                if tool.one_file and job.stats.get("partial") and not job.listing:
+                    await self._list_one()
                 if job.title != titled or time.monotonic() - last_save >= SAVE_INTERVAL:
                     last_save = time.monotonic()
                     await self.manager.save(job)

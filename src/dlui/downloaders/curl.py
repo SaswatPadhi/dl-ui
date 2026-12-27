@@ -338,8 +338,8 @@ def user_config(ctx: RunContext) -> list[str]:
 
 
 class OneFile(Downloader):
-    """A tool whose downloads are of one file each (curl's, a file host's): listed once it's saved,
-    to see and play in the file picker (keyed by the link)."""
+    """A tool whose downloads are of one file each (curl's, a file host's): listed as a run writes
+    it, and once it's saved, to see and play in the file picker (keyed by the link)."""
 
     can_list = True
     one_file = True
@@ -350,6 +350,16 @@ class OneFile(Downloader):
         """The file the job's runs saved last, if one did."""
         return ctx.files[-1] if ctx.files else None
 
+    @staticmethod
+    def _coming(stats: dict[str, Any]) -> str | None:
+        """The file a run is writing (``stats.partial``: where), if one is."""
+        path = stats.get("partial")
+        return path if isinstance(path, str) and os.path.isabs(path) else None
+
+    def named(self, path: str, url: str) -> str:
+        """The name of the file written at ``path``, once it's saved: as it is."""
+        return os.path.basename(path)
+
     async def list_items(
         self,
         url: str,
@@ -358,10 +368,10 @@ class OneFile(Downloader):
         run: Callable[..., Awaitable[str]],
         found: Callable[[list[Item]], Awaitable[None]] | None = None,
     ) -> list[Item] | None:
-        """Its one file, once a run has saved it (nothing is run): none before."""
-        if not (path := self._saved(ctx)):
-            return None
-        return [Item(key=url, name=os.path.basename(path), url=url)]
+        """Its one file, once a run has saved it, or is writing it (``ctx.last``: its job's
+        stats, as its run has them), by the name it has then (nothing is run): none before."""
+        path = self._saved(ctx) or self._coming(ctx.last)
+        return [Item(key=url, name=self.named(path, url), url=url)] if path else None
 
     def done_keys(self, ctx: RunContext) -> set[str]:
         return {ctx.url} if self._saved(ctx) else set()
@@ -371,6 +381,21 @@ class OneFile(Downloader):
         if not (path and safefs.is_file(Path(path), ctx.download_dir)):
             return {}
         return {item.key: path for item in items if item.key == ctx.url}
+
+    def partial(self, ctx: RunContext, item: Item, state: JobState) -> str | None:
+        """Its file, as far as its run has it, where that's writing it."""
+        path = self._coming(state.stats) if item.key == ctx.url else None
+        return path if path and safefs.is_file(Path(path), ctx.download_dir) else None
+
+    def poll(self, state: JobState, ctx: RunContext) -> None:
+        """The file it's on, as its run writes it, and how far that is (``parse_line``'s
+        contract), for its file picker."""
+        coming = self._coming(state.stats)
+        state.update(
+            downloading=[ctx.url] if coming else [],
+            file_bytes=state.stats.get("bytes_done") if coming else None,
+            file_size=state.stats.get("bytes_total") if coming else None,
+        )
 
     def previews(self, item: Item) -> bool:
         """Its file's, downloaded (cut from it): none, it's not (in the trash, say), as there's
