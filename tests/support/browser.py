@@ -119,6 +119,7 @@ class StandIn:
         self.visits: dict[str, Visit] = {}
         self.seen: list[Visit] = []  # all there were
         self.wrong: list[BaseException] = []  # what went wrong in a script
+        self.gone = False  # (the block's over)
         self._line = socket.socket(socket.AF_UNIX)
         self._saying = threading.Lock()
 
@@ -136,6 +137,7 @@ class StandIn:
         return self
 
     def __exit__(self, *exc: object) -> None:
+        self.gone = True
         with contextlib.suppress(OSError):
             self._line.shutdown(socket.SHUT_RDWR)
         self._line.close()
@@ -167,6 +169,8 @@ class StandIn:
             with contextlib.suppress(OSError):  # (the container's gone too, maybe)
                 visit.ends("stopped")
         except (OSError, AssertionError, queue.Empty) as exc:
+            if self.gone and isinstance(exc, OSError):
+                return  # (it had more to say, as the container went)
             self.wrong.append(exc)
             with contextlib.suppress(OSError):
                 visit.ends("failed", why=f"the test's script: {exc!r}")
