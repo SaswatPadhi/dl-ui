@@ -95,6 +95,7 @@ from dlui.queue.progress import Pace
 from dlui.queue.runs import Run
 from dlui.queue.tasks import PICTURES, SIZES
 from dlui.queue.turns import AHEAD, Shared, Turns
+from dlui.reasons import FOR_NOW
 from dlui.store import FIRST, GRAB, PAUSED, QUEUED, RETRY_FILES, RUNNING, Job, Store
 from tests.support.servers import scene, video
 from tests.test_alike import prints
@@ -2214,6 +2215,17 @@ def test_gallerydl_tells_what_it_left_out(tmp_path, line, left_out):
     parts = told(GDL.left_out(c, [line]))
     assert [(part["count"], part["why"]) for part in parts] == ([left_out] if left_out else [])
     assert told(state.left_out) == parts
+
+
+def test_a_playlists_page_without_its_videos_is_left_out(tmp_path):
+    """YouTube sends one so at times: asked again in vain, yt-dlp ends its list there, and says so
+    in a warning alone."""
+    says = "WARNING: [youtube:tab] Incomplete data received. "
+    tries = [f"{says}Retrying ({n}/3)..." for n in (1, 2, 3)]
+    assert not YT.left_out(ctx(tmp_path), tries)
+    [part] = told(YT.left_out(ctx(tmp_path), [*tries, f"{says}Giving up after 3 retries"]))
+    assert part == {"what": "video", "count": None, "why": "Connection lost"}
+    assert part["why"] in FOR_NOW  # (listed again a while later)
 
 
 async def test_gallerydl_files_are_found_as_they_come(tmp_path):

@@ -25,6 +25,7 @@ from dlui.downloaders.base import (
     Folders,
     Item,
     JobState,
+    LeftOut,
     Media,
     Outcome,
     RunContext,
@@ -148,6 +149,9 @@ _LOOKING_UP = re.compile(
 # tries (a part of) a file again
 _SLEEPS = re.compile(r"(?:\[[^\]]+\] )?Sleeping \d+(?:\.\d+)? seconds")
 _RETRIES = re.compile(r"\[download\] Got error: .* Retrying")
+# A playlist's next page came without its videos, however often it was asked for: its list ends
+# there, with no more than a warning
+_CUT_OFF = re.compile(r"WARNING: .*\bIncomplete (?:\w+ )*data received\. Giving up")
 
 
 class YtDlp(Downloader):
@@ -417,6 +421,10 @@ class YtDlp(Downloader):
         safefs.write(ctx.job_dir / _PLAYLIST, ctx.job_dir, json.dumps(header))
         return [_item(entry, data=entry) for entry in entries]
 
+    def left_out(self, ctx: RunContext, said: list[str]) -> list[LeftOut]:
+        """A playlist's videos from the page on that its site sent without them."""
+        return [LeftOut("video", line, some=True) for line in said if _CUT_OFF.match(line)]
+
     def details_command(
         self, options: dict[str, Any], ctx: RunContext, items: list[Item]
     ) -> Details:
@@ -658,6 +666,7 @@ class YtDlp(Downloader):
         if _RETRIES.match(line):
             state.step(SERVER_BUSY if "HTTP Error" in line else NO_ANSWER)
             return None
+        state.left_out += self.left_out(ctx, [line])
         if line.startswith("dl-ui: FFmpeg would"):  # it stopped (see dlui.jail.ffmpeg)
             state.add_error(line.removeprefix("dl-ui: "))
             state.failed += 1
