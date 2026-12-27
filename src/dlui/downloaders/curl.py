@@ -49,7 +49,16 @@ _METER = re.compile(
     r"[\d.]+[kMGTP]?\s+(?P<t_total>[\d:\-]+|--:--:--)\s+(?P<t_spent>[\d:\-]+|--:--:--)\s+"
     r"(?P<t_left>[\d:\-]+|--:--:--)\s+(?P<speed>[\d.]+[kMGTP]?)\s*$"
 )
-_UNITS = {"": 1, "k": 1024, "M": 1024**2, "G": 1024**3, "T": 1024**4, "P": 1024**5}
+# As a newer libcurl draws it (curl_cffi's, which curl-firefox runs on): each time 7 letters wide
+# ("  01:05", "1:00:05", "12h 05m", " 3d 05h"), and blank where it isn't known, as a time left
+# is while nothing comes
+_SIZE = r"[\d.]+[kMGTPE]?"
+_METER_NOW = re.compile(
+    rf"^\s*(?P<pct>\d{{1,3}})\s+(?P<total>{_SIZE})\s+(?P<pct_recv>\d{{1,3}})\s+(?P<recv>{_SIZE})"
+    rf"\s+\d{{1,3}}\s+{_SIZE}\s+(?P<avg>{_SIZE})\s+{_SIZE} (?P<t_total>.{{7}}) (?P<t_spent>.{{7}}) "
+    rf"(?P<t_left>.{{7}}) +(?P<speed>{_SIZE})$"
+)
+_UNITS = {"": 1, "k": 1024, "M": 1024**2, "G": 1024**3, "T": 1024**4, "P": 1024**5, "E": 1024**6}
 # curl may print its error right after a meter update, on the same line
 _CURL_ERROR = re.compile(r"curl: \((\d+)\) (.*)$")
 # The response headers (-D -): a status line, then "Name: value" lines.
@@ -100,13 +109,25 @@ def _size(text: str) -> int:
     return int(float(number) * _UNITS[unit])
 
 
+def _meter(line: str) -> re.Match[str] | None:
+    """A line of curl's meter, as its libcurl draws it."""
+    return _METER.match(line) or _METER_NOW.match(line)
+
+
 def _seconds(text: str) -> int | None:
-    if "-" in text:
-        return None
-    total = 0
-    for part in text.split(":"):
-        total = total * 60 + int(part)
-    return total
+    """A time on curl's meter, in seconds: None where it isn't known ("--:--:--", blank), or is
+    months or years ("5m", "2y")."""
+    text = text.strip()
+    if re.fullmatch(r"\d+(?::\d\d)+", text):
+        total = 0
+        for part in text.split(":"):
+            total = total * 60 + int(part)
+        return total
+    if match := re.fullmatch(r"(\d+)h (\d\d)m", text):
+        return int(match[1]) * 3600 + int(match[2]) * 60
+    if match := re.fullmatch(r"(\d+)d(?: (\d\d)h)?", text):
+        return int(match[1]) * 86400 + int(match[2] or 0) * 3600
+    return None
 
 
 def _open_in(pid: int, folder: Path) -> str | None:
@@ -790,7 +811,7 @@ class Curl(OneFile):
                 state.notes["ranges"] = True
                 state.notes.setdefault("offset", 0)
             return True
-        if match := _METER.match(line):
+        if match := _meter(line):
             if state.notes.get("status", 200) >= 400:  # an error's page, not the file
                 return True
             # Of this transfer, which a resumed download's file adds to: of all of the file.

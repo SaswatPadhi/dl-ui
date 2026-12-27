@@ -39,11 +39,11 @@ from dlui.downloaders.base import (
     size_in,
 )
 from dlui.downloaders.curl import (
-    _METER,
     _RETRYING,
     FTP_TLS,
     SSL_WARNING,
     Curl,
+    _meter,
     _seconds,
     _size,
     as_itself,
@@ -318,7 +318,7 @@ class OpenDirectory(Downloader):
             except ValueError:
                 return None
             return self._note(note, state, ctx) if isinstance(note, dict) else None
-        if match := _METER.match(line):
+        if match := _meter(line):
             done, total = _size(match["recv"]), _size(match["total"])
             had = state.notes.get("had", 0)
             if state.stats.get("downloading"):

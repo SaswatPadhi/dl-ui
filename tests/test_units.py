@@ -939,6 +939,41 @@ def test_curl_shows_no_error_page_as_the_file(tmp_path):
     assert (state.stats["stage"], state.stats["bytes_total"]) == ("downloading", 1000)
 
 
+def test_curls_meter_is_read_as_a_newer_libcurl_draws_it(tmp_path):
+    """curl's meter as a newer libcurl draws it (curl-firefox's), each time 7 letters wide and
+    blank where it isn't known, is read as an older one's: what's come, of how much, and the time
+    left, if known. Its file is coming as soon as some of it has, while nothing more comes for a
+    while (the time left blank meanwhile): curl's download knows which one it's writing. And
+    open-dir's downloads, by curl too, are read so."""
+
+    def line(pct, total, recv, times, speed):  # (as libcurl 8.23 prints it)
+        t_total, t_spent, t_left = (f"{t:>7}" for t in times)
+        return (
+            f"{pct:3} {total:>6} {pct:3} {recv:>6} {0:3} {0:>6} {speed:>6} {0:>6} "
+            f"{t_total} {t_spent} {t_left} {speed:>6}"
+        )
+
+    c, state = ctx(tmp_path, url="https://ex.com/clip.mp4"), JobState()
+    coming = c.download_dir / "ex.com" / "clip.mp4"
+    coming.parent.mkdir()
+    coming.write_bytes(b"x" * 65536)
+    for head in ("HTTP/1.1 200 OK", "Accept-Ranges: bytes"):
+        CURL.parse_line(head, "out", state, c)
+    stalled = line(78, "83480", "65536", ("00:01", "00:01", ""), "65392")
+    assert CURL.parse_line(stalled, "err", state, c) is True
+    assert (state.stats["bytes_done"], state.stats["bytes_total"]) == (65536, 83480)
+    assert (state.stats.get("eta"), state.stats["partial"]) == (None, str(coming))
+    for left, seconds in (("00:08", 8), ("1:00:05", 3605), ("12h 05m", 43500), (" 3d 05h", 277200)):
+        CURL.parse_line(
+            line(10, "97.65k", "9.76k", (left, "00:01", left), "1.22k"), "err", state, c
+        )
+        assert (state.stats["bytes_done"], state.stats["eta"]) == (9994, seconds)
+    files = JobState()
+    files.update(downloading=["https://a.b/1.jpg"])
+    assert opendir.OpenDirectory().parse_line(stalled, "out", files, None) is True
+    assert (files.stats["file_bytes"], files.stats["file_size"]) == (65536, 83480)
+
+
 def _tool(argv: list[str]) -> str:
     """The tool a command runs (megatools, also as megatools_run runs it)."""
     names = [Path(arg).name for arg in argv[:5]]
