@@ -12,7 +12,7 @@ from fastapi import Path as PathParam
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field, StringConstraints
 
-from dlui.api.common import MOST_AT_ONCE, Route, Svc, Tagged, kept, shown
+from dlui.api.common import MOST_AT_ONCE, Route, Size, Svc, Tagged, kept, shown
 from dlui.disk import browse
 from dlui.errors import UserError
 from dlui.media import previews
@@ -136,14 +136,20 @@ async def get_download_clip(
 
 @router.head("/files/{path:path}", include_in_schema=False)  # (its type alone)
 @router.get("/files/{path:path}")
-async def get_download(path: str, request: Request, svc: Svc) -> FileResponse:
+async def get_download(path: str, request: Request, svc: Svc, size: Size = None) -> FileResponse:
     """A file of the download folder (``path`` in it, e.g. "site/gallery/1.jpg"), as the
     browser is to show it: as ``/jobs/{id}/items/{idx}/file`` serves a job's (415 for a file
-    browsers don't show), but never kept (a file that changes is seen as it is now)."""
+    browsers don't show; its ``size``), but never kept (a file that changes is seen as it is
+    now; one a download is writing: ``no-store``). A partial file that's whole by now ("x.mp4",
+    no longer "x.mp4.part") is found by its old name too: it may be playing."""
     base = svc.settings.download_dir.resolve()
+    writing = await svc.manager.files.writing_now()  # (before it's opened: not, it's whole then)
     if (found := await asyncio.to_thread(browse.opened, base, path)) is None:
-        raise HTTPException(404, "No such file")
-    return await shown(*found, PurePosixPath(path).name, "private, no-cache", request)
+        if not path.endswith(".part"):
+            raise HTTPException(404, "No such file")
+        return await get_download(path.removesuffix(".part"), request, svc, size)
+    cache = "no-store" if path in writing else "private, no-cache"
+    return await shown(*found, PurePosixPath(path).name, cache, request, size)
 
 
 @router.delete("/files/{path:path}")

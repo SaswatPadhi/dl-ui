@@ -1074,6 +1074,8 @@ def test_downloaded_files_play_as_they_are(client, settings, monkeypatch):
 def test_the_file_being_downloaded_plays_as_far_as_it_has_it(client, settings, monkeypatch):
     """The file a running job is on plays from its file picker: its tool's partial file, as far
     as it has it, as what it's to be (its name says), never kept; no other file not downloaded.
+    A player asks for it a part at a time, and gives up if it's another size from one to the next:
+    asked for by its size, it's as it was with so many bytes, however many have come since.
     In the download folder too, a partial file is what the name before ``.part`` says."""
     part = settings.download_dir / "dummy" / "a.bin.part"
     monkeypatch.setattr(Dummy, "partial", lambda self, ctx, item, state: str(part))
@@ -1086,8 +1088,8 @@ def test_the_file_being_downloaded_plays_as_far_as_it_has_it(client, settings, m
             break
         time.sleep(0.05)
 
-    def file(idx: int) -> httpx2.Response:
-        return client.get(f"/api/jobs/{job['id']}/items/{idx}/file")
+    def file(idx: int, **kwargs) -> httpx2.Response:
+        return client.get(f"/api/jobs/{job['id']}/items/{idx}/file", **kwargs)
 
     assert file(0).status_code == 404  # (nothing of it yet)
     part.parent.mkdir(parents=True)
@@ -1096,6 +1098,18 @@ def test_the_file_being_downloaded_plays_as_far_as_it_has_it(client, settings, m
     assert (res.status_code, res.text) == (200, "half of a")
     assert res.headers["cache-control"] == "no-store"  # (it grows)
     assert res.headers["content-type"] == "text/plain; charset=utf-8"  # (by its start: a.bin's)
+    assert file(0, params={"size": 10}).status_code == 409  # (never that big)
+    tags = set()
+    for more in ("", " and", " the rest"):
+        part.write_text(part.read_text() + more)
+        a_part = file(0, params={"size": 9}, headers={"Range": "bytes=5-"})
+        assert (a_part.status_code, a_part.text) == (206, "of a")
+        assert a_part.headers["content-range"] == "bytes 5-8/9"
+        half = file(0, params={"size": 9})
+        assert (half.status_code, half.text) == (200, "half of a")
+        assert half.headers["content-length"] == "9" and "content-range" not in half.headers
+        tags |= {a_part.headers["etag"], half.headers["etag"]}
+    assert len(tags) == 1  # (the same file, to a player)
     assert file(1).status_code == 404  # not the one it's on
     client.post(f"/api/jobs/{job['id']}/cancel")
     assert browse.kind("A video [a].f137.mp4.part") == "video" and browse.kind("x.part") is None
@@ -1169,6 +1183,9 @@ def test_the_download_folder_looked_through(client, settings):
     assert res.headers["content-security-policy"].startswith("sandbox;")
     assert res.headers["x-content-type-options"] == "nosniff"
     part = shown("site/gallery/A.mp4", headers={"Range": "bytes=10-19"})
+    assert (part.status_code, part.content) == (206, bytes(range(10, 20)))
+    # One that was partial as the page listed it, and is whole by now (it may be playing)
+    part = shown("site/gallery/A.mp4.part", headers={"Range": "bytes=10-19"})
     assert (part.status_code, part.content) == (206, bytes(range(10, 20)))
     (root / "site" / "empty.txt").write_bytes(b"")  # a part of it asked for: all of it (none)
     part = shown("site/empty.txt", headers={"Range": "bytes=0-1048575"})

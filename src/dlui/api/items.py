@@ -13,7 +13,7 @@ from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 
 from dlui import safefs
-from dlui.api.common import MOST_AT_ONCE, Route, Svc, kept, shown
+from dlui.api.common import MOST_AT_ONCE, Route, Size, Svc, kept, shown
 from dlui.downloaders import Downloader, Item
 from dlui.errors import JobError
 from dlui.media import previews
@@ -195,13 +195,16 @@ async def get_preview(
 
 @router.head("/jobs/{job_id}/items/{idx}/file", include_in_schema=False)  # (its type alone)
 @router.get("/jobs/{job_id}/items/{idx}/file")
-async def get_file(job_id: str, idx: IndexParam, request: Request, svc: Svc) -> FileResponse:
+async def get_file(
+    job_id: str, idx: IndexParam, request: Request, svc: Svc, size: Size = None
+) -> FileResponse:
     """A downloaded file, to play or view as the browser shows it: a picture, a video or music,
     a PDF, or text (a page's, as its text), as it is (in parts as they're asked for: seeking a
     video), each browser showing what it can; 415 for other files. Its ``Content-Type`` says
     which it is (a ``HEAD`` asks that alone). The file a running job is on now, as far as it
     has it (its tool's partial file, where it can say: gallery-dl's, yt-dlp's, megatools'), as
-    what it's to be, never kept (it grows)."""
+    what it's to be, never kept (``no-store``: it grows). With a ``size``, a file as it was with
+    so many bytes, to play one that grows (``shown``)."""
     try:
         path = await svc.manager.files.downloaded(job_id, idx)
         name, cache = path.name, "private, max-age=600"
@@ -213,7 +216,7 @@ async def get_file(job_id: str, idx: IndexParam, request: Request, svc: Svc) -> 
         fd, info, _ = await asyncio.to_thread(safefs.served, path, svc.settings.download_dir)
     except FileNotFoundError:
         raise HTTPException(404, "This file isn't there anymore") from None
-    return await shown(fd, info, name, cache, request)
+    return await shown(fd, info, name, cache, request, size)
 
 
 @router.delete("/jobs/{job_id}/items/{idx}/file")

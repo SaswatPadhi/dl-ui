@@ -8,12 +8,13 @@ from __future__ import annotations
 import os
 import re
 import shutil
+import struct
 import time
 
 import pytest
 
 from dlui.downloaders import Item
-from tests.support.servers import picture
+from tests.support.servers import FileServer, picture
 from tests.web.conftest import (
     CORNERS,
     DESKTOP,
@@ -22,6 +23,7 @@ from tests.web.conftest import (
     NAMES,
     PHONE,
     SEARCHED,
+    WEBKIT,
     close_files,
     finished_job,
     gallery,
@@ -507,6 +509,49 @@ def test_the_viewer_over_many_files_looks_at_none_of_them(browser):
               const [its, view] = [el, box].map((one) => one.getBoundingClientRect());
               return its.top >= view.top && its.bottom <= view.bottom; }""",
         )
+        page.context.close()
+        assert not page.errors
+
+
+def test_a_song_still_downloading_plays_on_as_more_comes(browser):
+    """A song (as a video) opened as it downloads plays as far as it's there: jumped past that,
+    it's back where it was; at that end it waits, and goes on by itself once there's more. Then
+    it's jumped around in, as it's still coming: big enough for the browser to ask for it a part
+    at a time (Chrome gives up on a file that's another size from one to the next)."""
+    if WEBKIT:
+        pytest.skip("Playwright's WebKit plays by GStreamer, not as Safari does")
+    second = 48_000 * 4  # (bytes: 16 bits, stereo)
+    size, there = 300 * second, 200 * second
+    header = struct.pack("<4sI4s", b"RIFF", size + 36, b"WAVE")
+    header += struct.pack("<4sIHHIIHH", b"fmt ", 16, 1, 2, 48_000, second, 4, 16)
+    download = """(url) => fetch('api/jobs', { method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ url, tool: 'curl' }) })"""
+    is_there = """(size) => fetch('api/files/127.0.0.1/song.wav', { method: 'HEAD' })
+      .then(({ headers }) => headers.get('cache-control') === 'no-store'
+        && headers.get('content-length') > size)"""
+    view = """() => import('./js/viewer.js').then((m) => m.openViewer(
+      [{ name: 'song.wav', src: '/files/127.0.0.1/song.wav', partial: true }], 0, () => {}))"""
+    plays = """([start, end]) => { const song = document.querySelector('#viewer audio');
+      return song && !song.paused && !song.seeking && !song.error && !song.ended
+        && song.currentTime > start && song.currentTime < end; }"""
+    jump = "(to) => { document.querySelector('#viewer audio').currentTime = to; }"
+    with FileServer() as files, serve() as site:
+        files.given["/song.wav"] = header + struct.pack("<4sI", b"data", size) + bytes(size)
+        page = open_page(browser, site.url, DESKTOP)
+        page.evaluate(download, files.url(f"/song.wav?pause={there}"))
+        until(page, is_there, there - 65536, timeout=15_000)  # (curl keeps its last few KB a while)
+        page.evaluate(view)
+        until(page, plays, [0.3, 5])
+        page.evaluate(jump, 290)
+        until(page, plays, [0.3, 10])
+        page.evaluate(jump, 199.5)
+        until(page, "() => document.querySelector('#viewer audio').ended")
+        files.held.set()
+        until(page, plays, [200.3, 210])
+        for to in (150, 20, 190):
+            page.evaluate(jump, to)
+            until(page, plays, [to + 0.3, to + 5])
         page.context.close()
         assert not page.errors
 

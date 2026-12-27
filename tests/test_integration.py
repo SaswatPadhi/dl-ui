@@ -1572,6 +1572,8 @@ def test_a_curl_download_is_listed_as_it_comes(client, settings, file_server, mo
     half = client.get(f"{items}/{item['idx']}/file")
     assert (half.status_code, half.headers["cache-control"]) == (200, "no-store")
     assert 0 < len(half.content) < len(whole) and whole.startswith(half.content)
+    in_folder = client.head("/api/files/127.0.0.1/clip.mp4")  # (there's more to come)
+    assert in_folder.headers["cache-control"] == "no-store"
     done = wait_job(client, job["id"])
     assert (done["status"], done["attempts"], done["listing"]["done"]) == ("completed", 1, 1), done
     assert "under 10 KB/s" not in client.get(f"/api/jobs/{job['id']}/log").text
@@ -1579,6 +1581,8 @@ def test_a_curl_download_is_listed_as_it_comes(client, settings, file_server, mo
     assert (saved["idx"], saved["done"], saved["size"]) == (item["idx"], True, len(whole))
     res = client.get(f"{items}/{item['idx']}/file")
     assert (res.status_code, res.headers["content-type"], res.content) == (200, "video/mp4", whole)
+    in_folder = client.head("/api/files/127.0.0.1/clip.mp4")
+    assert in_folder.headers["cache-control"] == "private, no-cache"
     assert client.patch(f"/api/jobs/{job['id']}", json={"refresh_hours": 6}).status_code == 409
     assert client.post(f"/api/jobs/{job['id']}/refresh").status_code == 409
     retried = client.post(f"/api/jobs/{job['id']}/retry").json()

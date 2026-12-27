@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import Annotated, Any
 from urllib.parse import urlsplit
 
-from fastapi import Depends, HTTPException, Request, Response
+from fastapi import Depends, HTTPException, Query, Request, Response
 from fastapi.responses import FileResponse
 from fastapi.routing import APIRoute
 
@@ -126,13 +126,29 @@ class Opened(FileResponse):
         super().__init__(f"/proc/self/fd/{fd}", stat_result=info, **kwargs)
 
     async def __call__(self, scope: Any, receive: Any, send: Any) -> None:
+        asked = any(name == b"range" for name, _ in scope["headers"])
         try:
             if self.stat_result is not None and not self.stat_result.st_size:  # (all of it: none,
                 headers = [(k, v) for k, v in scope["headers"] if k != b"range"]  # not a 416)
                 scope = {**scope, "headers": headers}
+            elif not asked:  # (as far as it went as it was opened: it may be growing)
+                scope = {**scope, "headers": [*scope["headers"], (b"range", b"bytes=0-")]}
+                send = self._as_a_whole(send)
             await super().__call__(scope, receive, send)
         finally:
             self.close()
+
+    @staticmethod
+    def _as_a_whole(send: Any) -> Any:
+        """What answers a request for a part, from its start to its end, as one for all of it."""
+
+        async def whole(message: dict[str, Any]) -> None:
+            if message["type"] == "http.response.start" and message["status"] == 206:
+                headers = [(k, v) for k, v in message["headers"] if k != b"content-range"]
+                message = {**message, "status": 200, "headers": headers}
+            await send(message)
+
+        return whole
 
     def close(self) -> None:
         if self.fd is not None:
@@ -157,12 +173,23 @@ async def kept(path: Path, svc: Services, media_type: str) -> Opened:
     )
 
 
+# How big a file still being written was as it was opened (``shown``)
+Size = Annotated[int | None, Query(ge=1)]
+
+
 async def shown(
-    fd: int, info: os.stat_result, name: str, cache: str, request: Request
+    fd: int, info: os.stat_result, name: str, cache: str, request: Request, size: int | None = None
 ) -> FileResponse:
     """A file opened already (``fd``, which this closes, sent or not), as the browser is to show
     it (see browse.media_type: an SVG as a picture only where it's one), or 415. Opened by
-    itself (its address in a tab), it's a page of no site's (see browse.policy)."""
+    itself (its address in a tab), it's a page of no site's (see browse.policy). With a ``size``,
+    as it was with so many bytes, however many it has by now: a player asks for a part at a time,
+    and gives up on a file that's another size from one to the next (409 if it isn't that big)."""
+    if size is not None:
+        if size > info.st_size:
+            os.close(fd)
+            raise HTTPException(409, "This file isn't what it was")
+        info = os.stat_result((*info[:6], size, 0, 0, 0))  # (its tag, by its time, the same too)
     dest = request.headers.get("sec-fetch-dest")
     try:
         kind = await asyncio.to_thread(browse.media_type, name, fd, dest)
