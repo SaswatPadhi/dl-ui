@@ -134,6 +134,9 @@ export class FolderFiles extends Files {
 
   file(idx) { return this.byIdx.get(idx); }
 
+  /** (The server makes them, from files it has.) */
+  get ahead() { return 240; }
+
   bare() { return this.got && !this.items.length; }
 
   nothing(empty) {

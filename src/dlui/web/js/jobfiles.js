@@ -425,6 +425,13 @@ class JobFiles extends Files {
 
   picture(it) { return it.thumb && `api/jobs/${this.jobId}/items/${it.idx}/thumb?v=${it.thumb}`; }
 
+  /** A picture fetched: its file has one now (and shows, if it was hidden for having none). */
+  came(it) {
+    if (it.pictured) return;
+    it.pictured = true;
+    this.recount(it.idx);
+  }
+
   clip(it, n) { return `api/jobs/${this.jobId}/items/${it.idx}/preview/${n}?v=${it.preview}`; }
 
   src(it) { return `/jobs/${this.jobId}/items/${it.idx}/file`; }
@@ -706,13 +713,6 @@ list.addEventListener("click", (ev) => {
   if (btn.matches("[data-bin]")) current.bin(it);
   else current.now(it);
 });
-// A picture fetched: its file has one now (and shows, if it was hidden for having none)
-list.addEventListener("load", (ev) => {
-  const it = current?.jobId && ev.target.tagName === "IMG" && entryAt(ev.target);
-  if (!it || it.pictured) return;
-  it.pictured = true;
-  current.recount(it.idx);
-}, true);
 
 /** Each eye: open while its files are shown, shut while they're hidden; the button that opens them
  * all again, greyed out while they are (or on single-file jobs). */

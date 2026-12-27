@@ -9,6 +9,8 @@ import io
 import random
 from typing import Any
 
+from PIL import Image
+
 from dlui.queue import copies
 from tests.support.servers import scene
 from tests.web.conftest import (
@@ -360,7 +362,6 @@ def test_back_from_a_set_is_where_it_was(browser):
             page.click("#open-dupes")
             page.fill("#files-filter", "0")  # (some three hundred)
             name = sets[602]["file"]["name"]
-            until(page, "(sel) => document.querySelector(sel)", tile(name))
             finds = "() => [...document.querySelectorAll('#files-list [data-idx]')]"
             until(page, f"{finds}.every((el) => el.title.includes('0'))")  # (drawn anew)
             was = scrolled_to(page, tile(name))
@@ -388,6 +389,57 @@ def test_back_from_a_set_is_where_it_was(browser):
                 until(page, f"([sel, top]) => ({TOP})(sel) - top > 200", [tile(name), was])
             page.context.close()
             assert not page.errors
+
+
+def test_thousands_of_sets_take_no_more_than_those_in_view(browser):
+    """Thousands of sets, their pictures too: those near what's in view are on the page, and some
+    hundreds of pictures are fetched ahead, not all; and as a set far down is opened, and on the
+    way back, no picture is asked for again but those there. (Each was, all at once, each time: a
+    few sets looked at took the browser gigabytes, and it with them.)"""
+    Image.new("RGB", (72, 48), "teal").save(buf := io.BytesIO(), "WEBP")
+    sets = _many(3000)
+    for one in sets:
+        one["file"]["thumb"] = "t"
+    fetched: list[str] = []
+
+    def fetch(route: Any) -> None:
+        fetched.append(route.request.url)
+        route.fulfill(body=buf.getvalue(), content_type="image/webp")
+
+    def quiet() -> int:
+        """How many pictures were asked for, once no more are."""
+        before = -1
+        while before != len(fetched):
+            before = len(fetched)
+            page.wait_for_timeout(600)
+        return before
+
+    with serve() as site:
+        page = open_page(browser, site.url, DESKTOP)
+        planned(page, sets)
+        copies = {"file": sets[1500]["file"], "copies": sets[1500]["copies"]}
+        page.route("**/api/dupes?*", lambda route: route.fulfill(json=copies))
+        page.route("**/api/thumbs/**", fetch)
+        page.click("#open-dupes")
+        page.wait_for_selector("#files-list .stack img[src]")
+        assert 240 <= quiet() <= 300
+        there = "() => document.querySelectorAll('#files-list [data-idx]').length"
+        assert page.evaluate(there) <= 60
+        page.evaluate(
+            """() => { const box = document.querySelector('#files-modal .modal-body');
+              box.scrollTop = box.scrollHeight / 2; }"""
+        )
+        page.wait_for_timeout(300)
+        quiet()
+        fetched.clear()
+        page.locator("#files-list .stack .pic").nth(20).click()
+        until(page, f"() => ({WINDOW})() === 'dupes'")
+        page.click("#files-path [data-to]")
+        until(page, f"() => ({WINDOW})() === 'sets'")
+        assert quiet() <= 70  # (those on the page, and the set's own)
+        assert page.evaluate(there) <= 60
+        page.context.close()
+        assert not page.errors
 
 
 def test_a_set_opened_is_never_shown_as_another(browser):

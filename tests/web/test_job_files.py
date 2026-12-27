@@ -1,5 +1,5 @@
 """A job's files, in a browser: chosen and saved; sent to the trash and back, or downloaded now;
-shown as they're found, and as its run goes; thousands of them, in blocks; their pictures; a video's
+shown as they're found, and as its run goes; many of them; their pictures; a video's
 clips."""
 
 from __future__ import annotations
@@ -164,68 +164,135 @@ def test_files_come_as_they_are_found_and_go_as_they_are_downloaded(browser):
         assert not page.errors
 
 
-BLOCKS = """() => [...document.querySelectorAll('#files-list .files-block')].map((block) =>
-  [...block.children].filter((el) => !el.classList.contains('d-none'))
-    .map((el) => Number(el.dataset.idx)))"""
+# The files seen as the list is scrolled from its top to its end, half the view at a time: each as
+# it's first seen, all of it; and how many were on the page at once, at most
+WALK = """async () => {
+  const box = document.querySelector('#files-modal .modal-body');
+  const seen = new Set();
+  let most = 0;
+  for (box.scrollTop = 0;; box.scrollTop += box.clientHeight / 2) {
+    for (let n = 0; n < 3; n++) await new Promise((done) => requestAnimationFrame(done));
+    const view = box.getBoundingClientRect();
+    const tiles = [...document.querySelectorAll('#files-list [data-idx]')];
+    most = Math.max(most, tiles.length);
+    for (const tile of tiles) {
+      const { top, bottom } = tile.getBoundingClientRect();
+      if (top >= view.top - 1 && bottom <= view.bottom + 1) seen.add(Number(tile.dataset.idx));
+    }
+    if (box.scrollTop + box.clientHeight >= box.scrollHeight - 1) return [[...seen], most];
+  }
+}"""
 
 
-def test_thousands_of_files_stay_in_full_blocks(browser):
-    """A thousand files, in blocks of 60 the browser skips while they're out of view: as some are
-    hidden, or shown again (by an eye, many at once, or one alone), each block has 60 shown but the
-    last, all in their order."""
-    files = [Item(str(n), f"{n}.jpg", selected=n % 3 == 0) for n in range(1000)]
+@pytest.mark.parametrize("view", ["list", "grid"])
+def test_of_many_files_those_near_whats_in_view_are_on_the_page(browser, view):
+    """However many files there are, only those around what's in view are on the page (all of them
+    on it took gigabytes, and seconds each time they were drawn again), and each is there as it's
+    scrolled to, in its order: as some are hidden, too, by an eye or one alone, and shown again."""
+    files = [Item(str(n), f"{n}.jpg", selected=n % 3 == 0) for n in range(200)]
     with serve(jobs=[gallery()], items={"done00": files}) as site:
         page = open_page(browser, site.url, DESKTOP)
+        page.evaluate("(v) => localStorage.setItem('dlui.files.view', JSON.stringify(v))", view)
+        page.reload()
         page.click(CARD)
+        until(page, FADED_IN)
 
         def shows(ones):
-            full = [ones[at : at + 60] for at in range(0, len(ones), 60)]
-            until(page, f"(full) => JSON.stringify(({BLOCKS})()) === JSON.stringify(full)", full)
+            seen, most = page.evaluate(WALK)
+            assert seen == ones
+            assert most <= 72
 
-        shows(list(range(1000)))
+        shows(list(range(200)))
         page.click("#files-shown")
         page.click("#files-show-selected")
-        rest = [n for n in range(1000) if n % 3]
+        rest = [n for n in range(200) if n % 3]
         shows(rest)
         page.keyboard.press("Escape")  # (the eyes' menu)
-        page.check("#files-list [data-idx='1'] input")  # (chosen: hidden, as those are)
+        page.evaluate("() => { document.querySelector('#files-modal .modal-body').scrollTop = 0; }")
+        page.click("#files-list [data-idx='1'] input")  # (chosen: hidden, as those are)
         shows(rest[1:])
         page.click("#files-show-all")
-        shows(list(range(1000)))
+        shows(list(range(200)))
         page.context.close()
         assert not page.errors
 
 
-@pytest.mark.parametrize("view", ["list", "grid"])
-def test_a_look_at_every_file_lays_out_each_block_once(browser, view):
-    """What looks at everything on the page (a password manager's extension does, each time it
-    changes) has the browser lay out each block of files out of view, once: not each of the files
-    by itself, which held the page up for seconds with a gallery's hundreds."""
+def test_whats_in_view_stays_as_the_files_above_it_come(browser):
+    """Scrolled up through files not on the page yet, some of whose names take two lines, what's in
+    view moves as far as it's scrolled, and no more (Safari's engine leaves that to dl-ui)."""
+    names = [f"{n:03d}{' of a long name' * (12 * (n * n % 5 == 1))}.jpg" for n in range(400)]
+    with serve(jobs=[gallery()], items={"done00": [Item(name, name) for name in names]}) as site:
+        page = open_page(browser, site.url, DESKTOP)
+        page.click(CARD)
+        until(page, FADED_IN)
+        highs, off = page.evaluate("""async () => {
+          const box = document.querySelector('#files-modal .modal-body');
+          const drawn = async () => {
+            for (let n = 0; n < 4; n++) await new Promise((done) => requestAnimationFrame(done)); };
+          const tiles = () => [...document.querySelectorAll('#files-list [data-idx]')];
+          const at = (el) => el.getBoundingClientRect().top;
+          const highs = new Set();
+          let off = 0;
+          box.scrollTop = box.scrollHeight / 2;
+          await drawn();
+          for (let n = 0; n < 40; n++) {
+            for (const tile of tiles()) highs.add(Math.round(tile.getBoundingClientRect().height));
+            const first = tiles().find((tile) => at(tile) >= at(box));
+            const was = at(first);
+            box.scrollTop -= 150;
+            await drawn();
+            off = Math.max(off, Math.abs(at(first) - was - 150));
+          }
+          return [highs.size, off]; }""")
+        assert highs > 1  # (else this tells nothing)
+        assert off <= 2
+        page.context.close()
+        assert not page.errors
+
+
+def test_keys_go_on_from_file_to_file_in_a_long_list(browser):
+    """What has the focus keeps it, wherever the list is scrolled to; and Tab goes from each file to
+    the next, those not on the page yet too."""
     if WEBKIT:
-        pytest.skip("layouts are counted by Chromium")
-    files = [Item(str(n), f"{n}.jpg") for n in range(1000)]
+        pytest.skip("its Tab passes over boxes, as Safari's does")
+    files = [Item(str(n), f"{n}.jpg") for n in range(200)]
     with serve(jobs=[gallery()], items={"done00": files}) as site:
         page = open_page(browser, site.url, DESKTOP)
-        page.evaluate(
-            "(view) => localStorage.setItem('dlui.files.view', JSON.stringify(view))", view
-        )
-        page.reload()
         page.click(CARD)
-        until(page, f"() => ({BLOCKS})().flat().length === 1000")
+        page.wait_for_selector("#files-list [data-idx='0']")
         until(page, FADED_IN)
-        session = page.context.new_cdp_session(page.page)
-        session.send("Performance.enable")
+        page.focus("#files-list [data-idx='0'] input")
+        page.evaluate(
+            "() => { document.querySelector('#files-modal .modal-body').scrollTop = 1e6; }"
+        )
+        page.wait_for_selector("#files-list [data-idx='199']")
+        on = "() => document.activeElement.closest('[data-idx]')?.dataset.idx"
+        for n in range(1, 60):
+            page.keyboard.press("Tab")  # (its ⚡)
+            page.keyboard.press("Tab")
+            assert page.evaluate(on) == str(n)
+        page.context.close()
+        assert not page.errors
 
-        def layouts() -> int:
-            said = session.send("Performance.getMetrics")["metrics"]
-            return next(int(one["value"]) for one in said if one["name"] == "LayoutCount")
 
-        before = layouts()
-        looked = page.evaluate("""() => [...document.querySelectorAll('#files-list [data-idx], '
-          + '#files-list input')].filter((el) => el.getBoundingClientRect().height
-            && getComputedStyle(el).visibility === 'visible' && el.checkVisibility()).length""")
-        assert looked == 2000
-        assert layouts() - before < 100  # (17 blocks, asked three things)
+def test_the_window_is_as_tall_as_its_files_or_as_it_gets(browser):
+    """A few files' window is as tall as they are; one whose files don't fit is as tall as the page
+    lets it be, and told so (``tall``), for the browser not to lay all of them out, twice, each time
+    one changes: so, as they're searched, it's as tall as those found."""
+    names = [f"{n:03d}.jpg" for n in range(200)]
+    with serve(jobs=[gallery()], items={"done00": [Item(name, name) for name in names]}) as site:
+        page = open_page(browser, site.url, DESKTOP)
+        page.click(CARD)
+        page.wait_for_selector("#files-list [data-idx]")
+        high = """() => { const el = document.querySelector('#files-modal .modal-content');
+          return [document.querySelector('#files-modal').classList.contains('tall'),
+            Math.round(el.getBoundingClientRect().height)]; }"""
+        most = DESKTOP["height"] - 2 * 28  # (Bootstrap's margin, above it and below)
+        until(page, f"(most) => ({high})().join() === `true,${{most}}`", most)
+        page.fill("#files-filter", "007")
+        until(page, f"() => !({high})()[0] && ({high})()[1] < 400")
+        page.fill("#files-filter", "")
+        until(page, f"(most) => ({high})().join() === `true,${{most}}`", most)
         page.context.close()
         assert not page.errors
 
@@ -241,8 +308,8 @@ SHOWN = """() => { window.shown = []; new MutationObserver((changes) => {
 
 def test_pictures_that_come_together_are_shown_together(browser):
     """A gallery's pictures, once the server has them, come one right after another: they're shown
-    ten times a second at most, those that came meanwhile at once, till they're all there. (Each
-    time, Firefox draws its whole window again, even for those out of view.)"""
+    ten times a second at most, those that came meanwhile at once, till they're all there; those
+    further down are fetched meanwhile. (Each time, Firefox draws its whole window again.)"""
     (picture := Image.new("RGB", (64, 48), "teal")).save(buf := io.BytesIO(), "WEBP")
     files = [Item(f"k{n}", f"{n}.jpg", thumb=f"http://127.0.0.1:9/{n}.jpg") for n in range(80)]
     kept = {f".dl-ui/done00/thumbs/{thumb_id(f.thumb)}.webp": buf.getvalue() for f in files}
@@ -252,13 +319,24 @@ def test_pictures_that_come_together_are_shown_together(browser):
         page.reload()
         page.wait_for_selector(f"{CARD} .job-open")
         page.evaluate(SHOWN)
+        fetched = set()
+        page.on("request", lambda req: "/thumb?" in req.url and fetched.add(req.url))
         page.click(CARD)
-        until(page, "() => window.shown.reduce((sum, [, n]) => sum + n, 0) === 80", timeout=20000)
+        until(page, FADED_IN)
+        here = page.evaluate("() => document.querySelectorAll('#files-list img').length")
+        assert 12 < here < 80
+        shown = "(here) => window.shown.reduce((sum, [, n]) => sum + n, 0) === here"
+        until(page, shown, here, timeout=20000)
         times = [at for at, _ in page.evaluate("() => window.shown")]
         assert len(times) <= (times[-1] - times[0]) / 100 + 2
         there = """(wide) => [...document.querySelectorAll('#files-list img')]
           .filter((img) => img.naturalWidth === wide && img.checkVisibility()).length"""
-        assert page.evaluate(there, picture.width) == 80
+        assert page.evaluate(there, picture.width) == here
+        for _ in range(100):
+            if len(fetched) == 80:
+                break
+            page.wait_for_timeout(100)
+        assert len(fetched) == 80
         page.context.close()
         assert not page.errors
 

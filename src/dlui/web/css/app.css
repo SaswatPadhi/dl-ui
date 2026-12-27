@@ -566,15 +566,9 @@ dialog.viewer.zoomed .viewer-stage, dialog.viewer.zoomed .viewer-text { touch-ac
 #files-modal[data-window="job"] #files-list [data-open] { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }
 /* A search's find: the folder it's in, before what's said of it */
 .meta .where { color: var(--bs-body-color); }
-/* Thousands of files: in blocks of 60 shown (tiles.js), each of which the browser skips while it's
-   out of view (lays out and paints none of it, nor watches its files as the list scrolls: for
-   thousands of files, that took a phone's every frame), as high as its rows (--rows, of --file-h: a
-   file's, measured before the first is shown) until it's been shown, then as it was; but a box's
-   last, whose files come and go, always as its rows. Never each file by itself: whatever asks where
-   each of them is, or whether it's seen (Bootstrap as another window opens over this one, a password
-   manager's extension each time the page changes), had each laid out by itself then: 5 s for 640. */
-.files-block { content-visibility: auto; contain-intrinsic-height: auto calc(var(--rows, 0) * var(--file-h, 3.5rem)); }
-.files-block:last-child { contain-intrinsic-height: calc(var(--rows, 0) * var(--file-h, 3.5rem)); }
+/* Files are in blocks (tiles.js). Those near what's in view are on the page; the others' blocks are empty,
+   as high as so many rows (--rows, of --file-h: a file's, measured), or as they were with their files. */
+.files-block:empty { height: calc(var(--rows, 0) * var(--file-h, 3.5rem)); }
 .file-row, .file-tile { contain: content; }
 /* A line between rows: each one's own, at its top (one at a row's bottom went missing under the
    next row where rows sit at fractions of a pixel: each is painted apart, contain) */
@@ -614,10 +608,8 @@ dialog.viewer.zoomed .viewer-stage, dialog.viewer.zoomed .viewer-text { touch-ac
 .hollow > .spinner-border { --bs-spinner-width: 2.5rem; --bs-spinner-height: 2.5rem; margin-bottom: .5rem; }
 .files-grid { padding: .75rem; } /* its blocks: grids of --cols to a row (chosen) */
 .files-grid.bare { padding-block: 0; }
-.bare .files-block { margin-top: 0 !important; }
-.files-grid .files-block { display: grid; grid-template-columns: repeat(var(--cols, 4), minmax(0, 1fr)); gap: .5rem;
-  contain-intrinsic-height: auto max(0px, var(--rows, 0) * (var(--file-h, 12rem) + .5rem) - .5rem); }
-.files-grid .files-block:last-child { contain-intrinsic-height: max(0px, var(--rows, 0) * (var(--file-h, 12rem) + .5rem) - .5rem); }
+.files-grid .files-block { display: grid; grid-template-columns: repeat(var(--cols, 4), minmax(0, 1fr)); gap: .5rem; }
+.files-grid .files-block:empty { height: calc(var(--rows, 0) * (var(--file-h, 12rem) + .5rem) - .5rem); }
 .files-grid .files-block + .files-block { margin-top: .5rem; }
 
 /* Swiped sideways, its videos play their clips (clips.js); up and down, it scrolls, and pinching
@@ -895,7 +887,10 @@ summary { cursor: pointer; }
 .modal-backdrop ~ .modal-backdrop { display: none; } /* (the log's, over the tasks': dim once) */
 /* The server log and running tasks: as tall as they get, so that nothing moves as lines and tasks come and go;
    so too the file picker while its files are being listed (and until it's closed) */
-:is(#server-log-modal, #tasks-modal, #files-modal.listing) .modal-content { height: 100%; }
+:is(#server-log-modal, #tasks-modal, #files-modal:is(.listing, .tall)) .modal-content { height: 100%; }
+/* (and its body takes what's left of that, whatever is in it: else the browser lays out all that's in it,
+   twice, to see how tall it'd be, each time any of it changes) */
+:is(#server-log-modal, #tasks-modal, #files-modal:is(.listing, .tall)) .modal-body { flex-basis: 0; }
 .server-log { font-size: .75rem; padding: .5rem 0; }
 .server-log .ln { display: grid; grid-template-columns: auto 3rem 5rem minmax(0, 1fr); column-gap: .75rem; padding: .125rem 1rem .125rem calc(1rem - 3px); border-left: 3px solid transparent; }
 .server-log .ln:hover { background: rgba(var(--bs-emphasis-color-rgb), .04); }

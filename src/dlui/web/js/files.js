@@ -84,8 +84,11 @@ export const clips = clipPlayer(list, {
 export const tiles = tileList(list, {
   entry: (idx) => current?.entry(idx),
   draw: (it) => current.draw(it),
+  picture: (it) => current.picture(it),
+  ahead: () => current.ahead,
   hides: (it) => current.hides(it),
-  filter: (idxs) => current?.filter(idxs),
+  came: (idx) => current.came(current.entry(idx)),
+  left: () => { if (clips.tile()?.isConnected === false) clips.stop(); }, // (scrolled away as its clips played)
   busy: clips.busy,
 });
 /** Whether a file has no clips to play: not a video, or one found to have none. */
@@ -293,6 +296,13 @@ export class Files {
     }
     this.counting.add(idx);
   }
+
+  /** How many files' pictures load ahead of the scrolling: a job's whole gallery's (sites are slow to give
+   * them), but of thousands. */
+  get ahead() { return 1000; }
+
+  /** A file's picture came. */
+  came() {}
 
   /** Files changed in place, but how they're drawn (one was ticked, its picture came): counted, and
    * shown or hidden again. */
@@ -603,7 +613,7 @@ export class Files {
       src: this.src(f),
       partial: this.partial(f),
     }));
-    openViewer(files, Math.max(0, playable.indexOf(it)), (last) => tiles.tile(last.idx)?.focus(), () => current?.again());
+    openViewer(files, Math.max(0, playable.indexOf(it)), (last) => tiles.focus(last.idx), () => current?.again());
   }
 
   playable() { return true; }
@@ -799,7 +809,6 @@ onBack(modalEl, {
 // Leaving dl-ui with changes not saved (reloaded, its tab closed, or back a third time with no tap since
 // the first: back.js), the browser asks first
 addEventListener("beforeunload", (ev) => { if (current?.dirty) ev.preventDefault(); });
-modalEl.addEventListener("shown.bs.modal", tiles.pump);
 modalEl.addEventListener("hidden.bs.modal", () => {
   closeViewer(); // (signed out, say)
   clips.stop();
@@ -807,6 +816,6 @@ modalEl.addEventListener("hidden.bs.modal", () => {
   current?.leave();
   current = null;
   trail = [];
-  tiles.say(""); // (nor is a gallery's rest drawn)
+  tiles.say("");
   modalEl.classList.remove("listing");
 });

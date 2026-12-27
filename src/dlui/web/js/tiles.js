@@ -1,218 +1,253 @@
-// A list's files (and folders), as rows or as a grid of pictures: drawn a part at a time, in blocks that
-// the browser skips while they're out of view, each file drawn again in place as it changes; and their
-// pictures, loaded ahead of the scrolling.
+// A list's files (and folders), as rows or as a grid of pictures: those near what's in view alone are on
+// the page, in blocks, drawn as they come near and gone once they're far; the other blocks are empty, as
+// high as with their files. So tens of thousands of files take no more of the browser than a hundred do.
+// (With each of them on the page, it took gigabytes, and seconds whenever they were drawn again.) Each is
+// drawn again in place as it changes; and their pictures load ahead of the scrolling.
 
-// Files drawn at once: a gallery's thousands at once kept the page from answering for seconds
-const PART = 240;
-// Files in blocks of as many shown (the hidden ones among them, as they come): the browser skips
-// each block out of view (lays out and paints none of it, nor watches its files as the list
-// scrolls), never each file (app.css): watching thousands of them took a phone's every frame. As
-// few as a phone lays out in no time, as one comes into view, and as fill their rows, 1 to 6 to a
-// row (in the grid, each block is a grid of its own).
-const BLOCK = 60;
-// Pictures load ahead of the scrolling, a few at a time: from the first one in view on down,
-// then those above it, while the dialog is open (the server may have them already); and those of
-// the files hidden for having no picture yet (No Thumbnail), from there on down only, each file
-// shown as its picture comes (none above, which would move what's in view). Three:
-// browsers open six connections to a server, and the page needs some for everything else. They
-// wait while the clips of a video hovered or swiped across are on their way: those come first.
+// Files to a block, of those shown (the hidden ones aren't on the page): as many as fill their rows, 1 to
+// 4 to a row (in the grid, each block is a grid of its own), and as few as a phone draws in no time.
+const BLOCK = 12;
+// How far above and below what's in view they're drawn: so many times as high as that is.
+const NEAR = 1;
+const OPENING = 3; // blocks: before it's known how high that is (as the window opens)
+// Pictures load ahead of the scrolling, a few at a time: from the first file in view on down, then those
+// above it, some way (``ahead``), while the dialog is open (the server may have them already); and those of
+// the files hidden for having no picture yet (No Thumbnail), from there on down only, each file shown as its
+// picture comes (none above, which would move what's in view). Three: browsers open six connections to a
+// server, and the page needs some for everything else. They wait while the clips of a video hovered or
+// swiped across are on their way: those come first.
 const LOADING = 3;
 // Pictures that come one right after another (a hundred a second, once the server has them) are shown
 // together, so often at most: each time, Firefox draws its whole window again, wherever they are in it.
 const TOGETHER = 100; // ms
+// Browsers keep what's in view where it is as what's above it gets another height. But Safari's engine takes
+// back what was scrolled meanwhile, each time (27.2 does): there, that's off, and done here (steady).
+const SAFARI = navigator.vendor.startsWith("Apple");
 const SETTLING = 500; // ms: a file come back to is held where it was for so long, and so many frames
 const SETTLED = 12; // (a slow phone's), at least (show)
 
 /** Shows files in ``list``. ``files``, what it shows, says: ``entry(idx)``, a file by its number;
- * ``draw(it)``, its markup; ``hides(it)``, whether it's hidden: [by an eye, or by that or for having no
- * picture yet]; ``busy()``, whether clips are on their way. It's told of files drawn since the first
- * (``filter(idxs)``), to be shown or hidden with what goes with that. */
+ * ``draw(it)``, its markup; ``picture(it)``, its picture's address, if it has one; ``ahead()``, how many
+ * files' pictures load ahead; ``hides(it)``, whether it's hidden: [by an eye, or by that or for having no
+ * picture yet]; ``busy()``, whether clips are on their way. It's told of a file whose picture came
+ * (``came(idx)``), and as some have left the page (``left()``). */
 export function tileList(list, files) {
   const body = list.parentElement; // it scrolls
+  let of = null; // what's shown (files.js: Files)
   let view = "list"; // or "grid"
   let cols = 4; // to a row, in the grid
-  let kind = ""; // which window's files (each has as many lines to a file as it says of one)
-  let shown = new Map(); // idx -> the markup shown for it, to redraw only what changed
-  let tiles = null; // idx -> its tile, in the list's order: found once for all until they're drawn anew
-  let placed = []; // the files' numbers, in the order they're drawn (those still to come too)
-  let ready = 0; // how many of them are drawn: the others come a part at a time (drawPart)
-  let drawing = 0; // the drawing under way (its number): a new one stops the last one's parts
+  let placed = []; // the files' numbers, in their order (the hidden ones' too)
+  let seen = new Map(); // idx -> its place among those shown (not hidden)
+  let blocks = []; // of those shown: {el, idxs, rows, drawn: whether they're on the page}
+  let anew = true; // whether they've been split anew since it was last seen to which are
+  const tiles = new Map(); // idx -> its tile, of those on the page
+  const shown = new Map(); // idx -> the markup shown for it, to redraw only what changed
   let measured = ""; // the view, number per row and kind whose files' height is known (--file-h)
+  let holding = 0; // how many times a file was held where it was (show): each stops the one before
   const loaded = new Set(); // pictures' URLs: drawn again, they show at once
-  let loading = 0;
-  // The pictures still to load, in the list's order: each {img, tile, seen} (seen: its tile shown;
-  // else it's awaiting its picture), and those shown apart. Found again only once what's drawn or
-  // shown changes (filter), not as each picture comes: a gallery's thousands of tiles, each time.
-  // Each picture is asked for once, from the first shown in view on: where the last look stopped
-  // (``after``, ``before``: those above it), from that same first one, as none before is left.
-  let waiting = null;
-  let scrolled = false;
+  const asked = new Set(); // those on their way
+  const addresses = new WeakMap(); // a file -> its picture's (asked of hundreds each time it's scrolled)
+  // Where the last look for pictures to load ahead stopped: from the first file in view (``idx``, the
+  // ``first``th placed) on ``down``, past so many shown (``passed``), then above it (``up``), down to that one
+  // again. From the start again once the files, or where they're scrolled to, change.
+  let looked = null; // {top, high, idx, first, down, passed, up}
+  let wide = 0; // the list's box, as they were last drawn
+  let soon = false; // whether what's near is to be seen to, next frame
   let come = []; // the pictures to show next, together (reveal): when that is, once it's known; and when some last were
   let showing = null;
   let lately = -Infinity;
 
-  /** Draw the next ``count`` files placed (as ordered, or found since) at the list's end, then the
-   * others a part at a time, each in a task of its own so that the page answers meanwhile (``later``:
-   * such a part, whose files are shown or hidden as it's drawn). */
-  function drawPart(mine, count = PART, later = false) {
-    if (mine !== drawing) return; // (drawn anew since)
-    const part = placed.slice(ready, ready + count);
-    ready += part.length;
-    place(list, part);
-    if (later) files.filter(part);
-    if (ready < placed.length) setTimeout(() => drawPart(mine, PART, true));
-  }
+  if (SAFARI) body.style.overflowAnchor = "none";
 
-  /** Files numbered ``idxs`` drawn at the end of ``box`` (the list): in its last block while it has
-   * room for more shown, then in new ones; shown or hidden as they come. */
-  function place(box, idxs) {
-    let block = box.lastElementChild?.classList.contains("files-block") ? box.lastElementChild : null;
-    let room = block ? BLOCK - countShown(block) : 0;
-    let made = []; // {html, hidden, awaiting} of those going in the block being filled
-    const flush = () => {
-      if (!made.length) return;
-      block.insertAdjacentHTML("beforeend", made.map((m) => m.html).join(""));
-      const els = [...block.children].slice(-made.length);
-      for (const el of els) some(el);
-      made.forEach((m, k) => {
-        if (!m.hidden) return;
-        els[k].classList.add("d-none");
-        els[k].classList.toggle("awaiting", m.awaiting); // its picture's fetched all the same
-      });
-      fit(block);
-      made = [];
-    };
-    for (const idx of idxs) {
-      const it = files.entry(idx);
-      const [other, hidden] = files.hides(it);
-      if (!block || (!hidden && room === 0)) {
-        flush();
-        block = newBlock();
-        box.append(block);
-        room = BLOCK;
-      }
-      const html = files.draw(it);
-      shown.set(idx, html);
-      made.push({ html, hidden, awaiting: !other && !!it.thumb });
-      if (!hidden) room -= 1;
+  // --- on the page -----------------------------------------------------------------------------
+
+  /** Those shown, in their blocks: as they're to be. (Which of them are on the page: look.) */
+  function split() {
+    const idxs = placed.filter((idx) => { const it = files.entry(idx); return it && !files.hides(it)[1]; });
+    seen = new Map(idxs.map((idx, n) => [idx, n]));
+    const count = Math.ceil(idxs.length / BLOCK);
+    for (const { el } of blocks.splice(count)) el.remove();
+    for (let i = 0; i < count; i++) {
+      const block = blocks[i] ??= { el: list.appendChild(newBlock()), idxs: [], rows: 0, drawn: false };
+      block.idxs = idxs.slice(i * BLOCK, (i + 1) * BLOCK);
+      const rows = view === "list" ? block.idxs.length : Math.ceil(block.idxs.length / cols);
+      if (rows === block.rows) continue;
+      block.rows = rows;
+      block.el.style.setProperty("--rows", rows);
+      block.el.style.height = ""; // (as high as so many files, till they've been there)
     }
-    flush();
-    tiles = null;
-    waiting = null; // (their pictures, to load)
+    anew = true;
+    looked = null;
   }
 
-  /** A new block, empty. */
   function newBlock() {
-    const block = document.createElement("div");
-    block.className = "files-block";
-    return block;
+    return Object.assign(document.createElement("div"), { className: "files-block" });
   }
 
-  /** How many of a block's files are shown. */
-  function countShown(block) {
-    let n = 0;
-    for (const tile of block.children) n += !tile.classList.contains("d-none");
-    return n;
-  }
-
-  /** A block, as high as its rows of files shown, until it's been shown (then as it was); none
-   * while they're all hidden. */
-  function fit(block) {
-    const n = countShown(block);
-    block.style.setProperty("--rows", view === "list" ? n : Math.ceil(n / cols));
-    block.classList.toggle("d-none", !n);
-  }
-
-  /** A box's blocks (the list's, or a folder's) from the first of ``changed`` on, as files in them
-   * were shown or hidden (``many``: more than a block's): as many shown in each again but the last,
-   * so that each fills its rows and is as high as it was (its height kept from when it was last
-   * shown, until it's shown again). A few: those at the ends of the blocks move over to the next or
-   * the last, as few as that takes (what's in view stays put); many: each block filled anew, in
-   * turn. */
-  function rebalance(box, changed, many) {
-    const blocks = [...box.children].filter((el) => el.classList.contains("files-block"));
-    const from = blocks.findIndex((b) => changed.has(b));
-    if (from < 0) return;
-    if (many) {
-      const all = blocks.slice(from).flatMap((b) => [...b.children]);
-      let i = from, n = 0;
-      let block = blocks[i];
-      let part = [];
-      for (const tile of all) {
-        const on = !tile.classList.contains("d-none");
-        if (on && n === BLOCK) { // the next block's first
-          block.append(...part);
-          block = blocks[++i] ?? block.parentElement.insertBefore(newBlock(), block.nextSibling);
-          if (!blocks.includes(block)) blocks.splice(i, 0, block);
-          part = [];
-          n = 0;
-        }
-        part.push(tile);
-        n += on;
-      }
-      block.append(...part);
-    } else {
-      for (let i = from; i < blocks.length; i++) {
-        const block = blocks[i];
-        let n = countShown(block);
-        if (n > BLOCK) { // those past its BLOCK-th shown, to the next block's start
-          let k = 0, cut = block.firstElementChild;
-          for (; cut; cut = cut.nextElementSibling) if (!cut.classList.contains("d-none") && ++k > BLOCK) break;
-          const moving = [];
-          for (let t = cut; t; t = t.nextElementSibling) moving.push(t);
-          if (!blocks[i + 1]) blocks.push(block.parentElement.insertBefore(newBlock(), block.nextSibling));
-          blocks[i + 1].prepend(...moving);
-        }
-        for (let j = i + 1; j < blocks.length && n < BLOCK; j++) { // too few: the next ones' first
-          for (let t = blocks[j].firstElementChild; t && n < BLOCK; t = blocks[j].firstElementChild) {
-            block.append(t);
-            n += !t.classList.contains("d-none");
-          }
-        }
-      }
+  /** Have the files near what's in view on the page, and no others. */
+  function look() {
+    const near = nearby();
+    if (!anew && blocks.every((block) => block.drawn === near.has(block))) return;
+    anew = false;
+    const going = blocks.filter((block) => block.drawn && !near.has(block));
+    const highs = going.map((block) => block.el.getBoundingClientRect().height);
+    going.forEach((block, i) => {
+      block.drawn = false;
+      if (highs[i]) block.el.style.height = `${highs[i]}px`; // (as with its files)
+    });
+    const had = list.contains(document.activeElement) ? document.activeElement : null;
+    const stay = new Set([...near].flatMap((block) => block.idxs).filter((idx) => files.entry(idx))); // (not those gone meanwhile)
+    let left = false;
+    for (const [idx, tile] of tiles) {
+      if (stay.has(idx)) continue;
+      tile.remove();
+      tiles.delete(idx);
+      shown.delete(idx);
+      left = true;
     }
-    for (const b of blocks) {
-      if (!b.firstElementChild) b.remove(); // (emptied)
-      else fit(b);
-    }
+    make([...stay].filter((idx) => !tiles.has(idx)));
+    for (const block of near) arrange(block);
+    if (had?.isConnected && document.activeElement !== had) had.focus({ preventScroll: true }); // (moved to another block)
+    if (left) files.left();
   }
 
-  /** A file's height isn't known, till one's measured. */
+  /** The blocks near what's in view, and near what has the focus, wherever that is (keys go on from
+   * there). */
+  function nearby() {
+    const high = list.offsetParent ? body.clientHeight : 0;
+    const top = high && body.getBoundingClientRect().top;
+    const near = new Set(high ? blocks.slice(past(top - NEAR * high), past(top + (1 + NEAR) * high) + 1) : blocks.slice(0, OPENING));
+    const at = list.contains(document.activeElement) && seen.get(Number(document.activeElement.closest("[data-idx]")?.dataset.idx));
+    if (Number.isInteger(at)) for (const n of [at - BLOCK, at, at + BLOCK]) if (blockOf(n)) near.add(blockOf(n));
+    return near;
+  }
+
+  /** The number of the first block that reaches down to ``y`` (as the page has it). */
+  function past(y) {
+    let lo = 0, hi = blocks.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1;
+      if (blocks[mid].el.getBoundingClientRect().bottom >= y) hi = mid;
+      else lo = mid + 1;
+    }
+    return lo;
+  }
+
+  /** The block of the ``n``th file shown. */
+  const blockOf = (n) => blocks[Math.floor(n / BLOCK)];
+
+  /** Draw files, not on the page yet. */
+  function make(idxs) {
+    if (!idxs.length) return;
+    const html = idxs.map((idx) => files.draw(files.entry(idx)));
+    const box = document.createElement("template");
+    box.innerHTML = html.join("");
+    [...box.content.children].forEach((tile, n) => {
+      tiles.set(idxs[n], tile);
+      shown.set(idxs[n], html[n]);
+      some(tile);
+    });
+    looked = null; // (their pictures, to load)
+  }
+
+  /** A block's files in it, in their order; those there already stay as they are. */
+  function arrange(block) {
+    let at = block.el.firstElementChild;
+    for (const idx of block.idxs) {
+      const tile = tiles.get(idx);
+      if (tile && tile === at) at = at.nextElementSibling;
+      else if (tile) block.el.insertBefore(tile, at); // (what's left at its end is the next one's, arranged after it)
+    }
+    block.drawn = true;
+    block.el.style.height = "";
+  }
+
+  /** A folder's box, some of whose files are chosen: neither ticked nor not (markup can't say). */
+  function some(el) {
+    for (const box of el.matches("[data-some]") ? [el] : el.querySelectorAll("[data-some]")) box.indeterminate = true;
+  }
+
+  /** Nothing on the page. */
+  function clear() {
+    list.replaceChildren();
+    blocks = [];
+    tiles.clear();
+    shown.clear();
+    anew = true;
+    looked = null;
+  }
+
+  /** Empty blocks take the height of so many rows of files, each as high as those of one that's on the page
+   * are, on average (some names take two lines): measured for each view and number per row, each window's
+   * own (they have as many lines to a file as that says of one). Whether it's known only now. */
+  function measure() {
+    const as = `${view} ${cols} ${of?.kind}`;
+    const block = blocks.find(({ drawn }) => drawn);
+    const { height = 0 } = block?.el.getBoundingClientRect() ?? {};
+    if (measured === as || !height) return false; // (not on the page: next time)
+    const gap = parseFloat(getComputedStyle(block.el).rowGap) || 0; // (a list's rows have none)
+    measured = as;
+    list.style.setProperty("--file-h", `${(height + gap) / block.rows - gap}px`);
+    return true;
+  }
+
+  /** How high files are isn't known, till one's measured. */
   function forget() {
     measured = "";
     list.style.removeProperty("--file-h");
+    for (const { el } of blocks) el.style.height = "";
   }
 
-  /** Show the files numbered ``idxs``, in that order (``as``: {view, cols, kind}); ``top``: from the top,
-   * or from where a file was in view (``at``: ``spot``'s; it has the focus then). Whether it is. */
+  /** The files near what's in view on the page, all others as high as they'd be. */
+  function draw() {
+    if (body.clientWidth !== wide) forget(); // (another width, other heights)
+    wide = body.clientWidth;
+    look();
+    if (measure()) look();
+    fill();
+  }
+
+  /** What's first in view stays where it is as they change (``change``). */
+  function steady(change) {
+    const first = SAFARI && body.scrollTop > 0 ? tiles.get(firstInView()) : null;
+    const was = first && downTo(first);
+    change();
+    const off = first?.isConnected ? downTo(first) - was : 0;
+    if (Math.abs(off) >= 1) body.scrollTop += off;
+  }
+
+  /** Whether there's more than the window has room for: it's as tall as it gets then, and told so, for the
+   * browser not to see to that each time a file changes (app.css). */
+  function fill() {
+    body.closest(".modal").classList.toggle("tall", body.scrollHeight > body.clientHeight);
+  }
+
+  /** Show the files numbered ``idxs``, in that order, as ``as`` has them ({view, cols, kind}); ``top``: from
+   * the top, or from where a file was in view (``at``: ``spot``'s; it has the focus then). Whether it is. */
   function show(idxs, as, top = false, at = null) {
-    ({ view, cols, kind } = as);
-    if (top) body.scrollTop = 0;
-    list.className = view === "list" ? "list-group list-group-flush" : "files-grid";
-    list.style.setProperty("--cols", cols);
-    if (measured !== `${view} ${cols} ${kind}`) forget(); // (another view's, or window's)
-    // At first, as many as reach as far down as the list is scrolled (by a file's height, once it's
-    // known), so that it stays there
-    const height = parseFloat(list.style.getPropertyValue("--file-h"));
-    const rows = height ? Math.ceil((body.scrollTop + body.clientHeight) / height) : 0;
-    placed = idxs;
-    const there = at && new Set(idxs);
-    const back = at?.idxs.find((idx) => there.has(idx));
     // (what had the focus keeps it, where it's drawn again)
     const had = list.contains(document.activeElement) && document.activeElement;
     const was = had && [Number(had.closest("[data-idx]")?.dataset.idx), had.matches("input")];
-    shown = new Map();
-    ready = 0;
-    list.replaceChildren();
-    tiles = null;
-    drawPart(++drawing, Math.max(PART, rows * (view === "list" ? 1 : cols), back == null ? 0 : idxs.indexOf(back) + PART));
-    if (was) (was[1] ? document.getElementById(`file-${was[0]}`) : tileMap().get(was[0]))?.focus({ preventScroll: true });
+    if (as !== of || as.view !== view || as.cols !== cols) clear();
+    of = as;
+    ({ view, cols } = as);
+    if (top) body.scrollTop = 0;
+    list.className = view === "list" ? "list-group list-group-flush" : "files-grid";
+    list.style.setProperty("--cols", cols);
+    if (measured !== `${view} ${cols} ${as.kind}`) forget(); // (another view's, or window's)
+    placed = idxs;
+    split();
+    redraw(); // (those on the page that stay there)
+    draw();
+    if (was) (was[1] ? document.getElementById(`file-${was[0]}`) : tiles.get(was[0]))?.focus({ preventScroll: true });
+    holding += 1;
+    const back = at?.idxs.find((idx) => seen.has(idx));
     if (back == null) return false;
     // Held there for a moment, till a hand's on the page: those above it have their own heights only once
-    // they're laid out (a long name's two lines), and Safari moves what's under them then (other browsers
+    // they're there (a long name's two lines), and Safari moves what's under them then (other browsers
     // don't). (Where it's scrolled to doesn't tell of a hand: Safari rounds it, a pixel off.)
-    measure();
-    const mine = drawing;
+    reach(back, at.top);
+    const mine = holding;
     const since = performance.now();
     const held = new AbortController();
     for (const type of ["wheel", "touchstart", "pointerdown", "keydown"]) {
@@ -220,7 +255,7 @@ export function tileList(list, files) {
     }
     let frames = 0;
     const hold = () => {
-      const tile = mine === drawing && tileMap().get(back);
+      const tile = mine === holding && tiles.get(back);
       if (!tile || held.signal.aborted) return held.abort();
       const off = downTo(tile) - at.top;
       if (Math.abs(off) >= 1) body.scrollTop += off;
@@ -229,150 +264,185 @@ export function tileList(list, files) {
       else held.abort();
     };
     hold();
-    tileMap().get(back)?.focus({ preventScroll: true });
+    tiles.get(back)?.focus({ preventScroll: true });
     return true;
   }
 
-  /** How far down the list's box a file's tile is. */
-  const downTo = (tile) => tile.getBoundingClientRect().top - body.getBoundingClientRect().top;
+  /** Scroll to about where a file is, so that it's on the page, ``top`` down the list's box. */
+  function reach(idx, top) {
+    if (tiles.has(idx)) return;
+    const n = seen.get(idx);
+    const { el } = blockOf(n);
+    const rows = Math.floor((n % BLOCK) / (view === "list" ? 1 : cols));
+    body.scrollTop += downTo(el) + (rows * el.getBoundingClientRect().height) / blockOf(n).rows - top;
+    look();
+  }
+
+  /** How far down the list's box an element is. */
+  const downTo = (el) => el.getBoundingClientRect().top - body.getBoundingClientRect().top;
 
   /** Show no files: ``html`` instead. */
   function say(html) {
+    clear();
+    of = null;
     list.className = "";
-    tiles = null;
     placed = [];
-    ready = 0;
-    drawing += 1;
+    seen = new Map();
     list.innerHTML = html;
+    fill();
   }
 
-  /** So many to a row now: each block's rows, and a file's height, as they are then (else those out of
-   * view kept the old ones: gaps, and a scrollbar that jumped). */
+  /** So many to a row now. */
   function columns(n) {
     cols = n;
     list.style.setProperty("--cols", cols);
     if (view !== "grid") return;
-    forget();
-    for (const block of list.querySelectorAll(".files-block")) fit(block);
-    pump(); // (more may be in view)
+    steady(() => {
+      forget();
+      split();
+      draw();
+    });
+    load(); // (more may be in view)
   }
 
   /** Show those that aren't hidden, and hide the others: those numbered ``only`` (that changed: their
    * pictures came, say), else all of them. */
   function hide(only) {
-    const changed = new Map(); // box -> {blocks: those with a file shown or hidden anew, n: how many}
-    let awaiting = false; // (a tile awaits its picture anew, or no longer)
-    for (const idx of only ?? tileMap().keys()) {
-      const el = tileMap().get(idx);
-      if (!el) continue; // (still to be drawn: shown or not as it is)
-      const it = files.entry(idx);
-      if (!it) continue;
-      const [other, hidden] = files.hides(it);
-      if (el.classList.contains("d-none") !== hidden) {
-        el.classList.toggle("d-none", hidden);
-        const block = el.parentElement, box = block.parentElement;
-        if (!changed.has(box)) changed.set(box, { blocks: new Set(), n: 0 });
-        changed.get(box).blocks.add(block);
-        changed.get(box).n += 1;
-      }
-      const waits = !other && hidden && !!it.thumb; // its picture's fetched all the same
-      if (el.classList.contains("awaiting") !== waits) {
-        el.classList.toggle("awaiting", waits);
-        awaiting = true;
-      }
+    const same = (idx) => { const it = files.entry(idx); return !it || files.hides(it)[1] !== seen.has(idx); };
+    if (only?.every(same)) {
+      if (only.some((idx) => lacks(idx, true))) looked = null; // (one has a picture to load now)
+      return;
     }
-    for (const [box, { blocks, n }] of changed) rebalance(box, blocks, n > BLOCK);
-    // (those shown, or awaiting their pictures, changed: found again as pictures are next asked for)
-    if (!only || changed.size || awaiting) waiting = null;
+    steady(() => {
+      split();
+      draw();
+    });
   }
 
-  /** Draw the files found meanwhile at the end, after those drawn, which stay put. */
+  /** Files found meanwhile, at the end. */
   function append(added) {
-    const idle = ready === placed.length; // (no parts left to draw: these are next)
-    placed.push(...added.map((it) => it.idx));
-    if (idle) drawPart(drawing);
+    placed = placed.concat(added.map((it) => it.idx));
+    split();
+    draw();
   }
 
-  /** Draw anew those drawn that changed (those numbered ``only``, else all of them), in their place. */
+  /** Draw anew those on the page that changed (those numbered ``only``, else all of them), in their place.
+   * (The others are drawn as they are once they come near.) */
   function redraw(only) {
-    for (const [idx, el] of only ? only.map((n) => [n, tileMap().get(n)]) : tileMap()) {
+    for (const idx of only ?? [...tiles.keys()]) {
+      const el = tiles.get(idx);
       const it = el && files.entry(idx);
-      if (!it) continue; // (still to be drawn, as it is then; or gone: drawn anew next)
+      if (!it) continue;
       const html = files.draw(it);
       if (shown.get(idx) === html) continue;
       shown.set(idx, html);
-      const tmp = document.createElement("template");
-      tmp.innerHTML = html;
-      const fresh = tmp.content.firstElementChild;
-      for (const cls of ["d-none", "awaiting"]) fresh.classList.toggle(cls, el.classList.contains(cls)); // (as it was, till filter says)
+      const box = document.createElement("template");
+      box.innerHTML = html;
+      const fresh = box.content.firstElementChild;
       const focusedInput = el.querySelector("input") === document.activeElement;
       const focusedRow = !focusedInput && el.contains(document.activeElement);
       el.replaceWith(fresh);
       some(fresh);
-      tiles.set(idx, fresh); // (in its place in the map's order too)
-      waiting = null; // (its picture, if it's still to load)
+      tiles.set(idx, fresh);
+      looked = null; // (its picture, if it's still to load)
       if (focusedInput) document.getElementById(`file-${idx}`)?.focus({ preventScroll: true });
       else if (focusedRow) fresh.focus({ preventScroll: true });
     }
   }
 
-  /** A folder's box, some of whose files are chosen: neither ticked nor not (markup can't say). */
-  function some(el) {
-    for (const box of el.matches("[data-some]") ? [el] : el.querySelectorAll("[data-some]")) box.indeterminate = true;
+  // --- their pictures ----------------------------------------------------------------------------
+
+  /** The first file that reaches into view. */
+  function firstInView() {
+    const { top } = body.getBoundingClientRect();
+    const idxs = blocks[past(top)]?.idxs ?? [];
+    return idxs.find((idx) => tiles.get(idx)?.getBoundingClientRect().bottom >= top) ?? idxs[0];
   }
 
-  /** Each file's tile, by its number, in the list's order. */
-  function tileMap() {
-    tiles ??= new Map([...list.querySelectorAll("[data-idx]")].map((el) => [Number(el.dataset.idx), el]));
-    return tiles;
+  /** The address of the picture of a file that isn't on the page, if it's to load (``down``: or its file's
+   * hidden till it has). */
+  function lacks(idx, down) {
+    const it = files.entry(idx);
+    if (!it?.thumb || tiles.has(idx) || !(seen.has(idx) || (down && !files.hides(it)[0]))) return null;
+    if (!addresses.has(it)) addresses.set(it, files.picture(it));
+    const src = addresses.get(it);
+    return src && !loaded.has(src) && !asked.has(src) ? src : null;
   }
 
-  function pending() {
-    if (waiting) return waiting;
-    const all = [], seen = [], blocks = []; // blocks: those with pictures shown, from their first's (in seen)
-    for (const block of list.querySelectorAll(".files-block")) {
-      for (const tile of block.children) {
-        const img = tile.querySelector("img[data-src]");
-        const shows = img && !tile.classList.contains("d-none");
-        if (!shows && !(img && tile.classList.contains("awaiting"))) continue;
-        const pic = { img, tile, seen: shows, at: all.length };
-        all.push(pic);
-        if (!shows) continue;
-        if (blocks.at(-1)?.block !== block) blocks.push({ block, from: seen.length });
-        seen.push(pic);
-      }
+  /** The pictures to load next, so many at most ([a file's number, its picture's address]): of the files on
+   * the page, from the first in view on down, then those above it; then of the others, likewise. */
+  function next(count) {
+    const { scrollTop: top, clientHeight: high } = body;
+    if (looked?.top !== top || looked.high !== high) {
+      const idx = firstInView();
+      const first = Math.max(0, placed.indexOf(idx));
+      looked = { top, high, idx, first, down: first, passed: 0, up: Math.max(0, first - files.ahead()) };
     }
-    waiting = { all, seen, blocks };
-    return waiting;
+    const found = [];
+    const here = blocks.filter((block) => block.drawn).flatMap((block) => block.idxs);
+    const n = Math.max(0, here.indexOf(looked.idx));
+    for (const idx of [...here.slice(n), ...here.slice(0, n)]) {
+      const src = tiles.get(idx)?.querySelector("img[data-src]")?.dataset.src;
+      if (src && !asked.has(src)) found.push([idx, src]);
+    }
+    for (; found.length < count && looked.down < placed.length && looked.passed < files.ahead(); looked.down++) {
+      const idx = placed[looked.down];
+      const src = lacks(idx, true);
+      if (src) found.push([idx, src]);
+      looked.passed += seen.has(idx);
+    }
+    for (; found.length < count && looked.up < looked.first; looked.up++) {
+      const src = lacks(placed[looked.up], false);
+      if (src) found.push([placed[looked.up], src]);
+    }
+    return found.slice(0, count);
   }
 
-  /** Of the tiles shown (``seen``, in ``blocks``), the first that reaches into view: its place among
-   * all those whose pictures are to load. The blocks, then the tiles in the one there, go down the list
-   * in its order, so this asks where a dozen of them are, not every one above. Blocks are laid out even
-   * while what's in them isn't (out of view: content-visibility), so asking where they are lays out none
-   * of them; and the tiles asked of are in the one in view. */
-  function firstInView(seen, blocks) {
-    const top = body.getBoundingClientRect().top;
-    let lo = 0;
-    let hi = blocks.length;
-    while (lo < hi) {
-      const mid = (lo + hi) >> 1;
-      if (blocks[mid].block.getBoundingClientRect().bottom >= top) hi = mid;
-      else lo = mid + 1;
+  /** Load the pictures that come next, as many as may at once: in their tiles, of those on the page; the
+   * others', for the browser to have them by the time they are. */
+  function load() {
+    const free = (files.busy() ? 1 : LOADING) - asked.size; // (1 picture slot kept while clips load)
+    if (free <= 0 || view === "list" || !list.offsetParent) return; // (rows have none; nor while it's shut)
+    for (const [idx, src] of next(free)) {
+      const mine = of;
+      asked.add(src);
+      const img = tiles.get(idx)?.querySelector("img[data-src]");
+      (img ? put(img, src) : fetched(src)).then((came) => {
+        asked.delete(src);
+        loaded.add(src);
+        if (of === mine) settle(idx, src, came);
+        load();
+      });
     }
-    let at = seen.length;
-    if (lo < blocks.length) {
-      at = blocks[lo].from;
-      let end = lo + 1 < blocks.length ? blocks[lo + 1].from : seen.length;
-      if (blocks[lo].block.getBoundingClientRect().top < top) { // (above the top too: where in it)
-        while (at < end) {
-          const mid = (at + end) >> 1;
-          if (seen[mid].tile.getBoundingClientRect().bottom >= top) end = mid;
-          else at = mid + 1;
-        }
-      }
+  }
+
+  /** A picture put in its tile: shown once it has come (reveal). Whether it has. */
+  function put(img, src) {
+    return new Promise((done) => {
+      img.addEventListener("load", () => { reveal(img); done(true); }, { once: true });
+      img.addEventListener("error", () => { reveal(img); done(false); }, { once: true });
+      img.removeAttribute("data-src");
+      img.classList.add("coming");
+      img.src = src;
+    });
+  }
+
+  /** A picture fetched ahead (all of it, for the browser to keep). Whether it came. */
+  const fetched = (src) => fetch(src, { priority: "low" }).then((res) => res.arrayBuffer().then(() => res.ok)).catch(() => false);
+
+  /** A file's picture came, or not: so its tile is as it'd be drawn now (with its picture in it, if it was
+   * drawn, or drawn again, meanwhile). */
+  function settle(idx, src, came) {
+    const it = files.entry(idx);
+    if (!it) return;
+    const tile = tiles.get(idx);
+    const late = tile?.querySelector("img[data-src]");
+    if (late?.dataset.src === src) {
+      late.removeAttribute("data-src");
+      late.src = src;
     }
-    return at < seen.length ? seen[at].at : 0;
+    if (tile) shown.set(idx, files.draw(it));
+    if (came) files.came(idx);
   }
 
   /** Show a picture that has come: at once, or with others as they come (TOGETHER). */
@@ -386,87 +456,45 @@ export function tileList(list, files) {
     }, Math.max(0, lately + TOGETHER - performance.now()));
   }
 
+  /** What's near on the page, and pictures loading. */
   function pump() {
-    const cap = files.busy() ? 1 : LOADING;
-    if (loading >= cap || !list.offsetParent) return; // (1 picture slot kept while clips load; none while shut)
-    measure();
-    const { all, seen, blocks } = pending();
-    const left = (pic) => pic.img.dataset.src && pic.img.isConnected; // (not under way, nor drawn anew)
-    // The first shown tile that reaches into view: as found last, while the list is scrolled as it was
-    // (asking where tiles are lays them out again, as each picture comes)
-    const view = waiting.view?.top === body.scrollTop && waiting.view.height === body.clientHeight ? waiting.view : null;
-    const first = view ? view.first : firstInView(seen, blocks);
-    waiting.view = { top: body.scrollTop, height: body.clientHeight, first };
-    const next = []; // from there on down (those awaiting their pictures too), then those shown above
-    const from = (look) => (look?.first === first ? look.i : null); // (where the last look from there stopped)
-    let i = from(waiting.after) ?? first;
-    for (; i < all.length && next.length < cap - loading; i++) if (left(all[i])) next.push(all[i].img);
-    waiting.after = { first, i };
-    let j = from(waiting.before) ?? 0;
-    for (; j < first && next.length < cap - loading; j++) if (all[j].seen && left(all[j])) next.push(all[j].img);
-    waiting.before = { first, i: j };
-    for (const img of next) {
-      const src = img.dataset.src;
-      const settle = () => {
-        loading -= 1;
-        loaded.add(src);
-        reveal(img);
-        const idx = img.closest("[data-idx]")?.dataset.idx;
-        if (idx != null && img.isConnected && files.entry(idx)) shown.set(Number(idx), files.draw(files.entry(idx))); // as it is
-        pump();
-      };
-      loading += 1;
-      img.removeAttribute("data-src");
-      img.classList.add("coming");
-      img.addEventListener("load", settle, { once: true });
-      img.addEventListener("error", settle, { once: true });
-      img.src = src;
-    }
+    if (!list.offsetParent) return; // (shut)
+    steady(draw);
+    load();
   }
 
-  // Blocks out of view aren't laid out (content-visibility), taking the height of so many files as one
-  // that is until they're drawn, and so are all of them in their first frame: one's laid out to be
-  // measured before that, for each view and number per row, or they'd all move as it's known.
-  function measure() {
-    const as = `${view} ${cols} ${kind}`;
-    if (measured === as) return;
-    const [first, second] = list.querySelectorAll("[data-idx]:not(.d-none)");
-    const el = second ?? first; // (the first row has no line over it)
-    if (!el) return;
-    const block = el.parentElement;
-    block.style.contentVisibility = "visible";
-    const { height } = el.getBoundingClientRect();
-    block.style.contentVisibility = "";
-    if (!height) return; // (not on the page: next time)
-    measured = as;
-    list.style.setProperty("--file-h", `${height}px`);
-    if (waiting) waiting.view = null; // (the tiles out of view, as high as that now)
+  function pumpSoon() {
+    if (soon) return;
+    soon = true;
+    requestAnimationFrame(() => { soon = false; pump(); });
   }
-
-  body.addEventListener("scroll", () => {
-    if (scrolled) return;
-    scrolled = true;
-    requestAnimationFrame(() => { scrolled = false; pump(); });
-  }, { passive: true });
+  body.addEventListener("scroll", pumpSoon, { passive: true });
+  new ResizeObserver(pumpSoon).observe(body); // (as the window opens, too)
 
   return {
     show, say, append, redraw, hide, columns, pump,
-    /** The files' numbers, in the order they're drawn (those still to come too). */
+    /** The files' numbers, in their order (the hidden ones' too). */
     placed: () => placed,
-    /** A file's tile, once it's drawn. */
-    tile: (idx) => tileMap().get(idx),
+    /** A file's tile, while it's on the page. */
+    tile: (idx) => tiles.get(idx),
+    /** Give a file the focus, in view, wherever it is. */
+    focus(idx) {
+      if (!seen.has(idx)) return;
+      reach(idx, body.clientHeight / 2);
+      tiles.get(idx)?.focus();
+    },
     /** Where a file is in view, for it to be there as it's shown again (show): how far down it is
      * (``top``), and which it is, then those after it, and before (``idxs``: the first that's still
      * there takes its place). */
     spot(idx) {
-      const tile = tileMap().get(idx);
+      const tile = tiles.get(idx);
       const n = placed.indexOf(idx);
       return tile ? { idxs: [...placed.slice(n), ...placed.slice(0, n).reverse()], top: downTo(tile) } : null;
     },
     /** Whether a picture has loaded here: drawn again, it shows at once. */
     loaded: (src) => loaded.has(src),
     /** A file's tile changed in place: it's as it'd be drawn now. */
-    changed: (idx) => shown.set(idx, files.draw(files.entry(idx))),
+    changed: (idx) => { if (tiles.has(idx)) shown.set(idx, files.draw(files.entry(idx))); },
     /** A file's box was ticked, or not, by hand: drawn anew as the choice changes next. */
     ticked: (idx) => shown.delete(idx),
   };

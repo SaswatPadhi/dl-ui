@@ -344,15 +344,23 @@ AT = f"([sel, top]) => Math.abs(({TOP})(sel) - top) <= 2"
 
 def scrolled_to(page: Any, selector: str) -> int:
     """How far down the window a file is, scrolled to, once the list is as it's searched (drawn from
-    its top again, maybe, as its finds come). (By the page: Playwright scrolls WebKit to none in a
-    block that it skips.)"""
-    for _ in range(20):
-        page.evaluate(
-            "(sel) => document.querySelector(sel)?.scrollIntoView({ block: 'center' })", selector
+    its top again, maybe, as its finds come). (Screen by screen, from the top again after the end:
+    those far from what's in view aren't on the page.)"""
+    for _ in range(200):
+        there = page.evaluate(
+            """(sel) => { const el = document.querySelector(sel);
+              const box = document.querySelector('#files-modal .modal-body');
+              if (el) el.scrollIntoView({ block: 'center' });
+              else if (box.scrollTop + box.clientHeight >= box.scrollHeight - 1) box.scrollTop = 0;
+              else box.scrollTop += box.clientHeight;
+              return !!el; }""",
+            selector,
         )
-        page.wait_for_timeout(400)
-        if 0 < (top := settled(page, TOP, selector)) < page.viewport_size["height"] - 100:
-            return top
+        page.wait_for_timeout(400 if there else 50)
+        if not there:
+            continue
+        if 0 < (settled(page, TOP, selector) or 0) < page.viewport_size["height"] - 100:
+            return page.evaluate(TOP, selector)
     raise AssertionError(f"never in view: {selector}")
 
 

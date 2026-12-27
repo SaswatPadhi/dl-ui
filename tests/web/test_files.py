@@ -253,6 +253,7 @@ def test_a_file_is_taken_to_be_as_high_as_its_own_windows(browser):
             page.click(opened)
             page.wait_for_selector("#files-list .file-row:nth-child(4)")
             seen.append(until(page, height))
+            until(page, FADED_IN)  # (closed before, it stays: Bootstrap's)
             page.click("#files-modal .btn-close")
             page.wait_for_selector("#files-modal", state="hidden")
         assert seen[0] != seen[1]  # (else this tells nothing)
@@ -469,7 +470,7 @@ def test_the_viewer_over_many_files_looks_at_none_of_them(browser):
     with serve(files=names) as site:
         page = open_page(browser, site.url, DESKTOP)
         page.click("#open-downloads")
-        until(page, "() => document.querySelectorAll('#files-list [data-idx]').length === 300")
+        page.wait_for_selector("#files-list [data-idx]")
         until(page, FADED_IN)
         page.evaluate("""() => { window.looked = 0; const real = Element.prototype.getClientRects;
           Element.prototype.getClientRects = function () {
@@ -482,8 +483,24 @@ def test_the_viewer_over_many_files_looks_at_none_of_them(browser):
             until(page, inside)
             page.keyboard.press("Tab")
         assert page.evaluate("() => window.looked") == 0
+        # Closed, the list is at the file shown last, however far down it that is
+        for n in range(2, 61):
+            page.click("#viewer [data-go='1']")
+            until(
+                page,
+                "(n) => document.querySelector('#viewer-name').textContent === n",
+                f"{n:03d}.txt",
+            )
         page.keyboard.press("Escape")
         until(page, "() => !document.querySelector('#viewer').open")
+        until(
+            page,
+            """() => { const el = document.activeElement.closest('#files-list [data-idx]');
+              if (!el?.textContent.includes('060.txt')) return false;
+              const box = document.querySelector('#files-modal .modal-body');
+              const [its, view] = [el, box].map((one) => one.getBoundingClientRect());
+              return its.top >= view.top && its.bottom <= view.bottom; }""",
+        )
         page.context.close()
         assert not page.errors
 
