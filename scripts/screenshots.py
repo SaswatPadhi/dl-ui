@@ -108,6 +108,7 @@ HISTORY = [
         "https://mega.nz/folder/q3RzWYpA#tH6nKd0sXu2LbE9vCfJ4Mw",
         "megatools",
         title="Field recordings",
+        proxy_id="home-ssh",
         file_count=48,
         stats={"saved": 2_310_000_000},
     ),
@@ -160,6 +161,7 @@ ALBUM = finished(
     status="paused",
     title="Northern Lights",
     finished_at=None,
+    proxy_id="home-ssh",
 )
 ALBUM_DIR = "flickr/skyline-nights/Northern Lights"  # where gallery-dl saves it, in the downloads
 PHOTOS = 15
@@ -342,6 +344,12 @@ def wait_for(predicate, timeout: float = 60.0) -> None:
         if time.monotonic() > deadline:
             raise TimeoutError("condition not met in time")
         time.sleep(0.25)
+
+
+def open_tab(page: Page, profile: str) -> None:
+    """A profile's downloads, in the queue (the default's, "Home SSH", are open at first)."""
+    page.click(f".queue-tab[data-proxy='{profile}']")
+    page.wait_for_selector(f".queue-tab[data-proxy='{profile}'][aria-selected='true']")
 
 
 def sign_in(page: Page, base: str) -> None:
@@ -616,7 +624,7 @@ def main() -> None:
             # Crop to the content, so there is no empty band under it.
             height = page.evaluate("document.querySelector('main').getBoundingClientRect().bottom")
             panes = page.evaluate(
-                "['.add-card', '#jobs'].map((s) => document.querySelector(s)"
+                "['.add-card', '#queue-panel'].map((s) => document.querySelector(s)"
                 ".getBoundingClientRect().bottom)"
             )
             print(f"overview: the form ends at {panes[0]:.0f} px, the queue at {panes[1]:.0f} px")
@@ -706,6 +714,7 @@ def main() -> None:
             )
             page = small.new_page()
             sign_in(page, base)
+            open_tab(page, "vps-fra")
             page.click(f".job[data-id='{CHANNEL.id}'] .job-open")
             page.wait_for_selector("#files-list input")
             size = VIDEOS[5][1] * 537_000  # Cosmos Laundromat, under way

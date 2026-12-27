@@ -345,31 +345,85 @@ div.tool-head > .tool-marker { visibility: hidden; }
 .conn-dot.ok { background: var(--bs-success); }
 .conn-dot.bad { background: var(--bs-danger); }
 
-/* Under the queue's title and buttons: the counts, and the free space (and while downloads run, their
-   speed) on the right, on one line wherever they fit; else (.apart, as queue.js finds) on lines of
-   their own. Lines that never wrap. */
-.queue-info { display: flex; column-gap: .75rem; }
-.queue-info.apart { display: block; }
-.queue-info > div { min-height: 1.5em; }
-#queue-totals { margin-left: auto; flex-shrink: 0; }
-/* The totals as wide as they get, measured and never seen: in a box of no width (what's outside it
-   is laid out, but widens nothing) */
-#queue-widest { position: absolute; width: 0; overflow: hidden; visibility: hidden; white-space: nowrap; }
+/* The queue's heading, and at its right, on two lines, their middle on its own: the free space and the
+   speed, and how many downloads there are. */
+.queue-head { display: flex; align-items: center; justify-content: space-between; gap: 1rem; margin-bottom: .75rem; }
+.queue-head > h2 { flex: none; }
+.queue-info { flex: 1 1 0; min-width: 0; font-size: .8125rem; line-height: 1.25rem; text-align: right; white-space: nowrap;
+  color: var(--bs-secondary-color); font-variant-numeric: tabular-nums; }
+.queue-info > div { overflow: hidden; text-overflow: ellipsis; }
+.queue-info > :empty { display: none; }
+/* How many there are of each status: its icon and the number, in the middle of their line whatever's
+   beside them (a button, say): the icon a box as big as it's drawn, the number by a 3's middle
+   (--figure-shift-400: main.js). The word is for who hears it. */
+.counts { display: flex; flex-wrap: wrap; align-items: center; gap: .375rem .7rem; font-variant-numeric: tabular-nums; }
+.queue-info > .counts { justify-content: flex-end; min-height: 1.25rem; }
+.count { position: relative; display: inline-flex; align-items: center; gap: .3rem; line-height: 1; }
+.count .bi, .count .bi::before { display: block; line-height: 1; }
+.count .n { text-box: trim-both cap alphabetic; translate: 0 var(--figure-shift-400, 0em); }
+.count .word { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+/* The queue's own on a computer, wherever they fit (else .short: queue.js): the words, no icons */
+@media (min-width: 576px) {
+  .queue-info > .counts:not(.short) { display: block; }
+  .queue-info > .counts:not(.short) .count { display: inline; line-height: inherit; }
+  .queue-info > .counts:not(.short) .count :is(.n, .word) { position: static; text-box: normal; translate: none; clip-path: none; }
+  .queue-info > .counts:not(.short) .bi { display: none; }
+  .queue-info > .counts:not(.short) .count + .count::before { content: "· "; color: var(--bs-secondary-color); }
+}
 
-/* A job: its status icon beside its title; under the icon, its eye (hide it from the queue, or show
+/* The queue's tabs: one for each profile with downloads, its chip and under it its speed; the open one
+   of a piece with its panel (over the panel's top border: its own side). Their height is in whole
+   pixels, and so is where the panel's rows are. More than fit scroll, faded out where there are more. */
+.queue-tabs { position: relative; z-index: 1; display: flex; gap: .25rem; margin-bottom: calc(-1 * var(--bs-border-width)); padding-inline: .5rem;
+  overflow-x: auto; scrollbar-width: none; }
+.queue-tabs:is(.before, .after) { --before: 0rem; --after: 0rem;
+  mask-image: linear-gradient(90deg, transparent, #000 var(--before), #000 calc(100% - var(--after)), transparent); }
+.queue-tabs.before { --before: 2.25rem; }
+.queue-tabs.after { --after: 2.25rem; }
+.queue-tabs::-webkit-scrollbar { display: none; }
+.queue-tab { flex: none; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: .3rem; min-width: 6.75rem;
+  height: 3.375rem; padding: 0 .75rem; border: var(--bs-border-width) solid transparent; border-bottom: 0;
+  border-radius: .5rem .5rem 0 0; background: none; color: var(--bs-secondary-color); }
+.queue-tab .proxy { font-size: .78rem; --bs-badge-padding-y: .25em; --bs-badge-padding-x: .5em; }
+.queue-tab .pace { font-size: .72rem; line-height: 1rem; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.queue-tab[aria-selected="true"] { background: var(--bs-tertiary-bg); border-color: var(--bs-border-color); color: var(--bs-body-color); }
+@media (hover: hover) { .queue-tab:hover { color: var(--bs-body-color); } }
+.queue-tab:focus-visible { outline: 0; box-shadow: inset 0 0 0 .2rem rgba(var(--bs-secondary-rgb), .5); }
+.queue-panel { padding: .625rem; background: var(--bs-tertiary-bg); border: var(--bs-border-width) solid var(--bs-border-color); border-radius: .5rem; }
+/* No downloads to show (or none known yet): no tabs, nor a panel */
+.queue-col.bare :is(.queue-tabs, .queue-bar, #jobs) { display: none; }
+.queue-col.bare .queue-panel { padding: 0; background: none; border-color: transparent; }
+/* A tab's own line: how many it has, and its buttons, all of them in the middle of it (the icons on
+   whole pixels: 15 of a button's 31) */
+.queue-bar { display: flex; align-items: center; gap: .5rem; margin-bottom: .625rem; font-size: .8125rem; }
+.queue-bar > .counts { margin-right: auto; }
+.queue-bar > .btn-group { flex: none; }
+.queue-bar .btn { display: inline-flex; align-items: center; gap: .3rem; height: 1.9375rem; padding-block: 0; white-space: nowrap; }
+.queue-bar .btn > .bi { font-size: .9375rem; }
+.queue-bar .btn > .bi, .queue-bar .btn > .bi::before { display: block; line-height: 1; }
+.queue-bar .dropdown-toggle::after { margin-left: 0; vertical-align: 0; }
+.queue-bar.short .btn > span { display: none !important; } /* (no room for their words: queue.js) */
+/* On a phone, from edge to edge, the cards as wide as what's above */
+@media (max-width: 575.98px) {
+  .queue-tabs, .queue-panel { margin-inline: -.75rem; padding-inline: .75rem; }
+  .queue-panel { border-inline: 0; border-radius: 0; }
+  .queue-tab { min-width: 5.75rem; padding-inline: .6rem; }
+}
+
+#jobs { display: flex; flex-direction: column; gap: .625rem; }
+/* A job: a card of its own, framed in its status bar's color (queue.js), for that to be plainly its own.
+   Its status icon beside its title; under the icon, its eye (hide it from the queue, or show
    it again), on the line of its buttons. The icon's column is as wide as a button (.875rem, its
    padding and its border), and the body takes it in, in a column as wide (its gap is .1rem less). */
-.job { --side: calc(1.875rem + 2px); display: grid; grid-template-columns: var(--side) minmax(0, 1fr); column-gap: .5rem; padding: .4375rem .6rem 0;
-  border-bottom: 0; } /* (its status bar ends it: a line under a gray one had looked a pixel more of it) */
-@media (forced-colors: active) { .job { border-bottom: 1px solid; } } /* (its bar has no color then) */
+.job { --side: calc(1.875rem + 2px); position: relative; display: grid; grid-template-columns: var(--side) minmax(0, 1fr); column-gap: .5rem;
+  padding: .4375rem .6rem 0; background: var(--bs-body-bg); border: var(--bs-border-width) solid var(--bs-border-color); border-radius: .5rem; }
 @media (min-width: 576px) { .job { --side: calc(1.675rem + 2px); } }
-/* On top, across the card in small type (as the add form's "on … with …"): its profile; at the right,
-   its tool's chip and when it was added; then its title beside its icon, then the rest. */
+/* On top, across the card in small type (as the add form's "on … with …"): its tool's chip, and at the
+   right when it was added (its profile, its tab says); then its title beside its icon, then the rest. */
 .job .top { grid-area: 1 / 1 / 2 / -1; display: flex; align-items: center; gap: .4rem; min-width: 0; height: 1.1875rem; margin-bottom: .3125rem;
   font-size: .75rem; color: var(--bs-secondary-color); }
 .job .top .badge { font-size: inherit; --bs-badge-padding-y: .2em; --bs-badge-padding-x: .45em; }
-.job .top .proxy { flex-shrink: 1; min-width: 0; margin-right: auto; overflow: hidden; text-overflow: ellipsis; }
-.job .top .added { flex-shrink: 0; white-space: nowrap; font-variant-numeric: tabular-nums;
+.job .top .added { flex-shrink: 0; margin-left: auto; white-space: nowrap; font-variant-numeric: tabular-nums;
   text-box: trim-both cap alphabetic; translate: 0 var(--figure-shift-400, 0em); } /* (a 3's middle on its chips' middle line) */
 .job .top .tool { flex-shrink: 0; }
 /* Its tool's chip, a button for its own options and its log, tappable a little beyond its edges. Its
@@ -421,7 +475,7 @@ div.tool-head > .tool-marker { visibility: hidden; }
    odd number too, on whole pixels: so are the rows above it (their heights in sixteenths of a rem), else its
    edges and its text each went to the nearest ones, a pixel apart in some cards. */
 .job .foot { grid-area: 4 / 1 / 5 / -1; display: flex; align-items: center; column-gap: .9rem; height: 1.5625rem; margin: .25rem -.6rem 0;
-  padding-inline: .6rem; border-end-start-radius: inherit; border-end-end-radius: inherit; white-space: nowrap;
+  padding-inline: .6rem; border-radius: 0 0 calc(.5rem - var(--bs-border-width)) calc(.5rem - var(--bs-border-width)); white-space: nowrap;
   font-size: .78rem; font-variant-numeric: tabular-nums; }
 .job:has(.stats:empty) .foot { margin-top: .375rem; } /* (under its buttons: a little further) */
 .job .foot > span { text-box: trim-both cap alphabetic; padding-block: .4em; }
@@ -434,8 +488,6 @@ div.tool-head > .tool-marker { visibility: hidden; }
 [data-bs-theme="dark"] .text-gold { color: var(--bs-warning); }
 .job .stats:empty { display: none; } /* (a job's not listed yet): no gap for it under the buttons */
 .job .badge { font-size: .7rem; }
-/* A border like the site chip's, so as tall as it: stretched to it, its text sat above its middle. */
-.job .proxy { border: 1px solid var(--proxy); }
 .job .progress { height: 4px; --bs-progress-bar-transition: transform 1s linear; } /* sliding on between updates (queue.js: slide) */
 /* How far, as a scale: sliding, it lays nothing out again (by its width, each frame laid out every
    card of a long queue). */
@@ -447,8 +499,6 @@ div.tool-head > .tool-marker { visibility: hidden; }
 @keyframes bar-flow { to { transform: translateX(100%); } }
 @media (prefers-reduced-motion: reduce) { .job .progress-bar.flowing::after { display: none; } }
 @media (min-width: 576px) { .job :is(.eye, .actions) .btn { padding: .125rem .4rem; } } /* full size for fingers */
-/* A files button that can't be used, as the files couldn't be listed: it still says why, hovered or tapped. */
-.job.status-failed, .job.status-failed .foot { box-shadow: inset 3px 0 0 var(--bs-danger); }
 .min-w-0 { min-width: 0; }
 
 .files-filter { flex: 1 1 8rem; } /* beside the select and view buttons from 360px */
@@ -459,7 +509,7 @@ div.tool-head > .tool-marker { visibility: hidden; }
 .job-open { min-width: 0; color: inherit; text-decoration: none; }
 .job-open .title { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .job.job-clickable { cursor: pointer; }
-@media (hover: hover) { .job.job-clickable:hover { background-color: var(--bs-tertiary-bg); } }
+@media (hover: hover) { .job.job-clickable:hover { background-color: color-mix(in srgb, var(--bs-tertiary-bg) 55%, var(--bs-body-bg)); } }
 .job-copy { flex-shrink: 0; color: var(--bs-secondary-color); }
 .job-copy:hover, .job-copy:focus-visible { color: var(--bs-body-color); }
 /* A download's options (#job-sheet): under its tool's, a line of its own for new files (how often; when

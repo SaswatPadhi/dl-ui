@@ -119,28 +119,43 @@
         </form>
       </section>
 
-      <section class="col-lg-7 queue-col">
-        <!-- Pause and Resume every download it shows; Clear the done ones, and Sort them. On a phone, the
-             buttons' icons alone, so that they fit beside the title -->
-        <div class="d-flex flex-wrap align-items-center justify-content-between row-gap-2 mb-2">
+      <section class="col-lg-7 queue-col bare">
+        <!-- Of every download it shows: the free space and their speed, and how many there are, by status -->
+        <div class="queue-head">
           <h2 class="h5 mb-0">Queue</h2>
-          <div class="d-flex gap-2">
-            <div class="btn-group btn-group-sm" role="group" aria-label="Every download">
+          <div class="queue-info">
+            <div id="queue-totals"></div>
+            <div id="queue-counts" class="counts"></div>
+          </div>
+        </div>
+        <div id="paused-banner" class="alert alert-warning py-2 small d-none" role="status"></div>
+        <div id="volume-banner" class="alert alert-warning alert-dismissible py-2 small d-none" role="status">
+          <span class="text"></span>
+          <button type="button" class="btn-close" aria-label="Don't show this again"></button>
+        </div>
+        <!-- A tab for each profile with downloads, its chip and its speed (queue.js); in its panel, how many it
+             has, Pause and Resume for all of them, Clear for the done ones and their Sort (on a phone, the
+             buttons' icons alone), and their cards -->
+        <div id="queue-tabs" class="queue-tabs" role="tablist" aria-label="Proxy profiles"></div>
+        <div id="queue-panel" class="queue-panel" role="tabpanel">
+          <div class="queue-bar">
+            <div id="tab-counts" class="counts"></div>
+            <div class="btn-group btn-group-sm" role="group" aria-label="This profile's downloads">
               <button id="pause-btn" class="btn btn-outline-secondary" type="button" aria-label="Pause all"
-                title="Pause every download: each keeps what it has"><i class="bi bi-pause-fill" aria-hidden="true"></i><span
-                class="d-none d-sm-inline"> Pause All</span></button>
+                title="Pause this profile's downloads: each keeps what it has"><i class="bi bi-pause-fill" aria-hidden="true"></i><span
+                class="d-none d-sm-inline">Pause all</span></button>
               <button id="resume-btn" class="btn btn-outline-secondary" type="button" aria-label="Resume all"
-                title="Resume every paused download"><i class="bi bi-play-fill" aria-hidden="true"></i><span
-                class="d-none d-sm-inline"> Resume All</span></button>
+                title="Resume this profile's paused downloads"><i class="bi bi-play-fill" aria-hidden="true"></i><span
+                class="d-none d-sm-inline">Resume all</span></button>
             </div>
-            <div class="btn-group btn-group-sm" role="group" aria-label="The queue">
+            <div class="btn-group btn-group-sm" role="group" aria-label="This profile's list">
               <button id="clear-btn" class="btn btn-outline-secondary" type="button" aria-label="Clear done"
-                title="Remove completed and cancelled jobs"><i class="bi bi-check2-all" aria-hidden="true"></i><span
-                class="d-none d-sm-inline"> Clear done</span></button>
+                title="Remove this profile's completed and cancelled jobs"><i class="bi bi-check2-all" aria-hidden="true"></i><span
+                class="d-none d-sm-inline">Clear done</span></button>
               <div class="btn-group btn-group-sm" role="group">
                 <button id="sort-btn" class="btn btn-outline-secondary dropdown-toggle" type="button" data-bs-toggle="dropdown"
-                  aria-expanded="false" aria-label="Sort" title="Sort the queue"><i class="bi bi-sort-down" aria-hidden="true"></i><span
-                  class="d-none d-sm-inline"> Sort</span></button>
+                  aria-expanded="false" aria-label="Sort" title="Sort this profile's downloads"><i class="bi bi-sort-down" aria-hidden="true"></i><span
+                  class="d-none d-sm-inline">Sort</span></button>
                 <!-- Each sort's arrow before it, the chosen one's: the way it sorts (chosen again, the other way
                      round); the sorts by name -->
                 <ul id="sort-menu" class="dropdown-menu dropdown-menu-end">
@@ -154,20 +169,10 @@
               </div>
             </div>
           </div>
-          <div class="queue-info w-100 small text-body-secondary">
-            <div id="queue-counts" class="text-truncate"></div>
-            <div id="queue-totals" class="text-truncate"></div>
-            <div id="queue-widest" aria-hidden="true"></div>
+          <div id="jobs"></div>
+          <div id="empty" class="text-center text-body-secondary small py-5 d-none">
+            <i class="bi bi-inbox fs-3 d-block mb-1"></i><span id="empty-text">Nothing here yet. Paste a link to get started.</span>
           </div>
-        </div>
-        <div id="paused-banner" class="alert alert-warning py-2 small d-none" role="status"></div>
-        <div id="volume-banner" class="alert alert-warning alert-dismissible py-2 small d-none" role="status">
-          <span class="text"></span>
-          <button type="button" class="btn-close" aria-label="Don't show this again"></button>
-        </div>
-        <div id="jobs" class="list-group shadow-sm"></div>
-        <div id="empty" class="text-center text-body-secondary small py-5 d-none">
-          <i class="bi bi-inbox fs-3 d-block mb-1"></i><span id="empty-text">Nothing here yet. Paste a link to get started.</span>
         </div>
       </section>
     </div>

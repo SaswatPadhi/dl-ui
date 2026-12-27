@@ -1,4 +1,5 @@
-// The job list: one card per job, kept in sync with SSE events. No pagination. Waiting jobs say
+// The queue: a tab for each proxy profile with downloads, with its speed; in its panel, how many it has, what
+// acts on all of them, and a card for each, kept in sync with SSE events. No pagination. Waiting jobs say
 // where they are in line (they start oldest first), and any of them can go first. A tap on a card's
 // buttons soon after one on them, which changed them, is a double tap's second: it doesn't land on
 // the button that took the first one's place (Remove, where Cancel was). A job's title opens its file
@@ -22,10 +23,13 @@ import {
 } from "./util.js";
 
 const list = $("#jobs");
-const nodes = new Map(); // job id -> element
+const nodes = new Map(); // job id -> its card, made as its tab is first opened
 let showHidden = storage.get("dlui.queue.showHidden", false); // hidden jobs shown too (the eye above, open)
-/** Whether a job's card is in the queue. */
+/** Whether a job is in the queue: in its profile's tab. */
 const inQueue = (job) => showHidden || !job.hidden;
+let open = null; // the profile whose tab is open (none while there are no tabs)
+/** Whether a job's card is in the open tab's panel. */
+const inTab = (job) => job.proxy === open && inQueue(job);
 
 // Each status's icon, its color, its name, and its status bar's color, the same
 const STATUS = {
@@ -472,9 +476,9 @@ function render(job) {
     el.innerHTML = CARD;
     nodes.set(job.id, el);
   }
-  const [icon, color, label] = statusOf(job);
+  const [icon, color, label, tone] = statusOf(job);
   const how = pick(job);
-  el.className = `list-group-item job status-${job.status}${how ? " job-clickable" : ""}`;
+  el.className = `job status-${job.status} border-${tone}-subtle${how ? " job-clickable" : ""}`; // (framed in its bar's color)
   el.dataset.id = job.id;
   if (how) {
     el.dataset.open = how;
@@ -498,15 +502,14 @@ function render(job) {
   const copy = `<button type="button" class="copy-link job-copy" data-action="copy" data-id="${job.id}"
     title="Copy the link" aria-label="Copy the link"><i class="bi bi-copy small"></i></button>`;
   put(el.querySelector(".head"), `<span class="job-name">${copy}${opens}${added}</span>`);
-  // Above it: its profile (Direct's too: red, your own address); at the right, its tool's chip, which
-  // opens its own options and its log, and when it was added (today's: the time alone).
-  const via = proxyBadge(profile(job.proxy));
+  // Above it: its tool's chip, which opens its own options and its log; at the right, when it was added
+  // (today's: the time alone). (Its profile, its tab says.)
   const when = esc(stamp(job.added_at));
   const toolText = esc(toolName(job.tool));
   const tool = `<button type="button" class="badge rounded-pill tool tool-${esc(job.tool)} job-tool" data-action="options"
     data-id="${esc(job.id)}" title="Options and log" aria-label="${toolText}: options and log" aria-haspopup="dialog"><i
     class="bi bi-gear" aria-hidden="true"></i>${toolText}</button>`;
-  put(el.querySelector(".top"), `${via}${tool}
+  put(el.querySelector(".top"), `${tool}
     <span class="added" title="Added ${esc(addedAt(job.added_at))}"><span class="visually-hidden">Added </span>${when}</span>`);
   // Under its status icon, its eye: open, it hides the job from the queue; shut (a hidden job, shown as
   // the navbar's eye is open), it shows it again.
@@ -527,44 +530,68 @@ function render(job) {
 
 /** Whether Clear removes a job: a completed or cancelled one, not hidden (kept, out of sight). */
 const clears = (job) => (job.status === "completed" || job.status === "cancelled") && !job.hidden;
-/** Whether Pause All pauses a job, and Resume All resumes it (one getting files now: counted as paused). */
+/** Whether Pause all pauses a job, and Resume all resumes it (one getting files now: counted as paused). */
 const pauses = (job) => ACTIVE.has(job.status) && !lightning(job);
 const resumes = (job) => job.status === "paused" || lightning(job);
 
-/** Pause All and Resume All, as there's anything to pause or resume among the jobs ``shown`` (the queue,
- * held: Resume, to carry on). */
-function allButtons(shown = [...state.jobs.values()].filter(inQueue)) {
+/** The open tab's buttons, as there's anything to pause, resume, clear or sort among its jobs (``shown``; the
+ * queue, held: Resume, to carry on). */
+function tabButtons(shown = [...state.jobs.values()].filter(inTab)) {
   $("#pause-btn").disabled = !shown.some(pauses);
   $("#resume-btn").disabled = !shown.some(resumes) && !state.queue.paused;
+  $("#clear-btn").disabled = !shown.some(clears);
+  $("#sort-btn").disabled = !shown.length;
+}
+
+/** How many of ``jobs`` there are of each status, as markup, each in its status icon's color (queued and
+ * cancelled: gray, as the rest; paused, a darker yellow, as text): its icon, the number and its word (app.css
+ * shows the icon or the word). */
+const WORDS = { captcha: "captcha", running: "running", queued: "queued", paused: "paused", completed: "done", failed: "failed", cancelled: "cancelled" };
+function countsHtml(jobs) {
+  const counts = {};
+  for (const job of jobs) {
+    const status = lightning(job) ? "paused" : needsYou(job) ? "captcha" : job.status;
+    counts[status] = (counts[status] || 0) + 1;
+  }
+  return Object.entries(WORDS).filter(([status]) => counts[status]).map(([status, word]) => {
+    const [icon, color] = status === "captcha" ? CAPTCHA : STATUS[status];
+    const n = counts[status], said = status === "captcha" && n > 1 ? "captchas" : word;
+    return `<span class="count ${status === "paused" ? "text-gold" : color}" title="${n} ${said}"><i class="bi ${icon} ${color}"
+      aria-hidden="true"></i><span class="n">${n}</span><span class="word"> ${said}</span></span>`;
+  }).join(" ");
 }
 
 function renderHeader() {
-  const c = { captcha: 0, running: 0, queued: 0, paused: 0, completed: 0, failed: 0, cancelled: 0 };
   const jobs = [...state.jobs.values()];
-  const shown = jobs.filter(inQueue);
-  for (const job of shown) {
-    const status = lightning(job) ? "paused" : needsYou(job) ? "captcha" : job.status;
-    c[status] = (c[status] || 0) + 1;
-  }
-  // Each in its status icon's color (queued and cancelled: gray, as the rest of the line; paused,
-  // a darker yellow, as text; on phones, its status icon stands in for the word)
-  const words = { captcha: c.captcha === 1 ? "captcha" : "captchas", running: "running", queued: "queued", paused: "paused", completed: "done", failed: "failed", cancelled: "cancelled" };
-  const icons = { captcha: CAPTCHA, ...STATUS };
-  const ink = (status) => (status === "paused" ? "text-gold" : icons[status][1]);
-  $("#queue-counts").innerHTML = Object.entries(words).filter(([status]) => c[status])
-    .map(([status, word]) => {
-      const [icon, iconColor] = icons[status];
-      return `<span class="${ink(status)}" title="${c[status]} ${word}"><i class="bi ${icon} ${iconColor} d-sm-none me-1" aria-hidden="true"></i>${c[status]}<span class="d-none d-sm-inline"> ${word}</span><span class="visually-hidden d-sm-none"> ${word}</span></span>`;
-    }).join(" · ");
-  $("#clear-btn").disabled = !jobs.some(clears);
-  allButtons(shown);
-  const hidden = jobs.length - jobs.filter((job) => !job.hidden).length;
-  $("#empty").classList.toggle("d-none", shown.length > 0);
+  const shown = jobs.filter(inQueue), mine = shown.filter(inTab);
+  renderTotals(); // (first: there's no panel to fit anything in without a tab)
+  put($("#queue-counts"), countsHtml(shown));
+  put($("#tab-counts"), countsHtml(mine));
+  fit();
+  tabButtons(mine);
+  $("#empty").classList.toggle("d-none", mine.length > 0);
   // (all hidden: how many, the eye above says)
   $("#empty-text").textContent = jobs.length ? "No downloads to show." : "Nothing here yet. Paste a link to get started.";
-  renderEye(hidden);
-  renderTotals();
+  renderEye(jobs.filter((job) => job.hidden).length);
 }
+
+/** The queue's counts in words, and the tab's buttons with theirs, wherever that fits on a line (the tab's counts
+ * beside its buttons); else, as on a phone, by their icons alone. */
+function fit() {
+  const all = $("#queue-counts"), bar = $(".queue-bar"), mine = $("#tab-counts");
+  all.classList.remove("short");
+  bar.classList.remove("short");
+  const long = all.scrollWidth > all.clientWidth;
+  const wraps = mine.lastElementChild?.offsetTop > mine.firstElementChild?.offsetTop;
+  all.classList.toggle("short", long);
+  bar.classList.toggle("short", wraps);
+}
+let queueWidth = 0;
+new ResizeObserver(([entry]) => {
+  if (entry.contentRect.width === queueWidth) return; // (its height changes with its lines)
+  queueWidth = entry.contentRect.width;
+  fit();
+}).observe($(".queue-info"));
 
 /** The eye above: open while hidden jobs are shown too, shut while they aren't; how many there are. */
 function renderEye(hidden) {
@@ -579,50 +606,130 @@ function renderEye(hidden) {
   badge.classList.toggle("d-none", !hidden);
 }
 
-/** Free space in /downloads, and while downloads run, their speed together: each after its icon. And,
- * unseen, as wide as they get while downloads run or wait: with the speed at its widest. */
+/** How fast ``jobs`` come, together. */
+const pace = (jobs) => jobs.reduce((sum, job) => sum + (job.status === "running" ? job.stats?.speed || 0 : 0), 0);
+
+/** Free space in /downloads, and while downloads run, their speed together, each after its icon; and each
+ * profile's, in its tab. */
 function renderTotals() {
   const { free, total } = state.queue;
-  const parts = [];
+  const jobs = [...state.jobs.values()], rate = pace(jobs);
   const shown = (icon, label, text) => `<span title="${label}"><i class="bi ${icon}" role="img" aria-label="${label}"></i> ${text}</span>`;
-  if (free != null && total) {
-    parts.push(shown("bi-hdd", "Free space", `${bytes(free)} (${Math.round((100 * free) / total)}%) free`));
-  }
-  const jobs = [...state.jobs.values()];
-  const running = jobs.filter((job) => job.status === "running");
-  const rate = running.reduce((sum, job) => sum + (job.stats?.speed || 0), 0);
-  const speed = (text) => shown("bi-arrow-down", "Overall speed", `${text}/s`);
-  $("#queue-totals").innerHTML = [...parts, ...(rate > 0 ? [speed(bytes(rate))] : [])].join(" · "); // (none while they start)
-  const busy = running.length > 0 || (!state.queue.paused && jobs.some((job) => job.status === "queued"));
-  $("#queue-widest").innerHTML = busy ? [...parts, speed("0000\u00a0MB")].join(" · ") : ""; // (bytes()'s widest)
-  fitInfo();
+  put($("#queue-totals"), [
+    free != null && total && shown("bi-hdd", "Free space", `${bytes(free)} (${Math.round((100 * free) / total)}%) free`),
+    rate > 0 && shown("bi-arrow-down", "Overall speed", `${bytes(rate)}/s`), // (none while they start)
+  ].filter(Boolean).join(" · "));
+  renderTabs(jobs);
 }
 
-/** The counts and the free space on one line when they fit, else on two: with room for the speed
- *  while downloads run or wait, so that it doesn't move what's below as it comes and goes and its
- *  digits change; back on one once there's room to spare (a letter or two), so that a count's
- *  growing a digit doesn't either. Each as wide as it shows: on phones, a count's word is there for
- *  screen readers alone. */
-function fitInfo() {
-  const info = $(".queue-info");
-  const wide = (el) => (el.firstElementChild
-    ? el.lastElementChild.getBoundingClientRect().right - el.firstElementChild.getBoundingClientRect().left : 0);
-  const style = getComputedStyle(info);
-  const totals = Math.max(wide($("#queue-totals")), wide($("#queue-widest")));
-  const room = info.getBoundingClientRect().width - wide($("#queue-counts")) - (parseFloat(style.columnGap) || 0) - totals;
-  if (room < 0) info.classList.add("apart");
-  else if (room >= parseFloat(style.fontSize)) info.classList.remove("apart");
+// --- the tabs ---
+
+const strip = $("#queue-tabs");
+const tabs = new Map(); // profile id -> its tab
+
+/** The profiles that have a tab: those with downloads in the queue, in the proxy picker's order (those since
+ * deleted, last); and the open one, though its downloads have gone meanwhile, till another is opened. */
+function tabbed() {
+  const has = new Set();
+  for (const job of state.jobs.values()) if (inQueue(job)) has.add(job.proxy);
+  if (!has.size) return [];
+  const known = state.proxies.profiles.map((p) => p.id);
+  return [...known.filter((id) => has.has(id) || id === open), ...[...has].filter((id) => !known.includes(id))];
 }
-let infoWidth = 0;
-new ResizeObserver(([entry]) => {
-  if (entry.contentRect.width === infoWidth) return; // (its height changes with its lines)
-  infoWidth = entry.contentRect.width;
-  fitInfo();
-}).observe($(".queue-info"));
+
+/** See to it that a tab's open, if there are any: the one that is; else the one opened last in this browser, the
+ * default profile's, or the first. */
+function settle() {
+  const ids = tabbed();
+  if (!ids.includes(open)) open = [storage.get("dlui.queue.tab", null), state.proxies.default, ids[0]].find((id) => ids.includes(id)) ?? null;
+}
+
+/** What a profile's tab says: its chip, and under it how fast its downloads (``jobs``) come, "Idle" while none
+ * runs; and that one needs the user, for its captcha. */
+function tabHtml(id, jobs) {
+  const speed = jobs.some((job) => job.status === "running")
+    ? `<i class="bi bi-arrow-down" role="img" aria-label="Speed"></i> ${bytes(pace(jobs))}/s` : "Idle";
+  const asks = jobs.some((job) => inQueue(job) && needsYou(job))
+    ? ' <i class="bi bi-puzzle-fill text-primary ms-1" role="img" aria-label="Captcha needed" title="Captcha needed"></i>' : "";
+  return `${proxyBadge(profile(id))}<span class="pace">${speed}${asks}</span>`;
+}
+
+/** Draw the tabs, as far as they changed: made once each, so that they stay under the finger. */
+function renderTabs(jobs) {
+  const ids = tabbed();
+  let moved = false; // (else nothing's read of the layout: speeds change all the time)
+  for (const [id, tab] of tabs) {
+    if (ids.includes(id)) continue;
+    tab.remove();
+    tabs.delete(id);
+    moved = true;
+  }
+  ids.forEach((id, i) => {
+    let tab = tabs.get(id);
+    if (!tab) {
+      tab = Object.assign(document.createElement("button"), { type: "button", className: "queue-tab", id: `queue-tab-${id}` });
+      tab.dataset.proxy = id;
+      tab.setAttribute("role", "tab");
+      tab.setAttribute("aria-controls", "queue-panel");
+      tabs.set(id, tab);
+    }
+    put(tab, tabHtml(id, jobs.filter((job) => job.proxy === id)));
+    if (tab.getAttribute("aria-selected") !== `${id === open}`) {
+      tab.setAttribute("aria-selected", id === open);
+      tab.tabIndex = id === open ? 0 : -1; // (the others: by the arrows)
+      if (id === open) $("#queue-panel").setAttribute("aria-labelledby", tab.id);
+    }
+    if (strip.children[i] === tab) return;
+    strip.insertBefore(tab, strip.children[i] || null);
+    moved = true;
+  });
+  $(".queue-col").classList.toggle("bare", !ids.length);
+  if (moved) fade();
+}
+
+/** Open a profile's tab (in this browser, from now on): its downloads' cards in the panel. */
+function openTab(id) {
+  storage.set("dlui.queue.tab", id);
+  if (id === open) return;
+  open = id;
+  reorder();
+  const tab = tabs.get(id), room = 40; // (whole, and past where the strip fades out)
+  if (!tab) return;
+  const over = tab.offsetLeft + tab.offsetWidth + room - strip.clientWidth;
+  strip.scrollLeft = Math.min(Math.max(strip.scrollLeft, over), tab.offsetLeft - room);
+}
+
+/** Fade the strip out where there are more tabs than fit. */
+function fade() {
+  const { scrollLeft, clientWidth, scrollWidth } = strip;
+  strip.classList.toggle("before", scrollLeft > 1);
+  strip.classList.toggle("after", scrollLeft + clientWidth < scrollWidth - 1);
+}
+strip.addEventListener("scroll", fade, { passive: true });
+new ResizeObserver(fade).observe(strip);
+strip.addEventListener("wheel", (ev) => { // (a mouse's wheel only goes up and down)
+  const was = strip.scrollLeft;
+  if (!ev.deltaX) strip.scrollLeft += ev.deltaY * (ev.deltaMode ? 16 : 1);
+  if (strip.scrollLeft !== was) ev.preventDefault();
+}, { passive: false });
+
+strip.addEventListener("click", (ev) => {
+  const tab = ev.target.closest("[data-proxy]");
+  if (tab) openTab(tab.dataset.proxy);
+});
+strip.addEventListener("keydown", (ev) => {
+  const all = [...strip.children], at = all.indexOf(document.activeElement);
+  const to = { ArrowLeft: at - 1, ArrowRight: at + 1, Home: 0, End: -1 }[ev.key];
+  if (at < 0 || to === undefined) return;
+  ev.preventDefault();
+  const tab = all.at(to % all.length);
+  tab.focus();
+  openTab(tab.dataset.proxy);
+});
 
 function renderQueueState() {
   const q = state.queue;
-  allButtons();
+  tabButtons();
   const banner = $("#paused-banner");
   banner.classList.toggle("d-none", !q.paused);
   banner.innerHTML = q.paused
@@ -652,22 +759,28 @@ $("#volume-banner .btn-close").addEventListener("click", () => {
   banner.classList.add("d-none");
 });
 
-/** Redraw the waiting cards whose place in line changed. */
-function relined() {
-  for (const id of lineUp()) if (state.jobs.has(id)) render(state.jobs.get(id));
+/** Draw again those of these jobs' cards that are made (the others, as their tab's first opened). */
+function redraw(jobs) {
+  for (const job of jobs) if (job && nodes.has(job.id)) render(job);
 }
 
-/** Put cards in display order; drop cards of removed jobs, and take hidden ones' out of the list (kept,
- * to come back as they are; out of it, not hidden in it, so that the list's first and last cards are
- * those shown). */
+/** Redraw the waiting cards whose place in line changed. */
+function relined() {
+  redraw(lineUp().map((id) => state.jobs.get(id)));
+}
+
+/** Put the open tab's cards in display order; drop cards of removed jobs, and take the other tabs' and hidden
+ * ones' out of the list (kept, to come back as they are; out of it, not hidden in it: a long queue's cards take
+ * a phone seconds to lay out). */
 function reorder() {
+  settle();
   for (const [id, el] of nodes) { // (first: those after them needn't move, which loses the focus)
     if (!state.jobs.has(id)) {
       drop(el);
       nodes.delete(id);
-    } else if (!inQueue(state.jobs.get(id))) el.remove();
+    } else if (!inTab(state.jobs.get(id))) el.remove();
   }
-  sortedJobs().filter(inQueue).forEach((job, i) => {
+  sortedJobs().filter(inTab).forEach((job, i) => {
     const el = nodes.get(job.id) || render(job);
     if (list.children[i] !== el) list.insertBefore(el, list.children[i] || null);
   });
@@ -676,20 +789,20 @@ function reorder() {
 
 function renderAll() {
   lineUp();
-  for (const job of state.jobs.values()) render(job);
+  redraw(state.jobs.values());
   reorder();
 }
 
 // What can wait for the next frame, so that a burst of events (hundreds of links added at once,
-// many downloads' progress) costs one each: the cards' order, the header's counts and the totals,
-// whose fitting on one line reads the layout (which, after each event, laid out all the cards).
+// many downloads' progress) costs one each: the cards' order, the header's counts (whose fitting on
+// one line reads the layout: after each event, it laid out all the cards), and the speeds.
 const ORDER = 1, HEADER = 2, TOTALS = 4;
 let due = 0;
 function soon(what) {
-  if (!due) requestAnimationFrame(redraw);
+  if (!due) requestAnimationFrame(catchUp);
   due |= what;
 }
-function redraw() {
+function catchUp() {
   const what = due;
   due = 0;
   if (what & ORDER) reorder(); // (the header too)
@@ -760,21 +873,22 @@ async function hide(job, keyed) {
 $("#hidden-btn").addEventListener("click", () => {
   showHidden = !showHidden;
   storage.set("dlui.queue.showHidden", showHidden);
-  for (const job of state.jobs.values()) if (job.hidden) render(job); // (their eyes: shut)
+  redraw([...state.jobs.values()].filter((job) => job.hidden)); // (their eyes: shut)
   reorder();
 });
 
-// Pause All, Resume All: every download the queue shows (hidden ones too, while they're shown)
+// Pause all, Resume all: every download the open tab shows (hidden ones too, while they're shown)
 for (const [button, what] of [["#pause-btn", "pause"], ["#resume-btn", "resume"]]) {
   $(button).addEventListener("click", () => {
-    const ids = [...state.jobs.values()].filter(inQueue).map((job) => job.id);
+    const ids = [...state.jobs.values()].filter(inTab).map((job) => job.id);
     api(`/jobs/${what}`, { method: "POST", body: { ids } }).catch((e) => toast(e.message));
   });
 }
 
 $("#clear-btn").addEventListener("click", async () => {
-  const done = [...state.jobs.values()].filter(clears);
-  if (done.length && await mayRemove(done)) api("/jobs/clear", { method: "POST" }).catch((e) => toast(e.message));
+  const done = [...state.jobs.values()].filter((job) => inTab(job) && clears(job));
+  if (!done.length || !await mayRemove(done)) return;
+  api("/jobs/clear", { method: "POST", body: { ids: done.map((job) => job.id) } }).catch((e) => toast(e.message));
 });
 
 /** Removing jobs from the list asks first only if some of them look for new files, which they won't
@@ -794,10 +908,10 @@ async function mayRemove(jobs) {
     { ok: "Remove", danger: true });
 }
 
-// Sort: a menu of sorts (by name in it), as the file picker's buttons are. Each orders the queue as
-// it's chosen (what happens to the jobs after doesn't move them, and new ones come on top), the way
+// Sort: a menu of sorts (by name in it), as the file picker's buttons are. Each orders the open tab's jobs as
+// it's chosen (what happens to them after doesn't move them, and new ones come on top), the way
 // it's first done: A to Z by name or by tool, else downloading, the newest or the largest
-// first. The one chosen last, the queue's (on every device), is marked, its arrow the way it sorts:
+// first. The one chosen last, the profile's (on every device), is marked, its arrow the way it sorts:
 // chosen again, the other way round. By tool, each one's are sorted as the sort chosen
 // before had them (by name if none was).
 const SORTS = { status: "desc", added: "desc", saved: "desc", name: "asc", size: "desc", tool: "asc" };
@@ -809,18 +923,19 @@ const SORT_TITLES = {
   size: { desc: "Largest first", asc: "Smallest first" },
   tool: { asc: "Tool, A to Z", desc: "Tool, Z to A" },
 };
-/** The queue's sort: the one chosen last; none chosen yet, Added, the newest first, if the queue is in
- * that order (it is till it's sorted, new ones going on top, links added at once as given: by when
- * added, they tie), but an old one's, as it was shown before there were sorts. */
-function queueSort() {
-  if (state.queue.sort) return state.queue.sort;
-  const jobs = sortedJobs();
+/** The open tab's sort: the one chosen last there, or for all; none chosen yet, Added, the newest first, if
+ * its jobs are in that order (they are till they're sorted, new ones going on top, links added at once as given:
+ * by when added, they tie), but an old queue's, as it was shown before there were sorts. */
+function tabSort() {
+  const chosen = state.queue.sorts?.[open] || state.queue.sort;
+  if (chosen) return chosen;
+  const jobs = sortedJobs().filter((job) => job.proxy === open);
   return jobs.every((job, i) => !i || jobs[i - 1].added_at >= job.added_at) ? { by: "added", order: "desc" } : null;
 }
 
-/** The sorts in their menu: the queue's marked, each's arrow the way it sorts (or would, chosen). */
+/** The sorts in their menu: the open tab's marked, each's arrow the way it sorts (or would, chosen). */
 function showSort() {
-  const sort = queueSort();
+  const sort = tabSort();
   for (const item of $("#sort-menu").querySelectorAll("[data-sort]")) {
     const key = item.dataset.sort;
     const on = sort?.by === key;
@@ -837,9 +952,9 @@ $("#sort-menu").addEventListener("click", (ev) => {
   const item = ev.target.closest("[data-sort]");
   if (!item) return;
   const by = item.dataset.sort;
-  const sort = queueSort();
+  const sort = tabSort();
   const order = sort?.by !== by ? SORTS[by] : sort.order === "desc" ? "asc" : "desc";
-  api("/jobs/sort", { method: "POST", body: { by, order } }).catch((e) => toast(e.message));
+  api("/jobs/sort", { method: "POST", body: { by, order, proxy: open } }).catch((e) => toast(e.message));
 });
 
 on("jobs", () => {
@@ -851,8 +966,9 @@ on("job", ({ job, prev }) => {
   const moved = !prev || prev.status !== job.status || prev.retry_at !== job.retry_at || prev.created_at !== job.created_at
     || !prev.solve !== !job.solve;
   if (moved) relined(); // (others' places in line, and its own)
-  render(job);
-  if (!prev || prev.hidden !== job.hidden) soon(ORDER); // a new job: on top; one hidden: out of the list
+  redraw([job]);
+  // A new job: on top, in its tab; one hidden: out of the list; one retried through another profile: in its tab
+  if (!prev || prev.hidden !== job.hidden || prev.proxy !== job.proxy) soon(ORDER);
   else if (prev.status !== job.status || lightning(prev) !== lightning(job) || needsYou(prev) !== needsYou(job)) soon(HEADER); // it stays where it is
   else soon(TOTALS); // its speed
 });
@@ -860,7 +976,7 @@ on("job_removed", (id) => { // that card alone: the others stay as they are (a m
   if (nodes.has(id)) drop(nodes.get(id));
   nodes.delete(id);
   relined();
-  soon(HEADER);
+  soon(ORDER); // (its tab may go with it)
 });
 on("order", () => {
   relined(); // (jobs added in the same second: in line as shown)
@@ -870,8 +986,11 @@ on("queue", () => {
   renderQueueState();
   soon(TOTALS); // the free space
 });
-on("proxies", renderAll); // names and retry menus
+on("proxies", renderAll); // names, retry menus, and the tabs' order
 on("tools", renderAll);
+on("added", (jobs) => { // (seen at once: the tab of one of them, unless one's open)
+  if (!jobs.some((job) => job.proxy === open)) openTab(jobs[0].proxy);
+});
 
 // Today's times are the time alone (when a card was added, when it finished): drawn again with their
 // day once it's over, at midnight, or as the page is seen again after it (a computer asleep, say).
@@ -879,7 +998,7 @@ let today = new Date().toDateString();
 function redate() {
   if (new Date().toDateString() === today) return;
   today = new Date().toDateString();
-  for (const job of state.jobs.values()) render(job);
+  redraw(state.jobs.values());
 }
 function atMidnight() {
   const now = new Date();

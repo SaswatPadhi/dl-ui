@@ -14,7 +14,7 @@ import { linkBox } from "./linkbox.js";
 import { hasLink, LINK, SCHEMES, withScheme } from "./links.js";
 import { openLink, settle } from "./linksheet.js";
 import { inSettings, optionControls } from "./options.js";
-import { on, profile, proxyBadge, state, toolBadge, toolName } from "./state.js";
+import { emit, on, profile, proxyBadge, state, toolBadge, toolName } from "./state.js";
 import { $, api, debounce, esc, storage, toast } from "./util.js";
 
 const KEY = "dlui.form.v1";
@@ -367,6 +367,7 @@ async function submit(ev, paused = false) {
       }
     }
     if (!jobs.length) throw new Error("Already in the queue");
+    emit("added", jobs);
     const left = found.length - jobs.length; // given twice, or in the queue already
     const notes = [left && `${left} left out: already in the queue, or given twice`,
       other.length && `${plural(other.length, "line")} without a link left in the box`].filter(Boolean);

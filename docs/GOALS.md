@@ -58,7 +58,7 @@ Downloading from the web to a home server, from a phone as easily as from a desk
 
 ## Next
 
-- **3.9:** files shared on cloud storage and file hosts, with cyberdrop-dl.
+- **3.9:** files shared on cloud storage and file hosts, with cyberdrop-dl; a tab for each profile in the queue.
 - **Ideas** (nothing promised): per-site proxy rules; a profile's health, and a queue held while it's down; fallback profiles; presets (*Music: m4a, Direct*); subscriptions; a share target, an iOS Shortcut, a bookmarklet; notifications (ntfy, Apprise, a webhook); more tools as plugins (aria2c, spotdl, gdown, wget); cookie files uploaded in Settings.
 
 ## Decisions
@@ -73,8 +73,9 @@ Downloading from the web to a home server, from a phone as easily as from a desk
 
 **The queue**
 - **Retries.** As often, and as far apart, as Settings says (3 times, 5 minutes apart, at first; or with no end), unless the error is permanent; 403 is temporary (rate limits); an interrupted run isn't a try.
-- **Pause All, Resume All**: every download the queue shows, running ones too; they carry on where they were.
-- **Queue order.** Jobs stay where they are, new ones on top; only Sort moves them (by status, when added or saved, name, size or tool, either way), as the file picker's files stay put as they change until an order is chosen. Sort marks the one chosen last, kept by the server, so every device shows the same.
+- **A tab for each profile** with downloads: its speed, its counts, and the buttons for all of them. No tab for everything: the queue's head sums it up.
+- **Pause all, Resume all**: every download the tab shows, running ones too; they carry on where they were.
+- **Queue order.** Jobs stay where they are, new ones on top; only Sort moves them, a profile's among themselves (by status, when added or saved, name, size or tool, either way), as the file picker's files stay put as they change until an order is chosen. Sort marks the one chosen last, kept by the server, so every device shows the same.
 - **Downloads at once.** A setting, overall and per profile, changed while dl-ui runs.
 - **One job per link and tool.** Links are the same by the ids yt-dlp's extractors find in them, else by host, path and query without trackers.
 - **A new choice restarts the tool**, partial files resuming, rather than a run per file.

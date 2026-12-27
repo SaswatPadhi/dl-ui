@@ -43,17 +43,17 @@ def card(job: str) -> str:
 
 
 def test_a_card_its_eye_under_its_status_its_way_out_last(page):
-    """On top, its profile, its tool's chip (its icon and its name) and when it was added; its eye
+    """On top, its tool's chip (its icon and its name) and when it was added; its eye
     under its status icon; its way out the last of its buttons, a little apart: Cancel. Cancelled,
     from keys: Remove there, in red, and the focus on Retry, the first, not on it."""
     job = card(add(page))
     page.wait_for_selector(f"{job} .job-tool")
     top = page.evaluate(
         """(job) => [...document.querySelector(`${job} .top`).children].map((e) =>
-             ['proxy', 'job-tool', 'added'].find((c) => e.classList.contains(c)) || e.className)""",
+             ['job-tool', 'added'].find((c) => e.classList.contains(c)) || e.className)""",
         job,
     )
-    assert top == ["proxy", "job-tool", "added"]
+    assert top == ["job-tool", "added"]
     assert page.inner_text(f"{job} .job-tool") == "yt-dlp"
     eye = page.evaluate(RECT, f"{job} .eye [data-action='hide']")
     icon = page.evaluate(RECT, f"{job} .status-icon")
@@ -279,7 +279,7 @@ MARKED = """() => [...document.querySelectorAll('#sort-menu [data-sort].active')
 
 
 def test_the_sort_menu_marks_added_till_a_sort_is_chosen(page):
-    """Till a sort is chosen, the Sort menu marks Added, the newest first: the queue's order (new
+    """Till a sort is chosen, a tab's Sort menu marks Added, the newest first: its order (new
     ones on top, links added at once in the order given); chosen again, the other way round."""
     page.evaluate(
         """async () => { await fetch('api/jobs', {method: 'POST',
@@ -293,7 +293,7 @@ def test_the_sort_menu_marks_added_till_a_sort_is_chosen(page):
     assert page.evaluate(MARKED) == [["added", "bi bi-arrow-down"]]
     with page.expect_request(lambda r: r.url.endswith("/api/jobs/sort")) as sort:
         page.click("#sort-menu [data-sort='added']")
-    assert sort.value.post_data_json == {"by": "added", "order": "asc"}
+    assert sort.value.post_data_json == {"by": "added", "order": "asc", "proxy": "direct"}
     until(page, "() => !document.querySelector('#sort-menu.show')")
     until(page, "() => document.querySelector('#jobs .job').dataset.id === 'done00'")
     page.click("#sort-btn")
