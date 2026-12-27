@@ -15,6 +15,7 @@ from dlui.downloaders.curl import Curl
 from dlui.downloaders.cyberdl import Cyberdl
 from dlui.downloaders.filehost import FileHost
 from dlui.downloaders.gallerydl import GalleryDl
+from dlui.downloaders.matchers import on_site
 from dlui.downloaders.megatools import Megatools
 from dlui.downloaders.opendir import OpenDirectory
 from dlui.downloaders.ytdlp import YtDlp
@@ -74,15 +75,6 @@ def domain(text: str) -> str:
     return found
 
 
-def host(url: str) -> str:
-    """The host of ``url`` as ``domain`` writes domains, or ""."""
-    try:
-        name = (urlsplit(url.strip()).hostname or "").rstrip(".")
-        return name.encode("idna").decode("ascii")
-    except (ValueError, UnicodeError):
-        return ""
-
-
 @dataclass(frozen=True)
 class Preference:
     """What Auto picks by the settings' word. Where yt-dlp and gallery-dl both know a link's site:
@@ -94,11 +86,11 @@ class Preference:
     sharing: tuple[str, ...] = SHARING
 
     def pick(self, url: str) -> str:
-        excepted = _among(url, self.exceptions)
+        excepted = on_site(url, self.exceptions)
         return next(t for t in BOTH if t != self.tool) if excepted else self.tool
 
     def shares(self, url: str) -> bool:
-        return _among(url, self.sharing)
+        return on_site(url, self.sharing)
 
     @classmethod
     def made(
@@ -143,12 +135,6 @@ def _sites(lines: list[str] | None, default: tuple[str, ...]) -> tuple[str, ...]
     if len(lines) > MAX_EXCEPTIONS:
         raise ValueError(f"At most {MAX_EXCEPTIONS} sites")
     return tuple(dict.fromkeys(domain(line) for line in lines if line.strip()))
-
-
-def _among(url: str, domains: tuple[str, ...]) -> bool:
-    """Whether a link is on one of these sites, or a subdomain of one."""
-    at = host(url)
-    return any(at == d or at.endswith(f".{d}") for d in domains)
 
 
 class Registry:

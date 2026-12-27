@@ -201,6 +201,21 @@ def _domain(host: str) -> str:
     return ".".join(labels[-3:] if under_country else labels[-2:])
 
 
+def host(url: str) -> str:
+    """The host of ``url`` as ``registry.domain`` writes domains, or ""."""
+    try:
+        name = (urlsplit(url.strip()).hostname or "").rstrip(".")
+        return name.encode("idna").decode("ascii")
+    except (ValueError, UnicodeError):
+        return ""
+
+
+def on_site(url: str, domains: tuple[str, ...]) -> bool:
+    """Whether a link is on one of these sites, or a subdomain of one."""
+    at = host(url)
+    return any(at == d or at.endswith(f".{d}") for d in domains)
+
+
 def warm_up() -> None:
     ytdlp_extractor("https://www.youtube.com/watch?v=dQw4w9WgXcQ")
     gallerydl_category("https://x.com/user/status/1")
