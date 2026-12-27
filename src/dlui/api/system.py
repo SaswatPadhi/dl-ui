@@ -6,6 +6,7 @@ from __future__ import annotations
 import asyncio
 import logging
 from collections.abc import AsyncIterable
+from datetime import UTC, datetime
 from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, HTTPException, Query
@@ -59,6 +60,7 @@ async def publish_tools(svc: Services) -> None:
 async def state_payload(svc: Services) -> dict[str, Any]:
     return {
         "version": __version__,
+        "now": datetime.now(UTC).isoformat(timespec="milliseconds"),  # (a page's may be off)
         "jobs": [svc.manager.job_api(j) for j in await svc.manager.list_jobs()],
         "queue": svc.manager.queue_state(),
         "proxies": await proxies_payload(svc),

@@ -36,6 +36,7 @@ from dlui.filehosts.browser import Browser, Captcha, Session, link, new_name, nu
 from dlui.filehosts.hosts import KNOWN, Host
 from dlui.filehosts.relay import way_out
 from dlui.proxies import DIRECT_ID, cache_key, check_proxy, redact
+from dlui.reasons import short
 from dlui.store import QUEUED, RUNNING, Job, now
 
 if TYPE_CHECKING:
@@ -50,7 +51,7 @@ ALONE = 180.0  # seconds a captcha waits for the user, where its download starte
 LOOK = 30.0  # seconds between two looks for the plugin a download lacks
 MOST_POINTS = 400  # of a finger's way, at once
 PAUSE = 0.25  # seconds between two of them, at most
-NO_PLUGIN = "there's no plugin for this host"
+NO_PLUGIN = "No plugin for this host"
 AGAIN = Outcome(ok=False, again=True)  # back in line, for its turn again: no failed try
 # In a job's folder: the page a browser gave up on, for its recipe to be mended by
 PAGE = {"said": "page.json", "source": "page.html", "picture": "page.png"}
@@ -300,7 +301,7 @@ class Solving:
             place = places[line] = places.get(line, 0) + 1
             said: dict[str, Any] | None = {"state": "line", "host": host.name, "place": place}
             if self.browser.problem:
-                said |= {"state": "off", "why": self.browser.problem}
+                said |= {"state": "off", "why": short(self.browser.problem)}
             elif place == 1 and line not in busy:
                 if until := self._until.get(line):
                     said |= {"state": "wait", "until": until}
@@ -643,10 +644,10 @@ class Solving:
     @staticmethod
     def _show(run: Run, going: Going, phase: str, seconds: float | None = None) -> None:
         stages = {
-            "opening": f"opening {going.host.name}",
-            "countdown": f"{going.host.name}'s countdown",
-            "captcha": "a captcha to solve",
-            "sent": f"waiting for {going.host.name}",
+            "opening": "Opening page",
+            "countdown": "Countdown",
+            "captcha": "Captcha needed",
+            "sent": "Waiting for site",
         }
         going.at(phase, seconds)
         run.show(stages[phase])

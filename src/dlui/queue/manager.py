@@ -47,6 +47,7 @@ from dlui.queue.sorting import Order
 from dlui.queue.tasks import Tasks
 from dlui.queue.titles import Titles
 from dlui.queue.turns import ProfileTurns
+from dlui.reasons import short
 from dlui.store import (
     CANCELLED,
     COMPLETED,
@@ -332,6 +333,7 @@ class JobManager:
     def job_api(self, job: Job, max_files: int | None = 20) -> dict[str, Any]:
         data = job.to_api(self.settings.download_dir, max_files=max_files)
         data["position"] = self.order.of(job)
+        data["why"] = short(job.error)  # (in a few words, for its card)
         data["listing"] = self.listings.shown(job.id, data["listing"])
         if job.tool in self.registry:  # whether pausing it starts it over
             tool = self.registry.get(job.tool)
@@ -339,8 +341,9 @@ class JobManager:
             data["resumable"] = tool.resumable(job.url, job.options, job.stats)
             # Held by its profile's MEGA quota: tried when it lets it (but a paused one)
             waits = job.status == QUEUED or (job.status in (COMPLETED, FAILED) and job.retry_at)
-            if tool.quota and waits and (until := self.quotas.until(job.proxy_id)):
-                data["retry_at"] = max(job.retry_at or "", until)
+            until = self.quotas.until(job.proxy_id) if tool.quota and waits else None
+            if until and until >= (job.retry_at or ""):
+                data |= {"retry_at": until, "why": "Over quota"}
         else:  # (its tool gone: which of them are secret isn't known, so none is shown)
             data["options"] = {key: MASK if value else value for key, value in job.options.items()}
         data["solve"] = self.solving.shown(job)  # its captcha: whose turn, how far (None: none)

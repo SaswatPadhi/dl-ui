@@ -18,7 +18,7 @@ import time
 import zipfile
 from collections import Counter
 from dataclasses import replace
-from datetime import datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -922,6 +922,11 @@ def test_curl_names_never_leave_the_folder(tmp_path, url, name):
         validate_options(CURL.options, {"filename": "-"})  # curl's standard output
 
 
+def left(until: str) -> float:
+    """How long till then, in seconds (a step's: ``JobState.step``)."""
+    return (datetime.fromisoformat(until) - datetime.now(UTC)).total_seconds()
+
+
 def test_curl_shows_no_error_page_as_the_file(tmp_path):
     """While curl tries again (a busy server), the card says so, not the size of the
     server's error page."""
@@ -932,7 +937,8 @@ def test_curl_shows_no_error_page_as_the_file(tmp_path):
     assert "bytes_total" not in state.stats and state.progress is None
     retry = "Warning: Problem : HTTP error. Will retry in 2 seconds. 3 retries left."
     assert CURL.parse_line(retry, "err", state, c) is None  # logged
-    assert state.stats["stage"] == "the server answered 503: trying again in 2 s"
+    assert state.stats["stage"] == "Server busy; retrying"
+    assert 1 < left(state.stats["until"]) <= 2
     CURL.parse_line("HTTP/1.1 200 OK", "out", state, c)
     meter = " 10  1000   10   100    0     0   287k      0  0:00:02  0:00:01  0:00:01  287k"
     CURL.parse_line(meter, "err", state, c)
@@ -1458,13 +1464,19 @@ def test_option_validation_blocks_path_tricks():
 
 def test_ytdlp_progress_parsing(tmp_path):
     c, state = ctx(tmp_path), JobState()
-    # Before a file comes: what it does, as the stage
-    solving = "solving JS challenges using deno"
+    # Before a file comes: what it does, in a few words (its own are its log's)
+    looks_up, waits = "Fetching info", "Waiting for site"
     for line, stage in (
-        ("[youtube] Extracting URL: https://youtu.be/dQw4w9WgXcQ", "extracting URL"),
-        ("[youtube] dQw4w9WgXcQ: Downloading player 0004de42", "downloading player 0004de42"),
-        ("[youtube] [jsc:deno] Solving JS challenges using deno", solving),
-        ("[info] dQw4w9WgXcQ: Downloading 1 format(s): 137+140", solving),  # not a step
+        ("[youtube] Extracting URL: https://youtu.be/dQw4w9WgXcQ", looks_up),
+        ("[youtube] dQw4w9WgXcQ: Downloading player 0004de42", looks_up),
+        ("[youtube] [jsc:deno] Solving JS challenges using deno", looks_up),
+        ("[download] Sleeping 6.00 seconds as required by the site...", waits),
+        ("[info] dQw4w9WgXcQ: Downloading 1 format(s): 137+140", waits),  # not a step
+        ("[download] Got error: timed out. Retrying (1/10)...", "No answer; retrying"),
+        (
+            "[download] Got error: HTTP Error 503: Service Unavailable. Retrying (2/10)...",
+            "Server busy; retrying",
+        ),
     ):
         assert YT.parse_line(line, "err", state, c) is None  # logged
         assert state.stats["stage"] == stage
@@ -1508,7 +1520,7 @@ def test_ytdlp_progress_parsing(tmp_path):
     YT.parse_line(
         marked('[dlui-pp] {"status": "started", "postprocessor": "Merger"}', c), "out", state, c
     )
-    assert state.stats["stage"] == "merging"
+    assert state.stats["stage"] == "Merging"
     assert YT.parse_line("ERROR: [youtube] abc: Video unavailable", "err", state, c) is None
     assert state.errors[-1] == "[youtube] abc: Video unavailable"
     noisy = (
@@ -2528,6 +2540,42 @@ def test_gallerydl_files_that_fail_this_time(tmp_path):
     GDL.note_gone(state, c, "s/v", "404 Not Found")
     GDL.prune_failed(c)
     assert GDL.failed_keys(c) == {} and not (c.job_dir / "failed.tsv").exists()
+
+
+def test_gallerydl_says_what_it_waits_for(tmp_path):
+    """Its site's limit, till it goes on, by the time it says that is (to the second, tomorrow's
+    too), else by how long it says; a try of a file's that failed, till more of it comes."""
+    c, state = ctx(tmp_path), JobState()
+
+    def says(line: str) -> str:
+        GDL.parse_line(line, "err", state, c)
+        return state.stats["stage"]
+
+    till = datetime.now() + timedelta(seconds=899)
+    limit = f"[twitter][info] Waiting for 14 minutes until {till:%H:%M:%S} (rate limit)"
+    assert says(limit) == "Too many requests; retrying"
+    assert 896 < left(state.stats["until"]) <= 899
+    elsewhere = till + timedelta(hours=5)  # (another time zone's)
+    says(f"[x][info] Waiting for 14 minutes until {elsewhere:%H:%M:%S} (rate limit)")
+    assert 838 < left(state.stats["until"]) <= 840
+    late = datetime.now() + timedelta(hours=30, minutes=2, seconds=30)
+    says(f"[tumblr][info] Waiting for 30h 2min until {late:%H:%M:%S} (rate limit)")
+    assert abs(left(state.stats["until"]) - 108150) < 3
+    says(f"[deviantart][info] Waiting for 1 seconds until {till:%H:%M:%S} (CloudFront block)")
+    assert state.stats["stage"] == "Blocked; retrying"
+    state.stats["until"] = "2026-01-01T00:00:00.000+00:00"  # (over)
+    GDL.poll(state, c)
+    assert (state.stats["stage"], state.stats["until"]) == ("Finding files", None)
+    GDL.parse_line("[dlui] s/a", "out", state, c)
+    assert state.stats["stage"] == "downloading"
+    busy = "[downloader.http][warning] '503 Service Unavailable' for 'https://x/a.jpg' (1/5)"
+    assert says(busy) == "Server busy; retrying"
+    assert says("[downloader.http][warning] Read timed out. (2/5)") == "No answer; retrying"
+    GDL.poll(state, c)
+    (c.download_dir / "s").mkdir()
+    (c.download_dir / "s" / "a.jpg.part").write_bytes(b"x" * 10)
+    GDL.poll(state, c)
+    assert state.stats["stage"] == "downloading"
 
 
 def test_gallerydl_goes_on_from_where_its_site_failed(tmp_path):
@@ -3560,7 +3608,7 @@ LISTED = {"state": "ready", "total": 40}
     ("status", "title", "listing", "stats", "progress", "said"),
     [
         ("queued", None, None, {}, None, "In line"),
-        ("running", "Album", LISTED, {"stage": "Extracting URL"}, 12.5, "Extracting URL · 12%"),
+        ("running", "Album", LISTED, {"stage": "Signing in"}, 12.5, "Signing in · 12%"),
         # A file of several, by its name (open-dir's, MEGA's, gallery-dl's): how far it is,
         # not the download (whose 12% would read as the file's)
         (
@@ -4173,8 +4221,8 @@ def test_megatools_parsing(tmp_path):
     # It tries again by itself, a while later: the card says so until more comes
     again = "WARNING: chunk download failed (Server returned 509 (over quota)), re-trying after 64"
     assert MEGA.parse_line(again, "out", state, c) is None  # (logged)
-    stage = "over MEGA's transfer quota: trying again in 64 s"
-    assert state.stats["stage"] == stage
+    stage = "Over quota; retrying"
+    assert state.stats["stage"] == stage and 63 < left(state.stats["until"]) <= 64
     line = "a.bin: 50.00% - 1.0\xa0MiB (1048576 bytes) of 2.0\xa0MiB (0 bytes/s)"
     MEGA.parse_line(line, "out", state, c)
     assert state.stats["stage"] == stage
@@ -4182,7 +4230,7 @@ def test_megatools_parsing(tmp_path):
     assert (state.stats["stage"], state.stats["file_bytes"]) == ("downloading", 3 << 20)
     again = "WARNING: chunk download failed (CURL error: Partial file), re-trying after 2 seconds"
     MEGA.parse_line(again, "out", state, c)
-    assert state.stats["stage"] == "the download broke off: trying again in 2 s"
+    assert state.stats["stage"] == "Connection lost; retrying"
     saved = c.download_dir / "mega" / "Trip" / "a.bin"
     saved.parent.mkdir(parents=True)
     saved.write_bytes(b"x" * 100)

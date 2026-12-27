@@ -343,8 +343,8 @@ class Megatools(Downloader):
         if match := AGAIN.match(line):  # it tries again by itself, a while later
             why = match["why"]
             over = "509" in why or bool(OVER.search(why))
-            what = "over MEGA's transfer quota" if over else "the download broke off"
-            state.update(stage=f"{what}: trying again in {match['s']} s")
+            what = "Over quota" if over else "Connection lost"
+            state.step(f"{what}; retrying", int(match["s"]))
             return None
         if line.startswith("ERROR: "):
             state.add_error(_explained(line.removeprefix("ERROR: ")))
@@ -379,7 +379,8 @@ class Megatools(Downloader):
             return f"[megatools] {_name_of(key, ctx) or key}: no longer in the folder"
         if "quota" in note:  # MEGA's transfer quota used up: its files are tried again then
             wait = note["quota"] if isinstance(note["quota"], int) and note["quota"] >= 0 else None
-            state.update(wait_until=mega.quota_until(wait), stage=mega.OVER_QUOTA)
+            state.update(wait_until=mega.quota_until(wait))
+            state.step("Over quota")
             seconds = mega.QUOTA_WAIT if wait is None else wait + mega.QUOTA_MARGIN
             when = f"in {seconds} s" + (" (MEGA didn't say when)" if wait is None else "")
             return f"[megatools] over MEGA's transfer quota: its files are tried again {when}"

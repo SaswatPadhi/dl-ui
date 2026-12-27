@@ -225,7 +225,7 @@ class Run:
     def show(self, stage: str | None, title: str | None = None) -> None:
         """What it's at, before its tool runs, and what its file is called: on the pages open."""
         self.state.set_title(title)
-        self.state.update(stage=stage)
+        self.state.step(stage)
         self._show()
 
     # --- from its claim to how it ends ------------------------------------------
@@ -533,8 +533,7 @@ class Run:
         else how the run ends: another tool took it over (it runs again, with that), none can, or
         it was stopped meanwhile (paused, say), its question with it. Its run to go on another way
         (its profile goes to another proxy, say), it's asked again, so."""
-        self.state.update(stage="asking its site what it is")
-        self._show()
+        self.show("Checking link")
         try:
             while True:
                 asking = asyncio.create_task(self.manager.hunches.ask_site(self.job, self.tool))
@@ -589,8 +588,7 @@ class Run:
 
         listing = functools.partial(self.listings.being_listed, job.id, again)
         if listing():
-            self.state.update(stage=LISTING_FIRST)
-            self._show()
+            self.show(LISTING_FIRST)
             try:  # (as its listing goes, or it's stopped: either one, now and then)
                 while listing() and not self._stops():  # noqa: ASYNC110
                     await asyncio.sleep(0.2)
@@ -650,6 +648,7 @@ class Run:
         state.new_run()
         for of_the_last in ("downloading", "file_bytes", "file_size"):  # (no file yet)
             state.stats.pop(of_the_last, None)
+        state.step(tool.begins)
         self.pace.tool_starts()
         self.recorded = tool.done_keys(ctx)  # (what this run saves: new to them)
         # The tool keeps the speed limit, as it starts: the job's own, else the overall one.

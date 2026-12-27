@@ -18,7 +18,9 @@ from urllib.parse import urlsplit
 
 from dlui import safefs
 from dlui.downloaders.base import (
+    NO_ANSWER,
     RATE_LIMIT,
+    SERVER_BUSY,
     Details,
     Downloader,
     Folders,
@@ -58,6 +60,12 @@ _GONE = re.compile(r"'((?:404|410) [^']*)' for |(Invalid response)$")
 _REMOVED = "Removed"
 _SAY_REMOVED = frozenset({"imgur", "kemono", "coomer", "imagevenue", "ahottie"})
 _ANOTHER_LINK = "Trying fallback URL"  # (of the same file: a smaller copy's, say)
+# It waits, as its site asks: how long (cut to the minute, from a minute on), till when (to the
+# second, in the local time) and why ("rate limit", "429 Too Many Requests", "CloudFront block")
+_WAITS = re.compile(
+    r"Waiting for (?:(?P<h>\d+)h )?(?:(?P<m>\d+) ?min(?:utes)?)?(?:(?P<s>\d+) seconds)?"
+    r" until (?P<till>\d\d:\d\d:\d\d) \((?P<why>.*)\)$"
+)
 # The status of a cause that has one: why a file failed, without the link it failed at
 _STATUS = re.compile(r"'(\d{3} [^']*)' for ")
 # Why a file failed whose folder another run of gallery-dl made at the same moment: it gives up on
@@ -115,6 +123,7 @@ class GalleryDl(Downloader):
     folders = True  # (by where it saves them: a host's folders, a manga's chapters, say)
     skips = True
     reads_again = True
+    begins = "Finding files"
     details_chunk = 100  # files whose sizes a lookup asks for at once
     permanent_errors = re.compile(
         r"NotFoundError|Authentication|Authorization|AuthRequired|Unsupported URL"
@@ -449,7 +458,7 @@ class GalleryDl(Downloader):
     ) -> bool | str | None:
         if stream == "out" and line.startswith("[dlui] "):
             key = line[len("[dlui] ") :]
-            state.update(downloading=[key])
+            state.update(downloading=[key], stage="downloading")
             # What a run before this one left of the file: less of it soon, and it started
             # over (see poll).
             if (had := size_in(_part_file(key, ctx)[0] or "", ctx.download_dir)) is not None:
@@ -492,6 +501,12 @@ class GalleryDl(Downloader):
                 state.update(cursor=cursor[1])  # (kept, for the next run: see finish)
             elif match["message"].startswith(_ANOTHER_LINK):  # (why the one before failed: kept)
                 state.notes.setdefault("causes", []).append(state.notes.pop("cause", _UNSAID))
+            elif waits := _WAITS.match(match["message"]):
+                blocked = "block" in waits["why"]
+                what = "Blocked" if blocked else "Too many requests"
+                state.step(f"{what}; retrying", _how_long(waits))
+            elif match["message"].startswith("Logging in"):
+                state.step("Signing in")
             return None
         if not match or match["level"] not in ("warning", "error"):
             return None
@@ -502,6 +517,8 @@ class GalleryDl(Downloader):
         if match["level"] == "warning" or (downloader and not message.startswith(_FAILED)):
             if downloader:  # why a file fails, if it does
                 state.add_error(message)
+                if message != match["message"]:  # (a try of several: it goes on to the next)
+                    state.step(SERVER_BUSY if _STATUS.search(message) else NO_ANSWER)
                 # A placeholder sent instead of a file ("Invalid response") means that it was
                 # removed, unless the site's extractor said why just before (maintenance).
                 state.notes["cause"] = message, bool(state.notes.get("site_warned"))
@@ -563,6 +580,10 @@ class GalleryDl(Downloader):
         if last and moved < last[1]:
             return
         state.notes["moved"] = now, moved
+        if growing and last and moved > last[1]:  # (it comes, after a try that failed, say)
+            state.update(stage="downloading")
+        elif (until := state.stats.get("until")) and until < _now():  # (it goes on: see _WAITS)
+            state.step(self.begins)
         if last and now > last[0]:
             rate, speed = (moved - last[1]) / (now - last[0]), state.stats.get("speed")
             state.update(speed=round(rate if speed is None else 0.7 * speed + 0.3 * rate))
@@ -578,6 +599,22 @@ class GalleryDl(Downloader):
                 self.note_gone(state, ctx, key, gone)
             else:
                 self.note_failed(state, ctx, key, why)
+
+
+def _now() -> str:
+    """The time, as a step's end has it (``JobState.step``)."""
+    return datetime.now(UTC).isoformat(timespec="milliseconds")
+
+
+def _how_long(waits: re.Match[str]) -> float:
+    """How long it says it waits (``_WAITS``), in seconds: by the time it says it does till."""
+    said = sum(int(waits[k] or 0) * n for k, n in (("h", 3600), ("m", 60), ("s", 1)))
+    hour, minute, second = map(int, waits["till"].split(":"))
+    now = datetime.now()  # (the local time, as gallery-dl's)
+    till = now.replace(hour=hour, minute=minute, second=second, microsecond=0)
+    left = (till - now).total_seconds()
+    left += 86400 * round((said - left) / 86400)  # (past midnight, or days on)
+    return left if abs(left - said) < 90 else said  # (else its time zone is another)
 
 
 def plugin_modules(folder: Path) -> dict[str, Path]:

@@ -17,7 +17,9 @@ from urllib.parse import unquote, urlparse, urlsplit
 
 from dlui import safefs
 from dlui.downloaders.base import (
+    NO_ANSWER,
     RATE_LIMIT,
+    SERVER_BUSY,
     Details,
     Downloader,
     Folders,
@@ -91,16 +93,17 @@ _ITS_OWN = re.compile(
 )
 _SOURCE = "%(url)s\t%(duration)s\t%(protocol)s\t%(vcodec)s\t%(http_headers)j"
 
-_PP_STAGES = {
-    "Merger": "merging",
-    "ExtractAudio": "extracting audio",
-    "EmbedThumbnail": "embedding thumbnail",
-    "FFmpegMetadata": "writing metadata",
-    "Metadata": "writing metadata",
-    "EmbedSubtitle": "embedding subtitles",
-    "SponsorBlock": "removing sponsors",
-    "ModifyChapters": "removing sponsors",
-    "MoveFiles": "moving files",
+# What its postprocessors do, as the job's step (what it says of it, its log has)
+_PP_STEPS = {
+    "Merger": "Merging",
+    "ExtractAudio": "Extracting audio",
+    "EmbedThumbnail": "Embedding thumbnail",
+    "FFmpegMetadata": "Writing metadata",
+    "Metadata": "Writing metadata",
+    "EmbedSubtitle": "Embedding subtitles",
+    "SponsorBlock": "Removing sponsors",
+    "ModifyChapters": "Removing sponsors",
+    "MoveFiles": "Moving files",
 }
 
 # In the job directory: one "id, webpage URL, path" line per file, and the playlist
@@ -135,12 +138,16 @@ _LATER = re.compile(
     r"|HTTP Error 5\d\d",  # (its site's down for now: "Service Unavailable")
     re.I,
 )
-# What it does before a file comes, e.g. "[youtube] dQw4w9WgXcQ: Downloading player 0004de42"
-# or "[youtube] [jsc:deno] Solving JS challenges using deno": shown as the job's stage.
-_STEP = re.compile(
+# What it does before a file comes, one after another ("[youtube] dQw4w9WgXcQ: Downloading player
+# 0004de42", "[youtube] [jsc:deno] Solving JS challenges using deno"): one step of the job
+_LOOKING_UP = re.compile(
     r"\[(?!download\]|info\])[^\]]+\] (?:\[[^\]]+\] )?(?:[^\s:]+: )?"
-    r"((?:Extracting|Downloading|Solving) [^:]+)"
+    r"(?:Extracting|Downloading|Solving) [^:]+"
 )
+# As its site has it wait before a video's download, or the user's config between two; and as it
+# tries (a part of) a file again
+_SLEEPS = re.compile(r"(?:\[[^\]]+\] )?Sleeping \d+(?:\.\d+)? seconds")
+_RETRIES = re.compile(r"\[download\] Got error: .* Retrying")
 
 
 class YtDlp(Downloader):
@@ -150,6 +157,7 @@ class YtDlp(Downloader):
     homepage = "https://github.com/yt-dlp/yt-dlp"
     description = "Video and audio from YouTube and ~1800 other sites."
     can_list = True
+    begins = "Fetching info"
     lookup_videos = True  # a lookup's videos (a few seconds each): as Settings has them
     details_at_once = None  # as many as its profile's lookups (each video mostly waits on its site)
     permanent_errors = re.compile(
@@ -631,7 +639,7 @@ class YtDlp(Downloader):
                 return True
             name = pp.get("postprocessor") or ""
             if pp.get("status") == "started":
-                state.update(stage=_PP_STAGES.get(name, "post-processing"))
+                state.step(_PP_STEPS.get(name, "Finishing"))
             return True
         if line.startswith(mark := _mark(ctx, "size")):
             video, _, size = line[len(mark) :].rpartition(" ")
@@ -641,8 +649,14 @@ class YtDlp(Downloader):
         if line.startswith("[download] Unable to resume"):  # all of the file sent again
             state.update(ranges=False)  # (paused, a file starts over: the card says so)
             return None
-        if match := _STEP.match(line):
-            state.update(stage=match[1][0].lower() + match[1][1:])
+        if _LOOKING_UP.match(line):
+            state.step(self.begins)
+            return None
+        if _SLEEPS.match(line):
+            state.step("Waiting for site")
+            return None
+        if _RETRIES.match(line):
+            state.step(SERVER_BUSY if "HTTP Error" in line else NO_ANSWER)
             return None
         if line.startswith("dl-ui: FFmpeg would"):  # it stopped (see dlui.jail.ffmpeg)
             state.add_error(line.removeprefix("dl-ui: "))

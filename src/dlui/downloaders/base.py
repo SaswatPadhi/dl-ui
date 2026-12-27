@@ -21,6 +21,7 @@ import sys
 import time
 from collections.abc import Awaitable, Callable, Iterable, Mapping
 from dataclasses import dataclass, field
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any, TypeVar
 from urllib.parse import unquote, urlsplit
@@ -45,6 +46,9 @@ _HTTP_STATUS = re.compile(r"(?:HTTP Error |returned error: |')(\d{3})\b")
 # that failed to download, but not for good, "key\ttries\twhy" (how many runs they failed in).
 _GONE = "gone.tsv"
 _FAILED = "failed.tsv"
+# What a run is at as something of it goes wrong, for now (``JobState.step``)
+NO_ANSWER = "No answer; retrying"
+SERVER_BUSY = "Server busy; retrying"
 
 
 class Unsuited(UserError):
@@ -207,6 +211,13 @@ class JobState:
                 self.stats[key] = value
                 self.dirty = True
 
+    def step(self, stage: str | None, again: float | None = None) -> None:
+        """What it's at, for its card: in a word or a few of dl-ui's own ("Merging"), not the
+        tool's, which its log has; None: nothing to say. ``again``: in how many seconds it goes
+        on, where it waits to ("No answer; retrying")."""
+        until = None if again is None else datetime.now(UTC) + timedelta(seconds=again)
+        self.update(stage=stage, until=until and until.isoformat(timespec="milliseconds"))
+
     def set_progress(self, value: float | None) -> None:
         if value is not None:
             value = round(max(0.0, min(100.0, value)), 1)
@@ -308,6 +319,8 @@ class Downloader:
     # Such parts of a job's files looked up at the same time (as there are turns to spare);
     # None: as many as its profile's lookups at once
     details_at_once: int | None = 2
+    # What a run of it is at till it says so (``JobState.step``), where that takes a while
+    begins: str | None = None
     version_args: tuple[str, ...] = ("--version",)  # what makes it print its version
 
     def upgrade(self, raw: dict[str, Any]) -> dict[str, Any]:

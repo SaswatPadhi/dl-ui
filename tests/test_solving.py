@@ -147,7 +147,7 @@ def test_a_captcha_is_solved_and_its_file_comes(client, settings, file_server, a
         assert client.get(f"/api/jobs/{job['id']}/captcha").status_code == 404
         solve(client, job)
         going = until(client, job, lambda now: (now["solve"] or {}).get("phase") == "countdown")
-        assert going["status"] == "running" and going["stats"]["stage"] == "Stand's countdown"
+        assert going["status"] == "running" and going["stats"]["stage"] == "Countdown"
         assert 25 < going["solve"]["left"] <= going["solve"]["of"] == 30
         browser.seen[0].told.put({"do": "go on"})
 
@@ -447,7 +447,7 @@ def test_a_plugin_that_goes_and_comes_back(client, settings, monkeypatch, add):
         plugin.write_text("{")
         client.post(f"/api/jobs/{job['id']}/pause")
         client.post(f"/api/jobs/{job['id']}/resume")
-        assert "no plugin" in state(client, job, "off")["solve"]["why"]
+        assert "No plugin" in state(client, job, "off")["solve"]["why"]
         tools = {tool["id"]: tool for tool in client.get("/api/tools").json()}
         assert tools["filehost"]["plugins"] == ["stand"] and tools["filehost"]["status"]["wrong"]
         plugin.write_text(text)
@@ -747,7 +747,7 @@ def test_nobody_there_to_solve_it(client, settings, add):
 
 def test_the_browser_comes_and_goes(client, settings, add):
     job = add("a")
-    assert state(client, job, "off")["solve"]["why"] == "dl-ui's browser isn't running"
+    assert state(client, job, "off")["solve"]["why"] == "Browser not running"
     res = client.post("/api/jobs/solve", json={"ids": [job["id"]]})
     assert (res.status_code, res.json()["detail"]) == (503, "dl-ui's browser isn't running")
     with StandIn(settings.browser_dir, lambda visit: visit.captcha() or visit.tapped()):
@@ -756,9 +756,9 @@ def test_the_browser_comes_and_goes(client, settings, add):
     off = state(client, job, "off")  # (it went away as it was solved: no failed try)
     assert (off["status"], off["attempts"]) == ("queued", 0)
     with StandIn(settings.browser_dir, ends("late"), protocol=2):
-        until(client, job, lambda now: "update it" in now["solve"]["why"])
+        until(client, job, lambda now: now["solve"]["why"] == "dl-ui out of date")
     with StandIn(settings.browser_dir, ends("late"), problem="it has no memory"):
-        until(client, job, lambda now: now["solve"]["why"] == "it has no memory")
+        until(client, job, lambda now: now["solve"]["why"] == "It has no memory")
     with StandIn(settings.browser_dir, lambda visit: visit.captcha() or visit.tapped()):
         assert state(client, job, "ready")["solve"]["why"] == "dl-ui's browser went away"
         solve(client, job)
@@ -963,7 +963,7 @@ def test_one_at_its_captcha_among_the_running_tasks(client, settings, add):
         second = add("b")
         until(client, first, lambda now: now["solve"].get("picture"))
         state(client, second, "line")
-        assert tasks() == {first["id"]: ["a captcha to solve"], second["id"]: ["In line"]}
+        assert tasks() == {first["id"]: ["Captcha needed"], second["id"]: ["In line"]}
         client.post("/api/tasks/stop", json={"job": first["id"], "kind": "download"})
         paused = until(client, first, lambda now: now["status"] == "paused")
         assert (paused["solve"], paused["error"]) == (None, None)

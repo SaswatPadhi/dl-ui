@@ -40,7 +40,7 @@ FOLDER, DUPLICATES = "downloads", "duplicates"
 SERVER, OWN = ":server", (FOLDER, DUPLICATES)  # (in the window's order)
 # A run's stage as it waits for its files to be listed: its file list alone (FILES) shows, not a
 # download, which hasn't begun
-LISTING_FIRST = "listing its files"
+LISTING_FIRST = "Listing files"
 TELL_EVERY = 1.0  # s: what the navbar's count is made of, looked at so often while a page is open
 LASTING = 1.0  # s: work that's mostly over in no time shows once it has taken so long
 

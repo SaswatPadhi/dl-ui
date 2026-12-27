@@ -21,7 +21,9 @@ from urllib.parse import parse_qsl, quote, unquote, urlsplit
 
 from dlui import look, safefs
 from dlui.downloaders.base import (
+    NO_ANSWER,
     RATE_LIMIT,
+    SERVER_BUSY,
     Details,
     Downloader,
     Folders,
@@ -339,7 +341,7 @@ class OpenDirectory(Downloader):
         if line.startswith(SSL_WARNING):
             return True  # (FTP's TLS, as asked)
         if match := _RETRYING.search(line):  # its server is busy, say: curl tries again
-            state.update(stage=f"no answer, or a busy server: trying again in {match[1]} s")
+            state.step(SERVER_BUSY if "HTTP error" in line else NO_ANSWER, int(match[1]))
         return None
 
     def _note(self, note: dict[str, Any], state: JobState, ctx: RunContext) -> bool | str:

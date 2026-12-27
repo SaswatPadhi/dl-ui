@@ -1243,7 +1243,7 @@ def test_a_job_lists_its_files_before_it_downloads(client, settings):
         assert job["listing"]["state"] == "listing"
         for _ in range(400):
             waiting = client.get(f"/api/jobs/{job['id']}").json()
-            if waiting["stats"].get("stage") == "listing its files":
+            if waiting["stats"].get("stage") == "Listing files":
                 break
             time.sleep(0.01)
         assert (waiting["status"], waiting["listing"]["state"]) == ("running", "listing")
@@ -1276,7 +1276,7 @@ def test_a_run_waiting_for_its_file_list_is_that_alone_in_the_tasks(client, monk
             g["kind"] for p in tree for j in p["jobs"] if j["id"] == job["id"] for g in j["groups"]
         ]
 
-    wait_until(lambda: client.get(url).json()["stats"].get("stage") == "listing its files")
+    wait_until(lambda: client.get(url).json()["stats"].get("stage") == "Listing files")
     assert "files" in kinds() and "download" not in kinds()
     last.touch()
     wait_until(lambda: client.get(url).json()["stats"].get("downloading"))

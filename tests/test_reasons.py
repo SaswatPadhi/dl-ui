@@ -1,0 +1,67 @@
+"""Why a download failed, in a few words: what each tool's errors come to."""
+
+import pytest
+
+from dlui.reasons import MOST, short
+
+
+@pytest.mark.parametrize(
+    ("error", "words"),
+    [
+        # yt-dlp's
+        (
+            "[youtube] dQw4w9WgXcQ: Sign in to confirm you’re not a bot. Use --cookies-from-browser"
+            " or --cookies for the authentication. See  https://github.com/yt-dlp/yt-dlp/wiki/FAQ",
+            "Sign in required",
+        ),
+        ("[youtube] a: Private video. Sign in if you've been granted access", "Private video"),
+        ("[youtube] a: Join this channel to get access to members-only content", "Members only"),
+        ("[youtube] a: Video unavailable. The current session has been rate-limited by YouTube"
+         " for up to an hour", "Too many requests"),
+        ("[youtube] a: Video unavailable. The uploader has not made this video available in your"
+         " country", "Not available in your country"),
+        ("[youtube] a: Video unavailable. This video is no longer available because the YouTube"
+         " account associated with this video has been terminated", "Taken down"),
+        ("[youtube] a: This live event will begin in 3 hours.", "Not available yet"),
+        ("[youtube] a: Requested format is not available. Use --list-formats for a list",
+         "Quality not available"),
+        ("[youtube] a: Failed to extract any player response; please report this issue on"
+         "  https://github.com/yt-dlp/yt-dlp/issues?q=", "Can't read page"),
+        ("[generic] a: Unable to download webpage: HTTP Error 404: Not Found (caused by <…>)",
+         "Not found"),
+        ("unable to download video data: HTTP Error 403: Forbidden", "Access denied"),
+        ("Unable to download webpage: <urlopen error timed out>", "No answer"),
+        ("Unsupported URL: https://example.com/page", "Unsupported link"),
+        # gallery-dl's, curl's
+        ("HttpError: '429 Too Many Requests' for 'https://x.com/i/api'", "Too many requests"),
+        ("AuthorizationError: Insufficient privileges to access this resource", "Sign in required"),
+        ("Failed to download b.jpg: '404 Not Found' for 'https://i/b.jpg'", "Not found"),
+        ("The requested URL returned error: 503", "Server error"),
+        ("Could not resolve host: x.invalid", "Site not found"),
+        ("Can't complete SOCKS5 connection to a.b. (4)", "Proxy not answering"),
+        # megatools'
+        ("Can't list 'https://mega.nz/folder/x#y': API call 'f' failed: Server returned error"
+         " ENOENT (not on MEGA: removed, or the link is wrong)", "Not found"),
+        ("Download failed for /a: Data download failed: Server returned 509 (over quota)",
+         "Over quota"),
+        # dl-ui's own
+        ("A web page came, not the file (its link may have expired, or need a sign-in)",
+         "Web page, not a file"),
+        ("The killswitch refused connect to 1.2.3.4:443", "Blocked by killswitch"),
+        ("dl-ui's browser went away", "Browser not running"),
+        ("Its page: free: nothing to press", "Can't read page"),
+        # In none of those words: its own, without its link, nor what to tell the tool
+        ("[x] y: this is odd at https://a.b/c?key=1. Try --verbose", "This is odd"),
+        ("gallery-dl exited with code 64", "gallery-dl exited with code 64"),
+        ("https://a.b/c", "See log"),
+        (None, None),
+        ("", None),
+    ],
+)  # fmt: skip
+def test_an_error_in_a_few_words(error, words):
+    assert short(error) == words
+
+
+def test_a_long_error_is_cut_at_a_word():
+    said = short("so " + "very " * 40 + "odd")
+    assert said.startswith("So very very") and said.endswith("very…") and len(said) <= MOST + 1

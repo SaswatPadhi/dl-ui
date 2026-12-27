@@ -16,7 +16,9 @@ from urllib.parse import unquote, urlsplit
 from dlui import safefs
 from dlui.downloaders.base import (
     DIRECT_EXTENSIONS,
+    NO_ANSWER,
     RATE_LIMIT,
+    SERVER_BUSY,
     Downloader,
     Item,
     JobState,
@@ -836,9 +838,8 @@ class Curl(OneFile):
         if "% Total" in line or line.lstrip().startswith("Dload") or line.startswith(SSL_WARNING):
             return True  # meter header (or TLS as asked)
         if match := _RETRYING.search(line):  # its server is busy, say: curl tries again
-            status = state.notes.get("status")
-            why = f"the server answered {status}" if status and status >= 400 else "no answer"
-            state.update(stage=f"{why}: trying again in {match[1]} s")
+            busy = (state.notes.get("status") or 0) >= 400
+            state.step(SERVER_BUSY if busy else NO_ANSWER, int(match[1]))
             return None
         if match := _CURL_ERROR.search(line):
             state.add_error(match[2])
