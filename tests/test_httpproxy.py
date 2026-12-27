@@ -24,10 +24,9 @@ from tests.support.servers import FAKE_HOST, HttpProxy, Socks5Proxy, make_payloa
 
 # What a tool's runner does: serves it, then runs the tool, told of it as its proxy
 RUNNER = """
-import json, socket, subprocess, sys
+import json, subprocess, sys
 from dlui.downloaders import httpproxy
-listener = socket.socket(fileno=int(sys.argv[1]))
-to = httpproxy.serve(listener, open(sys.argv[2]).read())
+to = httpproxy.serve(int(sys.argv[1]), open(sys.argv[2]).read())
 said = []
 for more in json.loads(sys.argv[3]):
     more = [arg.replace("ANYONE'S", f"http://{to.split('@')[1]}") for arg in more]
@@ -131,7 +130,7 @@ def test_nothing_goes_on_after_a_plain_request():
     """It would be another request, which may be for another site, with what's said to the proxy
     alone. A tool that goes on with a connection all the same finds it ended."""
     with keeps(ANSWERS["plain"]) as (port, heads), Socks5Proxy() as proxy:
-        to = urlsplit(serve(socket.create_server(("127.0.0.1", 0)), proxy.url()))
+        to = urlsplit(serve(socket.create_server(("127.0.0.1", 0)).detach(), proxy.url()))
         word = base64.b64encode(f"{to.username}:{to.password}".encode()).decode()
         signed = f"Proxy-Authorization: Basic {word}"
         ask = f"GET http://{FAKE_HOST}:{port}/ HTTP/1.1\r\n{signed}\r\n\r\n"

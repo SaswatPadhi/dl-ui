@@ -19,7 +19,6 @@ import contextlib
 import hmac
 import re
 import secrets
-import socket
 import threading
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
@@ -27,6 +26,7 @@ from urllib.parse import urlsplit
 
 from dlui.filehosts.relay_run import (
     CONNECT,
+    Listening,
     Streams,
     at_http,
     known,
@@ -55,9 +55,10 @@ class Refused(Exception):
     """A request that isn't one: the status it's answered with."""
 
 
-def serve(listener: socket.socket, proxy: str) -> str:
-    """Serve at ``listener`` (on 127.0.0.1), through ``proxy``, in a thread of its own, for as
-    long as the runner runs. Its URL, with its password."""
+def serve(fd: int, proxy: str) -> str:
+    """Serve at the socket ``fd`` (``sandbox.Listener``'s, on 127.0.0.1), through ``proxy``, in a
+    thread of its own, for as long as the runner runs. Its URL, with its password."""
+    listener = Listening(fileno=fd)
     if urlsplit(proxy).scheme == "socks5h":
         onward = Onward(through_socks(proxy))
     else:

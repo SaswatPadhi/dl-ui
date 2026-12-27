@@ -2,9 +2,9 @@
 
     python -I jailer.py SPEC -- COMMAND [ARG...]
 
-SPEC is JSON: ``{"read": [paths], "write": [paths], "net": "proxy" | "direct", "fd": N,
-"keep": [fds], "idle": bool}``. The standard library alone (``-I``): it runs before anything of
-the tool's.
+SPEC is JSON: ``{"read": [paths], "write": [paths], "net": "proxy" | "direct", "listens": bool,
+"fd": N, "keep": [fds], "idle": bool}``. The standard library alone (``-I``): it runs before
+anything of the tool's.
 
 - **Files** (Landlock): ``read`` to read and run, ``write`` to read and write, nothing
   else. A jailed process can't trace (or read the memory or environment of) a process
@@ -25,6 +25,10 @@ the tool's.
   connects. With ``"proxy"``, no UDP (so no DNS of its own): the job's proxy alone. With
   ``"direct"`` (Direct jobs), UDP for DNS, whose sockets the broker makes (so it knows them
   as it connects them), and TCP to where ``sandbox.Direct`` says.
+- **No ports**: nobody connects to it either, around its proxy. ``listen()`` is refused, whatever
+  the socket (a local one's too: nothing in a jail could connect to it): what dl-ui hands it to
+  serve at (``keep``) listens already. ``bind()`` is let be: it opens nothing by itself, and
+  tools do it to connect from there. (``listens``: dl-ui's browser's, which have no network.)
 - Always: no io_uring (its connections go around seccomp), no ``ptrace`` or
   ``process_vm_*``, nor System V's shared memory, queues and semaphores (which any two jails
   would share: POSIX's are files, which Landlock has), and another architecture's system calls
@@ -58,6 +62,7 @@ ARCHES = {
         {
             "socket": 41,
             "connect": 42,
+            "listen": 50,
             "sendto": 44,
             "sendmsg": 46,
             "truncate": 76,
@@ -79,6 +84,7 @@ ARCHES = {
         {
             "socket": 198,
             "connect": 203,
+            "listen": 201,
             "sendto": 206,
             "sendmsg": 211,
             "truncate": 45,
@@ -134,9 +140,12 @@ def _errno(code: int) -> int:
     return 0x00050000 | code
 
 
-def program(arch: str, net: str, truncate: bool = True) -> list[tuple[int, int, int, int]]:
+def program(
+    arch: str, net: str, truncate: bool = True, listens: bool = False
+) -> list[tuple[int, int, int, int]]:
     """The seccomp filter, as BPF instructions ``(code, jt, jf, k)``, for ``net`` ("proxy"
-    or "direct"); ``truncate``: whether ``truncate()`` is let be (Landlock stops it)."""
+    or "direct"); ``truncate``: whether ``truncate()`` is let be (Landlock stops it), and
+    ``listens``, ``listen()``."""
     audit, nr, x32 = ARCHES[arch]
     nr = {**nr, **COMMON}
     proxy = net == "proxy"
@@ -168,6 +177,8 @@ def program(arch: str, net: str, truncate: bool = True) -> list[tuple[int, int, 
         op(JEQ, nr[name], "eperm")
     for name in ("shmget", "semget", "msgget"):
         op(JEQ, nr[name], "eperm")
+    if not listens:
+        op(JEQ, nr["listen"], "eperm")
     if not truncate:
         op(JEQ, nr["truncate"], "eacces")
     op(RET, RET_ALLOW)
@@ -296,9 +307,9 @@ def landlock(read: list[str], write: list[str], abi: int) -> None:
         os.close(ruleset)
 
 
-def seccomp(net: str, truncate: bool) -> int:
+def seccomp(net: str, truncate: bool, listens: bool) -> int:
     """Install the filter; its listener, for the broker."""
-    instructions = program(platform.machine(), net, truncate)
+    instructions = program(platform.machine(), net, truncate, listens)
     code = b"".join(struct.pack("=HBBI", *ins) for ins in instructions)
     buf = ctypes.create_string_buffer(code, len(code))
     prog = struct.pack("=HxxxxxxQ", len(instructions), ctypes.addressof(buf))
@@ -332,7 +343,7 @@ def main(argv: list[str]) -> int:
         if _libc.prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0):
             raise OSError(ctypes.get_errno(), "no_new_privs")
         landlock(spec["read"], spec["write"], abi)
-        listener = seccomp(spec["net"], truncate=abi >= 3)
+        listener = seccomp(spec["net"], truncate=abi >= 3, listens=spec["listens"])
         with socket.socket(fileno=spec["fd"]) as broker:
             socket.send_fds(broker, [b"J"], [listener])
         os.close(listener)

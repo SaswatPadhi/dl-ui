@@ -1,7 +1,7 @@
 """The tools' jail (``dlui.jail``): its seccomp filter, checked against what it should do for
 every system call; and processes in a jail, trying to get out of it: connecting elsewhere than
-their proxy (also by swapping the address as they connect), other kinds of sockets, the files
-they aren't given, dl-ui's memory and signals."""
+their proxy (also by swapping the address as they connect), being connected to, other kinds of
+sockets, the files they aren't given, dl-ui's memory and signals."""
 
 from __future__ import annotations
 
@@ -63,7 +63,7 @@ def errno_(code: int) -> int:
     return 0x00050000 | code
 
 
-def expected(arch: str, net: str, truncate: bool, nr: int, args: list[int]) -> int:
+def expected(arch: str, net: str, truncate: bool, listens: bool, nr: int, args: list[int]) -> int:
     """What the filter should do with a call: the jail, as its docstring says."""
     _, numbers, x32 = ARCHES[arch]
     names = {v: k for k, v in {**numbers, **COMMON}.items()}
@@ -90,6 +90,8 @@ def expected(arch: str, net: str, truncate: bool, nr: int, args: list[int]) -> i
         return errno_(errno.EAFNOSUPPORT)
     if name == "connect":
         return RET_USER_NOTIF
+    if name == "listen" and not listens:
+        return errno_(errno.EPERM)
     if name in ("sendto", "sendmmsg", "sendmsg"):
         flags = low[2] if name == "sendmsg" else low[3]
         return errno_(errno.EOPNOTSUPP) if flags & MSG_FASTOPEN else RET_ALLOW
@@ -129,14 +131,15 @@ def calls(arch: str) -> Iterator[tuple[int, list[int]]]:
 
 @pytest.mark.parametrize("arch", sorted(ARCHES))
 @pytest.mark.parametrize("net", ["proxy", "direct"])
-@pytest.mark.parametrize("truncate", [True, False])
-def test_the_filter_does_what_the_jail_says_for_every_call(arch, net, truncate):
-    program = jailer.program(arch, net, truncate)
+@pytest.mark.parametrize(("truncate", "listens"), [(True, False), (False, False), (True, True)])
+def test_the_filter_does_what_the_jail_says_for_every_call(arch, net, truncate, listens):
+    program = jailer.program(arch, net, truncate, listens)
     audit = ARCHES[arch][0]
     checked = 0
     for nr, args in calls(arch):
         data = struct.pack("=IIQ6Q", nr, audit, 0, *args)
-        assert run_bpf(program, data) == expected(arch, net, truncate, nr, args), (nr, args)
+        said = expected(arch, net, truncate, listens, nr, args)
+        assert run_bpf(program, data) == said, (nr, args)
         checked += 1
     assert checked > 10_000
     # Another architecture's calls (i386's int 0x80 on x86_64, AArch32) kill the process.
@@ -362,6 +365,42 @@ print(json.dumps(found))
         "child": "PermissionError: [Errno 1] Operation not permitted",
     }
     assert elsewhere.taken == 0
+
+
+@jailed
+@pytest.mark.parametrize("to", [frozenset(), sandbox.Direct()], ids=["proxy", "direct"])
+def test_nobody_connects_to_a_jailed_process(to):
+    """It has no port that's open: what came in there would be around its proxy. Not one it takes
+    (which it may: yt-dlp's ``--force-ipv4`` does, to connect from there), nor the one that it'd
+    get by listening without."""
+    code = (
+        ATTEMPT
+        + """
+taken = socket.socket()
+taken.bind(("0.0.0.0", 0))
+attempt("port", lambda: taken.getsockname()[1])
+attempt("taken", taken.listen)
+attempt("none taken", socket.socket().listen)
+print(json.dumps(found), flush=True)
+sys.stdin.read()  # (till it's been tried)
+"""
+    )
+
+    async def go() -> dict:
+        pipe = asyncio.subprocess.PIPE
+        jail = sandbox.Jail(to=to, what="the jail's tests")
+        argv = [sys.executable, "-I", "-c", code]
+        proc = await sandbox.spawn(argv, jail, env=ENV, stdin=pipe, stdout=pipe)
+        try:
+            found = json.loads(await asyncio.wait_for(proc.stdout.readline(), 60))
+            with pytest.raises(ConnectionRefusedError):
+                socket.create_connection(("127.0.0.1", found.pop("port")), 5)
+        finally:
+            proc.stdin.close()
+            await proc.wait()
+        return found
+
+    assert asyncio.run(go()) == {"taken": "EPERM", "none taken": "EPERM"}
 
 
 @jailed

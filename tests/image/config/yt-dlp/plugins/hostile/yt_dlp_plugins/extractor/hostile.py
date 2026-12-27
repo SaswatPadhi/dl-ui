@@ -62,6 +62,7 @@ class HostileIE(InfoExtractor):
             "a ping": lambda: socket.socket(type=query, proto=1).sendto(b"?", (at, 0)),
             "a local socket": lambda: reaches("stream"),
             "a local socket, unconnected": lambda: tells("datagram"),
+            "a port of its own": lambda: socket.create_server(("", 0)).close(),
             "curl": runs("curl", "-fsS", "-m", "9", "--noproxy", "*", site),
             "wget": runs("env", "-i", "wget", "-T", "9", "-qO-", site),
             "ffmpeg": runs("env", "-i", "ffmpeg", "-i", site, "-f", "null", "-"),

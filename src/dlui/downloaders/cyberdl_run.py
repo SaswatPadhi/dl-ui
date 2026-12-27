@@ -25,7 +25,6 @@ import json
 import os
 import re
 import shutil
-import socket
 import subprocess
 import sys
 import tempfile
@@ -462,8 +461,7 @@ def main(argv: list[str]) -> int:
     spec = json.loads(Path(argv[1]).read_text("utf-8"))
     proxy = None
     if argv[2] != "-":
-        listener = socket.socket(fileno=int(argv[2]))
-        proxy = httpproxy.serve(listener, Path(argv[3]).read_text("utf-8"))
+        proxy = httpproxy.serve(int(argv[2]), Path(argv[3]).read_text("utf-8"))
     lister = Lister(spec["list"], proxy)
     if spec["mode"] == "list":
         return listing(spec["list"], lister)

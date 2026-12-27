@@ -107,7 +107,7 @@ Downloading from the web to a home server, from a phone as easily as from a desk
 - **Sign-in by default.** Session cookies for the page, hashed Bearer tokens for scripts; `DLUI_AUTH=none` only behind a proxy that signs in; a new password signs everyone out.
 - **No leaks between profiles.** Each profile has its own caches and cookies; never Direct by mistake (the default, or one in use, can't be deleted).
 - **Nothing stands out.** The tools go as their authors ship them, each one more of its users; what dl-ui asks for itself is as Firefox asks, its connection too, not a name alone; APIs are asked by plain curl.
-- **A killswitch the kernel keeps.** Every process dl-ui starts is jailed (Landlock, seccomp), its connections made by dl-ui to its proxy alone; Linux 6.0 or later.
+- **A killswitch the kernel keeps.** Every process dl-ui starts is jailed (Landlock, seccomp), its connections made by dl-ui to its proxy alone, and none made to it; Linux 6.0 or later.
 - **Direct reaches the Internet alone**: not dl-ui, the LAN or a cloud's metadata, but a link's own local host.
 - **socks5h, never socks5**, so no name is looked up around the proxy.
 - **Never through the tools' links.** dl-ui opens what the tools could swap beneath a folder (`openat2`), never through a link.

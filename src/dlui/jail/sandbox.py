@@ -172,6 +172,7 @@ class Jail:
     # Viewing's work (a preview's FFmpeg, a picture's decoder): the lowest priorities, for the
     # CPU and the disk (jailer.idle), so that downloads have what they would without it
     idle: bool = False
+    listens: bool = False  # it may listen: where there's no network (dl-ui's browser's)
     refusals: list[str] = field(default_factory=list)
     loop: asyncio.AbstractEventLoop | None = None
     datagrams: set[int] = field(default_factory=set)  # its UDP sockets (the broker's): inodes
@@ -566,8 +567,8 @@ class Secret(str):
 class Listener(str):
     """An argument that names a socket (its descriptor) on 127.0.0.1, listening, for the process
     to serve another it starts in its jail (an HTTP proxy, for a tool that can't use SOCKS):
-    ``spawn`` opens it, so that its port is its own from the start, and lets the jail connect
-    there too. Another job's jail can't. Till then, and in logs, it reads ``<name>``."""
+    ``spawn`` opens it, as a jail can't, and lets the jail connect there too. Another job's jail
+    can't. Till then, and in logs, it reads ``<name>``."""
 
     def __new__(cls, name: str) -> Listener:
         return super().__new__(cls, f"<{name}>")
@@ -626,6 +627,7 @@ async def spawn(
             "read": [rule(p) for p in [*readable(), *jail.read]],
             "write": [rule(p) for p in writable(jail.write)],
             "net": "direct" if isinstance(jail.to, Direct) else "proxy",
+            "listens": jail.listens,
             "keep": given,  # (all else the jailer has is closed as the tool starts)
             "idle": jail.idle and IDLE,
         }
@@ -684,6 +686,7 @@ def attempt(name, how):
         found[name] = exc.errno
 attempt("connect", lambda: socket.create_connection(("127.0.0.1", ok), 10).close())
 attempt("elsewhere", lambda: socket.create_connection(("127.0.0.1", other), 10).close())
+attempt("listen", lambda: socket.socket().listen())
 attempt("udp", lambda: socket.socket(socket.AF_INET, socket.SOCK_DGRAM).close())
 attempt("read", lambda: open(secret).read())
 attempt("write", lambda: open(os.path.join(folder, "w"), "w").close())
@@ -692,6 +695,7 @@ print(json.dumps(found))
 _EXPECTED = {
     "connect": 0,
     "elsewhere": errno.EPERM,
+    "listen": errno.EPERM,
     "udp": errno.EAFNOSUPPORT,
     "read": errno.EACCES,
     "write": 0,
@@ -716,8 +720,8 @@ _checked = False
 
 async def check() -> None:
     """dl-ui starts only where the jail works: a process in one connects where it's let
-    (and only there), can't make a UDP socket, and reads and writes only what it's let (a
-    folder it's let write as dl-ui opens those in folders the tools write: ``openat2``);
+    (and only there), can't listen nor make a UDP socket, and reads and writes only what it's
+    let (a folder it's let write as dl-ui opens those in folders the tools write: ``openat2``);
     a Direct one makes UDP sockets, but doesn't reach dl-ui's own machine."""
     from dlui.config import ConfigError  # (which needs dlui.proxies, which needs this)
 

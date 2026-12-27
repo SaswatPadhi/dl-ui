@@ -50,6 +50,7 @@ class Jail(sandbox.Jail):
     # dl-ui's, in its folder, where nothing here can write)
     sockets: Mapping[str, int | None] = field(default_factory=dict)
     hears: tuple[int, ...] | None = None  # (None: no UDP at all)
+    listens: bool = True  # (its display, its sound: at local sockets; there's no network)
 
 
 def deafen(sock: socket.socket, hears: tuple[int, ...]) -> None:

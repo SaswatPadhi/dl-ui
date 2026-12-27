@@ -289,10 +289,17 @@ async def pour(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> No
         writer.close()
 
 
+class Listening(socket.socket):
+    """A socket that dl-ui listens at already as it hands it over. asyncio would have it listen
+    once more as it begins to serve there, which nothing may in a jail."""
+
+    def listen(self, *_: int) -> None:
+        pass
+
+
 async def main(spec: dict) -> None:
     relay = Relay(spec["proxy"], spec["mine"])
-    listener = socket.socket(fileno=0)
-    server = await asyncio.start_unix_server(relay.serve, sock=listener)
+    server = await asyncio.start_unix_server(relay.serve, sock=Listening(fileno=0))
     await server.serve_forever()
 
 
