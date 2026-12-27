@@ -75,6 +75,8 @@ main *:not(.urls *, .urls-layer *) { scroll-margin-top: calc(var(--banner-height
 .link-opts > i { position: relative; }
 .link-opts.own > i::after { content: ""; position: absolute; top: -3px; right: -5px; width: 6px; height: 6px; border-radius: 50%;
   background: var(--bs-primary); box-shadow: 0 0 0 1.5px var(--tool, #e2e3e5); }
+/* One whose link is left out: in the queue already, or the same as one above it */
+.link-opts.twice { --tool: var(--bs-warning); }
 @media (forced-colors: active) { .link-opts { border: 1px solid ButtonText; } .link-opts.own > i::after { background: Highlight; } }
 #detected:empty, #tool-counts:empty { display: none; }
 /* Which tools take the links: each its chip and how many ("yt-dlp ×&thinsp;2"), on a line, in 12px

@@ -4,11 +4,12 @@ Queue sends."""
 from __future__ import annotations
 
 import json
+import re
 from typing import Any
 
 import pytest
 
-from tests.web.conftest import until
+from tests.web.conftest import NOWHERE, add, until
 from tests.web.test_dupes import asked
 
 LINKS = [
@@ -264,6 +265,39 @@ def test_a_links_sheet(page):
     page.click("#link-sheet-save")
     page.wait_for_selector("#link-sheet", state="hidden")
     cell(page, 0, "ytdlp", own=False)
+
+
+def test_links_that_are_there_twice_are_marked(page):
+    """A link that a download has already, or the same as one above it, as Queue would leave them
+    out: its cell says so, and the line under the box, and it isn't among its tool's. Not with
+    another tool of its own, nor once that download's cancelled; again, as one's added elsewhere."""
+    marked = '.link-opts[data-line="0"][title^="Already in the queue"]'
+    repeated = '.link-opts[data-line="2"][title^="Same as a link above"]'
+    said = "() => document.querySelector('#detected').innerText.trim()"
+    job = add(page, 0, "curl")
+    new = NOWHERE.format(1)
+    page.fill("#urls", f"{NOWHERE.format(0)}?utm_source=x\n{new}\n{new}#top")
+    page.wait_for_selector(marked)
+    page.wait_for_selector(repeated)
+    assert page.locator(".link-opts.twice").count() == 2
+    assert page.evaluate(said) == "1 link already in the queue \u00b7 1 repeated link"
+    assert re.sub(r"\s", "", page.inner_text("#tool-counts")) == "curl\u00d71"
+
+    for one in (marked, repeated):
+        page.click(one)
+        page.click('label[for="link-tool-ytdlp"]')
+        page.click("#link-sheet-save")
+        page.wait_for_selector(one, state="detached")
+    page.click('.link-opts[data-line="0"]')
+    page.click("#link-sheet-defaults")
+    page.click("#link-sheet-save")
+    page.wait_for_selector(marked)
+
+    page.evaluate("(id) => fetch(`api/jobs/${id}/cancel`, { method: 'POST' })", job)
+    page.wait_for_selector(marked, state="detached")
+    assert page.evaluate(said) == ""
+    add(page, 0, "curl")
+    page.wait_for_selector(marked)
 
 
 def test_a_cell_pressed_as_its_tool_is_found_opens(page):

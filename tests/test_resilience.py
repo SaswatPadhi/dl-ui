@@ -623,6 +623,22 @@ def test_the_same_link_written_another_way(client):
     assert len(res.json()) == 6, res.text
 
 
+def test_resolve_tells_the_same_links(client):
+    """Links to the same thing, however they're written, have a key in common, and no others; one
+    in the queue already names the jobs that have it, whatever their tool, till they're done."""
+    link, same = "https://www.youtube.com/watch?v=dQw4w9WgXcQ", "youtu.be/dQw4w9WgXcQ?si=Xy1"
+
+    def resolve(*urls: str) -> list[dict]:
+        return client.post("/api/resolve", json={"urls": list(urls)}).json()
+
+    ids = [add(client, tool, link, paused=True)["id"] for tool in ("dummy", "noisy")]
+    one, two, new, none = resolve(link, same, "https://a.b/new", "nonsense")
+    assert one["key"] == two["key"] != new["key"] and "key" not in none
+    assert sorted(one["jobs"]) == sorted(two["jobs"]) == sorted(ids) and "jobs" not in new
+    client.post(f"/api/jobs/{ids[0]}/cancel")
+    assert resolve(same)[0]["jobs"] == ids[1:]
+
+
 def test_megas_links_are_the_files_and_folders_they_name(client):
     """MEGA's links say what they're of after "#": two files' links aren't one link, nor a
     folder's and one file of it, though their host and path are the same; a file's link in

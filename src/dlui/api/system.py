@@ -112,8 +112,9 @@ async def get_cookies(svc: Svc) -> list[str]:
 
 @router.post("/resolve")
 async def resolve(body: ResolveRequest, svc: Svc) -> list[dict[str, Any]]:
-    """The tool that automatic selection picks for each URL (offline, no network); and the one
-    that takes the link over if there's nothing for that one there, if any (``fallback``)."""
+    """The tool that automatic selection picks for each URL (offline, no network); the one that
+    takes the link over if there's nothing for that one there, if any (``fallback``); and what
+    tells whether it's there twice (``QueueManager.same_links``: ``key``, ``jobs``)."""
 
     def pick(given: str) -> dict[str, Any]:
         url = with_scheme(given)  # (as it was given, in the answer)
@@ -125,7 +126,13 @@ async def resolve(body: ResolveRequest, svc: Svc) -> list[dict[str, Any]]:
             found["fallback"] = fallback["tool"]
         return found
 
-    return await asyncio.to_thread(lambda: [pick(url.strip()) for url in body.urls])
+    urls = [url.strip() for url in body.urls]
+    found = await asyncio.to_thread(lambda: [pick(url) for url in urls])
+    links = [one for one in found if one["tool"]]
+    same = await svc.manager.same_links([with_scheme(one["url"]) for one in links])
+    for one, its in zip(links, same, strict=True):
+        one |= its
+    return found
 
 
 @router.get("/events", response_class=EventSourceResponse)

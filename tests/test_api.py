@@ -359,7 +359,7 @@ def test_links_without_their_scheme(client):
     for bare in ("file.txt", "a.b", "v1.2/x"):
         assert client.post("/api/jobs", json={"url": bare, "tool": "dummy"}).status_code == 422
     picks = client.post("/api/resolve", json={"urls": ["a.b/c.zip", "file.txt"]}).json()
-    assert picks == [{"url": "a.b/c.zip", "tool": "curl"}, {"url": "file.txt", "tool": None}]
+    assert [(p["url"], p["tool"]) for p in picks] == [("a.b/c.zip", "curl"), ("file.txt", None)]
 
 
 def test_dummy_job_lifecycle(client):
@@ -6229,12 +6229,14 @@ def test_state_and_resolve(client, settings):
     assert state["proxies"]["profiles"][0]["id"] == "direct"
     assert state["cookies"] == ["site.txt"]
     urls = ["https://example.com/a.zip", "https://example.com/get?id=7", "https://x.y/", "nonsense"]
-    assert client.post("/api/resolve", json={"urls": urls}).json() == [
-        {"url": "https://example.com/a.zip", "tool": "curl"},
+    picks = client.post("/api/resolve", json={"urls": urls}).json()
+    assert [pick["url"] for pick in picks] == urls
+    assert [(pick["tool"], pick.get("fallback")) for pick in picks] == [
+        ("curl", None),
         # Auto's hunches: the tool that takes the link over if it's a web page
-        {"url": "https://example.com/get?id=7", "tool": "curl", "fallback": "ytdlp"},
-        {"url": "https://x.y/", "tool": "opendir", "fallback": "ytdlp"},
-        {"url": "nonsense", "tool": None},
+        ("curl", "ytdlp"),
+        ("opendir", "ytdlp"),
+        (None, None),
     ]
     bad = client.post("/api/jobs", json={"url": "https://a.b", "cookies": "../dlui.db"})
     assert bad.status_code == 422

@@ -308,6 +308,13 @@ class Store:
         )
         return [(r["id"], r["status"], r["proxy_id"], r["retry_at"]) for r in rows]
 
+    async def unfinished_links(self) -> dict[str, str]:
+        """The link of each job that isn't finished, by its id."""
+        rows = await self.db.fetchall(
+            "SELECT id, url FROM jobs WHERE status NOT IN ('completed', 'failed', 'cancelled')"
+        )
+        return {r["id"]: r["url"] for r in rows}
+
     async def job_stamps(self) -> dict[str, tuple[Any, ...]]:
         """What tells whether each job's downloaded files are where they were: its state, and how
         many of its files are downloaded, of how many (every job loaded whole took long, for each

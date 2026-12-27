@@ -493,6 +493,21 @@ class JobManager:
         self.dispatcher.wake()
         return jobs
 
+    async def same_links(self, urls: list[str]) -> list[dict[str, Any]]:
+        """What each of these links has in common with every other to the same thing (``key``),
+        and the jobs that have it already, not finished, if any do (``jobs``: their ids): added
+        with the same tool as one of them, or as one before it, it's left out."""
+        links = await self.store.unfinished_links()
+
+        def look() -> list[dict[str, Any]]:
+            there: dict[str, list[str]] = {}
+            for job_id, url in links.items():
+                there.setdefault(same_key(url), []).append(job_id)
+            keys = [same_key(url) for url in urls]
+            return [{"key": key} | ({"jobs": there[key]} if key in there else {}) for key in keys]
+
+        return await asyncio.to_thread(look)
+
     async def _unfinished_jobs(self, but: str = "") -> list[Job]:
         """The jobs that aren't finished: no two jobs may get the same link with the same
         tool at once, since they would write the same files."""

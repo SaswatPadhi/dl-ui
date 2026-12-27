@@ -1,16 +1,17 @@
 // The links box (form.js): a list of rows, a line a row (a link's lines, as it's wrapped, close; rows
 // further apart, light rules between them), each link's button a cell in its margin, in the color of the
 // tool it goes to (gray until Auto has picked one), a dot on its icon if it has a tool or options of its
-// own. A textarea can only space its lines evenly: this is an element whose text can be edited
-// (contenteditable), kept a row a line: what's put in it is plain text (pasted, dropped), several links
-// pasted on a line a row each; a new line, a new row (Shift+Enter too); what the browser leaves outside
-// a row (the first line typed into an emptied box, say) put in one, in place, the caret where it was;
-// formatting (Ctrl+B, say) none. The box grows with its rows, from 3 to 12, then scrolls.
+// own; or yellow, a triangle in it, if it's there twice (Queue leaves it out). A textarea can only space
+// its lines evenly: this is an element whose text can be edited (contenteditable), kept a row a line:
+// what's put in it is plain text (pasted, dropped), several links pasted on a line a row each; a new
+// line, a new row (Shift+Enter too); what the browser leaves outside a row (the first line typed into an
+// emptied box, say) put in one, in place, the caret where it was; formatting (Ctrl+B, say) none. The box
+// grows with its rows, from 3 to 12, then scrolls.
 
 import { endsWithLink, startsWithLink } from "./links.js";
 
-/** ``box``, a links box (in a wrap of its own): ``button(text)`` says what the button of a line shows
- * ({tool, own, label, title}; none for a line without a link), ``open(line)`` is called as one is
+/** ``box``, a links box (in a wrap of its own): ``button(text, row)`` says what the button of a line shows
+ * ({tool, own, twice, label, title}; none for a line without a link), ``open(line)`` is called as one is
  * tapped (its line's number), ``apart(line)`` says a pasted line's links if it has several (each then on
  * a row of its own). Its ``lines()``, ``set(lines)``, ``caretLine()`` (null: not in it); ``paint()`` as
  * what its buttons show changes. */
@@ -135,7 +136,7 @@ export function linkBox(box, { button, open, apart: several }) {
     let last = null;
     rows.forEach(([y, height], i) => {
       if (y + height < top - seen || y > top + 2 * seen || !els[i]) return;
-      const b = button(els[i].textContent.replace(/\u00a0/g, " "));
+      const b = button(els[i].textContent.replace(/\u00a0/g, " "), els[i]);
       if (!b) return;
       drawn.add(i);
       let cell = cells.get(i);
@@ -144,12 +145,13 @@ export function linkBox(box, { button, open, apart: several }) {
         cell.type = "button";
         cell.tabIndex = -1;
         cell.dataset.line = i;
-        cell.innerHTML = '<i class="bi bi-sliders" aria-hidden="true"></i>';
+        cell.innerHTML = '<i aria-hidden="true"></i>';
         cells.set(i, cell);
         if (last) last.after(cell); // (in the rows' order)
         else track.prepend(cell);
       }
-      cell.className = `link-opts tool${b.tool ? ` tool-${b.tool}` : ""}${b.own ? " own" : ""}`;
+      cell.className = `link-opts tool${b.tool ? ` tool-${b.tool}` : ""}${b.own ? " own" : ""}${b.twice ? " twice" : ""}`;
+      cell.firstChild.className = `bi bi-${b.twice ? "exclamation-triangle-fill" : "sliders"}`;
       cell.style.top = `${y}px`;
       cell.style.height = `${height}px`;
       cell.title = b.title;

@@ -14,7 +14,7 @@ import { linkBox } from "./linkbox.js";
 import { hasLink, LINK, SCHEMES, withScheme } from "./links.js";
 import { openLink, settle } from "./linksheet.js";
 import { inSettings, optionControls } from "./options.js";
-import { emit, on, profile, proxyBadge, state, toolBadge, toolName } from "./state.js";
+import { ACTIVE, emit, on, profile, proxyBadge, state, toolBadge, toolName } from "./state.js";
 import { $, api, debounce, esc, storage, toast } from "./util.js";
 
 const KEY = "dlui.form.v1";
@@ -22,11 +22,14 @@ const BOX = "dlui.links.v1"; // the box as it was left: {lines, own: its links' 
 const saved = storage.get(KEY, {});
 const values = {}; // tool id -> { option key -> value }: new downloads' (Settings')
 const picks = new Map(); // link -> the tool Auto picks for it, as the server says (those in the box)
+const known = new Map(); // and what else it says of it: its key (of every link to the same thing), and the
+// downloads that have it already (jobs: their ids)
+const twice = new WeakMap(); // a row of the box -> why a link in it is left out: "queued", or "repeated"
 // link -> {tool, options}: its own, from its sheet; tool: null for Auto's pick; options: by tool id, those
 // that aren't as Settings has them (one tool's), or null
 const own = new Map();
-let stale = false; // Auto's choices changed since the picks were asked for: all asked again
-let epoch = 0; // how many times they have: picks asked for before then are dropped
+let stale = false; // Auto's choices, or the queue, changed since the server was asked: about all of them again
+let epoch = 0; // how many times Auto's choices have: picks asked for before then are dropped
 let unsaved = false; // the box changed since it was last kept (keep)
 let proxyChosen = saved.proxy || null; // explicit pick; null = follow the default
 let proxyShown = null; // as shown: the pick, else the default
@@ -82,11 +85,12 @@ const linksIn = (text) => written(text).map(withScheme);
 /** The links on each of the box's lines. */
 const linesNow = () => links.lines().map((line) => linksIn(line.trim()));
 
-/** The links in the box, as they come (repeats too), and its lines that have none. */
+/** The links in the box, as they come (repeats too), those of each line (``found``), and its lines that
+ * have none. */
 function parse() {
   const lines = links.lines().map((line) => line.trim());
   const found = lines.map(linksIn);
-  return { urls: found.flat(), other: lines.filter((text, i) => text && !found[i].length) };
+  return { found, urls: found.flat(), other: lines.filter((text, i) => text && !found[i].length) };
 }
 
 /** The tool a link goes to: its own, else Auto's pick (null: not known yet). */
@@ -97,6 +101,15 @@ function hasOwn(url) {
   const mine = own.get(url);
   return Boolean(mine && (mine.tool || mine.options?.[toolOf(url)]));
 }
+
+/** Whether a download isn't finished: another of its link, with its tool, would be left out. */
+const goes = (job) => ACTIVE.has(job?.status) || job?.status === "paused";
+
+/** Whether a link is in the queue already, with the tool it goes to. */
+const queued = (url) => (known.get(url)?.jobs || []).some((id) => {
+  const job = state.jobs.get(id);
+  return goes(job) && job.tool === toolOf(url);
+});
 
 function remember() {
   const options = Object.fromEntries(state.tools.map((tool) => [tool.id, Object.fromEntries(
@@ -222,20 +235,35 @@ async function lookForCookies() {
 const TIMES = '<span class="times" aria-hidden="true"></span><span class="visually-hidden">×</span>';
 
 /** Which tools take the links, each its chip and how many ("yt-dlp ×&thinsp;2": a thin space apart),
- * the links on hover (those Auto hasn't picked one for yet, not yet); and the lines without one. */
+ * the links on hover (those Auto hasn't picked one for yet, not yet); how many are left out, as the API
+ * has it (in the queue already, or the same as one before it, with the same tool: their rows, noted);
+ * and the lines without one. */
 function renderCounts() {
-  const { urls, other } = parse();
+  const { found, other } = parse();
+  const rows = [...box.children];
   const links = {}; // tool id -> the links that will use it
-  for (const url of new Set(urls)) {
-    const tool = toolOf(url);
-    if (tool) (links[tool] ||= []).push(url);
-  }
-  const invalid = other.length;
+  const given = new Set(); // each link so far, by its key, and its tool
+  const out = { queued: 0, repeated: 0 };
+  found.forEach((urls, i) => {
+    twice.delete(rows[i]);
+    for (const url of urls) {
+      const tool = toolOf(url);
+      const one = `${tool} ${known.get(url)?.key ?? url}`;
+      const why = given.has(one) ? "repeated" : queued(url) ? "queued" : null;
+      given.add(one);
+      if (why) {
+        out[why] += 1;
+        twice.set(rows[i], why);
+      } else if (tool) (links[tool] ||= []).push(url);
+    }
+  });
   const all = (urls) => urls.slice(0, 20).join("\n") + (urls.length > 20 ? `\n… and ${urls.length - 20} more` : "");
   $("#tool-counts").innerHTML = state.tools.filter((t) => links[t.id]?.length).map((t) =>
     `<span class="tool-count" title="${esc(all(links[t.id]))}">${toolBadge(t.id)}<span class="count">${TIMES}&thinsp;${links[t.id].length}</span></span>`).join("");
-  $("#detected").innerHTML = invalid
-    ? `<i class="bi bi-exclamation-triangle"></i> ${plural(invalid, "line")} without a link: left in the box` : "";
+  const notes = [out.queued && `${plural(out.queued, "link")} already in the queue`,
+    out.repeated && plural(out.repeated, "repeated link"),
+    other.length && `${plural(other.length, "line")} without a link: left in the box`].filter(Boolean);
+  $("#detected").innerHTML = notes.length ? `<i class="bi bi-exclamation-triangle"></i> ${notes.join(" · ")}` : "";
 }
 
 // --- Settings: each tool's options as new downloads get them (as remembered) --------------------
@@ -256,11 +284,27 @@ export function setOption(tool, key, value) {
 
 // --- the links' tools ------------------------------------------------------------------
 
-/** Auto's pick for each link it hasn't been asked about (each one, as its choices have changed): its
- * button in the margin and the counts, as they come. */
+/** What's known of a link, by the server's answer. */
+function learn(url, { tool, key, jobs }) {
+  if (tool) picks.set(url, tool);
+  known.set(url, { key, jobs });
+}
+
+/** What's shown of the links, as they are by now: their buttons in the margin, and the counts. */
+function show() {
+  renderCounts();
+  links.paint();
+}
+
+/** Auto's pick for each link it hasn't been asked about (each one, as its choices have changed), and
+ * whether it's there twice: its button in the margin and the counts, as they come. */
 const detect = debounce(async () => {
   const unique = new Set(parse().urls);
-  for (const url of picks.keys()) if (!unique.has(url)) picks.delete(url); // (those in the box)
+  for (const url of known.keys()) { // (those in the box)
+    if (unique.has(url)) continue;
+    picks.delete(url);
+    known.delete(url);
+  }
   const again = stale;
   const asking = again ? [...unique] : [...unique].filter((url) => !picks.has(url));
   const asked = epoch;
@@ -269,28 +313,38 @@ const detect = debounce(async () => {
     for (let i = 0; i < asking.length; i += AT_ONCE) {
       const part = await api("/resolve", { method: "POST", body: { urls: asking.slice(i, i + AT_ONCE) } });
       if (asked !== epoch) return; // (its choices changed meanwhile: asked again)
-      part.forEach((found, j) => found.tool && picks.set(asking[i + j], found.tool));
+      part.forEach((found, j) => learn(asking[i + j], found));
     }
   } catch { // (only a hint: those not known yet, asked for as the box changes)
     if (asked === epoch) stale ||= again;
   }
-  renderCounts();
-  links.paint();
+  show();
 }, 250);
 
+/** All of them asked about again. */
+function askAgain() {
+  stale = true;
+  detect();
+}
+
+const WHY = { queued: "Already in the queue", repeated: "Same as a link above" };
+
 /** What the button of a line of the box shows, in its margin: the tool its links go to (the first
- * one's), whether they have their own; none for a line without a link. */
-function button(text) {
+ * one's), whether they have their own, and whether one's left out (its ``row``, as last noted); none
+ * for a line without a link. */
+function button(text, row) {
   const found = linksIn(text.trim());
   if (!found.length) return null;
   const tool = toolOf(found[0]);
   const mine = found.some(hasOwn);
+  const why = WHY[twice.get(row)];
   const these = found.length > 1 ? `these ${found.length} links` : "this link";
   return {
     tool,
     own: mine,
-    label: `Options for ${found[0]}${found.length > 1 ? ` and ${found.length - 1} more` : ""}`,
-    title: `${tool ? `${toolName(tool)}: options` : "Options"} for ${these}${
+    twice: Boolean(why),
+    label: `${why ? `${why}. ` : ""}Options for ${found[0]}${found.length > 1 ? ` and ${found.length - 1} more` : ""}`,
+    title: `${why ? `${why} · ` : ""}${tool ? `${toolName(tool)}: options` : "Options"} for ${these}${
       mine ? (found.length > 1 ? " (their own)" : " (its own)") : ""} · ${ALT}`,
   };
 }
@@ -305,14 +359,13 @@ async function openLine(i) {
   const [first] = found;
   if (!picks.has(first)) {
     try {
-      const [{ tool }] = await api("/resolve", { method: "POST", body: { urls: [first] } });
-      if (!tool) return toast(`Not an http(s) or ftp(s) URL: ${first}`); // (as it would be turned down)
-      picks.set(first, tool);
+      const [answer] = await api("/resolve", { method: "POST", body: { urls: [first] } });
+      if (!answer.tool) return toast(`Not an http(s) or ftp(s) URL: ${first}`); // (as it would be turned down)
+      learn(first, answer);
     } catch (e) {
       return toast(e);
     }
-    renderCounts();
-    links.paint();
+    show();
   }
   openLink(found, picks.get(first), own.get(first), values, (tool, options) => {
     for (const url of found) {
@@ -320,8 +373,7 @@ async function openLine(i) {
       if (mine.tool || mine.options) own.set(url, mine);
       else own.delete(url);
     }
-    renderCounts();
-    links.paint();
+    show();
     keep();
   });
 }
@@ -427,13 +479,20 @@ $("#cookies-select").addEventListener("focus", lookForCookies);
 
 on("tools", () => {
   initValues();
-  renderCounts();
   renderCookies();
-  links.paint();
+  show();
 });
-on("auto", () => { // (its choices, as they are: each link's pick asked for again)
-  stale = true;
+on("auto", () => { // (its choices, as they are: what's asked for by now is out of date)
   epoch++;
-  detect();
+  askAgain();
 });
+// A link in the box may be a new download's, or that of one that goes on again; not anymore, one's that
+// has finished, or gone
+on("job", ({ job, prev }) => {
+  if (!known.size || (goes(job) === goes(prev) && job.tool === prev?.tool)) return;
+  if (goes(job) && !goes(prev)) askAgain();
+  else show();
+});
+on("job_removed", () => known.size && show());
+on("jobs", () => known.size && askAgain());
 on("proxies", renderProxyPicker);
