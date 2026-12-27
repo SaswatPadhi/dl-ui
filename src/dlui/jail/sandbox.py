@@ -53,7 +53,6 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 from urllib.parse import urlsplit
 
-import dlui
 from dlui import safefs
 from dlui.jail import jailer
 
@@ -282,7 +281,7 @@ def readable() -> list[Path]:
     paths = ["/usr", "/lib", "/lib64", "/lib32", "/bin", "/sbin", "/etc", "/proc", "/sys", "/dev"]
     paths += [sys.prefix, sys.base_prefix, sys.exec_prefix, sys.base_exec_prefix]
     paths += _packages()  # (in another environment too)
-    paths += [str(Path(dlui.__file__).resolve().parent.parent)]  # dl-ui's own, in any install
+    paths += [str(Path(__file__).resolve().parents[2])]  # dl-ui's own, in any install
     paths += [p for p in os.environ.get("PATH", "").split(os.pathsep) if p]
     return [Path(p) for p in dict.fromkeys(paths)] + EXTRA_READ
 
@@ -787,8 +786,6 @@ async def check() -> None:
     (and only there), can't listen nor make a UDP socket, and reads and writes only what it's
     let (a folder it's let write as dl-ui opens those in folders the tools write: ``openat2``);
     a Direct one reaches DNS's servers by UDP, but not dl-ui's own machine."""
-    from dlui.config import ConfigError  # (which needs dlui.proxies, which needs this)
-
     global _checked
     if _checked:
         return
@@ -824,7 +821,7 @@ async def check() -> None:
         if found != expected:
             wrong = [name for name in expected if found.get(name) != expected[name]]
             why = err.decode("utf-8", "replace").strip() or f"its probe {', '.join(wrong)}"
-            raise ConfigError(
+            raise RuntimeError(
                 f"The tools' jail doesn't work here ({why}). dl-ui needs Linux 6.0 or later, "
                 "with Landlock turned on (it's in most distributions' kernels; else the boot "
                 "option lsm=landlock,…), seccomp, and openat2 (Docker 20.10 or later lets "

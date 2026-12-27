@@ -23,7 +23,6 @@ from pathlib import Path
 import pytest
 
 import dlui
-from dlui.config import ConfigError
 from dlui.jail import jailer, sandbox
 from dlui.jail.jailer import (
     ARCHES,
@@ -166,7 +165,7 @@ def test_addresses_are_compared_as_the_kernel_connects_to_them():
 def _works() -> bool:
     try:
         asyncio.run(sandbox.check())
-    except ConfigError:
+    except RuntimeError:
         return False
     return True
 
@@ -910,7 +909,7 @@ def test_dl_ui_starts_only_where_the_jail_works(monkeypatch):
     folders the tools write."""
     monkeypatch.setattr(sandbox, "_checked", False)
     monkeypatch.setattr(sandbox, "JAILER", Path(__file__).with_name("no-such-jailer.py"))
-    with pytest.raises(ConfigError, match="jail doesn't work here"):
+    with pytest.raises(RuntimeError, match="jail doesn't work here"):
         asyncio.run(sandbox.check())
     monkeypatch.undo()
     monkeypatch.setattr(sandbox, "_checked", False)
@@ -919,7 +918,7 @@ def test_dl_ui_starts_only_where_the_jail_works(monkeypatch):
         raise OSError(errno.ENOSYS, "Function not implemented")
 
     monkeypatch.setattr(sandbox.safefs, "openat2", no_openat2)
-    with pytest.raises(ConfigError, match="openat2"):
+    with pytest.raises(RuntimeError, match="openat2"):
         asyncio.run(sandbox.check())
 
 

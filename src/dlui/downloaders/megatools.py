@@ -323,21 +323,18 @@ class Megatools(Downloader):
             return None  # (no clips, for good)
         return mega.media(reply, key)
 
-    async def quota_probe(
+    async def quota_source(
         self, item: Item, ctx: RunContext, run: Callable[[list[str]], Awaitable[str]]
-    ) -> None:
-        """Whether MEGA's transfer quota lets a listed file come, through the job's profile: its
-        download answer, then its first bytes. Raises OverQuota if not (how long to wait, where
-        MEGA says), OSError if it couldn't tell."""
+    ) -> Media | None:
+        """Where MEGA has a listed file, to see whether its transfer quota lets it come, through
+        the job's profile (None: it's empty). Raises OverQuota if MEGA says it doesn't (how long
+        to wait, where it says), OSError if it couldn't tell."""
         link = mega.link(ctx.url)
         key = _key(item) or (link.key if link and link.kind == "file" else None)
         if not (link and key):
             raise OSError("not a file MEGA could be asked about")
         reply = mega.answer(await run(mega.argv(ctx, link, mega.download(link, item.key))))
-        if media := mega.media(reply, key):  # (an empty file: nothing to tell)
-            from dlui.media import previews  # (here: it imports the plugins)
-
-            await previews.probe(media, ctx)
+        return mega.media(reply, key)
 
     def parse_line(
         self, line: str, stream: str, state: JobState, ctx: RunContext

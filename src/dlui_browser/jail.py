@@ -19,11 +19,9 @@ import errno
 import os
 import socket
 import struct
-import sys
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
-from types import SimpleNamespace
 
 from dlui import safefs
 from dlui.jail import jailer, sandbox
@@ -139,12 +137,7 @@ sandbox.broker = Broker()  # (whom ``spawn`` hands its jails to; to dl-ui's own,
 async def problem() -> str | None:
     """Why the jail doesn't work here, if it doesn't: dl-ui's own check, as it starts."""
     try:
-        from dlui.config import ConfigError  # what it raises
-    except ImportError:  # (dl-ui's settings aren't in the image)
-        ConfigError = RuntimeError
-        sys.modules["dlui.config"] = SimpleNamespace(ConfigError=ConfigError)
-    try:
         await sandbox.check()
-    except ConfigError as exc:
+    except RuntimeError as exc:
         return str(exc)
     return None

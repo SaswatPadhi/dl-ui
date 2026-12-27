@@ -11,6 +11,7 @@ from typing import TYPE_CHECKING
 
 from dlui.downloaders import mega
 from dlui.errors import JobError, OverQuota, UserError
+from dlui.media import previews
 from dlui.store import WAIT_UNTIL, now
 
 if TYPE_CHECKING:
@@ -74,13 +75,15 @@ class Quotas:
                 continue
             tool, (_, ctx) = self.registry.get(job.tool), await self.commands.context(job)
             try:
-                await tool.quota_probe(
+                media = await tool.quota_source(
                     files[0],
                     ctx,
                     lambda argv, job=job, ctx=ctx: self.commands.capture(
                         job.id, argv, ctx, "asking MEGA about its quota", quiet=True
                     ),
                 )
+                if media:  # (an empty file: nothing to tell)
+                    await previews.probe(media, ctx)
             except OverQuota as exc:
                 await self.note(profile_id, until := mega.quota_until(exc.wait))
                 return until
