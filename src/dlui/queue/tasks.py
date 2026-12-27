@@ -175,10 +175,10 @@ class Tasks:
     # --- the window ---------------------------------------------------------------
 
     async def shown(self) -> list[dict[str, Any]]:
-        """What the window shows: jobs' downloads (under way, or in line) and background work, by
-        the proxy profile it goes through (in their order), by job (in the queue's), then by kind:
-        each task (what it's on, and when it began; None while it waits its turn), and how many
-        more wait to start (a lookup's parts, say); and then dl-ui's own (SERVER)."""
+        """What the window shows: dl-ui's own work (SERVER), then jobs' downloads (under way, or in
+        line) and background work, by the proxy profile it goes through (in their order), by job
+        (in the queue's), then by kind: each task (what it's on, and when it began; None while it
+        waits its turn), and how many more wait to start (a lookup's parts, say)."""
         jobs = self._gathered(await self.manager.store.job_heads())
         profiles: dict[str, list[dict[str, Any]]] = {}
         order = dict(self.manager.order.positions) | {own: n for n, own in enumerate(OWN)}
@@ -192,8 +192,8 @@ class Tasks:
                 for kind, group in kinds.items()
             ]
             profiles.setdefault(profile, []).append({"id": job_id, "groups": groups})
-        known = [DIRECT_ID, *(proxy.id for proxy in await self.manager.store.list_proxies())]
-        place = {profile: n for n, profile in enumerate(known)}  # (as Settings lists them)
+        proxies = [proxy.id for proxy in await self.manager.store.list_proxies()]
+        place = {profile: n for n, profile in enumerate([SERVER, DIRECT_ID, *proxies])}
         return [
             {"profile": profile, "jobs": profiles[profile]}
             for profile in sorted(profiles, key=lambda p: place.get(p, len(place)))
@@ -373,11 +373,16 @@ class Tasks:
             ):
                 await self.manager.pause_job(job_id, quiet=True)
 
-    async def stop_profile(self, profile: str) -> None:
-        """Stop all that goes through a proxy profile (from the window; or dl-ui's own work,
-        SERVER, what of it can be): its jobs' downloads pause, those in line first (so that none
-        starts as the others stop), and their background work stops."""
-        groups = [group for group in await self.shown() if group["profile"] == profile]
-        jobs = [job["id"] for group in groups for job in group["jobs"]]
+    async def stop_profile(self, profile: str, kind: str | None = None) -> None:
+        """Stop all that goes through a proxy profile, or all of a ``kind`` (from the window; or
+        dl-ui's own work, SERVER, what of it can be): its jobs' downloads pause, those in line
+        first (so that none starts as the others stop), and their background work stops."""
+        jobs = [
+            job["id"]
+            for group in await self.shown()
+            if group["profile"] == profile
+            for job in group["jobs"]
+            if not kind or any(has["kind"] == kind for has in job["groups"])
+        ]
         for job_id in sorted(jobs, key=lambda job_id: job_id in self.manager.active):
-            await self.stop_job(job_id)
+            await self.stop_job(job_id, kind)

@@ -66,10 +66,11 @@ def test_the_navbars_counts_are_short(browser, monkeypatch):
         assert not page.errors
 
 
-@pytest.mark.parametrize("width", [320, 1280])
+@pytest.mark.parametrize("width", [320, 360, 1280])
 def test_the_counts_fit_after_the_windows_title(browser, width):
     """How many jobs, and tasks under way and waiting, are after the window's title, whole however
-    many there are: in words, or on a phone (the narrowest too), by symbols."""
+    many there are: in words, or on a phone, by symbols; on the narrowest, the tasks alone (each
+    profile's line says how many jobs are its own)."""
     task = {"id": "1", "what": "a.jpg", "began": "2026-12-25T20:00:00+00:00"}
     hashing = {"kind": "hashing", "waiting": 12_950, "tasks": [task]}
     tasks = [{"profile": "direct", "jobs": [{"id": "a1b2c3d4", "groups": [hashing]}]}]
@@ -80,10 +81,11 @@ def test_the_counts_fit_after_the_windows_title(browser, width):
         page.wait_for_selector("#tasks-summary:not(:empty)")
         summary = page.locator("#tasks-summary")
         said, symbols = summary.inner_text(), summary.locator(".bi:visible").count()
-        if width == 320:
-            assert "running" not in said and "waiting" not in said and symbols == 2
-        else:
+        if width == 1280:
             assert said == "· 1 job · 1 running · 12,950 waiting" and not symbols
+        else:
+            assert not {"job", "running", "waiting"} & set(said.split())
+            assert symbols == (2 if width == 320 else 3)
         assert summary.evaluate("(el) => el.scrollWidth <= el.clientWidth")
         page.context.close()
         assert not page.errors
@@ -97,7 +99,7 @@ BEGAN = "2026-12-26T10:00:00+00:00"
 
 
 def test_the_servers_own_work_has_a_section_of_its_own(browser):
-    """What dl-ui does that no job asked for comes last, under Server: the download folder's
+    """What dl-ui does that no job asked for comes first, under Server: the download folder's
     hashing, and all files compared with each other, which has nothing to stop it by; neither
     counted as a job."""
 
@@ -109,11 +111,11 @@ def test_the_servers_own_work_has_a_section_of_its_own(browser):
 
     comparing = job("duplicates", "comparing", 0, task("60,231 files · 43%", stops=False))
     planned = [
-        {"profile": "direct", "jobs": [job("done00", "sizes", 0, task("a.jpg"))]},
         {
             "profile": ":server",
             "jobs": [job("downloads", "hashing", 7, task("Old/b.jpg")), comparing],
         },
+        {"profile": "direct", "jobs": [job("done00", "sizes", 0, task("a.jpg"))]},
     ]
     stopped = []
     with serve(finished=1) as site:
@@ -125,38 +127,38 @@ def test_the_servers_own_work_has_a_section_of_its_own(browser):
         )
         page.click("[data-bs-target='#tasks-modal']")
         page.wait_for_selector("#tasks-modal.show .task-profile[data-profile=':server']")
-        assert page.evaluate(NODES, "task-profile") == [["Direct", True], ["Server", True]]
+        assert page.evaluate(NODES, "task-profile") == [["Server", True], ["Direct", True]]
         assert page.evaluate(NODES, "task-job") == [
-            ["00.bin", True],
             ["Downloads/", True],
             ["Duplicates", False],
+            ["00.bin", True],
         ]
         assert page.evaluate(NODES, "task-group") == [
-            ["File sizes", True],
             ["Hashing", True],
             ["Comparing", False],
+            ["File sizes", True],
         ]
         assert page.evaluate(NODES, "task-item") == [
-            ["a.jpg", True],
             ["Old/b.jpg", True],
             ["60,231 files · 43%", False],
+            ["a.jpg", True],
         ]
         assert page.inner_text("#tasks-summary") == "· 1 job · 3 running · 7 waiting"
         page.click(".task-profile[data-profile=':server'] > .task-stop")
         until(page, "() => !!document.querySelector('.task-profile.stopping')")
         assert stopped == [{"profile": ":server", "job": None, "kind": None, "task": None}]
-        planned[1]["jobs"] = [comparing]
+        planned[0]["jobs"] = [comparing]
         until(page, f"() => ({NODES})('task-job').length === 2")
-        assert page.evaluate(NODES, "task-profile") == [["Direct", True], ["Server", False]]
+        assert page.evaluate(NODES, "task-profile") == [["Server", False], ["Direct", True]]
         page.context.close()
         assert not page.errors
 
 
 @pytest.mark.parametrize("width", [320, 1280])
 def test_all_tasks_fold_and_unfold_at_once(browser, width):
-    """At the footer's end, Collapse all and Expand all: every profile, job and kind of work, and
-    what comes after that too, till the window's opened again; there's nothing to fold while
-    nothing runs. On the narrowest phone they're in the footer's one line, beside Log."""
+    """In the title bar, left of its ✕, Collapse all and Expand all: every profile, job and kind
+    of work, and what comes after that too, till the window's opened again; there's nothing to
+    fold while nothing runs."""
     task = {"id": "1", "what": "a.jpg", "began": BEGAN}
 
     def job(name: str) -> dict:
@@ -173,15 +175,12 @@ def test_all_tasks_fold_and_unfold_at_once(browser, width):
             assert page.is_disabled(f"#tasks-folds [data-fold={fold}]")
         planned.append({"profile": "direct", "jobs": [job("done00")]})
         until(page, f"() => ({folds})().join() === 'true,true,true'")
-        rows = """() => [...document.querySelectorAll('#tasks-modal .modal-footer button')]
-          .map((el) => el.getBoundingClientRect()).map((r) => [r.left, r.right, r.top])"""
-        log, collapse, expand = page.evaluate(rows)
-        assert log[2] == collapse[2] == expand[2]
-        assert log[0] >= 0 and log[1] < collapse[0] < expand[0]
-        end = page.evaluate(
-            "() => document.querySelector('#tasks-tree').getBoundingClientRect().right"
-        )
-        assert abs(expand[1] - end) < 1
+        spots = """() => ['#tasks-summary', '[data-fold=all]', '[data-fold=none]', '.btn-close']
+          .map((el) => document.querySelector(`#tasks-modal ${el}`).getBoundingClientRect())
+          .map((r) => [r.left, r.right, (r.top + r.bottom) / 2])"""
+        summary, collapse, expand, close = page.evaluate(spots)
+        assert summary[1] <= collapse[0] < expand[0] < expand[1] <= close[0] < close[1] <= width
+        assert max(abs(at[2] - close[2]) for at in (summary, collapse, expand)) <= 2  # a line
 
         page.click("#tasks-folds [data-fold=all]")
         assert page.evaluate(folds) == [False] * 3
@@ -195,6 +194,89 @@ def test_all_tasks_fold_and_unfold_at_once(browser, width):
         page.wait_for_selector("#tasks-modal", state="hidden")
         page.click("[data-bs-target='#tasks-modal']")
         until(page, f"() => ({folds})().join() === 'true,true,true,true,true'")
+        page.context.close()
+        assert not page.errors
+
+
+# The eyes the open menu lists: each kind, how many there are, and whether they're shown
+EYES = """() => [...document.querySelectorAll('#tasks-kinds .dropdown-item')]
+  .filter((el) => el.checkVisibility())
+  .map((el) => [el.textContent.trim().replace(/ +/g, ' '), el.ariaPressed].join(': '))"""
+
+
+@pytest.mark.parametrize("width", [320, 1280])
+def test_an_eye_for_each_kind_of_task(browser, width):
+    """In the footer, before Log at its right edge, the eyes, as the file picker has: one for each
+    kind of task there is, with how many, hides them or shows them again, remembered; another
+    shows them all. While its menu's open, a kind that's over stays in it. A profile or a job some
+    of whose tasks are hidden stops those shown alone."""
+
+    def group(kind: str, waiting: int) -> dict:
+        task = {"id": kind, "what": kind, "began": BEGAN}
+        return {"kind": kind, "tasks": [task], "waiting": waiting}
+
+    server = {"profile": ":server", "jobs": [{"id": "downloads", "groups": [group("hashing", 7)]}]}
+    groups = [group("sizes", 1), group("pictures", 0)]
+    mine = {"profile": "direct", "jobs": [{"id": "done00", "groups": groups}]}
+    planned: list[dict] = []
+    stopped = []
+    said = "() => document.querySelector('#tasks-shown').textContent.trim()"
+    with serve(finished=1) as site:
+        page = open_page(browser, site.url, {"width": width, "height": 700})
+        page.route("**/api/tasks", lambda route: route.fulfill(json=planned))
+        page.route(
+            "**/api/tasks/stop",
+            lambda route: (stopped.append(route.request.post_data_json), route.fulfill(json=[])),
+        )
+        page.click("[data-bs-target='#tasks-modal']")
+        page.wait_for_selector("#tasks-empty:not(.d-none)")
+        assert page.evaluate(said) == "All tasks"
+        assert page.is_disabled("#tasks-shown") and page.is_disabled("#tasks-show-all")
+        planned.extend([server, mine])
+        until(page, f"() => ({said})() === 'All 11 tasks'")
+        spots = """() => ['#tasks-show-all', '#tasks-shown', '#open-server-log', '#tasks-tree']
+          .map((el) => document.querySelector(el).getBoundingClientRect())
+          .map((r) => [r.left, r.right, r.top])"""
+        reset, eyes, log, tree = page.evaluate(spots)
+        assert reset[2] == eyes[2] == log[2] and eyes[1] < log[0]  # in a line
+        assert abs(reset[0] - tree[0]) < 1 and abs(log[1] - tree[1]) < 1  # its edges
+
+        page.click("#tasks-shown")
+        eyes = page.evaluate(EYES)
+        assert eyes == ["File sizes 2: true", "Thumbnails 1: true", "Hashing 8: true"]
+        page.click("#tasks-kinds [data-kind=hashing]")
+        page.click("#tasks-kinds [data-kind=sizes]")
+        assert page.evaluate(said) == "1 of 11 shown"
+        assert page.evaluate(NODES, "task-profile") == [["Direct", True]]
+        assert page.evaluate(NODES, "task-group") == [["Thumbnails", True]]
+        assert "10" not in page.inner_text("#tasks-tree")  # (what's hidden isn't counted there)
+        mine["jobs"][0]["groups"] = groups[1:]  # its sizes are known by now
+        until(page, f"() => ({said})() === '1 of 9 shown'")
+        eyes = page.evaluate(EYES)
+        assert eyes == ["File sizes: false", "Thumbnails 1: true", "Hashing 8: false"]
+        page.keyboard.press("Escape")
+        until(page, "() => !document.querySelector('#tasks-kinds').checkVisibility()")
+        page.click("#tasks-shown")
+        assert page.evaluate(EYES) == ["Thumbnails 1: true", "Hashing 8: false"]
+        page.click("#tasks-kinds [data-kind=pictures]")
+        page.wait_for_selector("#tasks-none-shown:not(.d-none)")
+        page.click("#tasks-none-shown [data-show-all]")
+        assert page.evaluate(said) == "All 9 tasks" and page.is_disabled("#tasks-show-all")
+
+        mine["jobs"][0]["groups"] = groups
+        until(page, f"() => ({said})() === 'All 11 tasks'")
+        page.click("#tasks-shown")
+        page.click("#tasks-kinds [data-kind=sizes]")
+        page.reload()  # (remembered)
+        page.click("[data-bs-target='#tasks-modal']")
+        until(page, f"() => ({said})() === '9 of 11 shown'")
+        for node, what in (("profile", {"profile": "direct"}), ("job", {"job": "done00"})):
+            page.click(f".task-{node}.part > .task-stop")
+            until(page, f"() => !!document.querySelector('.task-{node}.stopping')")
+            none = {"profile": None, "job": None, "task": None}
+            assert stopped.pop() == none | what | {"kind": "pictures"} and not stopped
+        page.click("#tasks-show-all")
+        assert page.evaluate(said) == "All 11 tasks" and not page.query_selector(".part")
         page.context.close()
         assert not page.errors
 

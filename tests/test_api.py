@@ -2824,8 +2824,8 @@ def test_running_tasks_by_profile_job_and_kind_each_stopped_alone(client, monkey
     """The running tasks window: jobs' background work by the proxy profile it goes through,
     by job (in the queue's order), then by kind, each task (when it began), and how many more
     wait to start. Any of it stops: one task (the next goes on), all of a kind (the rest of
-    the job's work goes on), all of a job's, all that goes through a profile; and what's
-    stopped is done again when it's needed."""
+    the job's work goes on), all of a job's, all that goes through a profile, or all of a kind
+    that does; and what's stopped is done again when it's needed."""
     monkeypatch.setattr(Dummy, "details_chunk", 2)
     client.post("/api/queue/pause")  # (nothing downloads)
     far = client.post("/api/proxies", json={"name": "Far", "url": "socks5h://127.0.0.1:9"})
@@ -2878,11 +2878,14 @@ def test_running_tasks_by_profile_job_and_kind_each_stopped_alone(client, monkey
     client.post("/api/tasks/stop", json={"job": slow[0]})  # all of a job's
     wait_until(lambda: list(jobs()) == [slow[1]])
     assert client.get(f"/api/jobs/{slow[0]}").json()["listing"] is None  # listed when needed
-    assert client.post("/api/tasks/stop", json={"profile": "far"}).status_code == 200
-    wait_until(lambda: client.get("/api/tasks").json() == [])
-    assert client.get(f"/api/jobs/{slow[1]}").json()["listing"] is None
-    client.post(f"/api/jobs/{slow[1]}/list")  # its files asked for: listed again
-    wait_until(lambda: list(jobs()) == [slow[1]])
+    for what in ({}, {"kind": "files"}):  # all of a profile's, or all of a kind
+        client.post("/api/tasks/stop", json={"profile": "far", "kind": "sizes"})
+        assert list(jobs()) == [slow[1]]  # (it has none of that)
+        assert client.post("/api/tasks/stop", json={"profile": "far", **what}).status_code == 200
+        wait_until(lambda: client.get("/api/tasks").json() == [])
+        assert client.get(f"/api/jobs/{slow[1]}").json()["listing"] is None
+        client.post(f"/api/jobs/{slow[1]}/list")  # its files asked for: listed again
+        wait_until(lambda: list(jobs()) == [slow[1]])
     assert client.post("/api/tasks/stop", json={}).status_code == 422
 
 
@@ -4174,6 +4177,7 @@ def test_hashing_shows_among_the_running_tasks(settings, registry, file_server, 
         assert measured in {"0.jpg", "1.jpg", "2.jpg"}  # (the others waiting their turn)
         clips = [f"{name} · clip {n}" for n in (1, 2)]
         assert hashing() == {mine: (clips, 0), folder: (hashing()[folder][0], 2)}
+        assert list(hashing()) == [folder, mine]  # (dl-ui's own first)
 
         def tasks(job_id: str) -> list[dict]:
             return next(

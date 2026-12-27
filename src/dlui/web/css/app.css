@@ -974,7 +974,13 @@ details[open] > summary .chev { transform: rotate(90deg); }
   --bs-btn-focus-shadow-rgb: var(--bs-danger-rgb); --bs-btn-disabled-color: var(--bs-secondary-color); --bs-btn-disabled-border-color: transparent; }
 .task-stop::after { content: ""; position: absolute; inset: -.125rem -.25rem; }
 .task-stop[hidden] { display: none; } /* (what can't be stopped) */
-@media (max-width: 349.98px) { #tasks-folds .bi { display: none; } } /* (the narrowest phones do without: a line, whatever their font) */
+/* Collapse all and Expand all, in the title bar: no taller than its line (a finger's target reaches past
+   them). For the counts to fit beside them, the narrowest phones do without how many jobs there are
+   (each profile's line says how many are its own) */
+#tasks-folds { flex-shrink: 0; }
+#tasks-folds .btn { --bs-btn-padding-y: .125rem; --bs-btn-padding-x: .375rem; --bs-btn-font-size: .875rem; --bs-btn-line-height: 1.25; }
+@media (pointer: coarse) { #tasks-folds .btn::after { content: ""; position: absolute; inset: -.6rem 0; } }
+@media (max-width: 349.98px) { #tasks-summary :is(.task-jobs-count, .task-jobs-count + .task-dot) { display: none; } }
 .task-node.stopping > details, .task-node.stopping > .task-row { opacity: .45; }
 
 /* A question (ask.js), over everything: as a dialog's own card, its buttons at its end. */

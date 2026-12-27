@@ -1,28 +1,33 @@
 // Running tasks: downloads, and what dl-ui does in the background, as a tree: each proxy profile it
 // goes through, each job, each kind of work (its download, file list, file sizes, thumbnails,
 // previews, hashing, title), then each task (how long it has run, or that it waits its turn), and
-// how many more wait to start. The server's own work comes last, as if through a profile of its own:
+// how many more wait to start. The server's own work comes first, as if through a profile of its own:
 // the Downloads folder's (its files no job lists), and all files compared with each other. Any of it
 // stops, at any level (a download pauses, keeping what it has), but what can't be: what's stopped is
 // done again when it's needed. Live while open (every second); what's folded, and what has focus,
-// stays so as it changes; all of it folds, or unfolds, at once.
+// stays so as it changes; all of it folds, or unfolds, at once. An eye for each kind of work hides it,
+// or shows it again (remembered), as the file picker's do its files.
 
 import { numeric, on, profile, proxyBadge, state, UNTITLED } from "./state.js";
-import { $, api, compact, duration, esc, toast } from "./util.js";
+import { $, api, compact, duration, esc, storage, toast } from "./util.js";
 
 const modalEl = $("#tasks-modal");
 const tree = $("#tasks-tree");
 const folds = $("#tasks-folds");
+// Each kind of work: what a job's is called, its icon, and what all of them are (its eye)
 const KINDS = {
-  download: ["Download", "download"],
-  files: ["File list", "list-ul"],
-  sizes: ["File sizes", "rulers"],
-  pictures: ["Thumbnails", "image"],
-  clips: ["Previews", "film"],
-  hashing: ["Hashing", "fingerprint"],
-  comparing: ["Comparing", "intersect"],
-  title: ["Title", "type"],
+  download: ["Download", "download", "Downloads"],
+  files: ["File list", "list-ul", "File lists"],
+  sizes: ["File sizes", "rulers", "File sizes"],
+  pictures: ["Thumbnails", "image", "Thumbnails"],
+  clips: ["Previews", "film", "Previews"],
+  hashing: ["Hashing", "fingerprint", "Hashing"],
+  comparing: ["Comparing", "intersect", "Comparing"],
+  title: ["Title", "type", "Titles"],
 };
+// Whether each is shown
+const show = Object.fromEntries(Object.keys(KINDS).map((kind) => [kind, storage.get(`dlui.tasks.show-${kind}`, true)]));
+const shows = ({ kind }) => show[kind] ?? true;
 // The server's own work, as the server names it: its profile, and what it's on, as jobs
 const SERVER = ":server";
 const OWN = { downloads: "Downloads/", duplicates: "Duplicates" };
@@ -37,6 +42,7 @@ let looks = 0; // the last look's number: an earlier one's answer, come late, is
 let open = false;
 let failing = false; // (a failed look is said once, until one works again)
 let folded = false; // whether what comes is folded: once all was, till all's unfolded (or it's opened anew)
+let last = []; // the tasks as of the last look, those hidden too
 
 /** How many tasks are under way or wait to start, on the navbar's button for them (short: "13 K"; the
  * button says how many exactly): as the server says, in the state it sends first, then as that
@@ -62,12 +68,13 @@ function counts(groups) {
 }
 
 /** How much there is of something, as markup: "5 jobs · 10 running · 12 waiting" (a job's, after its status:
- * "paused · 2 running"). On a phone, a symbol for "running" and for "waiting", and a space for each dot. */
+ * "paused · 2 running"). On a phone, a symbol for each word, and a space for each dot. */
 function line({ status = "", jobs = 0, running, waiting }) {
   const count = (n, word, icon) => n && `<i class="bi bi-${icon} d-sm-none me-1" role="img" aria-label="${word}"></i>${n.toLocaleString()}<span
     class="d-none d-sm-inline"> ${word}</span>`;
-  return [esc(status), jobs && `${jobs.toLocaleString()} job${jobs === 1 ? "" : "s"}`, count(running, "running", "play-circle"),
-    count(waiting, "waiting", "hourglass-split")].filter(Boolean).join('<span class="task-dot"> · </span>');
+  const work = jobs && `<span class="task-jobs-count">${count(jobs, jobs === 1 ? "job" : "jobs", "arrow-down-circle")}</span>`;
+  return [esc(status), work, count(running, "running", "play-circle"), count(waiting, "waiting", "hourglass-split")]
+    .filter(Boolean).join('<span class="task-dot"> · </span>');
 }
 
 const stopButton = (label, icon = "stop-fill") => `<button type="button" class="btn btn-sm task-stop"
@@ -134,7 +141,9 @@ function makeProfile(group) {
 
 function updateProfile(el, group) {
   draw(el.querySelector(".task-name"), chipOf(group.profile));
-  label(el, group.profile === SERVER ? "Stop all of the server's" : `Stop all via “${profile(group.profile).name}”`);
+  const all = group.part ? "all shown" : "all"; // (what's hidden goes on)
+  el.classList.toggle("part", group.part);
+  label(el, group.profile === SERVER ? `Stop ${all} of the server's` : `Stop ${all} via “${profile(group.profile).name}”`);
   const jobs = jobsOf(group.jobs).length;
   const groups = group.jobs.flatMap((j) => j.groups);
   stoppable(el, groups);
@@ -160,7 +169,9 @@ function updateJob(el, job) {
   const title = OWN[job.id] ?? (known ? known.title || UNTITLED : job.id);
   put(el.querySelector(".task-name"), title);
   el.querySelector(".task-name").classList.toggle("untitled", Boolean(known && !known.title));
-  label(el, OWN[job.id] || known?.title ? `Stop all of “${title}”` : "Stop all of this job's work");
+  const all = job.part ? "all shown" : "all";
+  el.classList.toggle("part", job.part);
+  label(el, OWN[job.id] || known?.title ? `Stop ${all} of “${title}”` : `Stop ${all} of this job's work`);
   stoppable(el, job.groups);
   const status = known && !["queued", "running"].includes(known.status) ? known.status : ""; // (its download says)
   draw(el.querySelector(".task-meta"), line({ status, ...counts(job.groups) }));
@@ -205,22 +216,85 @@ function updateTask(el, task) {
   put(el.querySelector(".task-meta"), running ? duration((Date.now() - Date.parse(task.began)) / 1000) : "waiting");
 }
 
-function render(profiles) {
+/** The tasks whose eyes are open: their jobs and profiles (``part``: some of what one has is hidden). */
+function seen() {
+  return last.map(({ profile, jobs }) => {
+    const its = jobs.map(({ id, groups }) => {
+      const some = groups.filter(shows);
+      return { id, groups: some, part: some.length < groups.length };
+    });
+    return { profile, jobs: its.filter((job) => job.groups.length), part: its.some((job) => job.part) };
+  }).filter(({ jobs }) => jobs.length);
+}
+
+function render() {
+  const profiles = seen();
   reconcile(tree, profiles, (p) => p.profile, makeProfile, updateProfile);
-  $("#tasks-empty").classList.toggle("d-none", profiles.length > 0);
+  $("#tasks-empty").classList.toggle("d-none", last.length > 0);
+  $("#tasks-none-shown").classList.toggle("d-none", !last.length || profiles.length > 0);
   for (const button of folds.children) button.disabled = !profiles.length;
-  const jobs = profiles.flatMap((p) => p.jobs);
+  const jobs = last.flatMap((p) => p.jobs);
   const all = line({ jobs: jobsOf(jobs).length, ...counts(jobs.flatMap((j) => j.groups)) });
   draw($("#tasks-summary"), all && `· ${all}`);
+  showEyes();
 }
+
+/** The eyes, one for each kind there are tasks of (those there were stay while the menu's open, so that
+ * nothing moves under a finger): open while they're shown, shut while they're hidden, and how many there
+ * are; how many are shown, on the button that opens the menu ("All 12 tasks", or "3 of 12 shown" and its
+ * eye shut while some are hidden); and the one that shows them all again, greyed out while they are. */
+function showEyes() {
+  const many = (of) => { const { running, waiting } = counts(of); return running + waiting; };
+  const groups = last.flatMap((p) => p.jobs).flatMap((j) => j.groups);
+  const menu = $("#tasks-shown");
+  const opened = menu.classList.contains("show");
+  for (const eye of kinds.querySelectorAll("[data-kind]")) {
+    const { kind } = eye.dataset;
+    const n = many(groups.filter((g) => g.kind === kind));
+    eye.parentElement.hidden = !n && (!opened || eye.parentElement.hidden);
+    eye.setAttribute("aria-pressed", show[kind]);
+    eye.firstElementChild.className = `bi bi-eye${show[kind] ? "" : "-slash"}`;
+    eye.title = `${show[kind] ? "Hide" : "Show"} ${KINDS[kind][2].toLowerCase()}`;
+    put(eye.lastElementChild, (n || "").toLocaleString());
+  }
+  const all = many(groups);
+  const shown = many(groups.filter(shows));
+  menu.disabled = !all && !opened;
+  menu.firstElementChild.className = `bi bi-eye${shown < all ? "-slash" : ""}`;
+  put(menu.lastElementChild, !all ? "All tasks" : shown < all ? `${shown.toLocaleString()} of ${all.toLocaleString()} shown`
+    : all === 1 ? "1 task" : `All ${all.toLocaleString()} tasks`);
+  $("#tasks-show-all").disabled = shown === all;
+}
+
+/** Show the tasks of some kinds, or hide them. */
+function setShown(some, on) {
+  for (const kind of some) {
+    show[kind] = on;
+    storage.set(`dlui.tasks.show-${kind}`, on);
+  }
+  render();
+}
+
+const kinds = $("#tasks-kinds");
+kinds.innerHTML = Object.entries(KINDS).map(([kind, [, , name]]) => `<li><button type="button" class="dropdown-item files-eye"
+  data-kind="${kind}"><i class="bi"></i> ${name} <span></span></button></li>`).join("");
+kinds.addEventListener("click", (ev) => {
+  const kind = ev.target.closest("[data-kind]")?.dataset.kind;
+  if (kind) setShown([kind], !show[kind]);
+});
+for (const button of [$("#tasks-show-all"), $("#tasks-none-shown [data-show-all]")]) {
+  button.addEventListener("click", () => setShown(Object.keys(KINDS), true));
+}
+modalEl.addEventListener("hidden.bs.dropdown", showEyes);
 
 async function look() {
   clearTimeout(timer);
   const mine = ++looks;
   try {
-    const profiles = await api("/tasks");
+    const now = await api("/tasks");
     if (!open || mine !== looks) return;
-    render(profiles);
+    last = now;
+    render();
     failing = false;
   } catch (e) {
     if (!open || mine !== looks) return;
@@ -240,9 +314,11 @@ tree.addEventListener("click", async (ev) => {
     el.classList.remove("stopping");
     button.disabled = false;
   }, 4000);
-  const { profile = null, job = null, kind = null, task = null } = el.dataset;
+  const { profile = null, job = null, kind: its = null, task = null } = el.dataset;
+  // (partly hidden: the kinds of its that are shown)
+  const some = el.classList.contains("part") ? new Set([...el.querySelectorAll(".task-group")].map((g) => g.dataset.kind)) : [its];
   try {
-    await api("/tasks/stop", { method: "POST", body: { profile, job, kind, task } });
+    for (const kind of some) await api("/tasks/stop", { method: "POST", body: { profile, job, kind, task } });
     if (open) look(); // (at once)
   } catch (e) {
     clearTimeout(reset);
@@ -264,8 +340,10 @@ modalEl.addEventListener("show.bs.modal", () => {
   open = true;
   folded = failing = false;
   tree.textContent = "";
-  $("#tasks-empty").classList.add("d-none");
+  last = [];
+  for (const none of ["#tasks-empty", "#tasks-none-shown"]) $(none).classList.add("d-none");
   draw($("#tasks-summary"), "");
+  showEyes();
   look();
 });
 

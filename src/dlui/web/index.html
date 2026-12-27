@@ -861,10 +861,14 @@
     <div class="modal-dialog modal-lg modal-fullscreen-md-down modal-dialog-scrollable">
       <div class="modal-content">
         <div class="modal-header py-2">
-          <h2 class="modal-title h6 d-flex align-items-baseline min-w-0">
+          <h2 class="modal-title h6 d-flex align-items-baseline min-w-0 me-auto">
             <span id="tasks-title" class="text-nowrap"><i class="bi bi-cpu"></i> Tasks</span>
             <small id="tasks-summary" class="fw-normal text-body-secondary text-truncate ms-1"></small></h2>
-          <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+          <div id="tasks-folds" class="btn-group mx-2" role="group" aria-label="All tasks">
+            <button type="button" class="btn btn-outline-secondary" data-fold="all" title="Collapse all" aria-label="Collapse all"><i class="bi bi-arrows-collapse" aria-hidden="true"></i></button>
+            <button type="button" class="btn btn-outline-secondary" data-fold="none" title="Expand all" aria-label="Expand all"><i class="bi bi-arrows-expand" aria-hidden="true"></i></button>
+          </div>
+          <button type="button" class="btn-close ms-0" data-bs-dismiss="modal" aria-label="Close"></button>
         </div>
         <div class="modal-body">
           <div id="tasks-tree" class="task-tree"></div>
@@ -873,13 +877,24 @@
             <div class="fw-medium text-body">Nothing running</div>
             <div class="small">Downloads, and files being listed, sizes looked up, thumbnails fetched, previews cut and files hashed show up here.</div>
           </div>
+          <div id="tasks-none-shown" class="text-center text-body-secondary py-5 d-none">
+            <i class="bi bi-eye-slash fs-1 d-block mb-2"></i>
+            <div class="fw-medium text-body">No tasks to show</div>
+            <button type="button" class="btn btn-link btn-sm" data-show-all>Show all</button>
+          </div>
         </div>
         <div class="modal-footer py-2">
-          <button id="open-server-log" type="button" class="btn btn-sm btn-outline-secondary text-nowrap"><i class="bi bi-terminal"></i> Log</button>
-          <div id="tasks-folds" class="btn-group btn-group-sm ms-auto" role="group" aria-label="All tasks">
-            <button type="button" class="btn btn-outline-secondary text-nowrap" data-fold="all"><i class="bi bi-arrows-collapse" aria-hidden="true"></i> Collapse all</button>
-            <button type="button" class="btn btn-outline-secondary text-nowrap" data-fold="none"><i class="bi bi-arrows-expand" aria-hidden="true"></i> Expand all</button>
+          <!-- Which kinds of task are shown: an eye for each there are tasks of, with how many, as the
+               file picker has for files (tasks.js lists them); before it, joined to it, a button that
+               shows them all again (greyed out while they are) -->
+          <div class="btn-group dropup me-auto">
+            <button id="tasks-show-all" type="button" class="btn btn-sm btn-outline-secondary"
+              title="Reset: show all" aria-label="Reset: show all"><i class="bi bi-eye-fill"></i></button>
+            <button id="tasks-shown" type="button" class="btn btn-sm btn-outline-secondary dropdown-toggle"
+              data-bs-toggle="dropdown" data-bs-auto-close="outside" aria-expanded="false"><i class="bi bi-eye"></i> <span>All tasks</span></button>
+            <ul id="tasks-kinds" class="dropdown-menu small"></ul>
           </div>
+          <button id="open-server-log" type="button" class="btn btn-sm btn-outline-secondary text-nowrap"><i class="bi bi-terminal"></i> Log</button>
         </div>
       </div>
     </div>
