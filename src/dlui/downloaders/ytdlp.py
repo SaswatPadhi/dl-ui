@@ -654,8 +654,11 @@ class YtDlp(Downloader):
             said = {str(k): str(v) for k, v in json.loads(headers).items()}
         except (ValueError, AttributeError):
             said = {}
-        # (what its site needs: not what yt-dlp says of itself, dl-ui's own asking for it)
+        # (what its site needs: not what yt-dlp says of itself, dl-ui's own asking for it; nor the
+        # link's password, which the page's link has as its Referer)
         sent = {k: v for k, v in said.items() if not _ITS_OWN.match(f"{k}: {v}")}
+        if login := _login(ctx.url):
+            sent = _cleaned(sent, login)
         try:
             length = float(duration)
         except ValueError:  # "NA"

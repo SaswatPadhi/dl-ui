@@ -4404,8 +4404,8 @@ def test_a_links_credentials_are_its_servers_alone_whichever_tool_has_it(tmp_pat
 async def test_ytdlps_links_on_a_links_server_dont_say_its_credentials(tmp_path):
     """yt-dlp keeps a link's ``user:password@`` in its videos' links on that server: a video's
     clip and picture are fetched by those links without them (a command line is anyone's to
-    read), with them apart for that server alone; and its videos, without the listed playlist,
-    are handed to yt-dlp in a file of their own."""
+    read), with them apart for that server alone (nor in the page's link that it says they need);
+    and its videos, without the listed playlist, are handed to yt-dlp in a file of their own."""
     c = ctx(tmp_path, url="https://me:s3cret@files.test/page")
 
     def printing(line: str):  # (yt-dlp, printing a video's link and the rest)
@@ -4414,10 +4414,12 @@ async def test_ytdlps_links_on_a_links_server_dont_say_its_credentials(tmp_path)
 
         return run
 
+    needs = json.dumps({"Referer": "https://me:s3cret@files.test/page"})
     for at, kept in (("files.test", True), ("cdn.test", False)):
-        found = printing(f"https://me:s3cret@{at}/v.mp4\t20\thttps\tavc1\t{{}}\n")
+        found = printing(f"https://me:s3cret@{at}/v.mp4\t20\thttps\tavc1\t{needs}\n")
         media = await YT.preview_source(Item("v", "v.mp4"), YT.validate({}), c, found)
         assert media.url == f"https://{at}/v.mp4"
+        assert media.headers == {"Referer": "https://files.test/page"}
         told = " ".join(arg.text for arg in media.args if isinstance(arg, Secret))
         assert ('user = "me:s3cret"' in told) is kept
     item = ytdlp._item({"id": "v", "thumbnail": "https://me:s3cret@files.test/v.jpg"})
