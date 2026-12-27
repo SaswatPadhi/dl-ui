@@ -4,6 +4,7 @@ else to do (``queue.idle``)."""
 from __future__ import annotations
 
 import asyncio
+import threading
 import time
 
 import pytest
@@ -13,7 +14,7 @@ from dlui.media import thumbs
 from dlui.queue import idle
 from tests.conftest import refresh_listing, wait_listed, wait_until
 from tests.support.dummy import Dummy
-from tests.support.servers import FileServer
+from tests.support.servers import FileServer, Socks5Proxy
 
 
 @pytest.fixture(autouse=True)
@@ -144,6 +145,66 @@ def test_a_site_that_turns_them_down_is_left_alone(client, file_server, monkeypa
     refresh_listing(client, job["id"], client.get(f"/api/jobs/{job['id']}").json()["listing"])
     # (its first and its last as it's listed again, as ever; then these again, till it's enough)
     wait_until(lambda: asked() == want | {"old": 3 + 2 + 3}, timeout=60)
+
+
+def test_a_profile_takes_them_along_to_another_proxy(client, file_server, monkeypatch):
+    """One about to be fetched as its profile goes to another proxy goes that way too, as all after
+    it do; and a site that turned the old one down is asked again."""
+    client.post("/api/queue/pause")
+    commands = client.app.state.services.manager.commands
+    context, made, moved = commands.context, threading.Event(), asyncio.Event()
+
+    async def slowly(job):
+        its = await context(job)
+        made.set()
+        await moved.wait()
+        return its
+
+    with Socks5Proxy() as first, Socks5Proxy() as second:
+        profile = client.post("/api/proxies", json={"name": "Home", "url": first.url()}).json()
+
+        def goes(way: Socks5Proxy) -> None:
+            body = {"name": "Home", "url": way.url()}
+            assert client.put(f"/api/proxies/{profile['id']}", json=body).status_code == 200
+
+        pics = file_server.url("/pics/red/{name}.png?status=503").replace("127.0.0.1", "media.test")
+        queued(client, "https://a.b/x", pics, profile["id"], files="a,b,c,d")
+        monkeypatch.setattr(commands, "context", slowly)
+        begin(monkeypatch)
+        assert made.wait(30)
+        goes(second)
+        client.portal.call(moved.set)
+        wait_until(lambda: len(fetched(file_server)) == 3, timeout=60)
+        assert (len(first.connections), len(second.connections)) == (0, 3)
+        goes(first)
+        wait_until(lambda: len(fetched(file_server)) == 6, timeout=60)
+        assert (len(first.connections), len(second.connections)) == (3, 3)
+        assert {*fetched(file_server)} == {*"abcd"}  # (the one it was at too)
+
+
+@pytest.mark.parametrize("how", ["gone", "later"])
+def test_what_comes_of_a_download_removed_meanwhile_counts_for_nothing(
+    client, file_server, monkeypatch, how
+):
+    """Its links may have expired by then; or, stopped as it goes, it's not its site that turned it
+    down."""
+    monkeypatch.setattr(idle, "TURNED_DOWN", 1)
+    client.post("/api/queue/pause")
+    job = queued(client, "https://a.b/x", file_server.url("/pics/red/{name}.png"), files="a,b")
+    manager = client.app.state.services.manager
+
+    async def quietly(job_id: str, idx: int) -> str:
+        await manager.remove(job_id)
+        return how
+
+    monkeypatch.setattr(manager.pictures, "quietly", quietly)
+
+    async def fetch() -> None:
+        has = await manager.idle._left(job["id"])
+        await manager.idle._fetch(job["id"], has, ("direct", "a.b"))
+
+    client.portal.call(fetch)
+    assert not (manager.idle._expired or manager.idle._refused or manager.idle._resting)
 
 
 def test_full_images_come_only_if_settings_has_them(client, file_server, settings, monkeypatch):

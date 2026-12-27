@@ -39,11 +39,12 @@ REST = 3600.0, 86400.0  # s: a site's left alone so long at first, twice as long
 
 @dataclass
 class _Download:
-    """A download's files whose pictures aren't there (by idx), in the order they're fetched; and
-    how many are."""
+    """A download's files whose pictures aren't there (by idx), in the order they're fetched; how
+    many are; and when it was listed."""
 
     left: deque[int] = field(default_factory=deque)
     had: int = 0
+    listed: str = ""
 
 
 class Idle:
@@ -99,6 +100,16 @@ class Idle:
             self._downloads[job_id] = _Download()
         self._at = {profile: at for profile, at in self._at.items() if at not in jobs}
 
+    def moved(self, profile: str) -> None:
+        """A profile goes to another proxy now: a picture about to be fetched the old way isn't, but
+        anew; and a site that turned the old one down may not turn this one down."""
+        if task := self._fetching.get(profile):
+            task.cancel()
+        for site in [*self._resting, *(what for what in self._refused if isinstance(what, tuple))]:
+            if site[0] == profile:
+                self._resting.pop(site, None)
+                self._refused.pop(site, None)
+
     def forget(self, job_id: str) -> None:
         """A job is gone."""
         self._downloads.pop(job_id, None)
@@ -142,7 +153,8 @@ class Idle:
             site, own = thumb_id(item.thumb or ""), thumb_id(f"file:{item.key}")
             if not kept & {f"{site}.webp", f"{site}.none", f"{own}.webp"}:
                 left[item.idx] = True
-        return _Download(deque(left), sum(name.endswith(".webp") for name in kept))
+        had = sum(name.endswith(".webp") for name in kept)
+        return _Download(deque(left), had, (job.listing or {}).get("listed_at", ""))
 
     # --- one after another -----------------------------------------------------------------------
 
@@ -214,6 +226,9 @@ class Idle:
         idx = has.left.popleft()
         try:
             how = await self.manager.pictures.quietly(job_id, idx)
+        except asyncio.CancelledError:  # (its profile goes to another proxy: that way, then)
+            has.left.appendleft(idx)
+            raise
         except JobError:  # (it's gone, or its profile)
             return
         if how is None:  # (none to fetch anymore)
@@ -224,6 +239,8 @@ class Idle:
             self._refused.pop(site, None)
             self._resting.pop(site, None)
             return
+        if self._downloads.get(job_id) is not has:
+            return  # (its files changed meanwhile, or it's gone: it may have been stopped for that)
         what = job_id if how == GONE else site
         if how != GONE:
             has.left.append(idx)  # (after the others)
@@ -232,8 +249,7 @@ class Idle:
             return
         del self._refused[what]
         if how == GONE:
-            job = await self.manager.get_job(job_id)
-            self._expired[job_id] = (job.listing or {}).get("listed_at", "")
+            self._expired[job_id] = has.listed
             has.left.clear()
             log.info("job %s: no more of its pictures: their links have expired", job_id)
         else:

@@ -761,6 +761,7 @@ class JobManager:
         """A profile goes to another proxy now: what goes through it starts over that way
         (downloads resume), so that nothing more goes the old way, and its old cache goes."""
         self.pictures.moved(old.id)
+        self.idle.moved(old.id)
         await self.solving.forget_profile(old.id)
         for run in self.active.values():
             if run.job.proxy_id == old.id:
