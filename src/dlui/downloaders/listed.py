@@ -10,6 +10,7 @@ import os
 import shlex
 import sys
 import time
+from dataclasses import astuple
 from pathlib import Path
 from typing import Any
 
@@ -22,6 +23,7 @@ from dlui.downloaders.base import (
     Folders,
     Item,
     JobState,
+    LeftOut,
     RunContext,
     fetch_args,
     find_binary,
@@ -45,6 +47,7 @@ from dlui.downloaders.opendir_run import NOTE, canonical, page_instead, safe_pat
 from dlui.proxies import curl_proxy_args, curl_quoted
 
 DONE = "done.jsonl"  # in the job's folder: the files saved (or there already), a JSON line each
+_SHORT = "listing.json"  # and what its last listing fell short by (``fell_short``)
 # Pictures a browser shows (and dl-ui's jail decodes): fetched whole, they're downloads.
 PICTURES = frozenset("jpg jpeg png gif webp avif bmp".split())
 _VIDEOS = frozenset("mp4 m4v mov webm mkv ogv flv avi wmv".split())  # (gallery-dl's)
@@ -91,6 +94,18 @@ class ListedFiles(Downloader):
         safefs.write(path, ctx.job_dir, json.dumps(spec, ensure_ascii=False))
         python = sys.executable or "python3"
         return [python, "-I", str(self.runner), str(path), *self._curl(options, ctx)]
+
+    # --- what a listing fell short by ---------------------------------------------------
+
+    def fell_short(self, ctx: RunContext, left_out: list[LeftOut], **more: Any) -> None:
+        """What a listing couldn't tell of (and what ``more`` there's to say of it), noted for
+        what asks once it's done."""
+        note = {"left": [astuple(part) for part in left_out], **more}
+        safefs.write(ctx.job_dir / _SHORT, ctx.job_dir, json.dumps(note))
+
+    def left_out(self, ctx: RunContext, said: list[str]) -> list[LeftOut]:
+        """What its server didn't list (its folders, say), and files whose names can't be saved."""
+        return [LeftOut(*part) for part in short(ctx).get("left", ())]
 
     # --- the sizes a listing lacked -----------------------------------------------------
 
@@ -313,6 +328,20 @@ class ListedFiles(Downloader):
 
 
 # --- helpers ----------------------------------------------------------------------------------
+
+
+def short(ctx: RunContext) -> dict[str, Any]:
+    """What a job's last listing fell short by (``ListedFiles.fell_short``)."""
+    try:
+        note = json.loads(safefs.text(ctx.job_dir / _SHORT, ctx.job_dir) or "{}")
+    except ValueError:
+        return {}
+    return note if isinstance(note, dict) else {}
+
+
+def part(said: dict[str, Any]) -> LeftOut:
+    """What a runner's line tells of that it left out (``left``)."""
+    return LeftOut(str(said["left"]), str(said.get("why")), said.get("some") is True)
 
 
 def tag(url: str) -> str:
