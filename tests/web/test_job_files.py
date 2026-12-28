@@ -14,6 +14,7 @@ from PIL import Image
 from dlui.downloaders import Item
 from dlui.media.thumbs import thumb_id
 from tests.web.conftest import (
+    AT,
     DESKTOP,
     FADED_IN,
     MARK,
@@ -23,8 +24,11 @@ from tests.web.conftest import (
     close_files,
     finished_job,
     gallery,
+    into,
     open_page,
+    scrolled_to,
     serve,
+    stays,
     until,
 )
 
@@ -247,6 +251,35 @@ def test_an_archive_tapped_opens_as_its_list_says(browser):
         page.wait_for_selector("#files-modal[data-window=job]")
         says(page, "Save 3 files")
         assert not any("/about" in url for url in asked)
+        page.context.close()
+        assert not page.errors
+
+
+def test_a_jobs_folder_gone_back_to_is_as_it_was_left(browser):
+    """In a job's files, and in an archive among them: gone back to, a folder has the one that was
+    opened from it where it was in view."""
+    files = [Item(str(n), f"{n:02}/a.jpg", size=9) for n in range(60)]
+    files.append(Item("z", "z.zip", size=9))
+    top = listed("", *((f"{n:02}", None) for n in range(60)))
+    with serve(jobs=[gallery()], items={"done00": files}) as site:
+        page = open_page(browser, site.url, DESKTOP)
+        page.evaluate("() => localStorage.setItem('dlui.files.view', '\"list\"')")
+        page.route(
+            "**/items/60/inside*",
+            lambda route: route.fulfill(json=listed("40") if "=40" in route.request.url else top),
+        )
+        page.click(CARD)
+        until(page, FADED_IN)
+        for again in (page.go_back, lambda: page.click("#files-list [data-up]")):
+            was = into(page, "40")
+            again()
+            stays(page, AT, was)
+        scrolled_to(page, row("z.zip"))
+        page.click(f"{row('z.zip')} .name-clamp")
+        page.wait_for_selector("#files-modal[data-window=inside]")
+        was = into(page, "40")
+        page.keyboard.press("Backspace")
+        stays(page, AT, was)
         page.context.close()
         assert not page.errors
 

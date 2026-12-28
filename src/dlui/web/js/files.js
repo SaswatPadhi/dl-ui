@@ -129,8 +129,8 @@ export function show(files) {
 }
 
 // The steps taken since the window was opened (into a folder, or the trash), one for each of the back
-// gesture's (back.js): the places left, {kind, key, depth, back}: what kind of files' (Files.kind),
-// which one, how deep it is, and what goes back there
+// gesture's (back.js): the places left, {kind, key, depth, was, back}: what kind of files' (Files.kind),
+// which one, how deep it is, how it was left (a folder: as Files.was), and what goes back there
 let trail = [];
 
 /** A step taken, deeper: from the place ``left``. */
@@ -139,13 +139,14 @@ export function stepIn(left) {
   fit();
 }
 
-/** Whether a place was passed on the way here: gone back to, the steps since are none. */
+/** The step taken from a place that was passed on the way here, if it was: gone back to, that one and
+ * those since are none. */
 export function stepBack(kind, key) {
   const at = trail.findLastIndex((t) => t.kind === kind && t.key === key);
-  if (at === -1) return false;
-  trail.length = at;
+  if (at === -1) return null;
+  const [step] = trail.splice(at);
   fit();
-  return true;
+  return step;
 }
 
 /** Up, to a place ``depth`` deep: the steps of its kind from there on are none. */
@@ -277,7 +278,8 @@ export class Files {
     if (!clips.tile() || list.contains(clips.tile())) clips.stop(); // (a file's own window's play on)
     this.drawn = this.wanted();
     this.extra = this.gather();
-    if (tiles.show(this.sorted().map((it) => it.idx), this, top, this.spot)) this.spot = null;
+    const spot = this.items.length ? this.spot : null; // (not till they're listed: ".." alone is there then)
+    if (tiles.show(this.sorted().map((it) => it.idx), this, top, spot)) this.spot = null;
     // (what had the focus isn't there: the window has it, for keys such as Esc; but not while the viewer,
     // or a question, is over it: theirs)
     if (!document.querySelector("dialog[open]") && !modalEl.contains(document.activeElement)) modalEl.focus({ preventScroll: true });
@@ -582,25 +584,29 @@ export class Files {
   choosable(it) { return !it.up; }
 
   /** A folder opened, or "..". */
-  into(it) { this.go(it.up ? it.to : this.pathOf(it)); }
+  into(it) { this.go(it.up ? it.to : this.pathOf(it), it.idx); }
 
-  /** A place shown, and a step taken there. */
-  go(to) {
+  /** A place shown, and a step taken there, by the folder tapped (``idx``). One gone back to is as it was
+   * left: with what was searched for there, and that folder where it was in view. */
+  go(to, idx) {
     const { kind, at } = this;
-    if (!stepBack(kind, this.key(to))) {
-      if (this.depth(to) > this.depth(at)) stepIn({ kind, key: this.key(at), depth: this.depth(at), back: () => current.goTo(at) });
-      else stepUp(kind, this.depth(to));
-    }
-    this.goTo(to);
+    const step = stepBack(kind, this.key(to));
+    if (!step && this.depth(to) > this.depth(at)) {
+      const was = { query: $("#files-filter").value, spot: tiles.spot(idx) };
+      stepIn({ kind, key: this.key(at), depth: this.depth(at), was, back: () => current.goTo(at, was) });
+    } else if (!step) stepUp(kind, this.depth(to));
+    this.goTo(to, step?.was);
   }
 
-  /** A place shown: a folder. */
-  async goTo(to) {
-    $("#files-filter").value = ""; // (a search is for the folder it was typed in)
+  /** A place shown: a folder (as it was left, if it's gone back to: ``was``). */
+  async goTo(to, { query = "", spot = null } = {}) {
+    $("#files-filter").value = query; // (a search is for the folder it was typed in)
+    this.spot = spot;
     const lost = !modalEl.contains(document.activeElement);
     await this.moveTo(to);
-    // (the folder tapped, drawn anew: what has the focus is its first, for keys)
-    if (this.shown && (lost || !modalEl.contains(document.activeElement))) list.querySelector("[data-idx]")?.focus({ preventScroll: true });
+    // (the folder tapped, drawn anew: what has the focus is its first, for keys; or the one it was left by)
+    if (!this.shown || list.contains(document.activeElement)) return;
+    if (lost || !modalEl.contains(document.activeElement)) list.querySelector("[data-idx]")?.focus({ preventScroll: true });
   }
 
   // A place is a folder's path (the trash's have more to them): what it's known by, how deep it is, the

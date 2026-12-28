@@ -305,6 +305,7 @@ class JobFiles extends Files {
     this.here = path;
     this.heading();
     this.render(true);
+    this.spot = null; // (none of what was there is, else)
   }
 
   wanted() { return this.asListed ? this.firstOrder : super.wanted(); }

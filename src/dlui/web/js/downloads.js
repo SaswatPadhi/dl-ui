@@ -152,7 +152,7 @@ class Downloads extends FolderFiles {
         $("#files-filter").value = ""; // (a search is for the folder it was typed in)
         return this.list(parentOf(to), { top });
       }
-      this.going = null;
+      this.going = this.spot = null;
       if (!this.failing && !e.unreachable) toast(e);
       this.failing = true;
       return;
@@ -187,7 +187,7 @@ class Downloads extends FolderFiles {
   /** The trash, a step from here. */
   swap() {
     const files = this.anew();
-    files.was = { query: $("#files-filter").value };
+    files.was = { query: $("#files-filter").value, spot: tiles.spot() };
     stepIn({ kind: this.kind, key: this.at, depth: folderDepth(this.at), back: () => show(files) });
     show(new Trash(files));
   }

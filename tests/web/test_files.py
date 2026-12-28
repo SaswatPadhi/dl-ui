@@ -19,9 +19,11 @@ import pytest
 from dlui.downloaders import Item
 from tests.support.servers import FileServer, picture
 from tests.web.conftest import (
+    AT,
     CORNERS,
     DESKTOP,
     FADED_IN,
+    HERE,
     MARK,
     NAMES,
     PHONE,
@@ -30,9 +32,12 @@ from tests.web.conftest import (
     close_files,
     finished_job,
     gallery,
+    into,
     open_page,
     rounded,
+    scrolled_to,
     serve,
+    stays,
     until,
 )
 
@@ -41,6 +46,7 @@ SHOWN = "() => document.querySelector('#downloads-shown').textContent.trim()"
 NONE = """() => { const none = document.querySelector('#files-none');
   return none.classList.contains('d-none') ? null : none.textContent; }"""
 SORTS = "() => document.querySelector('#files-sort').checkVisibility()"
+SCROLLED = "() => document.querySelector('#files-modal .modal-body').scrollTop"
 # The folder "g" opened, as a download's
 OPEN_G = """() => import('./js/downloads.js')
   .then((m) => m.openDownloads({ id: 'done00', folder: 'g' }))"""
@@ -433,8 +439,7 @@ def test_back_and_backspace_go_the_way_there_again(browser):
         page = open_page(browser, site.url, DESKTOP)
 
         def at(name):
-            here = "document.querySelector('#files-path :is(.here, .root-now)')?.textContent.trim()"
-            until(page, f"(name) => {here} === name", name)
+            until(page, f"(name) => ({HERE})() === name", name)
 
         def to_the_folder_in_the_trash():
             page.click("#open-downloads")
@@ -462,6 +467,53 @@ def test_back_and_backspace_go_the_way_there_again(browser):
             page.keyboard.press("Backspace")
             at(name)
         assert page.is_visible("#files-modal")
+        page.context.close()
+        assert not page.errors
+
+
+def test_a_folder_gone_back_to_is_as_it_was_left(browser):
+    """However it's gone back to (Back, "..", Backspace, the title, from two folders deep too), a
+    folder is as it was left: the one opened from it where it was in view, and what was searched
+    for there. So is the download folder from the trash, and a folder in the trash. Opened anew, a
+    folder is at its top."""
+    files = [f"{n:02}/a.txt" for n in range(60)] + [f"40/s{n:02}/a.txt" for n in range(60)]
+    with serve(files=files) as site:
+        page = open_page(browser, site.url, DESKTOP)
+        page.click("#open-downloads")
+        until(page, FADED_IN)
+        was = into(page, "40")
+        page.go_back()
+        stays(page, AT, was)
+        was = into(page, "40")
+        page.click("#files-list [data-up]")
+        stays(page, AT, was)
+        was = into(page, "40")
+        deeper = into(page, "s30")
+        page.keyboard.press("Backspace")
+        stays(page, AT, deeper)
+        into(page, "s30")
+        page.click("#files-path .root")
+        stays(page, AT, was)
+        into(page, "40")
+        assert page.evaluate(SCROLLED) == 0
+        deeper[1] = scrolled_to(page, deeper[0])
+        page.click("#files-trash")
+        until(page, f"() => ({HERE})() === 'Trash'")
+        page.click("#files-trash")
+        stays(page, AT, deeper)
+        page.keyboard.press("Backspace")
+        page.fill("#files-filter", "5")
+        until(page, f"() => ({NAMES})().includes('s05')")
+        found = into(page, "s55")
+        page.go_back()
+        stays(page, AT, found)
+        assert page.input_value("#files-filter") == "5"
+        page.evaluate("async () => (await fetch('api/files/40', {method: 'DELETE'})).status")
+        page.click("#files-trash")
+        page.click("#files-list [data-open]")
+        deeper = into(page, "s30")
+        page.keyboard.press("Backspace")
+        stays(page, AT, deeper)
         page.context.close()
         assert not page.errors
 
@@ -733,8 +785,8 @@ def test_a_window_opened_again_has_what_was_searched_for_there(browser):
     """As its order is, what was typed in a window's Search last is there as it's opened again, the
     page loaded anew too, or the window closed by Esc in it (a browser would empty it), and what it
     finds alone is shown: in the trash's list, in Duplicates, and in Downloads, in the folder it was
-    at, each its own. Another folder opened has none, as before, in Downloads (opened there next)
-    and in the trash (back in its list next); nor has the one above a folder that's gone."""
+    at, each its own. Another folder opened has none, in Downloads (opened there next) and in the
+    trash (its list, gone back to, has its own); nor has the one above a folder that's gone."""
     files = ["d/cat.txt", "d/cats/tom.txt", "d/dog.txt", "old/a.txt", "older.txt"]
     with serve(files=files) as site:
         page = open_page(browser, site.url, DESKTOP)
@@ -751,7 +803,7 @@ def test_a_window_opened_again_has_what_was_searched_for_there(browser):
         has(page, "", "a.txt")
         page.fill("#files-filter", "a")
         page.click("#files-path [title='Trash']")
-        has(page, "", "old", "older.txt")
+        has(page, "old", "old", "older.txt")
         page.click("#files-trash")
         has(page, "cat", "cat.txt", "cats")
         reopen(page, "#open-dupes")

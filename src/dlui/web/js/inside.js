@@ -84,7 +84,7 @@ class Inside extends FolderFiles {
       answer = await api(`/jobs/${this.jobId}/items/${this.idx}/inside?path=${encodeURIComponent(to)}${search}`);
     } catch (e) {
       if (!this.shown || ask !== this.asks) return;
-      this.going = null;
+      this.going = this.spot = null;
       if (e.status === 404 && to) return this.list(parentOf(to), { top });
       toast(e);
       return;
@@ -152,9 +152,9 @@ class Inside extends FolderFiles {
 
   follow(to) { this.go(to); }
 
-  go(to) {
+  go(to, idx) {
     if (to === BACK) this.back();
-    else super.go(to);
+    else super.go(to, idx);
   }
 
   up() {
