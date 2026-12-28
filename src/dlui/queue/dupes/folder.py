@@ -6,7 +6,8 @@ is kept with its picture and its clips there (``disk.peeks``), by its path, size
 not made yet are made from the file in the background, and what it looks like with them: a file
 just downloaded first, then the photos there, then the videos, from the newest, as many at once as
 Settings says (one, by default: ``Rules.fingerprints``), at the lowest priorities, and not while
-what a window shows is being made.
+what a window shows is being made. What's kept of a file goes as a walk finds it gone or changed
+(but in the trash, as it was), or as it's purged; and what nothing explains, every PRUNE_EVERY.
 """
 
 from __future__ import annotations
@@ -17,12 +18,12 @@ import functools
 import logging
 import math
 import time
-from collections.abc import Collection, Iterable
+from collections.abc import Collection, Iterable, Mapping
 from pathlib import Path
 from typing import TYPE_CHECKING
 
 from dlui.alike import Print
-from dlui.disk import browse, peeks, storage
+from dlui.disk import browse, peeks, storage, trash_fs
 from dlui.media import previews, thumbs
 from dlui.queue.dupes.prints import video
 from dlui.queue.tasks import CLIPS, FOLDER, PICTURES
@@ -36,12 +37,19 @@ log = logging.getLogger(__name__)
 AGAIN_AFTER = 1.0  # s: files are read again once their changes stop for so long (jobs' too)
 FIRST_WALK = 60.0  # s after dl-ui starts: the download folder's files are compared from then on
 WALK_EVERY = 300.0  # s: it's walked again (for what others put there, or took away)
-PRUNE_EVERY = 86400.0  # s: old pictures and clips of files no longer there go (``Peeks.prune``)
+PRUNE_EVERY = 86400.0  # s: what's kept that nothing explains, made that long ago, goes (``_sweep``)
 
 
 def _compared(name: str) -> bool:
     """Whether a file of the download folder is compared, by its name."""
     return video(name) is not None
+
+
+def _under(path: str, folders: Collection[str]) -> bool:
+    """Whether a file of the download folder (at ``path``) is in one of these folders ("": the
+    download folder itself)."""
+    parts = path.split("/")
+    return any("/".join(parts[:n]) in folders for n in range(len(parts)))
 
 
 class Folder:
@@ -58,6 +66,9 @@ class Folder:
         # name, those that can't be, or were stopped (till they change, or dl-ui starts again)
         self.peeks: Peeks | None = None  # (None: its files aren't compared)
         self.files: dict[str, tuple[int, str]] = {}
+        # Its files that what's kept of is kept for: those compared, the others (hidden ones,
+        # archives, links) and those in folders that couldn't be read, as they were before
+        self.seen: dict[str, tuple[int, str]] | None = None  # (None: not walked yet)
         self.prints: dict[str, Print] = {}
         self._kept_as: dict[str, str] = {}  # (by name: its path)
         self._clips_named: dict[str, str] = {}  # (by its clips' name: a video's path)
@@ -169,7 +180,10 @@ class Folder:
         if not await asyncio.to_thread(base.is_dir):
             return
         self.since = {}
-        files = (await asyncio.to_thread(browse.totals, base, _compared)).files
+        walked = await asyncio.to_thread(browse.totals, base, peeks.kept_of)
+        files = {path: about for path, about in walked.files.items() if _compared(path)}
+        others = walked.hidden | walked.linked  # (and the archives:)
+        others |= {path: about for path, about in walked.files.items() if path not in files}
         async with self.copies.lock:
             files |= self.since  # (it may have been past them by then)
             self.unmade = self._unmade_yet | self.unmade  # (those that couldn't be: last)
@@ -190,10 +204,51 @@ class Folder:
                 await self.read(files, files.keys() - changed.keys())
             self.copies.checksums.recount()
             self.copies.checksums.later()  # (of the same size as others now, say)
-        if files and self.peeks and time.monotonic() - self._pruned > PRUNE_EVERY:
+        before = was if self.seen is None else self.seen  # (the first walk: those kept)
+        seen = files | others
+        if walked.unread:  # (what's in them couldn't be read just now: as it was)
+            unread = {path: about for path, about in before.items() if _under(path, walked.unread)}
+            seen = unread | seen
+        self.seen = seen
+        await self._drop({path: about for path, about in before.items() if seen.get(path) != about})
+        if time.monotonic() - self._pruned > PRUNE_EVERY:
             self._pruned = time.monotonic()
-            self._clips_of("")  # (the names they have now)
-            await asyncio.to_thread(self.peeks.prune, {*self._kept_as, *self._clips_named})
+            try:
+                await self._sweep()
+            except OSError as exc:  # (the trash couldn't be read, say: what's in it is kept)
+                log.warning("couldn't delete what's kept of files no longer there: %s", exc)
+
+    async def _drop(self, stale: Mapping[str, tuple[int, str]]) -> None:
+        """What's kept of these files (by path: their size and time, as they were) deleted, but
+        of those the trash holds as they were (put back, they have it); and what those gone were
+        said not to be copies of."""
+        if not stale or not self.peeks:
+            return
+        base = self.manager.settings.download_dir.resolve()
+        if entries := await self.manager.store.trash_entries():
+            held = await asyncio.to_thread(trash_fs.held_as, base, entries, stale)
+            stale = {path: about for path, about in stale.items() if path not in held}
+        await self.gone(stale)
+
+    async def gone(self, files: Mapping[str, tuple[int, str]]) -> None:
+        """These files are gone, or not as they were (by path: their size and time, as they
+        were): what's kept of them deleted, and what those no longer there were said not to be
+        copies of. (A file put back as it was is had again, as a walk finds it.)"""
+        if files and self.peeks:
+            await asyncio.to_thread(self.peeks.drop, files)
+        there = self.seen or {}
+        await self.copies.forget_ignored(keys=[f"p:{path}" for path in files if path not in there])
+
+    async def _sweep(self) -> None:
+        """What's kept that nothing explains deleted, if it was made PRUNE_EVERY ago or more: what's
+        kept of the download folder's files as they are now, and of those in the trash as they
+        were, stays (``Peeks.sweep``)."""
+        assert self.peeks
+        base = self.manager.settings.download_dir.resolve()
+        entries = await self.manager.store.trash_entries()
+        held = await asyncio.to_thread(trash_fs.held_files, base, entries, peeks.kept_of)
+        files = held | (self.seen or {}) | self.files
+        await asyncio.to_thread(self.peeks.sweep, files, time.time() - PRUNE_EVERY)
 
     def came(self, files: Iterable[str]) -> None:
         """A run ended, and these are the files its tool saved (as it names them): looked at now,
@@ -215,6 +270,8 @@ class Folder:
         found = await asyncio.to_thread(browse.about, base, filter(_compared, paths))
         if files := {path: about for path, about in found.items() if self.files.get(path) != about}:
             self.files |= files
+            if self.seen is not None:  # (what's kept of them goes with them, from now on)
+                self.seen |= files
             self.since = (self.since or {}) | files
             self.copies.version += 1
             self._clips_for = None

@@ -16,7 +16,7 @@ import os
 import shutil
 import stat
 import time
-from collections.abc import Collection, Iterator
+from collections.abc import Callable, Collection, Iterable, Iterator, Mapping
 from pathlib import Path, PurePosixPath
 from typing import Any
 
@@ -426,6 +426,70 @@ def held_file(
             return None
         raise
     return (real, info) if stat.S_ISREG(info.st_mode) else None
+
+
+def held_as(
+    base: Path, entries: Iterable[dict[str, Any]], files: Mapping[str, tuple[int, str]]
+) -> set[str]:
+    """Which of these files of the downloads (by path, each with its size and time as listings
+    said them) the trash holds as they were (``entries``: its own, as the store has them): moved
+    there by themselves, or with a folder they were in."""
+    where: dict[str, list[str]] = {}  # (by where each was: the entries')
+    for entry in entries:
+        where.setdefault(entry["path"], []).append(entry["id"])
+    held = set()
+    for path, about in files.items():
+        parts = PurePosixPath(path).parts
+        for depth in range(len(parts), 0, -1):
+            for trash_id in where.get("/".join(parts[:depth]), ()):
+                with contextlib.suppress(OSError):
+                    found = held_file(base, trash_id, parts[depth - 1], parts[depth:])
+                    if found and (found[1].st_size, browse.stamp(found[1])) == about:
+                        held.add(path)
+    return held
+
+
+def files_in(
+    base: Path, trash_id: str, name: str, inner: str, keep: Callable[[str], bool]
+) -> dict[str, tuple[int, str]]:
+    """The files in what the trash's ``trash_id`` holds (``name``; ``inner`` in it: "" for all of
+    it) whose names ``keep`` says yes to, by where each is in that ("" for that itself), with its
+    size and time as listings say them; never through a link. None if it isn't there."""
+    *way, last = (name, *(split(inner) if inner else ()))
+    found: dict[str, tuple[int, str]] = {}
+    try:
+        with safefs.folder((base / TRASH / trash_id).joinpath(*way), base) as at:
+            info = os.stat(last, dir_fd=at, follow_symlinks=False)
+            if stat.S_ISREG(info.st_mode) and keep(last):
+                found[""] = (info.st_size, browse.stamp(info))
+            if not stat.S_ISDIR(info.st_mode):
+                return found
+            with _closing(safefs.openat2(at, last, _READ)) as top:
+                for there, _, names, folder in os.fwalk(".", dir_fd=top):
+                    for each in filter(keep, names):
+                        with contextlib.suppress(OSError):  # (gone meanwhile)
+                            info = os.stat(each, dir_fd=folder, follow_symlinks=False)
+                            if stat.S_ISREG(info.st_mode):
+                                rel = os.path.normpath(os.path.join(there, each))
+                                found[rel] = (info.st_size, browse.stamp(info))
+    except OSError as exc:
+        if exc.errno not in safefs.UNREACHABLE:
+            raise
+    return found
+
+
+def held_files(
+    base: Path, entries: Iterable[dict[str, Any]], keep: Callable[[str], bool]
+) -> dict[str, tuple[int, str]]:
+    """The files the trash holds whose names ``keep`` says yes to (``entries``: its own, as the
+    store has them), by where they were in the downloads, each with its size and time as listings
+    say them (``files_in``)."""
+    found = {}
+    for entry in entries:
+        name = PurePosixPath(entry["path"]).name
+        for inner, about in files_in(base, entry["id"], name, "", keep).items():
+            found["/".join(filter(None, (entry["path"], inner)))] = about
+    return found
 
 
 def _prune(base: Path, trash_id: str, name: str, parts: tuple[str, ...]) -> None:

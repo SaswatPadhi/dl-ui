@@ -3,9 +3,10 @@
 first asks for it (a tile coming into view, a video's hovered or swiped across), and kept with the
 pictures and clips of the jobs' files (``.dl-ui/files``), named for the file's path, size and time,
 so that a file that changes gets new ones. What's known of each (a video's length, which of its
-clips are cut, that it has no picture) is kept here too, for listings to say. Those of a file that's
-no longer there (or not as it was), and of one in an archive, are deleted PRUNE days after they're
-made (and made again if they're asked for again).
+clips are cut, that it has no picture) is kept here too, for listings to say. Those of a file in an
+archive are listed under the archive's name (``<archive>.in``). They're kept as long as their file
+is there as it was, or in the trash: deleted as it goes (``drop``), and what nothing explains
+anymore, now and then (``sweep``); made again if they're asked for again.
 """
 
 from __future__ import annotations
@@ -17,8 +18,7 @@ import hashlib
 import logging
 import os
 import stat
-import time
-from collections.abc import AsyncIterator, Awaitable, Callable, Collection
+from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
 from contextlib import AbstractAsyncContextManager, AbstractContextManager
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
@@ -27,6 +27,7 @@ from typing import TYPE_CHECKING, Any, Protocol
 from dlui import safefs
 from dlui.disk import browse
 from dlui.media import previews, thumbs
+from dlui.media.previews import MOST_CLIPS
 
 if TYPE_CHECKING:
     from dlui.disk.archives import Inside
@@ -34,16 +35,24 @@ if TYPE_CHECKING:
 log = logging.getLogger(__name__)
 
 FILES = "files"  # in .dl-ui, beside each job's own folder
-PRUNE = 30 * 86400
 KEPT = frozenset({"webp", "none", "phash", "sum", "len", "mp4"})  # (else left over: half made)
 SHOWN = frozenset({"image", "video"})  # the kinds with pictures
+INSIDE = "in"  # what's kept of an archive's files: their names, a line each
 READ = 200  # lengths kept (a small file each) read at a time, in a thread
+_OF = ("webp", "none", "phash", "sum", "len")  # what's kept of a file, by its name
+_OF_CLIPS = ("mp4", "phash", "gray")  # of each of its clips (``.gray``: its frames, being cut)
 
 
 def key_of(rel: str, size: int, modified: str) -> str:
     """A file's name for its pictures and clips: of its path (as listings name it), size and
     time (as they say it)."""
     return hashlib.sha256(f"{rel}\0{size}\0{modified}".encode()).hexdigest()[:24]
+
+
+def kept_of(name: str) -> bool:
+    """Whether something may be kept of a file, by its name: a picture's or a video's picture and
+    clips, or those of what's in an archive."""
+    return browse.kind(name) in (*SHOWN, "archive")
 
 
 class Seen(Protocol):
@@ -64,6 +73,11 @@ class Seen(Protocol):
         """Whether it's to be unpacked first, which may take a while."""
         ...
 
+    @property
+    def holder(self) -> str | None:
+        """The name of what's kept of the archive it's in (``key_of`` it), if it's in one."""
+        ...
+
     def url(self) -> AbstractAsyncContextManager[str]:
         """Where FFmpeg reads it, while in the block."""
         ...
@@ -81,6 +95,7 @@ class Here:
     kind: str
     clips = True
     packed = False
+    holder = None
 
     @property
     def name(self) -> str:
@@ -262,6 +277,8 @@ class Peeks:
         return None
 
     async def _picture(self, one: Seen, key: str, path: Path, shown: bool) -> Path | None:
+        if holder := one.holder:
+            await asyncio.to_thread(self._list, holder, key)
         async with self._turn(self._packed if one.packed else self._pictures, shown):
             duration = await self._length(one, key) if one.kind == "video" else None
             made = await one.picture(path, duration, self.root)
@@ -293,6 +310,8 @@ class Peeks:
         return seconds
 
     async def _cut(self, one: Seen, key: str, n: int, path: Path, shown: bool) -> Path | None:
+        if holder := one.holder:
+            await asyncio.to_thread(self._list, holder, key, path.stem.rpartition("-")[0])
         async with self._turn(self._cuts, shown):
             try:
                 at = previews.starts(await self._length(one, key) or 0.0)
@@ -315,6 +334,14 @@ class Peeks:
         else:
             safefs.unlink(path.with_suffix(".gray"), self.root)
         return path
+
+    def _list(self, holder: str, *names: str) -> None:
+        """What's to be kept of a file in an archive (named so: ``names``) listed under the
+        archive's name (``holder``), to go with it (``drop``, ``sweep``); not if it can't be (a
+        full disk): made all the same, then, and deleted as nothing explains it (``sweep``)."""
+        with contextlib.suppress(OSError):
+            thumbs.makedirs(self.folder, self.root)
+            safefs.append(self.folder / f"{holder}.{INSIDE}", self.root, "\n".join(names) + "\n")
 
     async def _find(self) -> None:
         lengths, clips, unpictured = await asyncio.to_thread(self._names)
@@ -356,28 +383,76 @@ class Peeks:
         for i in range(0, len(keys), READ):
             self._lengths.update(await asyncio.to_thread(read, keys[i : i + READ]))
 
-    def prune(self, current: Collection[str]) -> None:
-        """Delete the pictures and clips made more than PRUNE days ago (never through a link), but
-        those of files that are there as they were then (``current``: the names those have)."""
-        old = time.time() - PRUNE
+    def drop(self, files: Mapping[str, tuple[int, str]]) -> None:
+        """Delete what's kept of these files (by path: each with its size and time as listings
+        said them), gone or not as they were; of an archive, what's kept of the files in it too,
+        as listed under its name. Never through a link. (In a thread.)"""
+        own: set[str] = set()  # (what's kept of each file is named so: key_of's)
+        cut: set[str] = set()  # (its clips': previews.clips_id's)
+        lists: list[str] = []  # (archives')
+        for path, (size, modified) in files.items():
+            key = key_of(path, size, modified)
+            if (kind := browse.kind(path)) == "archive":
+                inside = self._listed_in(key)  # (either: which isn't said)
+                own |= inside
+                cut |= inside
+                lists.append(f"{key}.{INSIDE}")
+            elif kind in SHOWN:
+                own.add(key)
+                if kind == "video":
+                    cut.add(previews.clips_id(key))
+        names = [f"{stem}.{ext}" for stem in own for ext in _OF]
+        names += [f"{s}-{n}.{ext}" for s in cut for n in range(MOST_CLIPS) for ext in _OF_CLIPS]
+        with contextlib.suppress(OSError), safefs.folder(self.folder, self.root) as kept:
+            for name in (*names, *lists):  # (the lists last: what they list gone first)
+                with contextlib.suppress(OSError):  # (none there, mostly)
+                    os.unlink(name, dir_fd=kept)
+        for stem in own | cut:  # (what's known of them, forgotten)
+            self._lengths.pop(stem, None)
+            self._clips.pop(stem, None)
+            self._unpictured.discard(stem)
+
+    def sweep(self, files: Mapping[str, tuple[int, str]], before: float) -> None:
+        """Delete what's kept that's of none of these files (by path: each with its size and time,
+        as listings say them; those there, and those in the trash), nor of what's in those that
+        are archives (as listed under their names), if it was made before ``before``: of files
+        gone or changed as nothing watched, or left half made. Never through a link. (In a
+        thread.)"""
+        current: set[str] = set()
+        archives: set[str] = set()
+        for path, (size, modified) in files.items():
+            key = key_of(path, size, modified)
+            if (kind := browse.kind(path)) == "archive":
+                archives.add(key)
+            elif kind in SHOWN:
+                current |= {key, previews.clips_id(key)} if kind == "video" else {key}
+        names = safefs.names(self.folder, self.root)
+        for key in archives:
+            if f"{key}.{INSIDE}" in names:
+                current |= self._listed_in(key)
         gone = False
         with contextlib.suppress(OSError), safefs.folder(self.folder, self.root) as kept:
-            fd = os.open(".", os.O_RDONLY | os.O_DIRECTORY, dir_fd=kept)
-            try:
-                with os.scandir(fd) as listed:
-                    for entry in listed:
-                        with contextlib.suppress(OSError):
-                            stem, _, ext = entry.name.partition(".")
-                            whose = stem.rpartition("-")[0]  # (a clip's: <clips_id>-<n>)
-                            if ext in KEPT and (stem in current or whose in current):
-                                continue
-                            if entry.stat(follow_symlinks=False).st_mtime < old:
-                                os.unlink(entry.name, dir_fd=fd)
-                                gone = True
-            finally:
-                os.close(fd)
+            for name in names:
+                with contextlib.suppress(OSError):
+                    stem, _, ext = name.partition(".")
+                    whose = stem.rpartition("-")[0]  # (a clip's: <clips_id>-<n>)
+                    if ext == INSIDE and stem in archives:
+                        continue
+                    if ext in KEPT and (stem in current or whose in current):
+                        continue
+                    if os.stat(name, dir_fd=kept, follow_symlinks=False).st_mtime < before:
+                        os.unlink(name, dir_fd=kept)
+                        gone = True
         if gone:  # (found again as it's next asked of)
             self._lengths.clear()
             self._clips.clear()
             self._unpictured.clear()
             self._kept = None
+
+    def _listed_in(self, key: str) -> set[str]:
+        """What's kept of the files in the archive whose name is ``key``, by their names
+        (``_list``): none if nothing is."""
+        with contextlib.suppress(OSError):
+            if listed := safefs.read(self.folder / f"{key}.{INSIDE}", self.root):
+                return set(listed.decode("utf-8", "replace").split())
+        return set()

@@ -35,7 +35,7 @@ from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 from typing import Any, NamedTuple
 
-from dlui.disk import browse
+from dlui.disk import browse, peeks
 from dlui.errors import UserError
 from dlui.media import previews, thumbs, unpack
 from dlui.media.unpack import Files, Inner, Listing, Source, Tail
@@ -492,6 +492,17 @@ class Inside:
     def private(self) -> bool:
         """Whether nothing of it is kept on the disk: its archive has a password."""
         return self.one.locked
+
+    @property
+    def holder(self) -> str | None:
+        """The name of what's kept of its archive (``peeks.key_of`` it, as the download folder's
+        walk has the volume it's found through), to go with that."""
+        files, parts = self.archive.files, PurePosixPath(self.rel).parts
+        for path, size, changed in zip(files.paths, files.sizes, files.changed, strict=True):
+            way = path.relative_to(files.root).parts
+            if parts[: len(way)] == way:
+                return peeks.key_of("/".join(way), size, browse.stamp_ns(changed))
+        return None
 
     @property
     def tag(self) -> str:

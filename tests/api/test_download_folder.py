@@ -388,10 +388,14 @@ def test_checksums_stopped_from_the_running_tasks_stay_stopped(settings, registr
         names = ["p.mp4", "q.mp4", "u.mp4", "v.mp4", "s.mp4", "t.mp4"]
         pair = names[2:4] if held[0].rpartition("/")[2] in names[:2] else names[:2]  # (not stopped)
         assert _counted(client, "x") == dict.fromkeys(names) | {name: [2, 2] for name in pair}
+        was = peeks.key_of(held[0], *copies_.folder.files[held[0]])
         (changed := settings.download_dir / held[0]).write_bytes(_flipped(data, 0))  # (stopped)
         os.utime(changed, (when := changed.stat().st_mtime + 5, when))
+        now = peeks.key_of(held[0], changed.stat().st_size, browse.stamp(changed.stat()))
         client.portal.call(copies_.folder.walk_soon)
-        wait_until(lambda: _sums_kept(settings) == [1, 1, 1, 2, 2])  # (as it is now, too)
+        kept = settings.previews_dir / peeks.FILES
+        wait_until(lambda: (kept / f"{now}.sum").exists() and not (kept / f"{was}.sum").exists())
+        assert _sums_kept(settings) == [1, 1, 2, 2]  # (as it is now: as it was, gone)
 
 
 def test_a_file_changed_as_its_checksum_is_made_is_had_again(settings, registry, monkeypatch):
@@ -410,12 +414,16 @@ def test_a_file_changed_as_its_checksum_is_made_is_had_again(settings, registry,
         copies_ = client.app.state.services.manager.copies
         wait_until(lambda: held)
         changed = settings.download_dir / held[0]
+        was = peeks.key_of(held[0], *copies_.folder.files[held[0]])
         changed.write_bytes(_flipped(data, 0))  # (its partial checksum is another now)
         os.utime(changed, (when := changed.stat().st_mtime + 5, when))
+        now = peeks.key_of(held[0], changed.stat().st_size, browse.stamp(changed.stat()))
         client.portal.call(copies_.folder.walk_soon)
         wait_until(lambda: copies_.folder.files[held[0]][1] == browse.stamp(changed.stat()))
         gates[-1].set()
-        wait_until(lambda: _sums_kept(settings) == [1, 1, 1])  # (as they were, and as they are)
+        kept = settings.previews_dir / peeks.FILES
+        wait_until(lambda: (kept / f"{now}.sum").exists() and not (kept / f"{was}.sum").exists())
+        assert _sums_kept(settings) == [1, 1]  # (the other's, and its own as it is now)
         assert _counted(client, "x") == {"p.mp4": None, "q.mp4": None}
     assert len(held) == 1
 

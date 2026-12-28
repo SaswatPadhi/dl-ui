@@ -611,6 +611,13 @@ def stamp(info: os.stat_result) -> str:
     return datetime.fromtimestamp(info.st_mtime, UTC).isoformat(timespec="seconds")
 
 
+def stamp_ns(ns: int) -> str:
+    """``stamp``, of when a file last changed in nanoseconds (``st_mtime_ns``): to the bit as the
+    same file's (its ``st_mtime`` is had so)."""
+    seconds, ns = divmod(ns, 10**9)
+    return datetime.fromtimestamp(seconds + ns * 1e-9, UTC).isoformat(timespec="seconds")
+
+
 def stamp_at(ts: float) -> str:
     """A POSIX timestamp in UTC with microsecond precision (for download completion ordering)."""
     return datetime.fromtimestamp(ts, UTC).isoformat(timespec="microseconds")
@@ -673,12 +680,17 @@ class Walked(dict[str, FolderTotal]):
     """``totals``, and with them, for each folder with a file in it (or in its folders) that's
     finished whatever's beside it, that file's path in the folder walked (``finished``); the
     files counted that were looked for (``files``: by path, their size and when they last
-    changed, as listings say); and for each folder with hidden files in it, or the tools' work,
-    its totals with those counted (``more``: with hidden ones, with the tools', with both)."""
+    changed, as listings say), the hidden ones looked for (``hidden``, as ``files``) and the links
+    to files looked for (``linked``: as what they're to is); and for each folder with hidden files
+    in it, or the tools' work, its totals with those counted (``more``: with hidden ones, with the
+    tools', with both)."""
 
     finished: dict[str, str]
     files: dict[str, tuple[int, str]]
+    hidden: dict[str, tuple[int, str]]
+    linked: dict[str, tuple[int, str]]
     more: dict[str, tuple[FolderTotal, FolderTotal, FolderTotal]]
+    unread: set[str]  # (folders that couldn't be read, or all of them: not those gone meanwhile)
 
 
 def _merge(into: list[Any], counted: list[Any]) -> None:
@@ -704,11 +716,15 @@ def totals(base: Path, keep: Callable[[str], bool] | None = None) -> Walked:
     folder), nor what the tools are still writing (``partials``), but in ``Walked.more``; nor
     anything through a link (a link's own folder is counted where it is), nor what's in a folder
     that can't be read, nor dl-ui's own folders. The files counted whose names ``keep`` says yes
-    to are found too (``Walked.files``)."""
+    to are found too (``Walked.files``), and the hidden ones (``Walked.hidden``), but what the
+    tools are writing; and links of such names to files in ``base`` (``Walked.linked``)."""
     own: dict[str, list[Any]] = {}
     more: dict[str, list[list[Any]]] = {}  # (each folder's of each kind: _kind)
     noted: dict[str, str] = {}  # (a finished file in each folder: Walked.finished)
     files: dict[str, tuple[int, str]] = {}  # (those looked for: Walked.files)
+    hidden: dict[str, tuple[int, str]] = {}  # (and those hidden: Walked.hidden)
+    linked: dict[str, tuple[int, str]] = {}  # (and links to such: Walked.linked)
+    unread: set[str] = set()  # (Walked.unread)
     order: list[str] = []  # each folder before those in it
     hid: set[str] = set()  # (the folders in a hidden one, or hidden themselves)
     stack = [""]
@@ -719,7 +735,9 @@ def totals(base: Path, keep: Callable[[str], bool] | None = None) -> Walked:
         shown = rel not in hid
         try:
             fd = safefs.opened(base / rel if rel else base, base, _LISTED)
-        except (OSError, ValueError):  # (gone meanwhile, or not to be read)
+        except (OSError, ValueError) as exc:  # (gone meanwhile, or not to be read)
+            if getattr(exc, "errno", None) not in safefs.UNREACHABLE:
+                unread.add(rel)
             continue
         maybe: list[os.DirEntry[str]] = []
         sure = None
@@ -737,6 +755,10 @@ def totals(base: Path, keep: Callable[[str], bool] | None = None) -> Walked:
                         elif entry.is_file(follow_symlinks=False):
                             if (sort := _by_itself(name)) == SURE:
                                 info = entry.stat(follow_symlinks=False)
+                                if keep and keep(name):
+                                    path = f"{rel}/{name}" if rel else name
+                                    seen = shown and name[0] != "."
+                                    (files if seen else hidden)[path] = (info.st_size, stamp(info))
                                 if name[0] == ".":
                                     _count(_kind(more, rel, HIDDEN), info)
                                     continue
@@ -745,14 +767,16 @@ def totals(base: Path, keep: Callable[[str], bool] | None = None) -> Walked:
                                 if counted[2] is None or info.st_ctime > counted[2]:
                                     counted[2] = info.st_ctime
                                 sure = name
-                                if keep and shown and keep(name):
-                                    path = f"{rel}/{name}" if rel else name
-                                    files[path] = (info.st_size, stamp(info))
                             elif sort == OWN:
                                 what = PARTIAL | HIDDEN * (name[0] == ".")
                                 _count(_kind(more, rel, what), entry.stat(follow_symlinks=False))
                             else:
                                 maybe.append(entry)
+                        elif keep and entry.is_symlink() and keep(name):
+                            path = f"{rel}/{name}" if rel else name
+                            to = os.stat(real) if (real := resolve(base, path)) else None
+                            if to and stat.S_ISREG(to.st_mode):
+                                linked[path] = (to.st_size, stamp(to))
                     except OSError:  # (gone meanwhile)
                         continue
             if maybe:  # (finished, or not, by what's beside them: the folder's files, again)
@@ -763,17 +787,18 @@ def totals(base: Path, keep: Callable[[str], bool] | None = None) -> Walked:
                     with contextlib.suppress(OSError):  # (gone meanwhile)
                         info = entry.stat(follow_symlinks=False)
                         what = PARTIAL * (entry.name in work) | HIDDEN * (entry.name[0] == ".")
+                        if not what & PARTIAL and keep and keep(entry.name):
+                            path = f"{rel}/{entry.name}" if rel else entry.name
+                            seen = shown and not what
+                            (files if seen else hidden)[path] = (info.st_size, stamp(info))
                         if what:
                             _count(_kind(more, rel, what), info)
                             continue
                         _count(counted, info)
-                        if keep and shown and keep(entry.name):
-                            path = f"{rel}/{entry.name}" if rel else entry.name
-                            files[path] = (info.st_size, stamp(info))
             if sure is not None:
                 noted[rel] = f"{rel}/{sure}" if rel else sure
         except OSError:
-            pass
+            unread.add(rel)
         finally:
             os.close(fd)
     for rel in reversed(order):  # (a folder's after those in it: theirs are its own by then)
@@ -796,6 +821,9 @@ def totals(base: Path, keep: Callable[[str], bool] | None = None) -> Walked:
     found = Walked({rel: FolderTotal(*counted) for rel, counted in own.items()})
     found.finished = noted
     found.files = files
+    found.hidden = hidden
+    found.linked = linked
+    found.unread = unread
     found.more = {}
     for rel, (hidden, partial, both) in more.items():
         ways = []

@@ -33,7 +33,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING, Any
 
-from dlui.disk import browse, trash_fs
+from dlui.disk import browse, peeks, trash_fs
 from dlui.errors import JobError, UserError
 from dlui.store import Job
 
@@ -482,8 +482,10 @@ class Trash:
             if not (entry := await self.store.get_trash(trash_id)) or not entry["folder"]:
                 raise UserError("No such folder in the trash", 404)
             name, gone = PurePosixPath(entry["path"]).name, []
+            kept: dict[str, tuple[int, str]] = {}  # (what's kept of them: deleted with them)
             for inner in dict.fromkeys(map(trash_fs.cleaned, paths)):
                 try:
+                    held = await self._kept_of(trash_id, entry["path"], inner)
                     await asyncio.to_thread(trash_fs.destroy_part, self.base, trash_id, name, inner)
                 except (ValueError, FileNotFoundError):
                     failed.append({"path": inner, "status": 404, "error": "It isn't in the trash"})
@@ -493,6 +495,8 @@ class Trash:
                 else:
                     purged += 1
                     gone.append("/".join((entry["path"], inner)))
+                    kept |= held
+            await self.manager.copies.folder.gone(kept)
             items = [
                 i
                 for i in await self.store.in_trash(trash_id)
@@ -560,15 +564,33 @@ class Trash:
 
     async def _destroy(self, entry: dict[str, Any]) -> list[tuple[str, int, str]]:
         try:
+            kept = await self._kept_of(entry["id"], entry["path"])
             await asyncio.to_thread(trash_fs.destroy, self.base, entry["id"])
         except OSError as exc:
             raise _refused(exc) from exc
+        await self.manager.copies.folder.gone(kept)
         items = await self.store.in_trash(entry["id"])
         await self.store.purged_items(items)
         await self.store.delete_trash(entry["id"])
         self._sized.pop(entry["id"], None)
         log.info("purged %s (%s)", entry["path"], entry["id"])
         return items
+
+    async def _kept_of(
+        self, trash_id: str, path: str, inner: str = ""
+    ) -> dict[str, tuple[int, str]]:
+        """The files of an entry (``trash_id``, which was at ``path`` in the downloads; ``inner`` in
+        it: "" for all of it) that something may be kept of (pictures and clips: ``peeks``), by
+        where they were, each with its size and time: what's kept of them goes as they're purged."""
+        name, at = PurePosixPath(path).name, "/".join(filter(None, (path, inner)))
+        try:
+            found = await asyncio.to_thread(
+                trash_fs.files_in, self.base, trash_id, name, inner, peeks.kept_of
+            )
+        except OSError as exc:  # (what's kept of them goes as nothing explains it, then)
+            log.warning("couldn't look through %s in the trash: %s", at, exc)
+            return {}
+        return {"/".join(filter(None, (at, rel))): about for rel, about in found.items()}
 
     async def empty(self) -> None:
         """Purge everything in the trash: what dl-ui put there, and anything else."""

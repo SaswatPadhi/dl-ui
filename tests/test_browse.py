@@ -3,6 +3,7 @@ and clips of downloaded files by their paths, and moving many to the trash (and 
 
 import asyncio
 import contextlib
+import errno
 import os
 import threading
 import time
@@ -357,11 +358,14 @@ def test_totals_name_the_folders_as_listings_do(tmp_path, name):
 
 def test_the_walk_finds_the_files_looked_for_as_listings_say(tmp_path):
     """The walk that counts what the folders hold finds the files looked for (by their names)
-    too: each as listings have it, its size and when it last changed. Not a hidden one, nor what
-    the tools are still writing, nor anything through a link."""
+    too: each as listings have it, its size and when it last changed. Not a hidden one (those
+    apart), nor what the tools are still writing, nor anything through a link (links to files
+    apart, as what they're to is)."""
     base = tmp_path.resolve()
     (base / "g" / "h").mkdir(parents=True)
     (base / "g" / "a.jpg").write_bytes(b"x" * 3)
+    (base / "g" / ".b.jpg").write_bytes(b"x" * 2)
+    (base / "g" / ".c.jpg.part").write_bytes(b"x")
     (base / "g" / "h" / "Done [abc].mp4").write_bytes(b"x" * 5)
     (base / "g" / "h" / "Next [def].mp4.part").write_bytes(b"x")
     (base / "g" / "h" / "Next [def].f137.mp4").write_bytes(b"x")  # (a stream, not merged yet)
@@ -379,6 +383,32 @@ def test_the_walk_finds_the_files_looked_for_as_listings_say(tmp_path):
     }
     assert found.files == {k: v for k, v in listed.items() if not k.endswith(".txt")}
     assert sorted(found.files) == ["g/a.jpg", "g/h/Done [abc].mp4", "g/h/Solo.f137.mp4"]
+    infos = {path: (base / path).stat() for path in (".kept/b.jpg", "g/.b.jpg")}
+    assert found.hidden == {path: (i.st_size, browse.stamp(i)) for path, i in infos.items()}
+    assert found.linked == {"c.jpg": listed["g/a.jpg"]} and found.unread == set()
+
+
+def test_the_walk_says_which_folders_it_couldnt_read(tmp_path, monkeypatch):
+    """The walk says which folders it couldn't read (all of them, or some of what's in them),
+    but not those gone as it went."""
+    base = tmp_path.resolve()
+    for folder in ("ok", "gone", "unreadable", "cut/short"):
+        (base / folder).mkdir(parents=True)
+    opened, scandir = safefs.opened, os.scandir
+
+    def opening(path, root, *args, **kwargs):
+        if path.name in ("gone", "unreadable"):
+            raise OSError(errno.ENOENT if path.name == "gone" else errno.EIO, "no", str(path))
+        return opened(path, root, *args, **kwargs)
+
+    def listing(fd):
+        if os.readlink(f"/proc/self/fd/{fd}").endswith("/cut"):
+            raise OSError(errno.EIO, "no")
+        return scandir(fd)
+
+    monkeypatch.setattr(safefs, "opened", opening)
+    monkeypatch.setattr(browse.os, "scandir", listing)
+    assert browse.totals(base, keep=lambda name: True).unread == {"unreadable", "cut"}
     assert browse.totals(base).files == {}
 
 
