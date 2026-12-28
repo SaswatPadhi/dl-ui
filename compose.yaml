@@ -1,0 +1,27 @@
+# What's to set is in .env, beside this file: example.env, saved as that.
+services:
+  dl-ui:
+    image: ghcr.io/saswatpadhi/dl-ui:latest
+    restart: unless-stopped
+    stop_grace_period: 30s      # downloads stop cleanly, to resume
+    ports:
+      - "${PORT:-8080}:8080"
+    environment:                # as .env has them, those it has (README.md, Configuration)
+      - DLUI_PASSWORD
+      - DLUI_PASSWORD_FILE
+      - DLUI_USERNAME
+      - DLUI_AUTH
+      - DLUI_SESSION_DAYS
+      - DLUI_BASE_PATH
+      - DLUI_TRUSTED_PROXIES
+      - DLUI_ALLOWED_HOSTS
+      - DLUI_MIN_FREE_GB
+      - DLUI_PROXY_TEST_URL
+      - DLUI_LOG_LEVEL
+      - DOCKER_UID
+      - DOCKER_GID
+      - UMASK
+      - TZ
+    volumes:
+      - ./config:/config
+      - ${DOWNLOADS:?set it in .env}:/downloads

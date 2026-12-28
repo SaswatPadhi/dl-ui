@@ -1,0 +1,28 @@
+services:
+  dl-ui:
+    # as in compose.yaml, plus:
+    volumes:
+      - browser:/run/dl-ui-browser
+
+  # optional: for file hosts alone
+  browser:
+    image: ghcr.io/saswatpadhi/dl-ui-browser
+    restart: unless-stopped
+    network_mode: none
+    # leave these two lines out if the host has no IPv6
+    sysctls:
+      net.ipv6.conf.all.disable_ipv6: 1
+    read_only: true
+    tmpfs:
+      - /tmp:noexec,nosuid,nodev,mode=1777,size=16m
+      - /runs:noexec,nosuid,nodev,mode=1777,size=2g
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    pids_limit: 2048
+    # about 750 MB for each browser open at once
+    mem_limit: 2500m
+    volumes:
+      - browser:/run/dl-ui-browser:ro
+
+volumes:
+  browser:

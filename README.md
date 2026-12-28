@@ -85,6 +85,13 @@ services:
 
 Start it with `docker compose up -d`, open `http://<host>:8080`, and sign in as `admin`.
 
+**Or save it as a file,** [`compose.yaml`](compose.yaml), with [`example.env`](example.env) as its `.env`. The password, the downloads folder and any other [setting](#configuration) go in that, and `compose.yaml` stays as it is:
+
+```sh
+curl -O https://raw.githubusercontent.com/SaswatPadhi/dl-ui/main/compose.yaml
+curl -o .env https://raw.githubusercontent.com/SaswatPadhi/dl-ui/main/example.env
+```
+
 It needs Linux 6.0 or later with Landlock (on in Debian, Ubuntu, Fedora, Alpine and TrueNAS SCALE); without it, dl-ui won't start. `latest` is the newest release (also `padhi/dl-ui` on Docker Hub), rebuilt when yt-dlp, gallery-dl, cyberdrop-dl or Firefox release. Update with `docker compose pull && docker compose up -d`.
 
 **One container is all dl-ui needs.** A second one, its browser, is optional: only [file hosts](#file-hosts)' downloads go through it.
@@ -189,12 +196,16 @@ A host's free download takes a countdown, a captcha, then a link that works once
 
 ### Adding the browser
 
-Add it to dl-ui's compose file, with the volume that the two share. It's for Intel and AMD processors alone. The image is on Docker Hub too, `padhi/dl-ui-browser`; a release's tag says its dl-ui and its Firefox (`3.8_162.0.2`).
+Save [`compose.browser.yaml`](compose.browser.yaml) beside `compose.yaml` as `compose.override.yaml`, which Docker Compose adds to it by itself; or copy what's in it into a compose file of your own. It's for Intel and AMD processors alone. The image is on Docker Hub too, `padhi/dl-ui-browser`; a release's tag says its dl-ui and its Firefox (`3.8_162.0.2`).
+
+```sh
+curl -o compose.override.yaml https://raw.githubusercontent.com/SaswatPadhi/dl-ui/main/compose.browser.yaml
+```
 
 ```yaml
 services:
   dl-ui:
-    # … as above, plus:
+    # as in compose.yaml, plus:
     volumes:
       - browser:/run/dl-ui-browser
 
