@@ -305,9 +305,10 @@ function actions(job) {
   if (lightning(job)) {
     return group(button("resume", "bi-play-fill", "Resume: the rest too, once these are in", id, "btn-outline-success")) + last;
   }
-  if (needsYou(job)) {
+  if (needsYou(job)) { // (its icon alone: it's blue, and its bar says what's wanted)
     return group(`<button type="button" class="btn btn-primary solve" data-action="solve" data-id="${id}"
-      aria-haspopup="dialog"><i class="bi bi-puzzle-fill" aria-hidden="true"></i> Solve</button>`) + last;
+      title="Solve its captcha" aria-label="Solve its captcha" aria-haspopup="dialog"><i class="bi bi-puzzle-fill"
+      aria-hidden="true"></i></button>`) + last;
   }
   if (ACTIVE.has(job.status)) {
     const pause = button("pause", "bi-pause-fill", "Pause (choose files, resume later)", id);
