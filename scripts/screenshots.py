@@ -1,15 +1,19 @@
-"""Regenerate the README screenshots (docs/screenshots/) and the touch icon.
+"""Regenerate the screenshots (docs/screenshots/, of docs/SCREENSHOTS.md and the README) and the
+touch icon.
 
 Runs dl-ui against the local test servers (no network access needed): a few
 finished downloads are seeded into the history, and two live downloads (a
 video and an open directory) run through a local SOCKS5 proxy. The UI is then
-captured in headless Chrome. The running tasks window shows the live downloads
-as they are, and the other kinds of work staged beside them (each as dl-ui
-words it): they'd need the sites themselves. So would the file hosts, which are
-made up, as is their captcha: the tests' stand-in for dl-ui's browser shows it.
+captured in headless Chrome, each window twice: on a desktop (light), and on a
+phone (dark; ``-phone``), for whoever reads the page on one. The running tasks
+window shows the live downloads as they are, and the other kinds of work staged
+beside them (each as dl-ui words it): they'd need the sites themselves. So would
+the file hosts, which are made up, as are their captcha and their page: the
+tests' stand-in for dl-ui's browser shows them.
 
-    uv run --with playwright python scripts/screenshots.py
+    uv run --with playwright python scripts/screenshots.py [overview tasks ...]
 
+(all of them, or those named, by ``LIVE`` and ``SHOTS`` below).
 Uses the installed Google Chrome by default; to use Playwright's Chromium
 instead, run ``playwright install chromium`` and set
 ``DLUI_SCREENSHOT_CHANNEL=chromium``.
@@ -19,18 +23,27 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import contextlib
+import functools
 import io
 import json
 import math
 import os
 import platform
+import queue
 import random
 import re
+import struct
+import subprocess
 import sys
 import tempfile
+import threading
 import time
+from collections.abc import Callable
+from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from typing import Any
 from urllib.parse import quote
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -45,41 +58,29 @@ from dlui.db import Database  # noqa: E402
 from dlui.downloaders import Item  # noqa: E402
 from dlui.filehosts import browser as the_browser  # noqa: E402
 from dlui.filehosts.hosts import PLUGINS  # noqa: E402
-from dlui.media.previews import preview_id  # noqa: E402
+from dlui.media.previews import preview_id, starts  # noqa: E402
 from dlui.media.thumbs import thumb_id  # noqa: E402
 from dlui.proxies import ProxyProfile  # noqa: E402
 from dlui.queue.dupes import folder as dupes_folder  # noqa: E402
 from dlui.queue.tasks import CLIPS, FILES, FOLDER, HASHING, PICTURES, SIZES, TITLE, Task  # noqa: E402
 from dlui.store import Job, Store  # noqa: E402
 from tests.support import listings  # noqa: E402
-from tests.support.browser import StandIn, Visit  # noqa: E402
+from tests.support.browser import Shown, StandIn, Visit  # noqa: E402
 from tests.support.servers import PROXY_ENV, FileServer, Socks5Proxy, serve_app  # noqa: E402
 
 OUT = ROOT / "docs" / "screenshots"
-SHOTS = (
-    "overview",
-    "settings",
-    "files",
-    "files-grid",
-    "mobile",
-    "explorer",
-    "viewer",
-    "dupes",
-    "tasks",
-    "captcha",
-)
 WEB = ROOT / "src" / "dlui" / "web"
 PASSWORD = "demo-password"
 HOSTS = ("media.example.net", "archive.example.org", "ip.example.org")
 
 # An open directory of the Apollo 11 mission's photos, downloading live: the file server's tree
 # for this run, listed as nginx lists a folder, its files sent at 9 MB/s (illustrative sizes: each
-# takes a couple of seconds, so that how far into its file a download is shows).
+# takes some seconds, so that how far into its file a download is shows).
 APOLLO = "/od/nginx+rate9000000/nasa/apollo-11/"
 APOLLO_TREE = {
     "nasa/": {
         "apollo-11/": {
-            f"AS11-40-{5850 + n}.jpg": 14_100_000 + (n * 1_337_000) % 10_000_000 for n in range(36)
+            f"AS11-40-{5850 + n}.jpg": 28_200_000 + (n * 2_674_000) % 20_000_000 for n in range(36)
         }
     }
 }
@@ -184,22 +185,24 @@ VIMEO = finished(
 )
 
 
-def night_sky(n: int) -> Image.Image:
-    """An original picture of a night sky for the album, different for each ``n``."""
+@functools.cache
+def night_sky(n: int, by: int = 1) -> Image.Image:
+    """An original picture of a night sky for the album, different for each ``n``: 360 by 240, or
+    ``by`` times as big, as sharp."""
     rng = random.Random(n)
     w, h = 360, 240
     top, bottom = rng.choice(SKIES)
-    sky = Image.new("RGB", (w, h))
+    sky = Image.new("RGB", (w * by, h * by))
     draw = ImageDraw.Draw(sky)
-    for y in range(h):
+    for y in range(h * by):
         draw.line(
-            [(0, y), (w, y)],
-            tuple(round(a + (b - a) * y / h) for a, b in zip(top, bottom, strict=True)),
+            [(0, y), (w * by, y)],
+            tuple(round(a + (b - a) * y / h / by) for a, b in zip(top, bottom, strict=True)),
         )
     for _ in range(160):
         x, y, light = rng.randrange(w), rng.randrange(h * 3 // 4), rng.randint(150, 255)
-        draw.point((x, y), (light, light, light))
-    glow = Image.new("RGBA", (w, h))
+        draw.ellipse([x * by, y * by, x * by + by // 2, y * by + by // 2], (light, light, light))
+    glow = Image.new("RGBA", sky.size)
     shine = ImageDraw.Draw(glow)
     if n % 3:  # an aurora
         phase, color = (
@@ -208,16 +211,28 @@ def night_sky(n: int) -> Image.Image:
         )
         for x in range(0, w, 3):
             y = h * 0.35 + 25 * math.sin(x / 45 + phase)
-            shine.line([(x, y - 45), (x, y + 10)], (*color, 70), 3)
+            shine.line([(x * by, (y - 45) * by), (x * by, (y + 10) * by)], (*color, 70), 3 * by)
     else:  # the moon
         x, y = rng.randrange(60, w - 60), rng.randrange(30, 80)
-        shine.ellipse([x - 16, y - 16, x + 16, y + 16], (250, 245, 225, 255))
-    sky.paste(
-        glow.filter(ImageFilter.GaussianBlur(6)), mask=glow.filter(ImageFilter.GaussianBlur(6))
-    )
-    hills = [(0, h)] + [(x, h * 0.78 + 14 * math.sin(x / 50 + n)) for x in range(0, w + 10, 10)]
-    draw.polygon([*hills, (w, h)], (8, 12, 24))
+        shine.ellipse([v * by for v in (x - 16, y - 16, x + 16, y + 16)], (250, 245, 225, 255))
+    glow = glow.filter(ImageFilter.GaussianBlur(6 * by))
+    sky.paste(glow, mask=glow)
+    hills = [(x * by, (h * 0.78 + 14 * math.sin(x / 50 + n)) * by) for x in range(0, w + 5, 5)]
+    draw.polygon([(0, h * by), *hills, (w * by, h * by)], (8, 12, 24))
     return sky
+
+
+def timelapse(n: int, seconds: int, path: Path) -> None:
+    """A video of such a sky, going by."""
+    night_sky(n, 4).save(still := path.with_suffix(".png"))
+    going = f"crop=1080:720:x='(iw-ow)*t/{seconds}':y=(ih-oh)/2,format=yuv420p"
+    film(["-loop", "1", "-framerate", "24", "-t", str(seconds), "-i", still, "-vf", going, path])
+    still.unlink()
+
+
+def film(args: list[str | Path]) -> None:
+    made = ["ffmpeg", "-loglevel", "error", "-y", *args[:-1], "-movflags", "+faststart", args[-1]]
+    subprocess.run(made, check=True)
 
 
 SKIES = [((8, 16, 48), (38, 62, 120)), ((14, 10, 40), (72, 46, 110)), ((4, 22, 40), (24, 86, 112))]
@@ -253,8 +268,8 @@ async def seed(settings: Settings, proxy_port: int) -> None:
     ]
     photos = []
     # The album's first files on disk too, where gallery-dl saved them, for the downloads folder:
-    # its pictures bigger, and each file as big as it is (zeros past a picture's end, which
-    # browsers read past, and a video's).
+    # its pictures bigger, and each file as big as it is (zeros past its end, which browsers and
+    # FFmpeg read past).
     album = settings.download_dir / ALBUM_DIR
     album.mkdir(parents=True, exist_ok=True)
     for n in range(PHOTOS):
@@ -274,23 +289,29 @@ async def seed(settings: Settings, proxy_port: int) -> None:
         photos.append(item)
         if n < ON_DISK:
             path = album / name
-            if not seconds:
-                night_sky(n).resize((1080, 720), Image.Resampling.LANCZOS).save(path, quality=90)
-            path.touch()
-            os.truncate(path, size)
+            if seconds:
+                timelapse(n, seconds, path)
+            else:
+                night_sky(n, 3).save(path, quality=90)
             stamp = datetime.fromisoformat(f"{date}+00:00").timestamp()
-            os.utime(path, (stamp, stamp))
         # The pictures are kept as if fetched already, and so are the clips cut so far.
         kept = settings.previews_dir / ALBUM.id / "thumbs" / f"{thumb_id(thumb)}.webp"
         kept.parent.mkdir(parents=True, exist_ok=True)
-        night_sky(n).save(kept, "WEBP", quality=85)
+        night_sky(n, 3).save(kept, "WEBP", quality=85)
         clips = settings.previews_dir / ALBUM.id / "previews"
         clips.mkdir(exist_ok=True)
-        for clip in range(cut):
-            (clips / f"{preview_id(item)}-{clip}.mp4").touch()
+        for clip, at in enumerate(starts(seconds)[:cut] if seconds else ()):
+            made = clips / f"{preview_id(item)}-{clip}.mp4"
+            if n < ON_DISK:  # (what's on disk of it, so that they're found alike)
+                film(["-ss", str(at), "-t", "2", "-i", path, made])
+            else:
+                made.touch()
+        if n < ON_DISK:  # (as big as it is)
+            os.truncate(path, size)
+            os.utime(path, (stamp, stamp))
     for path, (pixels, size, date) in COPIES.items():  # (as other sites, or a hand, saved it)
         (copy := settings.download_dir / path).parent.mkdir(parents=True, exist_ok=True)
-        night_sky(COPIED).resize(pixels, Image.Resampling.LANCZOS).save(copy, quality=90)
+        night_sky(COPIED, 4).resize(pixels, Image.Resampling.LANCZOS).save(copy, quality=90)
         os.truncate(copy, size)  # (as big as such a photo is: zeros past its end)
         stamp = datetime.fromisoformat(f"{date}T21:30:00+00:00").timestamp()
         os.utime(copy, (stamp, stamp))
@@ -451,30 +472,373 @@ def touch_icon(browser: Browser) -> None:
     page.screenshot(path=WEB / "icon-180.png", omit_background=True)
 
 
-def balance(readme: Path) -> None:
-    """Make the screenshots side by side in the README (a paragraph of them) as tall as each other,
-    and as wide as the page together: all of them in a row, or on a phone two at a time (their
-    ``<source>``'s width; a phone's by itself, as wide as one of two). What's left of 100% is
-    between them (``hspace``, and a space)."""
-    row = re.compile(r'<p align="center">\s*(?:<a [^>]+><picture>.*?</picture></a>\s*)+</p>', re.S)
-    shot = re.compile(r'<img src="docs/screenshots/([\w-]+\.png)"')
+class Running:
+    """dl-ui as it runs for the pictures: its queue, and its file host's browser."""
 
-    def share(aspects: list[float], total: float) -> list[float]:
-        return [total * aspect / sum(aspects) for aspect in aspects]
+    def __init__(self) -> None:
+        self.manager: Any = None
+        self.staged: list[str] = []  # the tasks made up for their window
+        self.captcha: dict[str, object] = {}
+        self.host = Image.new("RGB", (1, 1))  # the browser's screen, at the host's page
+        self.visit: Any = None  # the browser, at HOSTED (a Visit)
+        self.over = threading.Event()  # (all are taken: the browser may go)
 
-    def even(match: re.Match[str]) -> str:
-        sizes = [Image.open(OUT / name).size for name in shot.findall(match[0])]
-        aspects = [width / height for width, height in sizes]
-        twos = [aspects[i : i + 2] for i in range(0, len(aspects), 2)]
-        alone = [len(two) == 1 and two[0] < 0.6 for two in twos]
-        phone = [
-            w for two, one in zip(twos, alone, strict=True) for w in share(two, 47.5 if one else 95)
-        ]
-        widths = iter(w for pair in zip(phone, share(aspects, 92.5), strict=True) for w in pair)
-        return re.sub(r'width="[\d.]+%"', lambda _: f'width="{next(widths):.2f}%"', match[0])
+    def browse(self, visit: Visit) -> None:
+        """The browser: it asks for the captcha, and shows its screen to whoever watches, till all
+        the pictures are taken."""
+        self.visit = visit
+        self.asks_captcha()
+        while not self.over.is_set():
+            with contextlib.suppress(queue.Empty):
+                self.shows(visit.screen(timeout=0.5))
 
-    text = readme.read_text("utf-8")
-    readme.write_text(row.sub(even, text), "utf-8")
+    def asks_captcha(self) -> None:
+        self.visit.say("captcha", seconds=118, **self.captcha)
+
+    def shows(self, screen: Shown) -> None:
+        """Its screen, as long as a page watches it: all of it, then a part again and again (the
+        countdown's), as one that changes there comes."""
+        whole = (0, 0, *self.host.size)
+        while screen.raw(frame(self.host, whole, MOUSE)):
+            whole = (512, 384, 64, 64)
+            time.sleep(1 / 30)
+
+
+def frame(screen: Image.Image, part: tuple[int, int, int, int], mouse: tuple[int, int]) -> bytes:
+    """A frame of a browser's screen, as its container sends it (docs/BROWSER.md, *Its screen*):
+    ``part`` of it (where it is, and how big), and where the mouse is."""
+    x, y, width, height = part
+    pixels = screen.crop((x, y, x + width, y + height)).convert("RGBA").tobytes("raw", "BGRA")
+    said = struct.pack("<HHHHBH", *screen.size, *mouse, False, 1)
+    said += struct.pack("<HHHH", *part) + pixels
+    return b"F" + struct.pack("<I", len(said)) + said
+
+
+MOUSE = (644, 487)  # where the browser has it: on the button of the host's page, below
+
+
+def host_page(browser: Browser) -> Image.Image:
+    """The browser's screen: a window at a file host's page, both made up."""
+    night_sky(1).save(sky := io.BytesIO(), "PNG")
+    page = browser.new_page(viewport={"width": 1280, "height": 720})
+    page.set_content(
+        f"""<style>
+          body {{ margin: 0; font: 15px Inter, system-ui, sans-serif; color: #1f2937; }}
+          .bar {{ display: flex; align-items: center; gap: 14px; height: 44px; padding: 0 14px;
+            background: #f0f0f4; color: #5b5b66; }}
+          .tab {{ padding: 9px 16px; border-radius: 6px; background: #fff; color: #15141a;
+            box-shadow: 0 0 3px rgba(0, 0, 0, .3); }}
+          .url {{ flex: 1; padding: 7px 14px; border-radius: 6px; background: #fff; }}
+          .page {{ display: grid; justify-items: center; align-content: start; gap: 16px;
+            height: 596px; padding-top: 36px; background: linear-gradient(#ede9fe, #fff 60%); }}
+          h1 {{ margin: 0; font-size: 26px; }} p {{ margin: 0; color: #6b7280; }}
+          img {{ width: 300px; border-radius: 12px; }}
+          button {{ position: absolute; left: 500px; top: 444px; width: 280px; height: 52px;
+            border: 0; border-radius: 10px; color: #fff; background: #7c3aed;
+            font: 600 17px Inter, system-ui, sans-serif; }}
+          .rest {{ position: absolute; top: 516px; left: 0; width: 100%; text-align: center; }}
+        </style>
+        <div class="bar"><span class="tab">aurora-timelapse-4k.mp4 - Attic</span></div>
+        <div class="bar" style="background: #f9f9fb">&larr; &nbsp; &rarr; &nbsp; &#8635;
+          <span class="url">{HOSTED.removeprefix("https://")}</span></div>
+        <div class="page"><h1>aurora-timelapse-4k.mp4</h1><p>1.8 GB &middot; MP4 video</p>
+          <img src="data:image/png;base64,{base64.b64encode(sky.getvalue()).decode()}"></div>
+        <button>Your download starts in 42 s</button>
+        <p class="rest">Free downloads: one at a time, at 5 MB/s</p>"""
+    )
+    look = Image.open(io.BytesIO(page.screenshot())).convert("RGB")
+    page.close()
+    return look
+
+
+# --- What's shown -------------------------------------------------------------------------------
+# Each opens on a page just loaded: a desktop's, or a phone's.
+
+LINKS = f"""\
+https://www.youtube.com/watch?v=YE7VzlLtp-4
+https://www.flickr.com/photos/nasa2explore/albums/72157719264386711
+ftp://ftp.example.org/pub/notes.txt
+https://mega.nz/folder/NkQ2xbZT#Lr8yP3dVwqH5sT0aE7cJ1g
+{HOSTED}
+https://www.dropbox.com/scl/fo/7kq2m9xw4t1r8zp/h?dl=0
+https://photos.app.goo.gl/Qm4tZ8rWc2KpNd7XA
+https://crate.example/x4Tn9wLb
+For the homelab:
+https://cdimage.debian.org/debian-cd/current/amd64/iso-cd/debian-13.2.0-amd64-netinst.iso
+https://download.blender.org/release/
+ftps://ftp.example.org/pub/releases/
+"""  # a link to each tool, one that's in the queue already, a note, and a line with nothing yet
+
+
+def load(page: Page) -> None:
+    """The page anew, with no window open, at "Home SSH" (the tab that's open at first)."""
+    page.evaluate("localStorage.removeItem('dlui.queue.tab')")
+    page.reload()
+    page.wait_for_selector("#conn.ok")
+
+
+def links(page: Page) -> None:
+    page.fill("#urls", LINKS)
+    page.dispatch_event("#urls", "input")
+    page.wait_for_selector("#detected:has-text('already in the queue')")
+    page.evaluate("document.querySelector('#urls').scrollTop = 0")  # from the first
+
+
+def show_overview(page: Page, phone: bool, dlui: Running) -> None:
+    """Links for every tool beside the live downloads; on a phone, the queue."""
+    if not phone:
+        links(page)
+    page.wait_for_selector("#jobs .solve")
+    moving(page)
+
+
+def show_tasks(page: Page, phone: bool, dlui: Running) -> None:
+    """The running tasks: the live downloads, and every other kind of work beside them, staged as
+    each download is far enough into its file to say so."""
+    if not phone:
+        page.set_viewport_size({"width": 1280, "height": 2400})  # (all of it)
+    page.click("[data-bs-target='#tasks-modal']")
+    texts = "#tasks-tree .task-group[data-kind=download] .task-item .task-of"
+    title = "#tasks-tree .task-group[data-kind='title']"
+    for last in (*[False] * 7, True):  # (else as it is: they're live)
+        dlui.staged = staged(dlui.manager)
+        page.wait_for_selector(title)
+        page.wait_for_timeout(1100)  # (shown as the next look has it, every second)
+        said = page.locator(texts).all_inner_texts()
+        if last or (len(said) == 2 and all(re.search(r"\b[1-9]\d*%$", each) for each in said)):
+            break
+        unstaged(dlui.manager, dlui.staged)
+        page.wait_for_selector(title, state="detached")
+    if phone:
+        return
+    spare = page.evaluate(  # (the window as tall as what's in it)
+        """() => {
+          const body = document.querySelector('#tasks-modal .modal-body');
+          const tree = document.querySelector('#tasks-tree');
+          const pad = parseFloat(getComputedStyle(body).paddingBottom);
+          const end = (el) => el.getBoundingClientRect().bottom;
+          return end(body) - pad - end(tree);
+        }"""
+    )
+    page.set_viewport_size({"width": 1280, "height": 2400 - math.floor(spare)})
+
+
+def show_options(page: Page, phone: bool, dlui: Running) -> None:
+    """A link's own tool and options, from its cell beside it."""
+    links(page)
+    page.click("button.link-opts[data-line='0']")
+    page.wait_for_selector("#link-sheet[open]")
+
+
+def show_files(page: Page, phone: bool, dlui: Running) -> None:
+    """A channel's videos, as a list, one under way."""
+    open_tab(page, "vps-fra")
+    page.click(f".job[data-id='{CHANNEL.id}'] .job-open")
+    page.wait_for_selector("#files-list input")
+    size = VIDEOS[5][1] * 537_000  # Cosmos Laundromat, under way
+    downloading(page, CHANNEL.id, "v5", size * 43 // 100, size)
+    page.wait_for_selector("#files-list .ring")
+
+
+def album(page: Page) -> None:
+    page.click(f".job[data-id='{ALBUM.id}'] .job-open")
+    page.wait_for_selector("#files-list input")
+    page.click("#files-modal [data-view='grid']")
+    pictures(page)
+
+
+def pictures(page: Page) -> None:
+    """Once all that are on the page are there."""
+    page.wait_for_function(
+        "(() => { const all = [...document.querySelectorAll('#files-list img')];"
+        " return all.length > 0 && all.every((i) => i.complete && i.naturalWidth); })()",
+        timeout=60000,
+    )
+
+
+def show_files_grid(page: Page, phone: bool, dlui: Running) -> None:
+    """An album's pictures and videos, as a grid, one under way."""
+    album(page)
+    downloading(page, ALBUM.id, f"{ALBUM_DIR}/IMG_4033", 4_100_000, 6_848_000)
+    page.wait_for_selector("#files-list .ring")
+
+
+def show_file(page: Page, phone: bool, dlui: Running) -> None:
+    """One of its pictures, not downloaded yet: what's known of it (its EXIF made up)."""
+    said = {"width": 6000, "height": 4000, "taken": "2026-10-05T22:14:00", "camera": "Nikon Z 8"}
+    said |= {"lens": "NIKKOR Z 14-24mm f/2.8 S", "aperture": 2.8, "shutter": 6, "iso": 1600}
+    page.route("**/about", lambda route: route.fulfill(json=said))
+    album(page)
+    page.click("#files-list .file-tile:has-text('IMG_4060.jpg') .pic")
+    page.wait_for_function("document.querySelector('#about .about-stage img')?.naturalWidth > 0")
+    page.wait_for_selector("#about :text('Nikon Z 8')")
+
+
+def show_explorer(page: Page, phone: bool, dlui: Running) -> None:
+    """The downloads folder, at the album's."""
+    page.click("#open-downloads")
+    page.wait_for_selector("#files-list .file-tile:has-text('IMG_4033.jpg')")
+    video = "#files-list .file-tile:has-text('VID_4036.mp4')"
+    for made in (f"{video} img", f"{video} [data-dupes]"):  # (in the background)
+        page.wait_for_selector(made, timeout=60000)
+    pictures(page)
+
+
+def show_viewer(page: Page, phone: bool, dlui: Running) -> None:
+    """One of its pictures."""
+    show_explorer(page, phone, dlui)
+    page.click("#files-list .file-tile:has-text('IMG_4033.jpg') .pic")
+    page.wait_for_selector("#viewer .viewer-stage > img")  # (put there once it's in)
+
+
+def show_dupes(page: Page, phone: bool, dlui: Running) -> None:
+    """All sets of duplicates."""
+    page.click("#open-dupes")
+    page.wait_for_selector("#files-list .file-tile", timeout=60000)
+    page.wait_for_selector("#files-list .bi-hourglass-split", state="detached", timeout=60000)
+    pictures(page)
+
+
+def show_dupes_of(page: Page, phone: bool, dlui: Running) -> None:
+    """One picture's: in Flickr's album (not downloaded yet), and elsewhere in the downloads,
+    bigger, named otherwise; how alike each is."""
+    show_explorer(page, phone, dlui)
+    copied = f"IMG_{4021 + COPIED * 3}.jpg"
+    asked = json.dumps(f"api/dupes?path={quote(f'{ALBUM_DIR}/{copied}')}")
+    exact = f"async () => (await (await fetch({asked})).json()).copies.some((c) => c.exact)"
+    for _ in range(600):  # (its checksums made, in the background)
+        if page.evaluate(exact):
+            break
+        page.wait_for_timeout(100)
+    else:
+        raise RuntimeError(f"{EXACT} was never found the same bytes as {copied}")
+    page.click(f"#files-list :is(.file-row, .file-tile):has-text('{copied}') [data-dupes]")
+    page.click("#files-modal [data-view='grid']")  # (their pictures, two to a row)
+    page.click("#files-cols-menu")
+    page.click("#files-modal .files-cols [data-cols='2']")
+    page.wait_for_function(
+        "document.querySelectorAll('#files-list .file-tile, #files-list .file-row')"
+        f".length === {1 + len(COPIES) + 2}"
+    )
+    pictures(page)
+    page.wait_for_timeout(1100)  # (its rings, as they're drawn)
+
+
+def show_captcha(page: Page, phone: bool, dlui: Running) -> None:
+    """A file host's captcha, to be solved."""
+    page.click("#jobs .solve")  # (its browser opens, if it isn't yet)
+    if dlui.visit:
+        dlui.asks_captcha()  # (its time anew)
+    page.wait_for_function("document.querySelector('#solve-box img')?.naturalWidth > 0")
+
+
+def show_inspect(page: Page, phone: bool, dlui: Running) -> None:
+    """The host's browser, watched as its page counts down."""
+    if not dlui.visit:  # (taken by itself: its browser is yet to open)
+        show_captcha(page, phone, dlui)
+        load(page)
+    dlui.visit.say("captcha", picture=None)
+    dlui.visit.say("wait", seconds=42, alone=True)
+    page.click("#jobs [data-action='inspect']")
+    page.wait_for_function("document.querySelector('#inspect canvas').width > 0")
+    page.wait_for_timeout(1500)  # (its frames counted for a second)
+
+
+def show_proxies(page: Page, phone: bool, dlui: Running) -> None:
+    """Settings' profiles, the first tested."""
+    page.click("[data-bs-target='#settings-modal']")
+    page.wait_for_selector("#settings-modal.show")
+    page.click("#tab-btn-proxies")
+    page.click("[data-id='home-ssh'] [data-act='test']")
+    page.wait_for_selector("[data-id='home-ssh'] [data-result] .text-success")
+
+
+def show_settings(page: Page, phone: bool, dlui: Running) -> None:
+    page.click("[data-bs-target='#settings-modal']")
+    page.wait_for_selector("#settings-modal.show")
+
+
+@dataclass(frozen=True)
+class Shot:
+    """A picture, taken on a desktop and on a phone (``<name>-phone``)."""
+
+    name: str
+    view: Callable[[Page, bool, Running], None]
+    height: int = 1000  # the desktop's
+    window: str = ".modal.show .modal-content"  # what's taken of the desktop: a window, or ("") all
+
+
+LIVE = (Shot("tasks", show_tasks), Shot("overview", show_overview, 800, "main"))
+SHOTS = (
+    Shot("options", show_options, 800, ""),
+    Shot("files", show_files),
+    Shot("files-grid", show_files_grid, 1400),
+    Shot("file", show_file, 1000, "#about"),
+    Shot("explorer", show_explorer, 1000),
+    Shot("viewer", show_viewer, 800, ""),
+    Shot("dupes", show_dupes, 1000),
+    Shot("dupes-of", show_dupes_of, 1400),
+    Shot("captcha", show_captcha, 800, ""),
+    Shot("inspect", show_inspect, 800, ""),
+    Shot("proxies", show_proxies),
+    Shot("settings", show_settings),
+)
+
+
+# A window with nothing behind it, so that nothing shows at its round corners
+ALONE = """(window) => {
+  for (let at = window; at !== document.body; at = at.parentElement)
+    for (const other of at.parentElement.children)
+      if (other !== at) other.style.visibility = "hidden";
+  const none = `html, body, .modal, dialog::backdrop { background: none !important; }
+    dialog { border: 1px solid var(--bs-border-color) !important; }`;
+  document.head.append(Object.assign(document.createElement("style"), { textContent: none }));
+}"""
+
+
+def take(shot: Shot, pages: dict[str, Page], dlui: Running) -> None:
+    if sys.argv[1:] and shot.name not in sys.argv[1:]:
+        return
+    for kind, page in pages.items():
+        if not kind:
+            page.set_viewport_size({"width": 1280, "height": shot.height})
+        load(page)
+        shot.view(page, bool(kind), dlui)
+        page.evaluate("document.activeElement.blur()")
+        page.mouse.move(1, 1)  # (nothing shows a hover)
+        page.wait_for_timeout(500)
+        if kind or not shot.window:
+            taken = page.screenshot()
+        elif shot.window == "main":  # (all of the page, but no empty band under it)
+            end = "document.querySelector('main').getBoundingClientRect().bottom"
+            clip = {"x": 0, "y": 0, "width": 1280, "height": page.evaluate(end)}
+            taken = page.screenshot(clip=clip, full_page=True)
+        else:
+            window = page.locator(shot.window)
+            window.evaluate(ALONE)
+            taken = window.screenshot(omit_background=True)
+        save(Image.open(io.BytesIO(taken)), f"{shot.name}{kind}")
+        unstaged(dlui.manager, dlui.staged)
+        dlui.staged = []
+
+
+def save(picture: Image.Image, name: str) -> None:
+    """As WebP: a third of a PNG's size, and nothing of it to be seen."""
+    picture.save(path := OUT / f"{name}.webp", quality=90, method=6)
+    print(path)
+
+
+# A phone's, side by side: what a desktop's reader sees of phones
+PHONES = ("overview", "files-grid", "options", "captcha")
+
+
+def side_by_side() -> None:
+    some = [Image.open(OUT / f"{name}-phone.webp") for name in PHONES]
+    gap, (width, height) = 60, some[0].size
+    row = Image.new("RGBA", (len(some) * (width + gap) - gap, height))
+    for n, phone in enumerate(some):
+        row.paste(phone, (n * (width + gap), 0))
+    save(row.resize((2400, round(2400 * height / row.width)), Image.Resampling.LANCZOS), "phones")
 
 
 def main() -> None:
@@ -501,283 +865,74 @@ def main() -> None:
             host = {"name": name, "links": links, "pages": ".", "steps": []}
             (plugins / f"{name.lower()}.json").write_text(json.dumps(host))
         the_browser._MACHINES = (platform.machine(),)  # (its image's: Intel's and AMD's alone)
-        shows: dict[str, object] = {}
-
-        def solving(visit: Visit) -> None:
-            visit.say("captcha", seconds=118, **shows)
-            visit.tapped()
-
+        dlui = Running()
         asyncio.run(seed(settings, proxy.port))
 
         app = create_app(settings)
         with (
             serve_app(app) as port,
-            StandIn(settings.browser_dir, solving),
+            StandIn(settings.browser_dir, dlui.browse),
             sync_playwright() as pw,
         ):
-            base = f"http://127.0.0.1:{port}/"
             channel = os.environ.get("DLUI_SCREENSHOT_CHANNEL", "chrome")
             browser = pw.chromium.launch(channel=channel)
             touch_icon(browser)
-            shows |= captcha(browser)
+            dlui.captcha, dlui.host = captcha(browser), host_page(browser)
+            dlui.manager = app.state.services.manager
 
             # Playwright's waits run code the pages' policy otherwise turns down (eval).
             desktop = browser.new_context(
                 viewport={"width": 1280, "height": 800}, device_scale_factor=2, bypass_csp=True
             )
-            page = desktop.new_page()
-            sign_in(page, base)
+            phone = browser.new_context(
+                viewport={"width": 390, "height": 844},
+                device_scale_factor=3,
+                is_mobile=True,
+                has_touch=True,  # (no arrows beside a picture: a swipe)
+                bypass_csp=True,
+            )
+            phone.add_init_script("localStorage.setItem('dlui.theme', JSON.stringify('dark'))")
+            where = json.dumps(json.dumps(ALBUM_DIR))  # (Downloads opens at the album's)
+            for context, columns in ((desktop, 4), (phone, 2)):
+                context.add_init_script(
+                    f"localStorage.setItem('dlui.explorer.path', {where});"
+                    "localStorage.setItem('dlui.explorer.view', '\"grid\"');"
+                    f"localStorage.setItem('dlui.explorer.cols', '{columns}');"
+                )
+            pages = {"": desktop.new_page(), "-phone": phone.new_page()}
+            for page in pages.values():
+                sign_in(page, f"http://127.0.0.1:{port}/")
+            api = f"http://127.0.0.1:{port}/api"
+            page = pages[""]
 
             # Live downloads through "Home SSH".
-            def queue(body: dict) -> None:
-                page.request.post(f"{base}api/jobs", data=body)
-
-            video = "/files/Big%20Buck%20Bunny.mp4?size=691000000&rate=9500000"  # (its 4K)
-            queue(
+            video = "/files/Big%20Buck%20Bunny.mp4?size=1391000000&rate=9500000"  # (its 4K)
+            for body in (
                 {
                     "url": files.url(video, host=HOSTS[0]),
                     "tool": "ytdlp",
                     "options": {"embed": False},
-                }
-            )
-            queue({"url": files.url(APOLLO, host=HOSTS[1]), "tool": "opendir"})
-            page.request.post(f"{base}api/auth/tokens", data={"name": "iOS Shortcut"})
-
-            # A link to each tool (FTP and FTPS ones too), a note (no link: no cell, and a word
-            # under the box), and a line with nothing on it yet, at the end
-            page.fill(
-                "#urls",
-                "https://www.youtube.com/watch?v=YE7VzlLtp-4\n"
-                "https://www.flickr.com/photos/nasa2explore/albums/72157719264386711\n"
-                "ftp://ftp.example.org/pub/notes.txt\n"
-                "https://mega.nz/folder/NkQ2xbZT#Lr8yP3dVwqH5sT0aE7cJ1g\n"
-                "https://attic.example/f/8Kd2mQxZ/night-sky-pack.zip\n"
-                "https://attic.example/f/5Wb9tGhE/star-trails.zip\n"
-                "https://crate.example/x4Tn9wLb\n"
-                "For the homelab:\n"
-                "https://cdimage.debian.org/debian-cd/current/amd64/iso-cd/debian-13.2.0-amd64-netinst.iso\n"
-                "https://download.blender.org/release/\n"
-                "ftps://ftp.example.org/pub/releases/\n",
-            )
-            page.dispatch_event("#urls", "input")
-            page.wait_for_selector("#tool-counts .tool-opendir")
+                },
+                {"url": files.url(APOLLO, host=HOSTS[1]), "tool": "opendir"},
+            ):
+                page.request.post(f"{api}/jobs", data=body)
 
             def progress() -> list[float]:
-                jobs = page.request.get(f"{base}api/jobs").json()
+                jobs = page.request.get(f"{api}/jobs").json()
                 return [j["progress"] or 0 for j in jobs if j["status"] == "running"]
 
-            wait_for(lambda: len(progress()) == 2 and min(progress()) > 30)
+            wait_for(lambda: len(progress()) == 2 and min(progress()) > 30, 120)
             moving(page)
-            # The running tasks: the live downloads, and every other kind of work beside them,
-            # staged as each download is far enough into its file to say so
-            manager = app.state.services.manager
-            page.set_viewport_size({"width": 1280, "height": 2400})  # (all of it)
-            page.click("[data-bs-target='#tasks-modal']")
-            texts = "#tasks-tree .task-group[data-kind=download] .task-item .task-of"
-            title = "#tasks-tree .task-group[data-kind='title']"
-            for _ in range(8):  # (else as it is: they're live)
-                ids = staged(manager)
-                page.wait_for_selector(title)
-                page.wait_for_timeout(1100)  # (shown as the next look has it, every second)
-                said = page.locator(texts).all_inner_texts()
-                if len(said) == 2 and all(re.search(r"\b[1-9]\d*%$", each) for each in said):
-                    break
-                unstaged(manager, ids)
-                page.wait_for_selector(title, state="detached")
-            else:
-                ids = staged(manager)
-                page.wait_for_selector(title)
-            spare = page.evaluate(  # (the window as tall as what's in it)
-                """() => {
-                  const body = document.querySelector('#tasks-modal .modal-body');
-                  const tree = document.querySelector('#tasks-tree');
-                  const pad = parseFloat(getComputedStyle(body).paddingBottom);
-                  const end = (el) => el.getBoundingClientRect().bottom;
-                  return end(body) - pad - end(tree);
-                }"""
-            )
-            page.set_viewport_size({"width": 1280, "height": 2400 - math.floor(spare)})
-            page.mouse.move(1, 1)
-            page.wait_for_timeout(400)
-            page.locator("#tasks-modal .modal-content").screenshot(path=OUT / "tasks.png")
-            page.click("#tasks-modal .btn-close")
-            page.wait_for_selector("#tasks-modal", state="hidden")
-            unstaged(manager, ids)
-            page.set_viewport_size({"width": 1280, "height": 800})
-            page.request.delete(f"{base}api/jobs/{VIMEO.id}")  # (the running tasks' alone)
-            page.wait_for_selector(f".job[data-id='{VIMEO.id}']", state="detached")
-            page.wait_for_function(  # (the navbar's count: the downloads' alone again)
-                "document.querySelector('#tasks-count').textContent === '2'"
-            )
-            moving(page)
-
-            queue({"url": HOSTED})
-            page.wait_for_selector("#jobs .solve")
-
-            # By status: running ones first, then paused, failed, completed
-            page.click("#sort-btn")
-            page.click("#sort-menu [data-sort='status']")  # (first: downloading first)
-            page.wait_for_selector("#jobs .job:first-child.status-running")
-            page.evaluate("document.activeElement.blur()")
-            page.evaluate("document.querySelector('#urls').scrollTop = 0")  # from the first link
-            page.mouse.move(1, 1)  # no hover effects
-            # Crop to the content, so there is no empty band under it.
-            height = page.evaluate("document.querySelector('main').getBoundingClientRect().bottom")
-            panes = page.evaluate(
-                "['.add-card', '#queue-panel'].map((s) => document.querySelector(s)"
-                ".getBoundingClientRect().bottom)"
-            )
-            print(f"overview: the form ends at {panes[0]:.0f} px, the queue at {panes[1]:.0f} px")
-            clip = {"x": 0, "y": 0, "width": 1280, "height": height}
-            page.screenshot(path=OUT / "overview.png", clip=clip, full_page=True)
-
-            # The queue on a phone, dark, while the downloads are still live
-            phone = browser.new_context(
-                viewport={"width": 390, "height": 844}, device_scale_factor=3, is_mobile=True
-            )
-            phone.add_init_script("localStorage.setItem('dlui.theme', JSON.stringify('dark'))")
-            mobile = phone.new_page()
-            sign_in(mobile, base)
-            mobile.wait_for_timeout(1500)
-            moving(mobile)
-            mobile.screenshot(path=OUT / "mobile.png")
-            signed_out = "() => fetch('api/auth/logout', {method: 'POST'}).then((r) => r.ok)"
-            assert mobile.evaluate(signed_out)  # (Settings shows this device's sign-in alone)
-            phone.close()
-
-            page.set_viewport_size({"width": 1280, "height": 1000})
-            page.click("[data-bs-target='#settings-modal']")
-            page.wait_for_selector("#settings-modal.show")
-            page.click("#tab-btn-proxies")
-            page.click("[data-id='home-ssh'] [data-act='test']")
-            page.wait_for_selector("[data-id='home-ssh'] [data-result] .text-success")
-            page.click("#tab-btn-downloads")
-            page.evaluate("document.activeElement.blur()")
-            page.mouse.move(1, 1)  # no hover highlight on the clicked button
-            page.wait_for_timeout(400)
-            page.locator("#settings-modal .modal-content").screenshot(path=OUT / "settings.png")
-
-            page.click("#settings-modal .btn-close")
-            page.wait_for_selector("#settings-modal", state="hidden")
-            page.set_viewport_size({"width": 1280, "height": 1400})
-            page.click(f".job[data-id='{ALBUM.id}'] .job-open")
-            page.wait_for_selector("#files-list input")
-            page.click("#files-modal [data-view='grid']")
-            downloading(page, ALBUM.id, f"{ALBUM_DIR}/IMG_4033", 4_100_000, 6_848_000)
-            page.wait_for_selector("#files-list .ring")
-            page.wait_for_function(
-                "[...document.querySelectorAll('#files-list img')].every((i) => i.complete)"
-            )
-            page.evaluate("document.activeElement.blur()")
-            page.mouse.move(1, 1)
-            page.wait_for_timeout(400)
-            page.locator("#files-modal .modal-content").screenshot(path=OUT / "files-grid.png")
-
-            # A picture's copies: in Flickr's album (not downloaded yet), and elsewhere in the
-            # downloads, bigger, named otherwise; how alike each is
-            page.click("#files-modal .btn-close")
-            page.wait_for_selector("#files-modal", state="hidden")
-            page.click("#open-downloads")
-            copied = f"IMG_{4021 + COPIED * 3}.jpg"
-            page.wait_for_selector("#files-path")
-            for folder in ALBUM_DIR.split("/"):
-                page.click(f"#files-list :is(.file-row, .file-tile):has-text('{folder}')")
-            tile = f"#files-list :is(.file-row, .file-tile):has-text('{copied}')"
-            page.wait_for_selector(f"{tile} [data-dupes]", timeout=60000)
-            asked = json.dumps(f"api/dupes?path={quote(f'{ALBUM_DIR}/{copied}')}")
-            exact = f"async () => (await (await fetch({asked})).json()).copies.some((c) => c.exact)"
-            for _ in range(600):  # (its checksums made, in the background)
-                if page.evaluate(exact):
-                    break
-                page.wait_for_timeout(100)
-            else:
-                raise RuntimeError(f"{EXACT} was never found the same bytes as {copied}")
-            page.click(f"{tile} [data-dupes]")
-            page.set_viewport_size({"width": 1280, "height": 1400})  # (all of them)
-            page.click("#files-modal [data-view='grid']")  # (their pictures, two to a row)
-            page.click("#files-cols-menu")
-            page.click("#files-modal .files-cols [data-cols='2']")
-            page.wait_for_function(
-                "document.querySelectorAll('#files-list .file-tile, #files-list .file-row')"
-                f".length === {1 + len(COPIES) + 2}"
-            )
-            page.wait_for_function(
-                "[...document.querySelectorAll('#files-list img')].every((i) => i.complete)"
-            )
-            page.mouse.move(1, 1)
-            page.wait_for_timeout(1500)  # (its rings, as they're drawn)
-            page.locator("#files-modal .modal-content").screenshot(path=OUT / "dupes.png")
-
-            # The channel's videos on a phone, beside the gallery's pictures in the README
-            small = browser.new_context(
-                viewport={"width": 390, "height": 780}, device_scale_factor=3, is_mobile=True
-            )
-            page = small.new_page()
-            sign_in(page, base)
-            open_tab(page, "vps-fra")
-            page.click(f".job[data-id='{CHANNEL.id}'] .job-open")
-            page.wait_for_selector("#files-list input")
-            size = VIDEOS[5][1] * 537_000  # Cosmos Laundromat, under way
-            downloading(page, CHANNEL.id, "v5", size * 43 // 100, size)
-            page.wait_for_selector("#files-list .ring")
-            page.wait_for_timeout(400)
-            page.screenshot(path=OUT / "files.png")
-
-            # The downloads folder on a phone, at the album's (its pictures, two to a row, made
-            # as they come into view), and one of its pictures shown
-            pocket = browser.new_context(
-                viewport={"width": 390, "height": 844},
-                device_scale_factor=3,
-                is_mobile=True,
-                has_touch=True,  # (no arrows beside the picture: a swipe)
-                bypass_csp=True,  # (to wait for the pictures, below)
-            )
-            where = json.dumps(json.dumps(ALBUM_DIR))
-            pocket.add_init_script(
-                f"localStorage.setItem('dlui.explorer.path', {where});"
-                "localStorage.setItem('dlui.explorer.view', '\"grid\"');"
-                "localStorage.setItem('dlui.explorer.cols', '2');"
-            )
-            page = pocket.new_page()
-            sign_in(page, base)
-            page.click("#open-downloads")
-            page.wait_for_selector("#files-list .file-tile:has-text('IMG_4033.jpg')")
-            page.wait_for_function(
-                "[...document.querySelectorAll('#files-list .file-tile img')]"
-                ".filter((img) => img.complete && img.naturalWidth).length >= 6",
-                timeout=60000,
-            )
-            page.mouse.move(1, 1)  # (off the header's buttons, where the navbar's was)
-            page.wait_for_timeout(400)
-            page.screenshot(path=OUT / "explorer.png")
-            page.click("#files-list .file-tile:has-text('IMG_4033.jpg') .pic")
-            page.wait_for_selector("#viewer .viewer-stage > img")  # (put there once it's in)
-            page.wait_for_timeout(400)
-            page.screenshot(path=OUT / "viewer.png")
-
-            # A file host's captcha, solved on a phone
-            hand = browser.new_context(
-                viewport={"width": 390, "height": 844},
-                device_scale_factor=3,
-                is_mobile=True,
-                has_touch=True,
-                bypass_csp=True,
-            )
-            page = hand.new_page()
-            sign_in(page, base)
-            page.tap("#jobs .solve")
-            page.wait_for_function("document.querySelector('#solve-box img')?.naturalWidth > 0")
-            page.wait_for_timeout(600)
-            page.screenshot(path=OUT / "captcha.png")
+            take(LIVE[0], pages, dlui)
+            page.request.delete(f"{api}/jobs/{VIMEO.id}")  # (the running tasks' alone)
+            page.request.post(f"{api}/jobs", data={"url": HOSTED})
+            page.request.post(f"{api}/jobs/sort", data={"by": "status"})  # (downloading first)
+            take(LIVE[1], pages, dlui)
+            for shot in SHOTS:
+                take(shot, pages, dlui)
+            dlui.over.set()
             browser.close()
-
-    balance(ROOT / "README.md")
-    for path in (
-        *(OUT / f"{n}.png" for n in SHOTS),
-        WEB / "icon-180.png",
-        ROOT / "README.md",
-    ):
-        print(path)
+    side_by_side()
 
 
 if __name__ == "__main__":

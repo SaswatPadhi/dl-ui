@@ -74,13 +74,13 @@ DLUI_IMAGE=dl-ui uv run pytest tests/image    # Linux, 3 minutes
 
 **dl-ui's browser** has tests of its own, which need Docker and its image ([below](#the-browser)).
 
-**The README's screenshots** are retaken against the tests' servers, in Google Chrome:
+**The screenshots** ([SCREENSHOTS.md](SCREENSHOTS.md)'s, and the README's) are retaken against the tests' servers, in Google Chrome, each window on a desktop and on a phone: all of them, in two minutes, or those named.
 
 ```sh
-uv run --with playwright python scripts/screenshots.py
+uv run --with playwright python scripts/screenshots.py [settings tasks ...]
 ```
 
-Keep those that show something new. Settings lists the tools, so megatools and cyberdrop-dl have to be on `PATH`, or they're shown as not installed.
+Keep those that show something new. cyberdrop-dl has to be on `PATH`, or the overview's shared links are other tools'.
 
 ## Changing it
 
@@ -150,7 +150,7 @@ CI builds and tests it whenever something of it changes, publishes it on GHCR an
 
 1. **Set the version** in `pyproject.toml`, and run `uv lock`. It's also in `docs/API.md` (the answer of `/api/health`) and in the table of `docs/GOALS.md`.
 2. **open-dir has a version of its own**, `VERSION` in `downloaders/opendir.py`. A release that changes what it does raises the second number, once; the first is for what people rely on, such as where files are saved.
-3. **Retake Settings' screenshot**, which shows the version (`uv sync` first, or it's the old one).
+3. **Retake Settings' screenshots** (`settings proxies`), which show the version (`uv sync` first, or it's the old one).
 4. **Commit, push**, and wait for CI and Docker to pass.
 5. **Push an annotated tag** on that commit, with the release's notes as its message:
 
