@@ -111,6 +111,7 @@ class Going:
         left = None if self.until is None else round(max(0, self.until - time.time()), 1)
         said = {"state": "going", "phase": self.phase, "left": left, "of": self.lasts}
         said |= {"solved": self.solved, "alone": self.alone}
+        said["watch"] = bool(self.session and self.session.watchable)  # (Inspect)
         if (captcha := self.captcha) and self.session:
             said |= {"width": captcha.width, "height": captcha.height, "typing": captcha.typing}
             said["picture"] = self.session.looks
@@ -444,6 +445,15 @@ class Solving:
                     self._begun.discard(job_id)
         self._due.set()
 
+    def screen(self, job_id: str) -> Session:
+        """A job's browser, for a page to watch its screen: while it's open, if it can be."""
+        going = self._going.get(job_id)
+        if not going or not going.session or going.session.ended.is_set():
+            raise JobError("Its browser isn't open")
+        if not going.session.watchable:
+            raise JobError("dl-ui's browser can't show its screen: update its image")
+        return going.session
+
     def picture(self, job_id: str) -> Captcha:
         """A job's captcha, as it looks now."""
         if (going := self._going.get(job_id)) and (captcha := going.captcha):
@@ -590,6 +600,7 @@ class Solving:
             self.browser.open(name, **order) as session,
         ):
             going.session = session
+            self.manager.publish(run.job)  # (it can be watched now: Inspect)
             try:
                 while True:
                     said = asyncio.create_task(session.next())
@@ -608,6 +619,7 @@ class Solving:
                     self._follow(run, going, message)
             finally:
                 going.session = None
+                self.manager.publish(run.job)
 
     def _follow(self, run: Run, going: Going, said: dict[str, Any]) -> None:
         """What the browser says as it goes."""

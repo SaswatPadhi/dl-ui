@@ -24,6 +24,7 @@ HELLO = {
     "curl": {"impersonate": "firefox147", "curves": "X25519MLKEM768:X25519:P-256:P-384:P-521"},
     "room": 2,
     "problem": None,
+    "watch": True,
 }
 # The headers that Firefox has ready for a file, but the host's
 HEADERS = [
@@ -47,6 +48,12 @@ class Visit:
     def __init__(self, container: StandIn, order: dict[str, Any]) -> None:
         self.container, self.order, self.name = container, order, order["run"]
         self.told: queue.Queue[dict[str, Any]] = queue.Queue()  # the user's hand
+        self.watched: queue.Queue[dict[str, Any]] = queue.Queue()  # dl-ui's asks for its screen
+
+    def screen(self, timeout: float = 20) -> Shown:
+        """Its screen, as dl-ui next asks for it (a page watches it): its socket, connected."""
+        message = self.watched.get(timeout=timeout)
+        return Shown(self.container.folder / message["screen"])
 
     def say(self, what: str, **more: Any) -> None:
         self.container.say(say=what, run=self.name, **more)
@@ -110,6 +117,59 @@ class Visit:
             return b"".join(iter(lambda: way.recv(65536), b""))
 
 
+Part = tuple[tuple[int, int, int, int], tuple[int, int, int]]  # where, and its color (in RGB)
+
+
+def framed(
+    size: tuple[int, int], parts: list[Part], mouse: tuple[int, int, bool] | None = None
+) -> bytes:
+    """A frame of the screen, but its first 5 bytes: its size, the mouse, and its parts."""
+    mx, my, down = mouse or (0xFFFF, 0xFFFF, False)
+    body = [struct.pack("<HHHHBH", *size, mx, my, down, len(parts))]
+    for (x, y, w, h), (red, green, blue) in parts:
+        body += [struct.pack("<HHHH", x, y, w, h), bytes((blue, green, red, 0)) * (w * h)]
+    return b"".join(body)
+
+
+class Shown:
+    """A browser's screen, as the container sends it to dl-ui (docs/BROWSER.md, *Its screen*): a
+    frame at a time, each once dl-ui has had the one before."""
+
+    def __init__(self, path: Path) -> None:
+        self.way = socket.socket(socket.AF_UNIX)
+        self.way.settimeout(20)
+        self.way.connect(str(path))
+
+    def send(
+        self,
+        size: tuple[int, int],
+        parts: list[Part],
+        mouse: tuple[int, int, bool] | None = None,
+    ) -> bool:
+        """A frame: parts of the screen, each of one color (red, green, blue), and where the
+        mouse is. Whether dl-ui has had it (False: it has let go of the screen)."""
+        said = framed(size, parts, mouse)
+        return self.raw(b"F" + struct.pack("<I", len(said)) + said)
+
+    def raw(self, said: bytes) -> bool:
+        """What's sent, as it is: whether dl-ui has had it."""
+        try:
+            self.way.sendall(said)
+            return self.way.recv(1) == b"\x01"
+        except OSError:
+            return False
+
+    def closed(self, timeout: float = 20) -> bool:
+        """Whether dl-ui closes it, before long."""
+        self.way.settimeout(timeout)
+        try:
+            return self.way.recv(1) == b""
+        except TimeoutError:
+            return False
+        except OSError:
+            return True
+
+
 class StandIn:
     """The container, while the block lasts. ``script`` is what each link's browser does, in a
     thread of its own; ``visits``: those there are."""
@@ -158,7 +218,9 @@ class StandIn:
                     visit = self.visits[message["run"]] = Visit(self, message)
                     self.seen.append(visit)
                     threading.Thread(target=self._go, args=(visit,), daemon=True).start()
-                elif visit := self.visits.get(message["run"]):
+                elif (visit := self.visits.get(message["run"])) and message["do"] == "watch":
+                    visit.watched.put(message)
+                elif visit:
                     visit.told.put(message)
 
     def _go(self, visit: Visit) -> None:

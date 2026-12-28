@@ -1,18 +1,21 @@
-"""File hosts' captchas: solved by the user, on a picture of each; and the page a browser gave up
-on."""
+"""File hosts' captchas: solved by the user, on a picture of each; a browser's screen, as it
+changes (Inspect); and the page a browser gave up on."""
 
 from __future__ import annotations
 
 import asyncio
 import io
 import zipfile
+from collections.abc import AsyncIterator
 from typing import Annotated, Any
 
-from fastapi import APIRouter, HTTPException, Response
+from fastapi import APIRouter, HTTPException, Query, Response
+from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field, StringConstraints
 
 from dlui import safefs
 from dlui.api.common import Route, Svc
+from dlui.filehosts.screen import QUALITY
 from dlui.queue.solving import MOST_POINTS, PAGE
 
 router = APIRouter(route_class=Route)
@@ -62,6 +65,25 @@ async def touch(job_id: str, body: Touch, svc: Svc) -> None:
         await svc.manager.solving.touch(job_id, body.points)
     if body.text:
         await svc.manager.solving.write(job_id, body.text)
+
+
+@router.get("/jobs/{job_id}/screen")
+async def screen(
+    job_id: str, svc: Svc, quality: Annotated[int, Query(ge=1, le=95)] = QUALITY
+) -> StreamingResponse:
+    """A download's browser's screen, as it changes (Inspect), while it's open (``solve.watch``):
+    ``S`` and its width and height; ``F`` for each frame, the mouse and the parts that changed, as
+    JPEGs of that ``quality``; ``E`` once the browser's closed (docs/API.md has the bytes)."""
+    await svc.manager.get_job(job_id)
+    session = svc.manager.solving.screen(job_id)
+
+    async def said() -> AsyncIterator[bytes]:
+        async with session.watched(quality) as watcher:
+            async for message in watcher.said():
+                yield message
+
+    headers = {"Cache-Control": "no-store", "X-Accel-Buffering": "no"}
+    return StreamingResponse(said(), media_type="application/octet-stream", headers=headers)
 
 
 @router.get("/jobs/{job_id}/page")

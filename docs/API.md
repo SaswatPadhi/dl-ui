@@ -149,7 +149,7 @@ A file host's download (`tool`: `filehost`) begins in dl-ui's browser, where its
 | `line` | another's turn first: its `place` in that line |
 | `wait` | its host's wait, `until` when; `POST /api/jobs/{id}/next` asks the host sooner |
 | `told` | told to be solved, in line for a browser |
-| `going` | its browser's open: `phase` is `opening`, `countdown`, `captcha` or `sent`, with the seconds `left` `of` so many, where there's a limit, and whether its captcha is `solved` (it goes on by itself). One that started by itself is `alone` till somebody comes to its captcha. While there's a captcha, `picture` counts its changes; it's so `width` and `height`, and with `typing`, has a field to type in |
+| `going` | its browser's open: `phase` is `opening`, `countdown`, `captcha` or `sent`, with the seconds `left` `of` so many, where there's a limit, and whether its captcha is `solved` (it goes on by itself). One that started by itself is `alone` till somebody comes to its captcha. While there's a captcha, `picture` counts its changes; it's so `width` and `height`, and with `typing`, has a field to type in. With `watch`, its screen can be watched (below) |
 | `off` | `why` there's no browser to solve it in |
 
 | Endpoint | What it does |
@@ -158,11 +158,12 @@ A file host's download (`tool`: `filehost`) begins in dl-ui's browser, where its
 | `POST /api/jobs/solve/stop` | `{"ids": [...]}`: close theirs, before anything's sent; they're to be solved again. Those solved go on |
 | `GET /api/jobs/{id}/captcha` | its captcha as it looks now (PNG); `404` while there's none |
 | `POST /api/jobs/{id}/captcha` | your hand on it: `{"points": [[x, y, down, ms], ...]}`, the way of a finger or a mouse on that picture, whether it's down, and the milliseconds since the point before (400 at most); or `{"text": "7Kq"}`, typed into the field tapped (`\b`: Backspace) |
+| `GET /api/jobs/{id}/screen` | its browser's screen, as it changes, while it's open (`watch`; `409` otherwise), its JPEGs of `quality` (1 to 95; 75 if it's not given): bytes, little-endian. `S`, its width and height (2 bytes each), first and if they change; `F` for each frame: the mouse's x and y (2 bytes each; `0xFFFF`: not known), whether its button's down (1), how many parts follow (2), and each part that changed since the frame before: its x, y, width and height (2 bytes each), its JPEG's length (4) and the JPEG; `E` once the browser's closed. The first frame has all of the screen, and one that's slow to read gets fewer frames, never older ones. Nothing comes till its first page begins; if its browser doesn't take it up within 15 s, `E` |
 | `GET /api/jobs/{id}/page` | the page its browser gave up on (`stats.page`), as a ZIP: its source, its picture, and what was done till then |
 
 ## The download folder
 
-The downloads' files, their pictures and clips are sent as they are (never compressed: most are already, and viewing is to take as little as it can from downloading), a MiB at a time; the rest of the API's answers, and the page, are gzipped.
+The downloads' files, their pictures and clips are sent as they are (never compressed: most are already, and viewing is to take as little as it can from downloading), a MiB at a time; so is a browser's screen (its JPEGs, as they come). The rest of the API's answers, and the page, are gzipped.
 
 | Endpoint | What it does |
 |---|---|

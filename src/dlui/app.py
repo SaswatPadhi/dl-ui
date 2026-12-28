@@ -125,8 +125,11 @@ class BasePath:
 
 # What's sent as it is, never compressed: the downloads' files (as the viewer shows them, or a tab
 # does), and their pictures and clips. Most are compressed already (gzip spends some 20 s of CPU on
-# a GiB of a PDF, say), and viewing is to take as little as can be from downloading.
-AS_IS = re.compile(r"/api/(?:files/|thumbs/|clips/|jobs/[^/]+/items/\d+/(?:file|thumb|preview/))")
+# a GiB of a PDF, say), and viewing is to take as little as can be from downloading. And a
+# browser's screen, JPEGs as it changes (gzip would hold them back).
+AS_IS = re.compile(
+    r"/api/(?:files/|thumbs/|clips/|jobs/[^/]+/(?:screen$|items/\d+/(?:file|thumb|preview/)))"
+)
 
 
 class GZipSome(GZipMiddleware):

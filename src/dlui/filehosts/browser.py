@@ -25,6 +25,8 @@ from datetime import date
 from pathlib import Path
 from typing import Any
 
+from dlui.filehosts.screen import Screen, Watcher
+
 log = logging.getLogger(__name__)
 
 PROTOCOLS = (1,)  # that dl-ui speaks (the last two there were, once there are)
@@ -211,6 +213,38 @@ class Session:
     ended: asyncio.Event = field(default_factory=asyncio.Event)
     captcha: Captcha | None = None
     looks: int = 0  # how often it has changed
+    screen: Screen | None = None  # its screen, while a page watches it
+
+    @property
+    def watchable(self) -> bool:
+        """Whether a page may watch its screen: it's open, and its container can send it."""
+        return bool((self.browser.hello or {}).get("watch")) and not self.ended.is_set()
+
+    @contextlib.asynccontextmanager
+    async def watched(self, quality: int) -> AsyncIterator[Watcher]:
+        """A page that watches its screen, sent JPEGs of that ``quality``, for as long as the block
+        lasts: the container sends it while one does."""
+        if self.screen is None or self.screen.over:
+            self.screen = screen = Screen(self.browser.folder, self.name, self.browser.say)
+            try:
+                await screen.start()
+            except BaseException:
+                screen.end()
+                if self.screen is screen:
+                    self.screen = None
+                raise
+            if self.ended.is_set():  # (meanwhile)
+                screen.end()
+        screen = self.screen
+        watcher = screen.join(quality)
+        try:
+            yield watcher
+        finally:
+            screen.leave(watcher)
+            if not screen.watchers:
+                screen.end()
+                if self.screen is screen:
+                    self.screen = None
 
     def heard(self, message: dict[str, Any]) -> None:
         """What the container says of it: a captcha as it is now is kept, the last alone."""
@@ -223,6 +257,8 @@ class Session:
         elif message.get("say") == "ended":  # (the last thing there is: heard, whatever was)
             self.captcha = None
             self.ended.set()
+            if self.screen:
+                self.screen.end()
         if self.said.qsize() < 1000 or self.ended.is_set():  # (a page can make it say a lot)
             self.said.put_nowait(message)
 
@@ -253,6 +289,7 @@ def _hello(said: Any) -> dict[str, Any]:
         "curl": {key: words(curl.get(key), 200) or "" for key in ("impersonate", "curves")},
         "room": min(max(room, 0), 32) if isinstance(room, int) else 1,
         "problem": words(said.get("problem"), 500),
+        "watch": said.get("watch") is True,  # it can send a run's screen (Inspect)
     }
 
 
