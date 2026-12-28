@@ -79,7 +79,7 @@ def test_files_are_shown_and_chosen_as_they_are_found(client, monkeypatch, tmp_p
     assert 2 <= len(items) < 6 and all(i["selected"] for i in items)
     assert [i["key"] for i in items] == list("abcdef")[: len(items)]
     tasks = json.dumps(client.get("/api/tasks").json(), ensure_ascii=False)
-    assert re.search(r"Listing with dummy · \d found", tasks)
+    assert re.search(r'"\d found"', tasks)
     seen = len(items) - 1  # (one more came, after the file picker last looked)
     chosen = [1] if pick == "one" else list(range(seen))
     res = client.put(f"/api/jobs/{job['id']}/items", json={"selected": chosen, "seen": seen})

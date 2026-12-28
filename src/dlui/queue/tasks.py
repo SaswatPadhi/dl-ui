@@ -48,8 +48,9 @@ LASTING = 1.0  # s: work that's mostly over in no time shows once it has taken s
 @dataclass
 class Task:
     """A piece of a job's background work, as the running tasks window shows it: what it's
-    on, and when it began (None while it waits its turn). ``stop`` stops it: it's done again
-    when it's needed (a job's files, when they're asked for, say); None: it can't be stopped."""
+    on ("" where its kind says it all), and when it began (None while it waits its turn).
+    ``stop`` stops it: it's done again when it's needed (a job's files, when they're asked for,
+    say); None: it can't be stopped."""
 
     id: str
     job_id: str  # (or one of OWN: dl-ui's own)
@@ -78,22 +79,23 @@ def track(tasks: dict[str, asyncio.Task], job_id: str, work: Coroutine[Any, Any,
 
 
 def _in_line(retry_at: str | None) -> str:
-    """What a download that waits says, for the running tasks: that it's in line."""
-    return "Retrying later" if retry_at else "In line"
+    """What a download that waits says, for the running tasks: nothing, if it's in line (that it
+    waits is said)."""
+    return "Retrying later" if retry_at else ""
 
 
 def _downloading(job: Job) -> str:
     """What a download is on, for the running tasks: its step before files come (yt-dlp's), and
     how far the download is; else the file it's on, as its tool names it (a video in a playlist,
     by its title; a download of one file, by its title, where its tool doesn't name it), and how
-    far that file is; or, in line, that it is."""
+    far that file is."""
     if job.status == QUEUED:
         return _in_line(job.retry_at)
     stats = job.stats or {}
     stage = stats.get("stage")
     if stage not in (None, "downloading", "downloaded"):
         return f"{stage} · {int(job.progress)}%" if job.progress is not None else stage
-    what = stats.get("current") or job.title or "Downloading"
+    what = stats.get("current") or job.title
     # A download of several files: how far the one it's on is, where that's known (the job's
     # own, beside a file's name, would read as the file's); of one, the download's
     several = (job.listing or {}).get("total", 0) > 1 or (stats.get("items") or 0) > 1
@@ -104,7 +106,8 @@ def _downloading(job: Job) -> str:
         done = min(100 * got / size, 100)
     else:
         done = None
-    return f"{what} · {int(done)}%" if done is not None else what
+    far = f"{int(done)}%" if done is not None else None
+    return " · ".join(filter(None, (what, far)))
 
 
 class Tasks:
@@ -177,9 +180,11 @@ class Tasks:
     async def shown(self) -> list[dict[str, Any]]:
         """What the window shows: dl-ui's own work (SERVER), then jobs' downloads (under way, or in
         line) and background work, by the proxy profile it goes through (in their order), by job
-        (in the queue's), then by kind: each task (what it's on, and when it began; None while it
-        waits its turn), and how many more wait to start (a lookup's parts, say)."""
-        jobs = self._gathered(await self.manager.store.job_heads())
+        (in the queue's), each with its site (which the window has them by), then by kind: each
+        task (what it's on, and when it began; None while it waits its turn), and how many more
+        wait to start (a lookup's parts, say)."""
+        jobs = self._gathered(heads := await self.manager.store.job_heads())
+        sites = {job_id: site for job_id, *_, site in heads}
         profiles: dict[str, list[dict[str, Any]]] = {}
         order = dict(self.manager.order.positions) | {own: n for n, own in enumerate(OWN)}
         for job_id, (profile, kinds) in sorted(jobs.items(), key=lambda j: order.get(j[0], 0)):
@@ -191,7 +196,8 @@ class Tasks:
                 }
                 for kind, group in kinds.items()
             ]
-            profiles.setdefault(profile, []).append({"id": job_id, "groups": groups})
+            job = {"id": job_id, "site": sites.get(job_id), "groups": groups}
+            profiles.setdefault(profile, []).append(job)
         proxies = [proxy.id for proxy in await self.manager.store.list_proxies()]
         place = {profile: n for n, profile in enumerate([SERVER, DIRECT_ID, *proxies])}
         return [
@@ -211,7 +217,7 @@ class Tasks:
         }
 
     def _gathered(
-        self, heads: list[tuple[str, str, str, str | None]], idle: bool = True
+        self, heads: list[tuple[str, str, str, str | None, str | None]], idle: bool = True
     ) -> dict[str, tuple[str, dict[str, dict[str, Any]]]]:
         """What the window shows of each job of ``heads`` (the store's; those running as their runs
         have them): its proxy profile, and by kind (in KINDS' order) each task and how many more
@@ -227,8 +233,8 @@ class Tasks:
             task = {"id": task_id, "what": what, "began": began_at}
             group["tasks"].append(task if stops else task | {"stops": False})
 
-        profiles_of = {job_id: profile for job_id, _, profile, _ in heads}
-        for job_id, status, _, retry_at in heads:  # downloads (not one waiting for its file list)
+        profiles_of = {job_id: profile for job_id, _, profile, *_ in heads}
+        for job_id, status, _, retry_at, _ in heads:  # downloads (not one waiting for its list)
             run = self.manager.active.get(job_id)
             if run:
                 status, profiles_of[job_id] = run.job.status, run.job.proxy_id
@@ -398,19 +404,25 @@ class Tasks:
             ):
                 await self.manager.pause_job(job_id, quiet=True, reopens=False)
 
-    async def stop_profile(self, profile: str, kind: str | None = None) -> None:
-        """Stop all that goes through a proxy profile, or all of a ``kind`` (from the window; or
-        dl-ui's own work, SERVER, what of it can be): its jobs' downloads pause, those in line
-        first (so that none starts as the others stop), and their background work stops."""
+    async def stop_profile(
+        self, profile: str, kind: str | None = None, site: str | None = None
+    ) -> None:
+        """Stop all that goes through a proxy profile, or a ``site``'s of it, or all of a ``kind``
+        (from the window; or dl-ui's own work, SERVER, what of it can be): its jobs' downloads
+        pause, those in line first (so that none starts as the others stop), and their background
+        work stops."""
         jobs = [
             job["id"]
             for group in await self.shown()
             if group["profile"] == profile
             for job in group["jobs"]
+            if site in (None, job["site"])
             if not kind or any(has["kind"] == kind for has in job["groups"])
         ]
         for job_id in sorted(jobs, key=lambda job_id: job_id in self.manager.active):
             await self.stop_job(job_id, kind)
         if kind in (None, PICTURES):  # (nor the others', while it's idle)
             newest = await self.manager.store.newest()
-            self.manager.idle.leave(*(job for job, _, its, _ in newest if its == profile))
+            self.manager.idle.leave(
+                *(job for job, _, its, at in newest if its == profile and site in (None, at))
+            )

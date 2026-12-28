@@ -34,9 +34,9 @@ export const toolName = (id) => state.tools.find((t) => t.id === id)?.name || id
 export const profile = (id) =>
   state.proxies.profiles.find((p) => p.id === id) || { id, name: id, color: "gray", icon: "question-circle" };
 
-/** A proxy profile's badge: its icon and name, white on its color. */
-export const proxyBadge = (p) =>
-  `<span class="badge proxy proxy-${esc(p.color)}" title="Proxy profile"><i class="bi bi-${esc(p.icon)}"></i> ${esc(p.name)}</span>`;
+/** A proxy profile's badge: its icon and name, white on its color (``within`` what they're put in, as markup). */
+export const proxyBadge = (p, within = String) =>
+  `<span class="badge proxy proxy-${esc(p.color)}" title="Proxy profile">${within(`<i class="bi bi-${esc(p.icon)}"></i> ${esc(p.name)}`)}</span>`;
 
 // How many downloads (or lookups) may run at once: one by one up to 10, then in bigger steps up to the
 // most (32).
@@ -73,8 +73,9 @@ export const toolBadge = (id, titled = false) =>
  * it, as in an address (127.0.0.1). */
 export const numeric = (text) => !/\p{Ll}/u.test(text);
 
-/** A site's chip. */
-export const siteBadge = (site) => `<span class="badge rounded-pill site${numeric(site) ? " number" : ""}">${esc(site)}</span>`;
+/** A site's chip (``within``: as a profile's). */
+export const siteBadge = (site, within = String) =>
+  `<span class="badge rounded-pill site${numeric(site) ? " number" : ""}">${within(esc(site))}</span>`;
 
 /** A job as it has just come, with when (performance.now()'s clock): what it counts down goes on from there. */
 export const came = (job) => Object.assign(job, { came: performance.now() });

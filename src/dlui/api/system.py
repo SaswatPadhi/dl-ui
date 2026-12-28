@@ -34,6 +34,7 @@ _Kind = Literal["download", "files", "sizes", "pictures", "clips", "hashing", "c
 
 class TasksStop(BaseModel):
     profile: str | None = None  # all of its jobs' (or:)
+    site: str | None = None  # (of those, this site's alone)
     job: str | None = None
     kind: _Kind | None = None  # all
     task: str | None = None  # one of them
@@ -185,13 +186,14 @@ async def get_tasks(svc: Svc) -> list[dict[str, Any]]:
 @router.post("/tasks/stop")
 async def stop_tasks(body: TasksStop, svc: Svc) -> list[dict[str, Any]]:
     """Stop downloads (they pause, keeping what they have) and background work: what goes
-    through a ``profile`` (``:server``: dl-ui's own), or a ``job``'s (``downloads``: the download
-    folder's); all of it, all of a ``kind``, or one ``task`` of a job's. It's done again when it's
-    needed (a job's files, when its file picker asks for them, say)."""
+    through a ``profile`` (``:server``: dl-ui's own), or one ``site``'s of that, or a ``job``'s
+    (``downloads``: the download folder's); all of it, all of a ``kind``, or one ``task`` of a
+    job's. It's done again when it's needed (a job's files, when its file picker asks for them,
+    say)."""
     if body.job:
         await svc.manager.tasks.stop_job(body.job, body.kind, body.task)
     elif body.profile:
-        await svc.manager.tasks.stop_profile(body.profile, body.kind)
+        await svc.manager.tasks.stop_profile(body.profile, body.kind, body.site)
     else:
         raise HTTPException(422, "Say what to stop: a job, or a proxy profile")
     return await svc.manager.tasks.shown()

@@ -307,14 +307,15 @@ class Store:
         rows = await self.db.fetchall("SELECT * FROM jobs ORDER BY position, created_at DESC")
         return [Job.from_row(r) for r in rows]
 
-    async def job_heads(self) -> list[tuple[str, str, str, str | None]]:
-        """Each job's id, status, proxy profile and when it's to be tried again, in the queue's
-        order, top first: all the running tasks need of each (every job, loaded whole with the
-        paths it keeps, took long, as their window asks every second)."""
+    async def job_heads(self) -> list[tuple[str, str, str, str | None, str | None]]:
+        """Each job's id, status, proxy profile, when it's to be tried again and its site, in the
+        queue's order, top first: all the running tasks need of each (every job, loaded whole with
+        the paths it keeps, took long, as their window asks every second)."""
         rows = await self.db.fetchall(
-            "SELECT id, status, proxy_id, retry_at FROM jobs ORDER BY position, created_at DESC"
+            "SELECT id, status, proxy_id, retry_at, site FROM jobs"
+            " ORDER BY position, created_at DESC"
         )
-        return [(r["id"], r["status"], r["proxy_id"], r["retry_at"]) for r in rows]
+        return [(r["id"], r["status"], r["proxy_id"], r["retry_at"], r["site"]) for r in rows]
 
     async def newest(self) -> list[tuple[str, str, str, str | None]]:
         """Each job's id, status, proxy profile and site, the last added first."""

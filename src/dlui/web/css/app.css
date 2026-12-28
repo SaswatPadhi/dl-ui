@@ -155,9 +155,10 @@ main *:not(.urls *, .urls-layer *) { scroll-margin-top: calc(var(--banner-height
   .badge:is(.tool, .proxy, .site) { --chip-hyphen: var(--hyphen-shift-500, 0em); --chip-3: var(--figure-shift-500, 0em); }
   .badge.number { --chip-pad: calc(var(--bs-badge-padding-y) + .5em - .5cap); --chip-shift: var(--chip-3);
     --chip-middle: calc(.5cap + var(--chip-shift)); text-box-edge: cap alphabetic; }
-  .badge > .bi { font-style: normal; vertical-align: var(--chip-shift); } /* (its middle: its x-height's, then) */
+  .badge > .bi, .badge > .cut .bi { font-style: normal; vertical-align: var(--chip-shift); } /* (its middle: its x-height's, then) */
+  .badge > .cut .bi { line-height: 0; } /* (raised, it would make its line taller by a part of a pixel, which moves the words) */
   .badge.number > .bi { vertical-align: calc(.5cap - .5ex + var(--chip-shift)); }
-  .badge > .bi::before { vertical-align: middle; }
+  .badge > .bi::before, .badge > .cut .bi::before { vertical-align: middle; }
   .btn .badge { top: 0; } /* (Bootstrap lifts it 1px, for its own line: it's on its button's text's middle now) */
   /* In a row lined up on its text's baseline (the file picker's "with … from … on …", a card's title
      and its new files), as in a line of text (a flex item, which vertical-align doesn't move: moved
@@ -1139,24 +1140,22 @@ summary { cursor: pointer; }
    than the bar's line, so that nothing moves */
 .new-lines { --bs-btn-padding-y: .125rem; --bs-btn-padding-x: .625rem; --bs-btn-font-size: .75rem; --bs-btn-line-height: 1.25; }
 
-/* Running tasks: a proxy profile (a heading), its jobs (cards), their kinds of work, their tasks,
+/* Running tasks: a proxy profile (a heading), its sites (cards), their kinds of work, their tasks,
    each folding away (a chevron that turns), each with its stop button in a column at the right,
    centered on its line. Lines close together (a little less so for a finger). */
 .task-tree { display: grid; grid-template-columns: minmax(0, 1fr); gap: .75rem; }
-.task-jobs { display: grid; grid-template-columns: minmax(0, 1fr); gap: .375rem; padding-top: .125rem; }
+.task-hosts { display: grid; grid-template-columns: minmax(0, 1fr); gap: .375rem; padding-top: .125rem; }
 .task-node { --row: 2rem; position: relative; animation: task-in .2s ease-out; }
 .task-item { --row: 1.75rem; }
 @media (pointer: coarse) { .task-node { --row: 2.25rem; } .task-item { --row: 2rem; } }
-/* A profile's chip, on its line's middle, no taller than its words would be */
-.task-profile > details > summary > .task-name { display: flex; align-items: center; min-height: 1.5em; }
 .task-profile > details > summary .badge { font-size: .8125rem; }
 .proxy.server { --proxy: var(--bs-secondary-color); color: var(--bs-body-bg); } /* (the server's own: none of a profile's colors) */
 @keyframes task-in { from { opacity: 0; transform: translateY(-.25rem); } }
 @media (prefers-reduced-motion: reduce) { .task-node { animation: none; } }
-.task-job { border: var(--bs-border-width) solid var(--bs-border-color); border-radius: var(--bs-border-radius-lg); background: var(--bs-body-bg); }
-/* A line: --row tall (its words', 1.5em, and as much over as under them), its first where it is on
-   a phone that wraps it, so that the stop button's on its middle either way */
-.task-row { display: flex; flex-wrap: wrap; align-items: center; column-gap: .5rem;
+.task-host { border: var(--bs-border-width) solid var(--bs-border-color); border-radius: var(--bs-border-radius-lg); background: var(--bs-body-bg); }
+/* A line: --row tall (its words', 1.5em, and as much over as under them), so that the stop button's on its
+   middle; one line, however narrow */
+.task-row { display: flex; align-items: center; column-gap: .5rem;
   padding: calc((var(--row) - 1.5em) / 2) 3rem calc((var(--row) - 1.5em) / 2) .5rem; }
 summary.task-row { list-style: none; border-radius: var(--bs-border-radius); }
 summary.task-row::-webkit-details-marker { display: none; }
@@ -1164,9 +1163,29 @@ summary.task-row:hover { background: var(--bs-tertiary-bg); }
 .task-row .chev { flex-shrink: 0; font-size: .75rem; color: var(--bs-secondary-color); transition: transform .15s; }
 details[open] > summary .chev { transform: rotate(90deg); }
 .task-row .kind { color: var(--bs-secondary-color); }
-/* Its name takes the room there is; how far it is, the rest of the line (on a phone, the next) */
-.task-name { flex: 1 1 6rem; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* How much there is of it is always whole; its name has the rest of the line: words, or a chip on the line's
+   middle, no taller than words would be */
+.task-name { flex: 1 1 0; display: flex; align-items: center; min-width: 0; min-height: 1.5em; }
 .task-meta { margin-left: auto; font-size: .8rem; color: var(--bs-secondary-color); white-space: nowrap; font-variant-numeric: tabular-nums; }
+/* Words cut short end in a small "…", a font's own being as wide as three dots: it's as big as the letters of
+   the box it's in, so what's in there is made as big as it was (a chip's too, its icon with them; to the last
+   bit, by a ratio that's exact: a hair less, and a line of it is a pixel off) */
+.cut { min-width: 0; overflow-x: clip; text-overflow: ellipsis; white-space: nowrap; font-size: .75em; }
+.cut > span { font-size: calc(1em / .75); }
+.task-name > .badge { min-width: 0; }
+.task-far { flex-shrink: 0; white-space: pre; }
+.badge > .cut { display: inline-block; max-width: 100%; }
+/* A task's: what tells it from the others, and after it the rest (the download that a file is of, or what a
+   download is at), on one baseline, half the room for each if both need it; on a phone, under it */
+.task-item .task-row { display: grid; grid-template-columns: 1rem repeat(2, minmax(0, max-content)) minmax(max-content, 1fr); }
+.task-item .task-name, .task-of { align-self: baseline; }
+.task-of { display: flex; min-width: 0; font-size: .8rem; color: var(--bs-secondary-color); }
+@media (max-width: 575.98px) {
+  .task-item .task-row { grid-template-columns: 1rem minmax(0, 1fr) auto; }
+  .task-item .task-meta { grid-area: 1 / 3; }
+  .task-of { grid-area: 2 / 2 / auto / span 2; margin-top: -.125rem; }
+  .task-of[title=""] { display: none; }
+}
 .task-groups { padding: 0 0 .125rem 1.25rem; }
 .task-group { font-size: .875rem; }
 .task-list { list-style: none; margin: 0; padding: 0 0 .125rem 1.5rem; }

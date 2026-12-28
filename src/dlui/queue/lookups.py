@@ -198,9 +198,7 @@ class Lookup:
                     continue
                 part = self._parts.popleft()
                 again = " again" if part.asked else ""
-                what = f"Files {part.span} of {len(self._items)}"
-                if part.asked:
-                    what = f"{len(part.files)} of files {part.span}{again}"
+                what = f"{part.span} of {len(self._items):,}"
                 asking = self._ask(job, ctx, part.files, f"looking up sizes{again}")
                 one = asyncio.create_task(asking)
                 with self.tasks.doing(self.job_id, SIZES, what, one.cancel) as task:

@@ -1,29 +1,30 @@
 // Running tasks: downloads, and what dl-ui does in the background, as a tree: each proxy profile it
-// goes through, each job, each kind of work (its download, file list, file sizes, thumbnails,
-// previews, hashing, title), then each task (how long it has run, or that it waits its turn), and
-// how many more wait to start. The server's own work comes first, as if through a profile of its own:
-// the Downloads folder's (its files no job lists), and all files compared with each other. Any of it
-// stops, at any level (a download pauses, keeping what it has), but what can't be: what's stopped is
-// done again when it's needed. Live while open (every second); what's folded, and what has focus,
-// stays so as it changes; all of it folds, or unfolds, at once. An eye for each kind of work hides it,
-// or shows it again (remembered), as the file picker's do its files.
+// goes through, each site, each kind of work (its downloads, file lists, file sizes, thumbnails,
+// previews, hashing, titles), then each task (whose it is, and how long it has run, or that it waits
+// its turn), and how many more wait to start. The server's own work comes first, as if through a
+// profile of its own: the Downloads folder's (its files no job lists), and all files compared with each
+// other. Any of it stops, at any level (a download pauses, keeping what it has), but what can't be:
+// what's stopped is done again when it's needed. Live while open (every second); what's folded, and
+// what has focus, stays so as it changes; all of it folds, or unfolds, at once. An eye for each kind of
+// work hides it, or shows it again (remembered), as the file picker's do its files.
 
-import { numeric, on, profile, proxyBadge, state, UNTITLED } from "./state.js";
+import { on, profile, proxyBadge, siteBadge, state, UNTITLED } from "./state.js";
 import { $, api, compact, duration, esc, storage, toast } from "./util.js";
 
 const modalEl = $("#tasks-modal");
 const tree = $("#tasks-tree");
 const folds = $("#tasks-folds");
-// Each kind of work: what a job's is called, its icon, and what all of them are (its eye)
+// Each kind of work, in their order: its name and its icon; and whether its tasks are each a file's (they say
+// which), rather than a download's
 const KINDS = {
-  download: ["Download", "download", "Downloads"],
-  files: ["File list", "list-ul", "File lists"],
-  sizes: ["File sizes", "rulers", "File sizes"],
-  pictures: ["Thumbnails", "image", "Thumbnails"],
-  clips: ["Previews", "film", "Previews"],
-  hashing: ["Hashing", "fingerprint", "Hashing"],
-  comparing: ["Comparing", "intersect", "Comparing"],
-  title: ["Title", "type", "Titles"],
+  download: ["Downloads", "download"],
+  files: ["File lists", "list-ul"],
+  sizes: ["File sizes", "rulers"],
+  pictures: ["Thumbnails", "image", true],
+  clips: ["Previews", "film", true],
+  hashing: ["Hashing", "fingerprint", true],
+  comparing: ["Comparing", "intersect"],
+  title: ["Titles", "type"],
 };
 // Whether each is shown
 const show = Object.fromEntries(Object.keys(KINDS).map((kind) => [kind, storage.get(`dlui.tasks.show-${kind}`, true)]));
@@ -31,11 +32,11 @@ const shows = ({ kind }) => show[kind] ?? true;
 // The server's own work, as the server names it: its profile, and what it's on, as jobs
 const SERVER = ":server";
 const OWN = { downloads: "Downloads/", duplicates: "Duplicates" };
-/** The jobs, as they're counted: not the server's own work. */
-const jobsOf = (jobs) => jobs.filter((j) => !OWN[j.id]);
+/** Words (as markup) that end in a small "…" where their line has no room for them all. */
+const cut = (html) => `<span class="cut"><span>${html}</span></span>`;
 /** A profile's chip, or the server's. */
 const chipOf = (id) => (id === SERVER
-  ? '<span class="badge proxy server"><i class="bi bi-hdd-rack" aria-hidden="true"></i> Server</span>' : proxyBadge(profile(id)));
+  ? '<span class="badge proxy server"><i class="bi bi-hdd-rack" aria-hidden="true"></i> Server</span>' : proxyBadge(profile(id), cut));
 const EVERY = 1000; // ms between looks
 let timer = null;
 let looks = 0; // the last look's number: an earlier one's answer, come late, is dropped
@@ -67,13 +68,13 @@ function counts(groups) {
   return { running, waiting };
 }
 
-/** How much there is of something, as markup: "5 jobs · 10 running · 12 waiting" (a job's, after its status:
- * "paused · 2 running"). On a phone, a symbol for each word, and a space for each dot. */
-function line({ status = "", jobs = 0, running, waiting }) {
+/** How much there is of something, as markup: "5 jobs · 10 running · 12 waiting". On a phone, a symbol for each
+ * word, and a space for each dot. */
+function line({ jobs = 0, running, waiting }) {
   const count = (n, word, icon) => n && `<i class="bi bi-${icon} d-sm-none me-1" role="img" aria-label="${word}"></i>${n.toLocaleString()}<span
     class="d-none d-sm-inline"> ${word}</span>`;
   const work = jobs && `<span class="task-jobs-count">${count(jobs, jobs === 1 ? "job" : "jobs", "box-arrow-in-down")}</span>`;
-  return [esc(status), work, count(running, "running", "play-circle"), count(waiting, "waiting", "hourglass-split")]
+  return [work, count(running, "running", "play-circle"), count(waiting, "waiting", "hourglass-split")]
     .filter(Boolean).join('<span class="task-dot"> · </span>');
 }
 
@@ -135,7 +136,7 @@ function makeProfile(group) {
   return node("section", "task-profile", { key: group.profile, profile: group.profile }, `${details()}
       <summary class="task-row"><i class="bi bi-chevron-right chev" aria-hidden="true"></i>
         <span class="task-name"></span><span class="task-meta"></span></summary>
-      <div class="task-jobs"></div>
+      <div class="task-hosts"></div>
     </details>${stopButton("")}`);
 }
 
@@ -144,62 +145,69 @@ function updateProfile(el, group) {
   const all = group.part ? "all shown" : "all"; // (what's hidden goes on)
   el.classList.toggle("part", group.part);
   label(el, group.profile === SERVER ? `Stop ${all} of the server's` : `Stop ${all} via “${profile(group.profile).name}”`);
-  const jobs = jobsOf(group.jobs).length;
-  const groups = group.jobs.flatMap((j) => j.groups);
+  const groups = group.hosts.flatMap((host) => host.groups);
   stoppable(el, groups);
-  draw(el.querySelector(".task-meta"), line({ jobs, ...counts(groups) }));
-  reconcile(el.querySelector(".task-jobs"), group.jobs, (j) => j.id, makeJob, updateJob);
+  draw(el.querySelector(".task-meta"), line({ jobs: group.hosts.reduce((n, host) => n + host.jobs, 0), ...counts(groups) }));
+  reconcile(el.querySelector(".task-hosts"), group.hosts, (host) => host.key, makeHost, updateHost);
 }
 
-function makeJob(job) {
-  return node("div", "task-job", { key: job.id, job: job.id }, `${details()}
+/** What a host's work is stopped by: its site's, of a profile's; or the server's own, by what it's on. */
+const whose = ({ own, profile, site }) => (own ? { job: own } : { profile, site });
+
+function makeHost(host) {
+  return node("div", "task-host", { key: host.key, ...whose(host) }, `${details()}
       <summary class="task-row"><i class="bi bi-chevron-right chev" aria-hidden="true"></i>
-        <span class="badge rounded-pill site"></span><span class="task-name fw-medium"></span>
+        <span class="task-name fw-medium">${host.own ? cut(OWN[host.own]) : siteBadge(host.site, cut)}</span>
         <span class="task-meta"></span></summary>
       <div class="task-groups"></div>
     </details>${stopButton("")}`);
 }
 
-function updateJob(el, job) {
-  const known = state.jobs.get(job.id);
-  const site = el.querySelector(".site");
-  put(site, known?.site || "");
-  site.classList.toggle("d-none", !known?.site);
-  site.classList.toggle("number", numeric(known?.site || ""));
-  const title = OWN[job.id] ?? (known ? known.title || UNTITLED : job.id);
-  put(el.querySelector(".task-name"), title);
-  el.querySelector(".task-name").classList.toggle("untitled", Boolean(known && !known.title));
-  const all = job.part ? "all shown" : "all";
-  el.classList.toggle("part", job.part);
-  label(el, OWN[job.id] || known?.title ? `Stop ${all} of “${title}”` : `Stop ${all} of this job's work`);
-  stoppable(el, job.groups);
-  const status = known && !["queued", "running"].includes(known.status) ? known.status : ""; // (its download says)
-  draw(el.querySelector(".task-meta"), line({ status, ...counts(job.groups) }));
-  reconcile(el.querySelector(".task-groups"), job.groups, (g) => `${job.id}:${g.kind}`,
-    (g) => makeGroup(job, g), updateGroup);
+function updateHost(el, host) {
+  const all = host.part ? "all shown" : "all";
+  el.classList.toggle("part", host.part);
+  label(el, host.own ? `Stop ${all} of “${OWN[host.own]}”` : `Stop ${all} from “${host.site}”`);
+  stoppable(el, host.groups);
+  draw(el.querySelector(".task-meta"), line({ jobs: host.jobs, ...counts(host.groups) }));
+  reconcile(el.querySelector(".task-groups"), host.groups, (g) => g.kind, (g) => makeGroup(host, g), updateGroup);
 }
 
-function makeGroup(job, group) {
+function makeGroup(host, group) {
   const [name, icon] = KINDS[group.kind] || [group.kind, "gear"];
-  return node("div", "task-group", { key: `${job.id}:${group.kind}`, job: job.id, kind: group.kind }, `${details()}
+  const [what, how] = group.kind === "download" ? ["Pause", "pause-fill"] : ["Stop"];
+  return node("div", "task-group", { key: group.kind, kind: group.kind, ...whose(host) }, `${details()}
       <summary class="task-row"><i class="bi bi-chevron-right chev" aria-hidden="true"></i>
-        <i class="bi bi-${icon} kind" aria-hidden="true"></i><span class="task-name">${esc(name)}</span>
+        <i class="bi bi-${icon} kind" aria-hidden="true"></i><span class="task-name">${cut(esc(name))}</span>
         <span class="task-meta"></span></summary>
       <ul class="task-list"></ul>
-    </details>${group.kind === "download" ? pauseButton() : stopButton(`Stop all of its ${name.toLowerCase()}`)}`);
+    </details>${stopButton(`${what} all of its ${name.toLowerCase()}`, how)}`);
 }
 
 function updateGroup(el, group) {
   draw(el.querySelector(".task-meta"), line(counts([group])));
   stoppable(el, [group]);
-  const { job, kind } = el.dataset;
-  reconcile(el.querySelector(".task-list"), group.tasks, (t) => t.id, (t) => makeTask(job, kind, t), updateTask);
+  reconcile(el.querySelector(".task-list"), group.tasks, (t) => `${t.job}:${t.id}`, (t) => makeTask(group.kind, t), updateTask);
 }
 
-function makeTask(job, kind, task) {
-  return node("li", "task-item", { key: task.id, job, kind, task: task.id }, `<div class="task-row">
-      <span class="task-state"></span><span class="task-name"></span><span class="task-meta"></span>
-    </div>${kind === "download" ? pauseButton() : stopButton(`Stop “${task.what}”`)}`);
+/** How far a task is, at the end of what it's on: never cut short. */
+const FAR = / · (\d+%|clip \d+)$/;
+
+function makeTask(kind, task) {
+  const part = (cls) => `<span class="${cls}">${cut("")}<span class="task-far"></span></span>`;
+  return node("li", "task-item", { key: `${task.job}:${task.id}`, job: task.job, kind, task: task.id }, `<div class="task-row">
+      <span class="task-state"></span>${part("task-name")}${part("task-of")}<span class="task-meta"></span>
+    </div>${kind === "download" ? pauseButton() : stopButton("")}`);
+}
+
+/** What a task's line says, what tells it from the others first: a file, and the download it's of; or a download,
+ * and what it's at, if there's more to say than its kind does (without its title again: "38%"). The server's own:
+ * what it's on. */
+function words({ kind, job }, { what }) {
+  if (OWN[job]) return [what, ""];
+  const title = state.jobs.get(job)?.title || UNTITLED;
+  if (what === title) return [title, ""];
+  if (what.startsWith(`${title} · `)) return [title, what.slice(title.length + 3)];
+  return KINDS[kind]?.[2] ? [what, title] : [title, what];
 }
 
 function updateTask(el, task) {
@@ -211,20 +219,48 @@ function updateTask(el, task) {
       : `<i class="bi bi-hourglass-split" aria-hidden="true"></i>`;
   }
   el.querySelector(":scope > .task-stop").hidden = task.stops === false;
-  put(el.querySelector(".task-name"), task.what);
-  el.querySelector(".task-name").title = task.what;
+  const said = words(el.dataset, task);
+  if (el.dataset.kind !== "download") label(el, `Stop “${said[0]}”`);
+  for (const [i, part] of [".task-name", ".task-of"].entries()) {
+    const at = el.querySelector(part);
+    const far = FAR.exec(said[i])?.[0] ?? "";
+    put(at.querySelector(".cut > span"), said[i].slice(0, said[i].length - far.length));
+    put(at.querySelector(".task-far"), far);
+    at.title = said[i];
+    at.classList.toggle("untitled", said[i] === UNTITLED);
+  }
   put(el.querySelector(".task-meta"), running ? duration((Date.now() - Date.parse(task.began)) / 1000) : "waiting");
 }
 
-/** The tasks whose eyes are open: their jobs and profiles (``part``: some of what one has is hidden). */
+/** The tasks whose eyes are open, as the window has them: by profile, by site (the server's own: by what it's on),
+ * then by kind, all of its jobs' together, those under way first (``part``: some of what one has is hidden). */
 function seen() {
+  const order = Object.keys(KINDS);
+  const when = (task) => task.began ?? "~"; // (after any time)
   return last.map(({ profile, jobs }) => {
-    const its = jobs.map(({ id, groups }) => {
+    const hosts = new Map();
+    for (const { id, site, groups } of jobs) {
+      const own = OWN[id] ? id : null;
+      const key = own ?? site;
+      if (!hosts.has(key)) hosts.set(key, { key, own, profile, site, jobs: 0, part: false, groups: [] });
+      const host = hosts.get(key);
       const some = groups.filter(shows);
-      return { id, groups: some, part: some.length < groups.length };
-    });
-    return { profile, jobs: its.filter((job) => job.groups.length), part: its.some((job) => job.part) };
-  }).filter(({ jobs }) => jobs.length);
+      host.part ||= some.length < groups.length;
+      host.jobs += !own && some.length > 0;
+      for (const { kind, tasks, waiting } of some) {
+        let group = host.groups.find((g) => g.kind === kind);
+        if (!group) host.groups.push(group = { kind, tasks: [], waiting: 0 });
+        group.tasks.push(...tasks.map((task) => ({ ...task, job: id })));
+        group.waiting += waiting;
+      }
+    }
+    const its = [...hosts.values()];
+    for (const { groups } of its) {
+      groups.sort((a, b) => order.indexOf(a.kind) - order.indexOf(b.kind));
+      for (const { tasks } of groups) tasks.sort((a, b) => (when(a) < when(b) ? -1 : when(a) > when(b) ? 1 : 0));
+    }
+    return { profile, hosts: its.filter((host) => host.groups.length), part: its.some((host) => host.part) };
+  }).filter(({ hosts }) => hosts.length);
 }
 
 function render() {
@@ -234,7 +270,7 @@ function render() {
   $("#tasks-none-shown").classList.toggle("d-none", !last.length || profiles.length > 0);
   for (const button of folds.children) button.disabled = !profiles.length;
   const jobs = last.flatMap((p) => p.jobs);
-  const all = line({ jobs: jobsOf(jobs).length, ...counts(jobs.flatMap((j) => j.groups)) });
+  const all = line({ jobs: jobs.filter((j) => !OWN[j.id]).length, ...counts(jobs.flatMap((j) => j.groups)) });
   draw($("#tasks-summary"), all && `· ${all}`);
   showEyes();
 }
@@ -253,7 +289,7 @@ function showEyes() {
     const n = many(groups.filter((g) => g.kind === kind));
     eye.setAttribute("aria-pressed", show[kind]);
     eye.firstElementChild.className = `bi bi-eye${show[kind] ? "" : "-slash"}`;
-    eye.title = `${show[kind] ? "Hide" : "Show"} ${KINDS[kind][2].toLowerCase()}`;
+    eye.title = `${show[kind] ? "Hide" : "Show"} ${KINDS[kind][0].toLowerCase()}`;
     put(eye.lastElementChild, (n || "").toLocaleString());
   }
   const all = many(groups);
@@ -275,7 +311,7 @@ function setShown(some, on) {
 }
 
 const kinds = $("#tasks-kinds");
-kinds.innerHTML = Object.entries(KINDS).map(([kind, [, , name]]) => `<li><button type="button" class="dropdown-item files-eye"
+kinds.innerHTML = Object.entries(KINDS).map(([kind, [name]]) => `<li><button type="button" class="dropdown-item files-eye"
   data-kind="${kind}"><i class="bi"></i> ${name} <span></span></button></li>`).join("");
 kinds.addEventListener("click", (ev) => {
   const kind = ev.target.closest("[data-kind]")?.dataset.kind;
@@ -313,11 +349,11 @@ tree.addEventListener("click", async (ev) => {
     el.classList.remove("stopping");
     button.disabled = false;
   }, 4000);
-  const { profile = null, job = null, kind: its = null, task = null } = el.dataset;
+  const { profile = null, site = null, job = null, kind: its = null, task = null } = el.dataset;
   // (partly hidden: the kinds of its that are shown)
   const some = el.classList.contains("part") ? new Set([...el.querySelectorAll(".task-group")].map((g) => g.dataset.kind)) : [its];
   try {
-    for (const kind of some) await api("/tasks/stop", { method: "POST", body: { profile, job, kind, task } });
+    for (const kind of some) await api("/tasks/stop", { method: "POST", body: { profile, site, job, kind, task } });
     if (open) look(); // (at once)
   } catch (e) {
     clearTimeout(reset);

@@ -387,9 +387,9 @@ def staged(manager) -> list[str]:
         manager.tasks.under_way[shown.id] = shown
         ids.append(shown.id)
 
-    task(VIMEO.id, TITLE, "Finding its title", 3)
-    task(CHANNEL.id, FILES, "Listing again with yt-dlp · 38 found", 12)
-    task(CHANNEL.id, SIZES, "Files 11–20 of 40", 2)
+    task(VIMEO.id, TITLE, "", 3)
+    task(CHANNEL.id, FILES, "38 found", 12)
+    task(CHANNEL.id, SIZES, "11–20 of 40", 2)
     manager.tasks.waiting[CHANNEL.id, SIZES] = lambda: 2
     for name, ago in (("IMG_4045.jpg", 1), ("IMG_4048.jpg", 0.5), ("IMG_4054.jpg", None)):
         task(ALBUM.id, PICTURES, name, ago)
@@ -573,14 +573,14 @@ def main() -> None:
             manager = app.state.services.manager
             page.set_viewport_size({"width": 1280, "height": 2400})  # (all of it)
             page.click("[data-bs-target='#tasks-modal']")
-            texts = "#tasks-tree .task-group[data-kind=download] .task-item .task-name"
+            texts = "#tasks-tree .task-group[data-kind=download] .task-item .task-of"
             title = "#tasks-tree .task-group[data-kind='title']"
             for _ in range(8):  # (else as it is: they're live)
                 ids = staged(manager)
                 page.wait_for_selector(title)
                 page.wait_for_timeout(1100)  # (shown as the next look has it, every second)
                 said = page.locator(texts).all_inner_texts()
-                if len(said) == 2 and all(re.search(r" [1-9]\d*%$", each) for each in said):
+                if len(said) == 2 and all(re.search(r"\b[1-9]\d*%$", each) for each in said):
                     break
                 unstaged(manager, ids)
                 page.wait_for_selector(title, state="detached")

@@ -76,7 +76,7 @@ class Titles:
 
     async def _find_title(self, job_id: str, downloader: Downloader) -> None:
         stop = functools.partial(self.stop, job_id)
-        with self.tasks.doing(job_id, TITLE, "Finding its title", stop) as task:
+        with self.tasks.doing(job_id, TITLE, "", stop) as task:
             async with self._slots:
                 task.began = time.time()
                 try:

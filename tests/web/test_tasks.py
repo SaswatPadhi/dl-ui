@@ -75,7 +75,8 @@ def test_the_counts_fit_after_the_windows_title(browser, width):
     profile's line says how many jobs are its own)."""
     task = {"id": "1", "what": "a.jpg", "began": "2026-12-25T20:00:00+00:00"}
     hashing = {"kind": "hashing", "waiting": 12_950, "tasks": [task]}
-    tasks = [{"profile": "direct", "jobs": [{"id": "a1b2c3d4", "groups": [hashing]}]}]
+    job = {"id": "a1b2c3d4", "site": "a.b", "groups": [hashing]}
+    tasks = [{"profile": "direct", "jobs": [job]}]
     with serve() as site:
         page = open_page(browser, site.url, {"width": width, "height": 700})
         page.route("**/api/tasks", lambda route: route.fulfill(json=tasks))
@@ -102,6 +103,8 @@ COUNTS = """() => [...document.querySelectorAll('#tasks-tree summary .task-meta'
   .filter((el) => el.checkVisibility())
   .map((el) => el.textContent.trim().replace(/\\s+/g, ' '))"""
 BEGAN = "2026-12-26T10:00:00+00:00"
+# What's asked to be stopped, but for what is
+NONE = dict.fromkeys(("profile", "site", "job", "kind", "task"))
 
 
 def test_the_servers_own_work_has_a_section_of_its_own(browser):
@@ -112,8 +115,9 @@ def test_the_servers_own_work_has_a_section_of_its_own(browser):
     def task(what: str, **more: object) -> dict:
         return {"id": what, "what": what, "began": BEGAN, **more}
 
-    def job(name: str, kind: str, waiting: int, *tasks: dict) -> dict:
-        return {"id": name, "groups": [{"kind": kind, "tasks": tasks, "waiting": waiting}]}
+    def job(name: str, kind: str, waiting: int, *tasks: dict, site: str | None = None) -> dict:
+        group = {"kind": kind, "tasks": tasks, "waiting": waiting}
+        return {"id": name, "site": site, "groups": [group]}
 
     comparing = job("duplicates", "comparing", 0, task("60,231 files · 43%", stops=False))
     planned = [
@@ -121,7 +125,7 @@ def test_the_servers_own_work_has_a_section_of_its_own(browser):
             "profile": ":server",
             "jobs": [job("downloads", "hashing", 7, task("Old/b.jpg")), comparing],
         },
-        {"profile": "direct", "jobs": [job("done00", "sizes", 0, task("a.jpg"))]},
+        {"profile": "direct", "jobs": [job("done00", "sizes", 0, task("a.jpg"), site="a.b")]},
     ]
     stopped = []
     with serve(finished=1) as site:
@@ -134,10 +138,10 @@ def test_the_servers_own_work_has_a_section_of_its_own(browser):
         page.click("[data-bs-target='#tasks-modal']")
         page.wait_for_selector("#tasks-modal.show .task-profile[data-profile=':server']")
         assert page.evaluate(NODES, "task-profile") == [["Server", True], ["Direct", True]]
-        assert page.evaluate(NODES, "task-job") == [
+        assert page.evaluate(NODES, "task-host") == [
             ["Downloads/", True],
             ["Duplicates", False],
-            ["00.bin", True],
+            ["a.b", True],
         ]
         assert page.evaluate(NODES, "task-group") == [
             ["Hashing", True],
@@ -147,28 +151,89 @@ def test_the_servers_own_work_has_a_section_of_its_own(browser):
         assert page.evaluate(NODES, "task-item") == [
             ["Old/b.jpg", True],
             ["60,231 files · 43%", False],
-            ["a.jpg", True],
+            ["00.bin", True],
         ]
         assert page.inner_text("#tasks-summary") == "· 1 job · 3 running · 7 waiting"
         page.click(".task-profile[data-profile=':server'] > .task-stop")
         until(page, "() => !!document.querySelector('.task-profile.stopping')")
-        assert stopped == [{"profile": ":server", "job": None, "kind": None, "task": None}]
+        assert stopped == [NONE | {"profile": ":server"}]
         planned[0]["jobs"] = [comparing]
-        until(page, f"() => ({NODES})('task-job').length === 2")
+        until(page, f"() => ({NODES})('task-host').length === 2")
         assert page.evaluate(NODES, "task-profile") == [["Server", False], ["Direct", True]]
+        page.context.close()
+        assert not page.errors
+
+
+def test_a_sites_tasks_are_together(browser):
+    """By site, then by kind, all of its downloads' tasks are together, those under way first; each
+    says whose it is: a file, its download; a download, what it's at, without its title again.
+    A site's stop at once, or one kind's of it, or one alone."""
+
+    def group(kind: str, *whats: str, waiting: int = 0) -> dict:
+        tasks = [{"id": what, "what": what, "began": BEGAN} for what in whats]
+        return {"kind": kind, "tasks": tasks, "waiting": waiting}
+
+    def job(n: int, at: str, *groups: dict) -> dict:
+        return {"id": f"done0{n}", "site": at, "groups": groups}
+
+    line = {"kind": "download", "waiting": 0}
+    line["tasks"] = [{"id": "line", "what": "", "began": None}]
+    jobs = [
+        job(0, "a.b", line, group("clips", "00.bin · clip 2")),
+        job(1, "c.d", group("files", "1,240 found")),
+        job(2, "a.b", group("download", "02.bin · 38%"), group("pictures", "x.jpg", waiting=4)),
+        job(3, "c.d", group("download", "y.jpg · 40%")),
+    ]
+    lines = """() => {
+      const said = (el, part) => el.querySelector(part).textContent;
+      return [...document.querySelectorAll('#tasks-tree .task-item')].map((el) => [
+        said(el.closest('.task-host'), '.task-name'), said(el.closest('.task-group'), '.task-name'),
+        said(el, '.task-name'), said(el, '.task-of')].join(' | '));
+    }"""
+    with serve(finished=4) as site:
+        page = open_page(browser, site.url, DESKTOP)
+        planned = [{"profile": "direct", "jobs": jobs}]
+        page.route("**/api/tasks", lambda route: route.fulfill(json=planned))
+        page.route("**/api/tasks/stop", lambda route: route.fulfill(json=[]))
+        page.click("[data-bs-target='#tasks-modal']")
+        page.wait_for_selector("#tasks-modal.show .task-item")
+        assert page.evaluate(lines) == [
+            "a.b | Downloads | 02.bin | 38%",
+            "a.b | Downloads | 00.bin | ",
+            "a.b | Thumbnails | x.jpg | 02.bin",
+            "a.b | Previews | 00.bin | clip 2",
+            "c.d | Downloads | 03.bin | y.jpg · 40%",
+            "c.d | File lists | 01.bin | 1,240 found",
+        ]
+        assert page.evaluate(COUNTS)[:3] == [
+            "4 jobs · 5 running · 5 waiting",
+            "2 jobs · 3 running · 5 waiting",
+            "1 running · 1 waiting",
+        ]
+        of = {"profile": "direct", "site": "a.b"}
+        host = ".task-host[data-site='a.b']"
+        for node, what in (
+            (host, of),
+            (f"{host} .task-group[data-kind=pictures]", of | {"kind": "pictures"}),
+            (".task-item[data-job=done00]", {"job": "done00", "kind": "download", "task": "line"}),
+        ):
+            with page.expect_request("**/api/tasks/stop") as asked:
+                page.click(f"{node} > .task-stop >> nth=0")
+            assert asked.value.post_data_json == NONE | what
         page.context.close()
         assert not page.errors
 
 
 @pytest.mark.parametrize("width", [320, 1280])
 def test_all_tasks_fold_and_unfold_at_once(browser, width):
-    """In the title bar, left of its ✕, Collapse all and Expand all: every profile, job and kind
+    """In the title bar, left of its ✕, Collapse all and Expand all: every profile, site and kind
     of work, and what comes after that too, till the window's opened again; there's nothing to
     fold while nothing runs."""
     task = {"id": "1", "what": "a.jpg", "began": BEGAN}
 
     def job(name: str) -> dict:
-        return {"id": name, "groups": [{"kind": "sizes", "tasks": [task], "waiting": 0}]}
+        group = {"kind": "sizes", "tasks": [task], "waiting": 0}
+        return {"id": name, "site": f"{name}.example", "groups": [group]}
 
     planned: list[dict] = []
     folds = """() => [...document.querySelectorAll('#tasks-tree details')].map((el) => el.open)"""
@@ -216,7 +281,7 @@ EYES = """() => [...document.querySelectorAll('#tasks-kinds .dropdown-item')]
 def test_an_eye_for_each_kind_of_task(browser, width):
     """In the footer, before Log at its right edge, the eyes, as the file picker has: one for each
     kind of task, with how many there are, hides them or shows them again, remembered; another
-    shows them all. A profile or a job some of whose tasks are hidden stops those shown alone."""
+    shows them all. A profile or a site some of whose tasks are hidden stops those shown alone."""
 
     def group(kind: str, waiting: int) -> dict:
         task = {"id": kind, "what": kind, "began": BEGAN}
@@ -224,7 +289,7 @@ def test_an_eye_for_each_kind_of_task(browser, width):
 
     server = {"profile": ":server", "jobs": [{"id": "downloads", "groups": [group("hashing", 7)]}]}
     groups = [group("sizes", 1), group("pictures", 0)]
-    mine = {"profile": "direct", "jobs": [{"id": "done00", "groups": groups}]}
+    mine = {"profile": "direct", "jobs": [{"id": "done00", "site": "a.b", "groups": groups}]}
     planned: list[dict] = []
     stopped = []
     said = "() => document.querySelector('#tasks-shown').textContent.trim()"
@@ -256,8 +321,8 @@ def test_an_eye_for_each_kind_of_task(browser, width):
         assert page.evaluate(said) == "1 of 11 shown"
         assert page.evaluate(NODES, "task-profile") == [["Direct", True]]
         assert page.evaluate(NODES, "task-group") == [["Thumbnails", True]]
-        # (what's hidden isn't counted there: the profile's, the job's and the kind's)
-        assert page.evaluate(COUNTS) == ["1 job · 1 running", "completed · 1 running", "1 running"]
+        # (what's hidden isn't counted there: the profile's, the site's and the kind's)
+        assert page.evaluate(COUNTS) == ["1 job · 1 running", "1 job · 1 running", "1 running"]
         mine["jobs"][0]["groups"] = groups[1:]  # its sizes are known by now
         until(page, f"() => ({said})() === '1 of 9 shown'")
         eyes = page.evaluate(EYES)
@@ -277,11 +342,11 @@ def test_an_eye_for_each_kind_of_task(browser, width):
         page.reload()  # (remembered)
         page.click("[data-bs-target='#tasks-modal']")
         until(page, f"() => ({said})() === '9 of 11 shown'")
-        for node, what in (("profile", {"profile": "direct"}), ("job", {"job": "done00"})):
+        for node, what in (("profile", {}), ("host", {"site": "a.b"})):
             page.click(f".task-{node}.part > .task-stop")
             until(page, f"() => !!document.querySelector('.task-{node}.stopping')")
-            none = {"profile": None, "job": None, "task": None}
-            assert stopped.pop() == none | what | {"kind": "pictures"} and not stopped
+            asked = NONE | {"profile": "direct", "kind": "pictures"} | what
+            assert stopped.pop() == asked and not stopped
         page.click("#tasks-show-all")
         assert page.evaluate(said) == "All 11 tasks" and not page.query_selector(".part")
         page.context.close()
@@ -295,7 +360,8 @@ def test_a_kind_is_hidden_before_it_comes(browser):
     def group(kind: str) -> dict:
         return {"kind": kind, "tasks": [{"id": kind, "what": kind, "began": BEGAN}], "waiting": 0}
 
-    mine = {"profile": "direct", "jobs": [{"id": "done00", "groups": [group("download")]}]}
+    job = {"id": "done00", "site": "a.b", "groups": [group("download")]}
+    mine = {"profile": "direct", "jobs": [job]}
     made = [group("pictures"), group("clips"), group("hashing")]
     planned = [mine]
     said = "() => document.querySelector('#tasks-shown').textContent.trim()"
@@ -311,7 +377,7 @@ def test_a_kind_is_hidden_before_it_comes(browser):
         planned.insert(0, {"profile": ":server", "jobs": [{"id": "downloads", "groups": made}]})
         until(page, f"() => ({said})() === '1 of 4 shown'")
         assert page.evaluate(NODES, "task-profile") == [["Direct", True]]
-        assert page.evaluate(NODES, "task-group") == [["Download", True]]
+        assert page.evaluate(NODES, "task-group") == [["Downloads", True]]
         page.click("#tasks-show-all")
         assert len(page.evaluate(NODES, "task-group")) == 4
         assert page.is_disabled("#tasks-show-all")
@@ -349,14 +415,14 @@ def test_the_download_folders_work_shows_as_its_own(browser, monkeypatch):
         page = open_page(browser, site.url, DESKTOP)
         page.click("[data-bs-target='#tasks-modal']")
         until(page, summed("1 running · 2 waiting"))
-        assert page.evaluate(names, f".task-job {named}") == ["Downloads/"]
+        assert page.evaluate(names, f".task-host {named}") == ["Downloads/"]
         assert page.evaluate(names, f".task-group {named}") == ["Thumbnails"]
         until(page, f"() => ({BADGE})() === '3'")
         page.click("#tasks-tree .task-item .task-stop")  # (the next one's turn)
         until(page, summed("1 running · 1 waiting"))
         until(page, f"() => ({BADGE})() === '2'")
-        page.click("#tasks-tree .task-job > .task-stop")  # (all of it)
+        page.click("#tasks-tree .task-host > .task-stop")  # (all of it)
         until(page, f"() => ({BADGE})() === ''")
-        until(page, "() => !document.querySelector('#tasks-tree .task-job')")
+        until(page, "() => !document.querySelector('#tasks-tree .task-host')")
         page.context.close()
         assert not page.errors

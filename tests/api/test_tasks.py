@@ -56,13 +56,13 @@ def test_running_tasks_by_profile_job_and_kind_each_stopped_alone(client, monkey
     ]
     [looking] = tree[0]["jobs"][0]["groups"]
     assert looking["kind"] == "sizes" and looking["waiting"] == 3  # parts
-    assert [task["what"] for task in looking["tasks"]] == ["Files 1–2 of 10", "Files 3–4 of 10"]
+    assert [task["what"] for task in looking["tasks"]] == ["1–2 of 10", "3–4 of 10"]
     [listing] = tree[1]["jobs"][0]["groups"]
-    assert listing["kind"] == "files" and listing["tasks"][0]["what"] == "Listing with dummy"
+    assert listing["kind"] == "files" and listing["tasks"][0]["what"] == ""
 
     stop = client.post("/api/tasks/stop", json={"job": sizes, "task": looking["tasks"][0]["id"]})
     assert stop.status_code == 200
-    wait_until(lambda: [t["what"] for t in jobs()[sizes][0]["tasks"]][-1] == "Files 5–6 of 10")
+    wait_until(lambda: [t["what"] for t in jobs()[sizes][0]["tasks"]][-1] == "5–6 of 10")
     assert begun()[sizes, "sizes"] == 2 and jobs()[sizes][0]["waiting"] == 2  # the next went on
     client.post("/api/tasks/stop", json={"job": sizes, "kind": "sizes"})
     wait_until(lambda: sizes not in jobs())
@@ -82,6 +82,36 @@ def test_running_tasks_by_profile_job_and_kind_each_stopped_alone(client, monkey
         client.post(f"/api/jobs/{slow[1]}/list")  # its files asked for: listed again
         wait_until(lambda: list(jobs()) == [slow[1]])
     assert client.post("/api/tasks/stop", json={}).status_code == 422
+
+
+def test_a_sites_running_tasks_stop_at_once(client):
+    """Each job of the running tasks has its site; a site's stop at once, all of them or those of a
+    kind, of the profile's they go through; the others go on."""
+    client.post("/api/queue/pause")  # (nothing downloads)
+    far = client.post("/api/proxies", json={"name": "Far", "url": "socks5h://127.0.0.1:9"})
+    assert far.status_code == 201
+
+    def listing(url: str, proxy: str | None) -> str:
+        options = {"files": "a", "list_delay": "30"}
+        body = {"url": url, "tool": "dummy", "paused": True, "proxy": proxy, "options": options}
+        return client.post("/api/jobs", json=body).json()[0]["id"]
+
+    def sites() -> dict[str, tuple[str, str]]:
+        tree = client.get("/api/tasks").json()
+        return {j["id"]: (p["profile"], j["site"]) for p in tree for j in p["jobs"]}
+
+    ones = [listing(f"https://a.b/{n}", "far") for n in range(2)]
+    other, here = listing("https://c.d/1", "far"), listing("https://a.b/here", None)
+    each = {**dict.fromkeys(ones, ("far", "a.b")), other: ("far", "c.d"), here: ("direct", "a.b")}
+    wait_until(lambda: sites() == each)
+    for kind in ("sizes", "files"):  # (none of the first there)
+        stop = {"profile": "far", "site": "a.b", "kind": kind}
+        assert client.post("/api/tasks/stop", json=stop).status_code == 200
+        if kind == "sizes":
+            assert sites() == each
+    wait_until(lambda: sites() == {other: ("far", "c.d"), here: ("direct", "a.b")})
+    assert client.post("/api/tasks/stop", json={"profile": "far", "site": "c.d"}).status_code == 200
+    wait_until(lambda: sites() == {here: ("direct", "a.b")})
 
 
 def test_running_tasks_downloads_pause_alone_or_by_profile(client):
@@ -122,7 +152,7 @@ def test_running_tasks_downloads_pause_alone_or_by_profile(client):
         second: ("direct", False),
         far: ("far", False),
     }
-    assert tasks[second][1]["what"] == "In line"
+    assert tasks[second][1]["what"] == ""
     stop = client.post("/api/tasks/stop", json={"job": far, "task": tasks[far][1]["id"]})
     assert stop.status_code == 200
     assert client.get(f"/api/jobs/{far}").json()["status"] == "paused"

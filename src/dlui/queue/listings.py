@@ -309,9 +309,8 @@ class Listings:
                     await self.save(job_id, disk)
                 self._listed(job_id, me)
             elif not listed:
-                what = f"Listing{' again' * refresh} with {downloader.name}"
                 stop = functools.partial(self.stop, job_id, clips=False)
-                with finding(), self.tasks.doing(job_id, FILES, what, stop) as task:
+                with finding(), self.tasks.doing(job_id, FILES, "", stop) as task:
                     try:
                         async with self._turns(rank):
                             task.began = time.time()
@@ -470,7 +469,7 @@ class Listings:
                     item.via = ctx.via if downloader.listed_link(item, ctx.url) else None
 
             waiting: list[Item] = []  # found, not shown yet
-            shown, what = 0.0, task.what if task else ""
+            shown = 0.0
 
             async def found(items: list[Item]) -> None:
                 nonlocal shown
@@ -487,7 +486,7 @@ class Listings:
                 waiting.clear()
                 counts = await self.store.item_counts(job_id)
                 if task:
-                    task.what = f"{what} · {counts['total']:,} found"
+                    task.what = f"{counts['total']:,} found"
                 listing = {"state": "listing", **counts, "found": counts["total"]}
                 await self.save(job_id, listing)
 

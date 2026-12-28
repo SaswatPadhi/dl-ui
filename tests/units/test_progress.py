@@ -326,7 +326,7 @@ LISTED = {"state": "ready", "total": 40}
 @pytest.mark.parametrize(
     ("status", "title", "listing", "stats", "progress", "said"),
     [
-        ("queued", None, None, {}, None, "In line"),
+        ("queued", None, None, {}, None, ""),
         ("running", "Album", LISTED, {"stage": "Signing in"}, 12.5, "Signing in · 12%"),
         # A file of several, by its name (open-dir's, MEGA's, gallery-dl's): how far it is,
         # not the download (whose 12% would read as the file's)
@@ -368,7 +368,8 @@ LISTED = {"state": "ready", "total": 40}
         # A download of one file (curl's, a video's): its title, and how far it is
         ("running", "debian.iso", {"state": "ready", "total": 1}, {}, 45.6, "debian.iso · 45%"),
         ("running", "A video", None, {"file_bytes": 1, "file_size": 2}, 45.6, "A video · 45%"),
-        ("running", None, None, {}, None, "Downloading"),
+        ("running", None, None, {}, None, ""),
+        ("running", None, None, {}, 45.6, "45%"),
     ],
 )
 def test_downloads_running_task_names_the_file_it_is_on(

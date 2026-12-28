@@ -221,20 +221,20 @@ What's deleted stays in the trash for 30 days, then it's purged (every hour, dl-
 | Endpoint | What it does |
 |---|---|
 | `GET /api/logs` | dl-ui's own log, never a line for a request made to it: from `level` up (`DEBUG`, `INFO`, `WARNING` or `ERROR`; `INFO` by default), the last `limit` lines (up to 5,000; 500 by default), after line `after`, with `text` in them (or naming a job whose title has it) |
-| `GET /api/tasks` | jobs' downloads (under way or in line) and background work, by profile, job and kind (`download`, `files`, `sizes`, `pictures`, `clips`, `hashing`, `title`); before them, dl-ui's own, as if through a profile, `:server`, and of jobs of its own: the download folder's, `downloads` (its files' `pictures` and `clips` being made, and their `hashing`: clips' frames, checksums); and all files compared with each other (as dl-ui starts, or as Settings' *Duplicates* change), `duplicates` (`comparing`), once that has taken a second |
-| `POST /api/tasks/stop` | stop what goes through a profile, `{"profile": "home-ssh"}` (`":server"`: dl-ui's own), or is a job's, `{"job": "…"}` (`"downloads"`: the download folder's): all of it, all of a `kind`, or one `task` of a job's |
+| `GET /api/tasks` | jobs' downloads (under way or in line) and background work, by profile, job (with its `site`) and kind (`download`, `files`, `sizes`, `pictures`, `clips`, `hashing`, `title`); before them, dl-ui's own, as if through a profile, `:server`, and of jobs of its own: the download folder's, `downloads` (its files' `pictures` and `clips` being made, and their `hashing`: clips' frames, checksums); and all files compared with each other (as dl-ui starts, or as Settings' *Duplicates* change), `duplicates` (`comparing`), once that has taken a second |
+| `POST /api/tasks/stop` | stop what goes through a profile, `{"profile": "home-ssh"}` (`":server"`: dl-ui's own), or of that, what's from a `site`, or is a job's, `{"job": "…"}` (`"downloads"`: the download folder's): all of it, all of a `kind`, or one `task` of a job's |
 
 A download stopped pauses, keeping what it has, with nothing a pause sets off going through its profile (resume it with `POST /api/jobs/{id}/resume`); stopped with a profile, those in line pause first. Other work stopped is done again when it's needed: a job's files when they're asked for, say. `GET /api/tasks` answers:
 
 ```json
-[{"profile": "direct", "jobs": [{"id": "1ed71aa5fb", "groups": [
+[{"profile": "direct", "jobs": [{"id": "1ed71aa5fb", "site": "example.com", "groups": [
   {"kind": "sizes", "waiting": 6, "tasks": [
-    {"id": "4", "what": "Files 1–10 of 80", "began": "2026-12-05T20:12:18+00:00"}
+    {"id": "4", "what": "1–10 of 80", "began": "2026-12-05T20:12:18+00:00"}
   ]}
 ]}]}]
 ```
 
-A task's `began` is `null` while it waits its turn, and `waiting` counts those yet to start. One that can't be stopped has `"stops": false`.
+A task's `what` is empty where its kind says it all (a title being found, say), its `began` is `null` while it waits its turn, and `waiting` counts those yet to start. One that can't be stopped has `"stops": false`.
 
 ## Live updates
 

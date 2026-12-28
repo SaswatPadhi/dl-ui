@@ -970,13 +970,13 @@ def test_one_at_its_captcha_among_the_running_tasks(client, settings, add):
         second = add("b")
         until(client, first, lambda now: now["solve"].get("picture"))
         state(client, second, "line")
-        assert tasks() == {first["id"]: ["Captcha needed"], second["id"]: ["In line"]}
+        assert tasks() == {first["id"]: ["Captcha needed"], second["id"]: [""]}
         client.post("/api/tasks/stop", json={"job": first["id"], "kind": "download"})
         paused = until(client, first, lambda now: now["status"] == "paused")
         assert (paused["solve"], paused["error"]) == (None, None)
         until(client, first, lambda now: not browser.visits)
         state(client, second, "ready")
-        assert tasks() == {second["id"]: ["In line"]}
+        assert tasks() == {second["id"]: [""]}
 
 
 def test_a_link_thats_dead(client, settings, file_server, add):
