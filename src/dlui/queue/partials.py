@@ -1,5 +1,6 @@
-"""The partial files of removed downloads: held for a while, hidden beside where they were, for a
-download of the same link with the same tool to carry on from."""
+"""The partial files of removed downloads: an unfinished one's held for a while, hidden beside where
+they were, for a download of the same link with the same tool to carry on from; a finished one's
+(it shouldn't have any) deleted."""
 
 from __future__ import annotations
 
@@ -14,18 +15,18 @@ from typing import TYPE_CHECKING
 from dlui import safefs
 from dlui.downloaders import Downloader, Item, JobState
 from dlui.downloaders.matchers import same_key
-from dlui.store import Job, now
+from dlui.store import COMPLETED, Job, now
 
 if TYPE_CHECKING:
     from dlui.queue import JobManager
 
 log = logging.getLogger(__name__)
 
-# A removed download's partial files are held, hidden beside where they were (named HELD and a
-# token), for HOLD seconds: a download of the same link with the same tool carries on from them.
-# What's been held that long is deleted every HOLD_INTERVAL seconds.
+# An unfinished download's partial files, as it's removed, are held, hidden beside where they were
+# (named HELD and a token), for HOLD seconds: a download of the same link with the same tool
+# carries on from them. What's been held that long is deleted every HOLD_INTERVAL seconds.
 HELD = ".dl-ui-held-"
-HOLD = 30 * 86400
+HOLD = 7 * 86400  # (30 days till 3.9)
 HOLD_INTERVAL = 3600.0
 
 
@@ -72,7 +73,8 @@ def _unhide(hidden: str, path: str, root: Path) -> tuple[int, int] | bool:
 
 
 def _drop_held(hidden: str, root: Path) -> None:
-    """A held file purged: a regular file alone (never through a link)."""
+    """A held file purged, or a finished download's partial file: a regular file alone (never
+    through a link)."""
     try:
         info = safefs.lstat(Path(hidden), root, safefs.LINKS)
         if info is not None and stat.S_ISREG(info.st_mode):
@@ -111,13 +113,14 @@ class Partials:
     async def tidy(self, removed: list[tuple[Job, list[Item]]]) -> None:
         """After jobs are removed (each with its files not downloaded): what only their tools
         kept for them and holds nothing (curl's empty file) deleted, and the partial files they
-        left (``Downloader.leftovers``) held, for a download of the same link to carry on from
-        (``_hold``); but not those that another download may use yet: one of the same link with
-        the same tool (it resumes them), or one with that file listed and not downloaded, or
-        downloading it now."""
+        left (``Downloader.leftovers``) held, an unfinished one's, for a download of the same
+        link to carry on from (``_hold``), a finished one's deleted; but not those that another
+        download may use yet: one of the same link with the same tool (it resumes them), or one
+        with that file listed and not downloaded, or downloading it now."""
         others = await self.manager.list_jobs()  # (those left)
         links = await asyncio.to_thread(lambda: {(j.tool, same_key(j.url)) for j in others})
         doomed: list[tuple[str, str, str]] = []  # (path, tool, link)
+        finished: list[str] = []  # (paths)
         for job, undone in removed:
             try:
                 tool = self.registry.get(job.tool)
@@ -143,12 +146,15 @@ class Partials:
                 log.info(
                     "job %s: partial files of %d kept: another job has them", job.id, len(kept)
                 )
-            doomed += [
-                (path, job.tool, link)
-                for key, paths in left.items()
-                if key not in busy
-                for path in paths
-            ]
+            mine = [path for key, paths in left.items() if key not in busy for path in paths]
+            if job.status == COMPLETED:
+                finished += mine
+            else:
+                doomed += [(path, job.tool, link) for path in mine]
+        if finished:
+            root = self.settings.download_dir
+            await asyncio.to_thread(lambda: [_drop_held(path, root) for path in finished])
+            log.info("removed finished downloads: %d partial file(s) deleted", len(finished))
         if doomed:
             await self._hold(doomed)
 

@@ -21,7 +21,7 @@ Downloading from the web to a home server, from a phone as easily as from a desk
 - **dl-ui itself connects nowhere.** What goes on the network goes through a jailed process (a tool, curl, the relay FFmpeg reads from), through the job's profile.
 - **No wasted work.** Nothing fetched twice, or unasked (but pictures and first clips, ahead of time: *Prefetch*). A picture or clip begun is finished, unless its file is deleted, its job's route changes or it's stopped.
 - **The disk is the truth.** Nothing is locked: a file deleted anywhere is deleted for its download.
-- **Nothing deleted unasked.** Deleting moves to the trash (30 days); a removed download's partial files are held (30 days).
+- **Nothing deleted unasked.** Deleting moves to the trash (30 days); an unfinished download's partial files are held as it's removed (7 days).
 - **Groups, when they come:** no drag-and-drop, never "ungroup", no group of one.
 - **Plugins stay outside.** The tools' plugins live in `/config`, not the repo, unless one is big.
 - **One branch.** Commits go to `main`, split by what they do; the owner tags releases.
@@ -123,7 +123,7 @@ Downloading from the web to a home server, from a phone as easily as from a desk
 - **Pictures and clips with the downloads** (`.dl-ui/<job>`), not in `/config`.
 - **A picture that's the file is its download**: fetched only if Settings has full images fetched (off at first), and a chosen file's is kept as it.
 - **The trash.** Delete moves to `.trash` for 30 days; Restore puts it back; Purge is for good. The download folder's Delete takes what's downloaded alone, downloads going on; a download's own, all of it.
-- **Partial files held.** A removed download's, for 30 days, hidden beside themselves: the same link carries on from them.
+- **Partial files held.** An unfinished download's, as it's removed, for 7 days, hidden beside themselves: the same link carries on from them.
 - **Downloads follow the disk.** Watched (inotify, and a sweep for shares): a file deleted anywhere is deleted for its download; put back, it's downloaded again. Nothing is locked.
 - **Archives open where they are.** Looked through as folders, nothing extracted. 7-Zip reads them in a jail, its author's own build (a distribution's may leave RAR out), rather than a library in dl-ui's own process: an archive comes from anywhere. Nothing in one can be deleted.
 - **Unfinished files hidden.** What the tools are still writing isn't listed or counted, told by name and by what's beside it, so a finished file is never taken for one.

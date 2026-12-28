@@ -19,7 +19,7 @@ from dlui.disk import peeks
 from dlui.downloaders.options import OptionSpec
 from dlui.proxies import MASK
 from dlui.queue import manager as manager_module
-from dlui.queue import partials, runs
+from dlui.queue import runs
 from dlui.store import Job, now
 from tests.api.common import _meanwhile, add, add_paused
 from tests.conftest import wait_job, wait_listed, wait_until
@@ -133,12 +133,12 @@ def test_dummy_job_lifecycle(client):
 
 
 def test_a_removed_jobs_partial_files_are_held(client, settings):
-    """Removing a job holds the partial files it left (as its tool names them), hidden beside
-    where they were: not a file downloaded, nor one of a file that another job has listed and
-    not downloaded, and none while another job of the same link and tool may resume them; Clear
-    done, those of the jobs it removes. A job of the same link and tool has them put back for its
-    run: hidden again after, if it left them as they were (else they're its own). Held for 30
-    days, they're deleted."""
+    """Removing an unfinished job holds the partial files it left (as its tool names them), hidden
+    beside where they were: not a file downloaded, nor one of a file that another job has listed
+    and not downloaded, and none while another job of the same link and tool may resume them;
+    Clear done, those of the jobs it removes. A job of the same link and tool has them put back
+    for its run: hidden again after, if it left them as they were (else they're its own). Held
+    for 7 days, they're deleted."""
     folder = settings.download_dir / "dummy"
     folder.mkdir(parents=True)
     manager, db = client.app.state.services.manager, client.app.state.services.store.db
@@ -181,12 +181,38 @@ def test_a_removed_jobs_partial_files_are_held(client, settings):
     assert wait_job(client, back, timeout=10)["status"] == "completed"
     assert shown() == ["a.bin", "a.bin.part"] and len(held()) == 3
     assert (folder / "a.bin.part").read_bytes() == b"xmore"
-    # 30 days on, those held are deleted
+    # A week on, those held are deleted
     rows = client.portal.call(db.fetchall, "SELECT path FROM held")
     assert sorted(Path(row[0]).name for row in rows) == ["b.bin.part", "c.bin.part", "d.bin.part"]
-    client.portal.call(db.execute, "UPDATE held SET held_at = ?", (now(-partials.HOLD),))
+    client.portal.call(db.execute, "UPDATE held SET held_at = ?", (now(-6.9 * 86400),))
+    client.portal.call(manager.partials.purge)
+    assert len(held()) == 3
+    client.portal.call(db.execute, "UPDATE held SET held_at = ?", (now(-7 * 86400),))
     client.portal.call(manager.partials.purge)
     assert shown() == ["a.bin", "a.bin.part"] and held() == []
+    assert client.portal.call(db.fetchall, "SELECT path FROM held") == []
+
+
+def test_a_removed_finished_jobs_partial_files_are_deleted(client, settings):
+    """A finished job removed has the partial files it left deleted, not held (of a file it didn't
+    download in the end, say): none of it carries on; but not those another job may use yet."""
+    folder = settings.download_dir / "dummy"
+    folder.mkdir(parents=True)
+    db = client.app.state.services.store.db
+
+    def job(url: str, files: str) -> str:
+        body = {"url": url, "tool": "dummy", "paused": True, "options": {"files": files}}
+        return wait_listed(client, client.post("/api/jobs", json=body).json()[0]["id"])["id"]
+
+    done = job("https://a.b/1", "e,f,g")
+    job("https://a.b/2", "g")  # (another, that hasn't downloaded g yet)
+    assert client.put(f"/api/jobs/{done}/items", json={"selected": [0]}).status_code == 200
+    for name in ("f.bin.part", "g.bin.part"):
+        (folder / name).write_bytes(b"x")
+    client.post(f"/api/jobs/{done}/resume")
+    assert wait_job(client, done)["status"] == "completed"
+    assert client.delete(f"/api/jobs/{done}").status_code == 204
+    assert sorted(p.name for p in folder.iterdir()) == ["g.bin.part"]  # (the other job's too)
     assert client.portal.call(db.fetchall, "SELECT path FROM held") == []
 
 
