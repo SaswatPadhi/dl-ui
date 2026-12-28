@@ -221,8 +221,8 @@
   </div>
 
   <!-- Files, a folder at a time: a job's, choosing which to download; the download folder's, choosing
-       what to delete; the trash's; and a file's copies (files.js). What's a window's alone says which
-       (data-mode) -->
+       what to delete; the trash's; a file's copies; and a job's archive not downloaded (files.js). What's
+       a window's alone says which (data-mode) -->
   <div class="modal fade" id="files-modal" tabindex="-1" aria-labelledby="files-title" aria-hidden="true">
     <div class="modal-dialog modal-lg modal-fullscreen-md-down modal-dialog-scrollable">
       <div class="modal-content">
@@ -231,7 +231,7 @@
              how many there are -->
         <div class="modal-header py-2 flex-wrap">
           <h2 class="modal-title h6 min-w-0" id="files-title"><button type="button" class="copy-link job-copy" id="files-copy"
-            data-mode="job" title="Copy the link" aria-label="Copy the link"><i class="bi bi-copy small" aria-hidden="true"></i></button><span
+            data-mode="job inside" title="Copy the link" aria-label="Copy the link"><i class="bi bi-copy small" aria-hidden="true"></i></button><span
             class="crumbs" id="files-path"></span><small class="fw-normal text-body-secondary text-truncate" id="sets-summary"
             data-mode="sets"></small></h2>
           <!-- The download folder's trash (a recycling sign, not a bin, as Delete is no button to it),
@@ -240,7 +240,7 @@
             data-mode="downloads trash" aria-pressed="false"><i class="bi bi-recycle" aria-hidden="true"></i> Trash</button>
           <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
           <!-- A tag line: with which tool, from which site, on which profile -->
-          <div class="files-tagline" id="files-via" data-mode="job trash dupes"></div>
+          <div class="files-tagline" id="files-via" data-mode="job trash dupes inside"></div>
           <!-- Where its listing's limits stopped it (an open directory's): more files are there -->
           <div class="files-cut d-none" id="files-cut"></div>
         </div>
@@ -272,7 +272,7 @@
           </div>
           <!-- The order: the chosen key, pressed again, turns it round; a row of its own but on a desktop.
                A file's copies' (dupes.js): two, by how alike each is to it, and by what each is -->
-          <div id="files-sort" class="btn-group btn-group-sm files-order" role="group" aria-label="Order" data-mode="job downloads trash sets">
+          <div id="files-sort" class="btn-group btn-group-sm files-order" role="group" aria-label="Order" data-mode="job downloads trash sets inside">
             <button type="button" class="btn btn-outline-secondary" data-sort="extra"><i class="bi" aria-hidden="true"></i> Extra</button>
             <button type="button" class="btn btn-outline-secondary" data-sort="alike"><i class="bi" aria-hidden="true"></i> Alike</button>
             <button type="button" class="btn btn-outline-secondary" data-sort="copies"><i class="bi" aria-hidden="true"></i> Items</button>

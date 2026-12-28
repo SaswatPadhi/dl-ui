@@ -40,6 +40,7 @@ from dlui.queue.dupes.copies import Copies
 from dlui.queue.files import Files
 from dlui.queue.hunches import Hunches
 from dlui.queue.idle import Idle
+from dlui.queue.inside import Insides
 from dlui.queue.listings import Listings
 from dlui.queue.partials import Partials
 from dlui.queue.pictures import Pictures
@@ -106,6 +107,7 @@ class JobManager:
         self.files = Files(self)
         self.tasks = Tasks(self)
         self.pictures = Pictures(self)
+        self.insides = Insides(self)  # what's in archives not downloaded
         self.listings = Listings(self)
         self.solving = Solving(self)
         self.titles = Titles(self)
@@ -215,6 +217,7 @@ class JobManager:
             fetch.task.cancel()
         await asyncio.gather(*side, return_exceptions=True)
         await self.idle.stop()
+        await self.insides.stop()
         await self.copies.stop()
         self.pictures.relay.stop()
         await self.dispatcher.finish()
@@ -855,6 +858,7 @@ class JobManager:
         self.order.positions.pop(job_id, None)
         self.listings.forget(job_id)
         self.pictures.forget(job_id)
+        self.insides.forget(job_id)
         self.files.on_change(job_id)  # (no longer watched)
         self.bus.publish("job_removed", {"id": job_id})
         self.solving.removed(job_id)

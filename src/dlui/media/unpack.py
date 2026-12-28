@@ -238,6 +238,18 @@ class Files:
             os.close(fd)
 
 
+class _Alone:
+    """What reads an archive in memory (``Unpacking.listed_alone``): a jail with nothing of the
+    disk in it."""
+
+    @staticmethod
+    def jail(what: str, idle: bool) -> sandbox.Jail:
+        return sandbox.Jail(to=frozenset(), what=what, idle=idle)
+
+
+_ALONE = _Alone()
+
+
 # --- what's in it ---------------------------------------------------------------------------------
 
 
@@ -746,6 +758,14 @@ class Unpacking:
         await asyncio.to_thread(_measured, files, listing)
         return listing
 
+    async def listed_alone(self, image: int) -> Listing:
+        """What's in an archive that dl-ui has parts of alone, in a file in memory (``image``):
+        its start, and what its list is in, each where it is in the archive, the rest of it empty
+        (one not downloaded: ``queue.inside``). As ``listed`` (raising as it does), of nothing on
+        the disk; and nothing more is read of it."""
+        argv = ["l", "-slt", "-ba", "-sccUTF-8", "--", sandbox.Held(image)]
+        return await _list_read(await self._seven(argv, _ALONE, None, "an archive's list", _LISTS))
+
     async def opens(self, files: Files, some: Iterable[Inner], password: str) -> bool:
         """Whether ``password`` is that of an archive's files (its list isn't locked): the one of
         ``some`` that takes the least to unpack, tried. One it takes long to tell of is taken for
@@ -886,7 +906,7 @@ class Unpacking:
     async def _seven(
         self,
         args: list[str],
-        files: Files,
+        files: Files | _Alone,
         password: str | None,
         what: str,
         needs: int,
@@ -908,7 +928,7 @@ class Unpacking:
     async def _start(
         self,
         argv: list[str],
-        files: Files,
+        files: Files | _Alone,
         what: str,
         needs: int,
         idle: bool,

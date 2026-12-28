@@ -667,6 +667,8 @@ dialog.about::backdrop { background: rgba(0, 0, 0, .5); }
 .about-stage .pic > * { grid-area: 1 / 1; }
 .about-stage .pic > img, .about-stage .pic > video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
 .about-stage.plain .pic { background: var(--bs-secondary-bg); }
+.about-cant { display: flex; flex-direction: column; align-items: center; padding: 0 1rem; text-align: center; }
+.about-why { margin-top: .75rem; font-size: .875rem; color: var(--bs-danger-text-emphasis); }
 .about-stage .clip-dots { --strip: .45rem; --strip-gap: 0px; margin: .5rem .75rem 0; }
 .about-props { margin: 0; font-size: .875rem; }
 .about-props > div { display: flex; gap: 1rem; padding: .45rem 1rem; }
@@ -714,6 +716,12 @@ dialog.about::backdrop { background: rgba(0, 0, 0, .5); }
 /* A folder among the files: its icon (in the grid, as its picture), what's in it under its name;
    "..", the folder above, by name, with no box */
 .file-row .folder-icon { margin-right: .4rem; color: var(--bs-secondary-color); } /* (an archive's) */
+/* An archive whose list is being fetched: its icon turns (jobfiles.js); one that can't be opened, red a moment */
+.file-row .folder-icon.spinner-border { width: 1rem; height: 1rem; border-width: .15em; vertical-align: -.15em; }
+.file-tile .pic > .spinner-border { width: 2.5rem; height: 2.5rem; border-width: .25em; color: var(--bs-secondary-color); }
+#files-list .cant { outline: 2px solid var(--bs-danger); outline-offset: -2px; box-shadow: 0 0 0 .3rem rgba(var(--bs-danger-rgb), .35);
+  position: relative; z-index: 3; }
+#files-list .file-tile.cant { border-radius: var(--bs-border-radius-lg); }
 .folder-row .folder-icon { color: #e0a526; }
 .up-row, .file-tile.up-tile, .file-tile.folder-tile { cursor: pointer; }
 .up-row .up-icon { flex-shrink: 0; width: 1em; text-align: center; color: var(--bs-secondary-color); }

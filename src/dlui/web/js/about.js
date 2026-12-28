@@ -1,7 +1,8 @@
-// A file of a download that isn't downloaded, nor being downloaded, tapped in its file picker: what's
-// known of it, in a window over the picker. Above, a video's clips play one after another, as its tile's
-// do (its strip under them: a segment tapped, that clip over and over), else its picture shows, whole,
-// else an icon of its kind; under that, what's known of it: its name, its folder, its kind, size, length,
+// A file of a download that isn't downloaded, nor being downloaded, tapped in its file picker (or in an
+// archive of its, not downloaded: inside.js): what's known of it, in a window over the picker. Above, a
+// video's clips play one after another, as its tile's do (its strip under them: a segment tapped, that clip
+// over and over), else its picture shows, whole, else an icon of its kind (an archive's that can't be opened,
+// with why); under that, what's known of it: its name, its folder, its kind, size, length,
 // resolution and date; a picture's EXIF (when it was taken, by which camera and lens, its exposure,
 // where), as the server says (GET .../about: kept, else looked at as it's asked for, first); what's
 // become of it (failed; unavailable, and why; deleted; in the trash; new), and its duplicates (tapped:
@@ -25,7 +26,7 @@ const chosen = $("#about-chosen");
 const choose = dialog.querySelector('label[for="about-chosen"]');
 const now = $("#about-now");
 
-let files = null; // the picker it's over (jobfiles.js)
+let files = null; // the picker it's over (jobfiles.js; or an archive's files, inside.js)
 let list = []; // the files to go through, by their numbers, as the picker shows them
 let at = 0; // the one shown
 const asked = new Set(); // those downloaded now (⚡) since it opened: its ⚡ is gone
@@ -42,7 +43,7 @@ const KINDS = [
   ["text", "bi-file-earmark-text", "txt md nfo srt vtt ass ssa log csv json xml yml yaml"],
   ["page", "bi-file-earmark-richtext", "html htm mhtml"],
 ];
-const NAMES = { jpg: "JPEG", tif: "TIFF", htm: "HTML", "7z": "7-Zip", gz: "Gzip", md: "Markdown", txt: "Plain" };
+const NAMES = { jpg: "JPEG", tif: "TIFF", htm: "HTML", "7z": "7-Zip", gz: "Gzip", md: "Markdown", txt: "Plain", tar: "Tar" };
 const OWN = {
   doc: ["Word document", "bi-file-earmark-word"], docx: ["Word document", "bi-file-earmark-word"],
   xls: ["Excel spreadsheet", "bi-file-earmark-excel"], xlsx: ["Excel spreadsheet", "bi-file-earmark-excel"],
@@ -106,24 +107,30 @@ function go(step) {
   if (at + step >= 0 && at + step < list.length) show(at + step);
 }
 
-/** Its clips (as its tile plays them), else its picture, else its kind's icon. */
+/** Its clips (as its tile plays them), else its picture, else its kind's icon (an archive's that can't be
+ * opened, and why). */
 function draw(it) {
   const src = files.picture(it);
   const video = !noPreview(it);
+  const why = files.why(it);
+  const icon = `<i class="bi ${video ? "bi-film" : kindOf(it.name)[1]}" aria-hidden="true"></i>`;
   stage.dataset.idx = it.idx; // (its clips are found by it, as a tile's)
   stage.classList.toggle("plain", !src && !video);
   stage.innerHTML = `<span class="pic">${src ? `<img src="${src}" alt="">`
-    : `<i class="bi ${video ? "bi-film" : kindOf(it.name)[1]}" aria-hidden="true"></i>`}</span>${video ? dotsOf(it) : ""}`;
+    : why ? `<span class="about-cant">${icon}<span class="about-why">Can't be opened: ${esc(why)}</span></span>`
+      : icon}</span>${video ? dotsOf(it) : ""}`;
   if (video) clips.show(stage);
   else clips.stop(); // (another's: a tile's, or the file's before)
 }
 
-/** What the server knows of a picture or a video past its listing, asked for once: shown as it comes. */
+/** What the server knows of a picture or a video past its listing, asked for once (where it knows of it):
+ * shown as it comes. */
 function learn(it) {
-  if (known.has(it.idx) || !(it.preview || /-(image|play)$/.test(kindOf(it.name)[1]))) return;
+  const where = files.aboutOf(it);
+  if (!where || known.has(it.idx) || !(it.preview || /-(image|play)$/.test(kindOf(it.name)[1]))) return;
   known.set(it.idx, {}); // (asked for)
   const picker = files;
-  api(`/jobs/${picker.jobId}/items/${it.idx}/about`).then((said) => {
+  api(where).then((said) => {
     if (files !== picker || !said || typeof said !== "object") return;
     known.set(it.idx, said);
     const shown = files.entry(list[at]);

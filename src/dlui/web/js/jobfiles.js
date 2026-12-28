@@ -3,7 +3,9 @@
 // can't be changed; each kind can be hidden (the eyes: downloaded, deleted, unavailable, chosen, not
 // chosen, with no picture, with no clips); a running job can get a file next (⚡, where the ring would be).
 // The title's first copies the job's link. A file tapped opens: a downloaded one (or the one being
-// downloaded) in the viewer, any other in its own window, what's known of it (about.js); a file is chosen,
+// downloaded) in the viewer, any other in its own window, what's known of it (about.js); an archive as a
+// folder, the download folder's if it's downloaded, else as its list says (inside.js: fetched first, its icon
+// turning as it comes), or, if it can't be, it flashes red, and its window says why; a file is chosen,
 // or not, by its box, its long press (on a touch screen), Ctrl/⌘+click or Space, and Shift+click chooses those
 // from the last one chosen. Files deleted since they were downloaded (by anything: the server sees them go)
 // are marked so, and can be chosen again; closed with changes not saved, it asks first. A finished job's new choice downloads at once. A single file's (curl's, once saved) has nothing
@@ -19,6 +21,7 @@
 import { openAbout } from "./about.js";
 import { ask } from "./ask.js";
 import { openArchive } from "./downloads.js";
+import { openInside } from "./inside.js";
 import {
   address, baseName, current, entryAt, EXTRA, Files, hollow, join, list, modal, modalEl, nameQuery, noPreview, OPENS, openWindow, parentOf, PLAYS,
   plural, put, tiles, UNFOUND,
@@ -57,6 +60,8 @@ const NOW = '<button type="button" class="btn btn-sm now" data-now title="Downlo
 const NOW_CHOSEN = NOW.replaceAll("Download now", "Download its chosen files now"); // (a folder's)
 const BIN = '<button type="button" class="btn btn-sm now bin" data-bin title="Move to the trash" aria-label="Move to the trash"><i class="bi bi-trash3"></i></button>';
 const ROUND = 2 * Math.PI * 8; // the ring's length (its radius: 8 of 20)
+const SPIN = "spinner-border"; // an archive's icon, as its list is fetched
+const FLASH = 600; // ms an archive that can't be opened is red, before its window opens
 /** How much of the ring is left out: none of it, of a file downloaded. */
 const gap = (p) => (ROUND * (1 - p)).toFixed(2);
 const percent = (p) => (p == null ? "Downloading" : `${Math.floor(100 * p)}%`);
@@ -85,6 +90,8 @@ class JobFiles extends Files {
   numbers = new Map(); // its folders', once for all
   fetched = 0; // when its files were last asked for
   later = null; // (again, once RELOAD has passed)
+  opening = null; // {idx}: the archive whose list is being fetched, tapped last
+  cant = new Map(); // idx -> why an archive can't be opened, as the server said
 
   constructor(jobId) {
     super();
@@ -389,15 +396,13 @@ class JobFiles extends Files {
       : `<span class="here${this.job?.title ? "" : " untitled"}">${title}</span>`;
   }
 
-  /** And its tag line: with which tool, from which site, on which profile; and what its listing lacks: where its
-   * limits stopped it ("Listed up to its limit: 100,000 files"), and what it couldn't get at ("1 folder: access
-   * denied"). */
+  /** And its tag line (``via``); and what its listing lacks: where its limits stopped it ("Listed up to its limit:
+   * 100,000 files"), and what it couldn't get at ("1 folder: access denied"). */
   heading() {
     const { job } = this;
     if (!this.shown || !job) return;
     super.heading();
-    const site = job.site ? ` from ${siteBadge(job.site)}` : "";
-    put("#files-via", `with ${toolBadge(job.tool)}${site} on ${proxyBadge(profile(job.proxy))}`);
+    put("#files-via", this.via());
     const cut = Object.entries(job.listing?.cut || {}).map(([limit, n]) => `${n.toLocaleString()} ${CUT[limit] || limit}`);
     const limits = cut.length && `Listed up to its limit${cut.length > 1 ? "s" : ""}: ${cut.join(", ")}`;
     const lacks = [limits, leftOut(job.listing?.left_out)].filter(Boolean).join(" · ");
@@ -405,16 +410,22 @@ class JobFiles extends Files {
     put("#files-cut", lacks && `<i class="bi bi-exclamation-triangle" aria-hidden="true"></i> ${esc(lacks)}`);
   }
 
+  /** Its tag line: with which tool, from which site, on which profile. */
+  via() {
+    const { job } = this;
+    const site = job.site ? ` from ${siteBadge(job.site)}` : "";
+    return `with ${toolBadge(job.tool)}${site} on ${proxyBadge(profile(job.proxy))}`;
+  }
+
   marks(it) {
     const now = this.underWay(it);
-    const there = it.done || now; // (the one being downloaded, as far as it's there)
     return {
       cls: it.done ? " done" : now ? " busy" : it.gone ? " gone" : it.trashed ? " trashed" : it.deleted ? " deleted" : "",
       on: this.chosen.has(it.idx) || now,
       off: it.done || now || it.gone || this.one,
       top: it.done ? BIN : "",
       bottom: now ? this.ring(it) : this.canNow(it) ? NOW : "",
-      ...(there && it.archive ? OPENS : { keys: PLAYS }), // (tapped: the viewer, or its window)
+      ...(it.archive ? { ...OPENS, icon: this.iconOf(it, OPENS.icon) } : { keys: PLAYS }), // (tapped: it opens; the viewer; its window)
       boxed: ' tabindex="-1"', // (a key for it alone: Space on it chooses it, Enter opens it)
       name: this.baseOf(it),
     };
@@ -449,7 +460,10 @@ class JobFiles extends Files {
   /** A file as its copies are asked for (dupes.js): its job's, by its number. */
   copyOf(it) { return { job: this.jobId, idx: it.idx }; }
 
-  icon(it) { return it.duration || it.preview ? "bi-film" : it.archive ? "bi-file-earmark-zip" : "bi-file-earmark"; }
+  icon(it) { return this.iconOf(it, it.duration || it.preview ? "bi-film" : it.archive ? "bi-file-earmark-zip" : "bi-file-earmark"); }
+
+  /** An archive's own icon, but while its list is being fetched. */
+  iconOf(it, icon) { return this.opening?.idx === it.idx ? SPIN : icon; }
 
   where(it) {
     if (!nameQuery()) return "";
@@ -589,21 +603,64 @@ class JobFiles extends Files {
   /** Whether a file opens its own window, tapped: neither downloaded nor being downloaded. */
   aboutable(it) { return !it.folder && !it.up && !it.done && !this.underWay(it); }
 
-  /** A downloaded file plays (the one being downloaded, as far as it's there); any other's window opens,
-   * with those of the others shown whose windows would, to go through. */
+  /** A downloaded file plays (the one being downloaded, as far as it's there); any other's window opens. */
   play(it) {
     if (!this.aboutable(it)) return super.play(it);
+    this.about(it);
+  }
+
+  /** A file's window, with those of the others shown whose windows would be, to go through. */
+  about(it) {
     const shown = tiles.placed().map((idx) => this.entry(idx)).filter((f) => f && this.aboutable(f));
     openAbout(this, shown.map((f) => f.idx), Math.max(0, shown.findIndex((f) => f.idx === it.idx)));
   }
+
+  /** Where the server's asked what's known of a file, for its window. */
+  aboutOf(it) { return `/jobs/${this.jobId}/items/${it.idx}/about`; }
+
+  /** Why an archive can't be opened, if the server said so. */
+  why(it) { return this.cant.get(it.idx) ?? null; }
 
   /** Whether a file can be downloaded now (⚡): one of a job that can, not downloaded, nor being downloaded
    * already, nor gone. */
   canNow(it) { return nowable(this.job) && !it.done && !it.gone && !this.underWay(it); }
 
+  /** A folder opened; an archive too, the download folder's if it's downloaded (or being), else as its list
+   * says (``look``). */
   into(it) {
-    if (it.archive) openArchive(this, it);
-    else super.into(it);
+    if (!it.archive) super.into(it);
+    else if (it.done || this.underWay(it)) openArchive(this, it);
+    else this.look(it);
+  }
+
+  /** An archive not downloaded, as its list says, once that's fetched (its icon turning meanwhile; another
+   * tapped since, that one alone); or, if it can't be, it flashes red, then its window says why. */
+  async look(it) {
+    const was = this.opening;
+    const opening = this.opening = { idx: it.idx };
+    this.update(was ? [was.idx, it.idx] : [it.idx]);
+    let answer = null;
+    try {
+      answer = await api(`/jobs/${this.jobId}/items/${it.idx}/inside`);
+    } catch (e) {
+      if (e.status === 422) this.cant.set(it.idx, e.message);
+      else if (this.opening === opening) toast(e);
+    }
+    if (this.opening !== opening) return;
+    this.opening = null;
+    this.update([it.idx]);
+    if (!this.shown) return;
+    if (answer) {
+      this.cant.delete(it.idx);
+      openInside(this, it, answer);
+    } else if (this.cant.has(it.idx)) {
+      const el = list.querySelector(`[data-idx="${it.idx}"]`);
+      el?.classList.add("cant");
+      setTimeout(() => {
+        el?.classList.remove("cant");
+        if (this.shown && !this.opening) this.about(it);
+      }, FLASH);
+    }
   }
 
   partial(it) { return !it.done; }

@@ -58,7 +58,7 @@ Downloading from the web to a home server, from a phone as easily as from a desk
 
 ## Next
 
-- **3.9:** files shared on cloud storage and file hosts, with cyberdrop-dl; a tab for each profile in the queue, and a filter for all of them; pictures and clips ready before they're asked for; in the file picker, a file tapped opens (one not downloaded: what's known of it, in its own window), and is chosen by its box or a long press.
+- **3.9:** files shared on cloud storage and file hosts, with cyberdrop-dl; a tab for each profile in the queue, and a filter for all of them; pictures and clips ready before they're asked for; in the file picker, a file tapped opens (one not downloaded: what's known of it, in its own window; an archive, as a folder, as its list says, fetched from its start and end: a zip's, a 7z's, a RAR 5's, any of its volumes the same archive), and is chosen by its box or a long press.
 - **Ideas** (nothing promised): per-site proxy rules; a profile's health, and a queue held while it's down; fallback profiles; presets (*Music: m4a, Direct*); subscriptions; a share target, an iOS Shortcut, a bookmarklet; notifications (ntfy, Apprise, a webhook); more tools as plugins (aria2c, spotdl, gdown, wget); cookie files uploaded in Settings.
 
 ## Decisions

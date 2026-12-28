@@ -196,6 +196,23 @@ async def get_about(job_id: str, idx: IndexParam, svc: Svc) -> dict[str, Any]:
     return await svc.manager.pictures.known(job_id, idx)
 
 
+@router.get("/jobs/{job_id}/items/{idx}/inside")
+async def get_inside(
+    job_id: str, idx: IndexParam, svc: Svc, path: str = "", search: str = ""
+) -> dict[str, Any]:
+    """What's in a listed archive that isn't downloaded (any of its volumes: the same archive), as
+    ``GET /files`` lists one in the download folder: a folder of it (``path``; "", its top), or
+    what's found in it and below (``search``): ``path``, ``entries``, ``more``, and ``archive``,
+    what the page is told of it: its ``name`` (its first volume's), whether its list is ``cut``
+    (some of its files aren't listed: a RAR 5's whose quick open block copies its big files'
+    alone), its ``more`` (more files than are listed), and which volume after its last is
+    ``missing``. Its list comes from its site the first time (its start and end, then what those
+    say it's in, as Settings' File ends fetches a file's end, up to its Max; MEGA's only with its
+    switch), and is kept. 422 if it can't be opened (``detail``: why: "a tar has no list of its
+    files"), 404 if there's no such folder in it."""
+    return await svc.manager.insides.listing(job_id, idx, path, search)
+
+
 @router.get("/jobs/{job_id}/items/{idx}/preview/{n}")
 async def get_preview(
     job_id: str, idx: IndexParam, n: Annotated[int, PathParam(ge=0, lt=MOST_CLIPS)], svc: Svc

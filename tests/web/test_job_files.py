@@ -182,6 +182,97 @@ def test_a_pictures_window_shows_what_the_server_knows_of_it(browser):
         assert not page.errors
 
 
+def listed(path: str, *entries: tuple[str, int | None]) -> dict[str, Any]:
+    """An archive's folder, as the server lists it (``entries``: each one's name, and its size;
+    None, a folder's of two files)."""
+    when = "2026-07-01T09:14:00+00:00"
+    said = [
+        {"name": name, "folder": True, "files": 2, "size": 8_200, "modified": when, "saved": None}
+        if size is None
+        else {"name": name, "size": size, "modified": when, "saved": None, "kind": "image"}
+        for name, size in entries
+    ]
+    return {"path": path, "entries": said, "more": False, "archive": {"name": "photos.zip"}}
+
+
+def test_an_archive_tapped_opens_as_its_list_says(browser):
+    """An archive not downloaded, tapped: its icon turns as its list is fetched (and stops, another
+    tapped meanwhile), then it opens as a folder of its own, from its job's files: its folders and
+    files, nothing to choose; a folder of it opened; a file in it tapped, its window says where it
+    is, with nothing to choose, nothing asked of the server; ←/→ go through the others; Backspace,
+    up, then the job's files again, as they were."""
+    files = [Item("a", "photos.zip", size=3_400_000), Item("b", "b.jpg"), Item("c", "more.7z")]
+    top = listed("", ("Day 1", None), ("Cover.jpg", 3_900))
+    day = listed("Day 1", ("IMG_0412.jpg", 4_100), ("IMG_0413.jpg", 4_200))
+    with serve(jobs=[gallery()], items={"done00": files}) as site:
+        page = open_page(browser, site.url, DESKTOP)
+        page.evaluate("() => localStorage.setItem('dlui.files.view', '\"list\"')")
+        held, asked = [], []
+        page.on("request", lambda request: asked.append(request.url))
+        page.route("**/items/*/inside*", held.append)  # (answered as the test lets them)
+        page.click(CARD)
+        says(page, "Save 3 files")
+        page.click(f"{row('more.7z')} .name-clamp")
+        page.wait_for_selector(f"{row('more.7z')} .spinner-border")
+        page.click(f"{row('photos.zip')} .name-clamp")
+        page.wait_for_selector(f"{row('photos.zip')} .spinner-border")
+        assert not page.query_selector(f"{row('more.7z')} .spinner-border")
+        until(page, "(n) => n === 2", len(held))
+        late = listed("", ("other.txt", 1)) | {"archive": {"name": "more.7z"}}
+        held[0].fulfill(json=late)  # (the first's, after another was tapped: nothing comes of it)
+        held[1].fulfill(json=top)
+        page.wait_for_selector("#files-modal[data-window=inside]")
+        until(page, f'() => JSON.stringify(({NAMES})()) === \'["Day 1","Cover.jpg"]\'')
+        assert page.text_content("#files-path .here") == "photos.zip"
+        assert page.is_hidden(f"{row('Cover.jpg')} input") and page.is_hidden("#files-save")
+        page.unroute("**/items/*/inside*")
+        page.route(
+            "**/items/0/inside*",
+            lambda route: route.fulfill(json=day if "Day" in route.request.url else top),
+        )
+        page.click(f"{row('Day 1')} .name-clamp")
+        until(page, f"() => ({NAMES})().includes('IMG_0412.jpg')")
+        page.click(f"{row('IMG_0412.jpg')} .name-clamp")
+        until(page, f"() => ({ABOUT})() === 'IMG_0412.jpg'")
+        facts = page.evaluate(FACTS)
+        assert "photos.zip / Day 1" in facts and "JPEG picture" in facts, facts
+        assert page.is_hidden("#about .about-foot")
+        page.keyboard.press("ArrowRight")
+        until(page, f"() => ({ABOUT})() === 'IMG_0413.jpg'")
+        page.keyboard.press("Escape")
+        until(page, f"() => ({ABOUT})() === null && ({FOCUSED})() === 'IMG_0413.jpg'")
+        page.keyboard.press("Backspace")
+        until(page, f"() => ({NAMES})().includes('Cover.jpg')")
+        page.keyboard.press("Backspace")
+        page.wait_for_selector("#files-modal[data-window=job]")
+        says(page, "Save 3 files")
+        assert not any("/about" in url for url in asked)
+        page.context.close()
+        assert not page.errors
+
+
+def test_an_archive_that_cant_be_opened_flashes_red_then_says_why(browser):
+    """An archive that can't be opened, tapped: it's red a moment, then its window opens, which
+    says why; it can be chosen there, as any file not downloaded."""
+    files = [Item("t", "edits.tar", size=1_600_000_000)]
+    why = {"detail": "a tar has no list of its files"}
+    with serve(jobs=[gallery()], items={"done00": files}) as site:
+        page = open_page(browser, site.url, DESKTOP)
+        page.evaluate("() => localStorage.setItem('dlui.files.view', '\"list\"')")
+        page.route("**/items/0/inside*", lambda route: route.fulfill(status=422, json=why))
+        page.click(CARD)
+        page.click(f"{row('edits.tar')} .name-clamp")
+        page.wait_for_selector(f"{row('edits.tar')}.cant")
+        until(page, f"() => ({ABOUT})() === 'edits.tar'")
+        assert not page.query_selector("#files-list .cant")
+        said = page.text_content("#about .about-stage")
+        assert "Can't be opened: a tar has no list of its files" in said
+        assert "Tar archive" in page.evaluate(FACTS)
+        assert page.is_visible("#about label[for=about-chosen]")
+        page.context.close()
+        assert not page.errors
+
+
 def test_a_jobs_files_and_folders_go_to_the_trash_and_back(browser):
     """🗑 on a job's downloaded file, and on its folder: to the trash, no longer chosen, those of
     the folder left to download neither; each one's Undo puts it back as it was. ⚡ downloads a

@@ -250,6 +250,7 @@ def create_app(settings: Settings | None = None, registry: Registry | None = Non
         manager.copies.folder.compare(peeks)
         manager.pictures.peeks = peeks
         archives = Archives(base, settings.download_dir, manager.files.growing)
+        manager.insides.unpacking = archives.unpacking  # (all that unpacks: so much memory)
         watcher = Watcher(manager)
         svc = app.state.services = Services(
             settings,

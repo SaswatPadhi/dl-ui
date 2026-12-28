@@ -397,8 +397,8 @@ class Archives:
             about["missing"] = archive.missing
         if archive.listing.more:
             about["more"] = unpack.MOST_LISTED
-        entries, more = await asyncio.to_thread(_entries, archive, folder, needle, hidden)
-        return {"entries": entries, "more": more, "archive": about}
+        listed, more = await asyncio.to_thread(entries, folder, needle, hidden, archive.later)
+        return {"entries": listed, "more": more, "archive": about}
 
     async def file(self, rel: str) -> Inside | None:
         """A file in an archive, to be read; None if there's none at ``rel``. A UserError if it has
@@ -427,7 +427,12 @@ def _gb(size: int) -> str:
     return f"{size / (1 << 30):.1f} GB"
 
 
-def _entries(archive: Archive, folder: Folder, needle: str, hidden: bool) -> tuple[Any, bool]:
+def entries(
+    folder: Folder, needle: str, hidden: bool, later: Callable[[Inner], bool] = lambda one: False
+) -> tuple[Any, bool]:
+    """What's in a folder of an archive, or what's found of ``needle`` in it and below, as
+    ``browse`` lists a folder of the disk's; and whether more is found than is listed. ``later``:
+    whether a file isn't there yet (its archive still downloading)."""
     found: list[tuple[dict[str, Any], int]] = []
     needle = needle.casefold()
     more = False
@@ -443,7 +448,7 @@ def _entries(archive: Archive, folder: Folder, needle: str, hidden: bool) -> tup
             if len(found) == browse.SEARCHED and needle:
                 more = True
                 break
-            entry = _folder(name, inner) if inner else _file(archive, name, one)
+            entry = _folder(name, inner) if inner else _file(name, one, later)
             found.append((entry | {"path": sub} if needle else entry, what))
     listed = browse.listed_as(found, browse.HIDDEN * hidden, set())
     if not needle:
@@ -456,10 +461,10 @@ def _folder(name: str, folder: Folder) -> dict[str, Any]:
     return {"name": name, "folder": True, "saved": None, **about}
 
 
-def _file(archive: Archive, name: str, one: Inner | None) -> dict[str, Any]:
+def _file(name: str, one: Inner | None, later: Callable[[Inner], bool]) -> dict[str, Any]:
     assert one
     about = {"size": one.size, "modified": one.modified, "saved": None, "kind": browse.kind(name)}
-    return {"name": name, **about, **({"later": True} if archive.later(one) else {})}
+    return {"name": name, **about, **({"later": True} if later(one) else {})}
 
 
 # --- a file in one --------------------------------------------------------------------------------

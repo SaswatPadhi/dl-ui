@@ -72,6 +72,7 @@ _TOTAL = re.compile(r"^content-range:\s*bytes\s+\d+-\d+/(\d+)", re.I | re.M)
 _FTP_SIZE = re.compile(r"^content-length:\s*(\d+)", re.I | re.M)  # (curl's, of an FTP file's SIZE)
 _TYPE = re.compile(r"^content-type:\s*([^;\s]+)", re.I | re.M)
 _PART = re.compile(r"bytes\s+(\d+)-(\d+)/(\d+)", re.I)  # a part's Content-Range
+_TOO_BIG = 63  # (curl's: more than --max-filesize, as its server said)
 # What a server answers for a video it doesn't send just now (an error's page, a check's): not a
 # video sent whole (Unseekable), which it is for good
 _PAGES = ("text/", "application/json", "application/xml", "application/xhtml")
@@ -583,10 +584,12 @@ async def fetch_part(
     told = ["-w", f"%{{stderr}}\n{said}%{{http_code}} %header{{content-range}}\n"]
     proc = await _curl(media, ctx, "-r", wanted, "--max-filesize", str(most), *told, kind=kind)
     data, err = await _all(proc, most)
-    if proc.returncode:
-        raise _why(proc.returncode, err)
     lines = [line for line in err.decode("latin-1").splitlines() if line.startswith(said)]
     status, _, told = lines[-1][len(said) :].strip().partition(" ") if lines else ("", "", "")
+    if proc.returncode == _TOO_BIG and status == "200":  # (all of it, more than was asked for)
+        raise Unseekable("the file's server sends all of it, not a part")
+    if proc.returncode:
+        raise _why(proc.returncode, err)
     answer = _PART.fullmatch(told.strip()) if status == "206" else None
     if not answer:  # (all of it: 200)
         raise Unseekable("the file's server sends all of it, not a part")
