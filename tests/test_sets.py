@@ -51,8 +51,10 @@ def test_the_best_of_a_set_is_kept():
     # what the pixels rule out is out, whatever the others' aren't known to be
     files = {"a": File(9 * MB, small, True), "b": File(5 * MB, big, True)}
     assert _kept(**files, c=File(5_200_000, None, False)) == "b"
-    # the same, twice: the one of the plainer name
+    # the same, twice: the one of the plainer name (also while one alone has been looked at)
     assert _kept(a=File(MB, big, True, "sun (1).jpg"), b=File(MB, big, True, "sun.jpg")) == "b"
+    twin = File(MB, None, True, "sun.jpg", "bytes")
+    assert _kept(a=File(MB, big, True, "sun (1).jpg", "bytes"), b=twin) == "b"
     assert _kept(a=File(None, None, False, "sun.jpg"), b=File(None, None, False, "Sun!.jpg")) == "a"
 
 

@@ -64,6 +64,15 @@ def sets_of(
     copies of it too, all the same as it, too many to be in ``pairs`` (how alike they are:
     ``overall``); but those said not to be (``apart``: each pair, the lesser first)."""
     groups = groups or {}
+    # The same bytes are the same picture: what's known of one's pixels is known of all of them, so
+    # which of them is kept doesn't turn on which was looked at first
+    pixels = {one.checksum: one.pixels for one in files.values() if one.checksum and one.pixels}
+    files = {
+        key: file._replace(pixels=pixels[file.checksum])
+        if file.pixels is None and file.checksum in pixels
+        else file
+        for key, file in files.items()
+    }
 
     def same(key: str, other: str) -> bool:
         return not apart or (min(key, other), max(key, other)) not in apart
