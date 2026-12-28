@@ -21,6 +21,7 @@ import sys
 import threading
 from collections import Counter
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import pick
@@ -28,13 +29,14 @@ import pytest
 from PIL import Image
 
 from dlui.filehosts.browser import LINE
+from dlui.filehosts.screen import Screen as Kept
 from dlui_browser import desktops, extension, jail, picture, protocol, settings, stun
 from tests.browser.recipes import FORMS, SCRIPTED
 from tests.test_sandbox import ATTEMPT, Echo, jailed, listeners, run  # noqa: F401
 
 for name in ("Xlib", "Xlib.ext"):  # (in the image alone: the display's a stand-in's here)
     sys.modules.setdefault(name, MagicMock())
-from dlui_browser import screen  # noqa: E402
+from dlui_browser import screen, watch  # noqa: E402
 from dlui_browser.__main__ import _typed, line  # noqa: E402
 from dlui_browser.run import Run  # noqa: E402
 
@@ -572,6 +574,204 @@ async def test_a_press_moves_before_clicking_and_writes_hold_each_key(monkeypatc
     await s.open("a")
     first_release = next(i for i, (k, _, _) in enumerate(events) if k == screen.X.KeyRelease)
     assert "sleep" not in [k for k, _, _ in events[:first_release]]
+
+
+# --- its screen, as dl-ui watches it ------------------------------------------------------------
+
+
+def test_what_was_drawn_is_sent_in_the_tiles_it_touched():
+    """As few rectangles of whole tiles as cover them, at the screen's edges no more of it."""
+    assert watch.tiles([(70, 10, 1, 1)], 200, 120) == {(0, 1)}
+    assert watch.boxes({(0, 1)}, 200, 120) == [(64, 0, 64, 64)]
+    every = watch.tiles([(0, 0, 200, 120)], 200, 120)
+    assert len(every) == 8 and watch.boxes(every, 200, 120) == [(0, 0, 200, 120)]
+    # An L: a row of tiles at a time, those alike merged
+    found = watch.tiles([(0, 0, 10, 120), (0, 100, 200, 20)], 200, 120)
+    assert sorted(watch.boxes(found, 200, 120)) == [(0, 0, 64, 64), (0, 64, 200, 56)]
+    assert watch.tiles([(-5, -5, 3, 3), (300, 0, 10, 10), (250, 0, 100, 10)], 200, 120) == set()
+
+
+def test_only_the_tiles_whose_pixels_changed_are_sent():
+    width, height = 128, 64
+    shadow = bytearray(width * height * 4)
+    pixels = bytearray(shadow)
+    pixels[(10 * width + 100) * 4] = 255  # (a pixel of the second tile)
+    found = watch.changed(shadow, bytes(pixels), (0, 0, width, height), width)
+    assert found == {(0, 1)} and shadow == pixels
+    assert watch.changed(shadow, bytes(pixels), (0, 0, width, height), width) == set()
+    everything = watch.changed(shadow, bytes(pixels), (0, 0, width, height), width, True)
+    assert everything == {(0, 0), (0, 1)}
+
+
+def test_a_frame_is_as_dl_ui_reads_it():
+    """dl-ui's half (filehosts/screen.py) puts it on the screen it keeps, as it was."""
+    width, height = 200, 120
+    shown = bytearray(random.Random(3).randbytes(width * height * 4))
+    kept = Kept(Path("/nowhere"), "a1", lambda **message: True)
+    whole = [((0, 0, width, height), watch.cut(shown, (0, 0, width, height), width))]
+    assert len(kept.take(watch.frame((width, height), None, whole)[5:])) == 8  # (all, at first)
+    shown[(70 * width + 70) * 4] ^= 0xFF
+    boxes = [(0, 0, 200, 64), (64, 64, 64, 56)]
+    parts = [(box, watch.cut(shown, box, width)) for box in boxes]
+    said = watch.frame((width, height), (5, 6, True), parts)
+    assert said[:1] == b"F" and struct.unpack("<I", said[1:5])[0] == len(said) - 5
+    assert kept.take(said[5:]) == watch.tiles(boxes, width, height)
+    assert (kept.size, kept.mouse) == ((width, height), (5, 6, True))
+    assert kept.pixels == shown
+    kept.take(watch.frame((width, height), None, [])[5:])
+    assert kept.mouse is None
+
+
+class Drawn:
+    """A display, as a run's Watch has it: its pixels, and what's drawn on it (DAMAGE's word)."""
+
+    def __init__(self, size: tuple[int, int]) -> None:
+        self.size, self.events = size, []
+        self.pixels = bytearray(size[0] * size[1] * 4)
+
+    def draw(self, box: tuple[int, int, int, int], color: bytes) -> None:
+        x, y, w, h = box
+        for row in range(y, y + h):
+            at = (row * self.size[0] + x) * 4
+            self.pixels[at : at + w * 4] = color * w
+        area = SimpleNamespace(x=x, y=y, width=w, height=h)
+        self.events.append(SimpleNamespace(type="drawn", area=area))
+
+    def pending_events(self) -> int:
+        return len(self.events)
+
+    def next_event(self) -> SimpleNamespace:
+        return self.events.pop(0)
+
+    def get_image(self, x: int, y: int, w: int, h: int, *_: object) -> SimpleNamespace:
+        return SimpleNamespace(data=self.part((x, y, w, h)))
+
+    def part(self, box: tuple[int, int, int, int]) -> bytes:
+        return watch.cut(self.pixels, box, self.size[0])
+
+
+def test_what_is_sent_is_firefoxs_window():
+    """Where it was put alone, bars and all: all of it first, then what changes there (not around
+    it), with the mouse while it's on it."""
+    shown, mouse = Drawn((200, 120)), [(5, 5, False)]
+    sent = watch.Watch(":1", lambda: mouse[0], (0, 30, 200, 90))
+    sent.x = sent.root = shown
+    sent.drawn = "drawn"
+    kept = Kept(Path("/nowhere"), "a1", lambda **message: True)
+    shown.draw((0, 0, 200, 120), b"\x10\x20\x30\x00")
+    shown.events.clear()  # (drawn before it's watched: nothing says so)
+    kept.take(sent.look()[5:])
+    assert (kept.size, kept.mouse) == ((200, 90), None)
+    assert kept.pixels == shown.part((0, 30, 200, 90))
+    shown.draw((10, 5, 20, 20), b"\xff\0\0\0")  # (not on it)
+    assert sent.look() is None
+    shown.draw((70, 70, 10, 10), b"\0\0\xff\0")
+    mouse[0] = (75, 55, True)
+    assert kept.take(sent.look()[5:]) == {(0, 1)}
+    assert (kept.size, kept.mouse) == ((200, 90), (75, 25, True))
+    assert kept.pixels == shown.part((0, 30, 200, 90))
+    mouse[0] = (75, 20, False)
+    assert kept.take(sent.look()[5:]) == set() and kept.mouse is None
+
+
+async def test_a_frame_is_sent_once_dl_ui_has_had_the_one_before(tmp_path, monkeypatch):
+    """And none once dl-ui lets go of it: the display's left as it was."""
+    monkeypatch.setattr(watch, "EVERY", 0)
+    looked, closed = [], []
+    sent = watch.Watch(":1", lambda: (0, 0, False), (0, 0, 64, 64))
+    monkeypatch.setattr(sent, "open", lambda: None)
+    monkeypatch.setattr(sent, "close", lambda: closed.append(True))
+    one = b"F" + struct.pack("<I", 1) + b"x"
+    monkeypatch.setattr(sent, "look", lambda: looked.append(1) or one)
+    heard: asyncio.Queue[tuple] = asyncio.Queue()
+
+    async def dl_ui(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        await heard.put((reader, writer))
+
+    path = tmp_path / "a1.screen.sock"
+    server = await asyncio.start_unix_server(dl_ui, str(path))
+    sending = asyncio.create_task(sent.send(str(path)))
+    reader, writer = await asyncio.wait_for(heard.get(), 10)
+    assert await reader.readexactly(6) == b"F\x01\x00\x00\x00x"
+    with pytest.raises(TimeoutError):  # (not before it's had)
+        await asyncio.wait_for(reader.readexactly(1), 0.3)
+    writer.write(watch.GOT)
+    assert await asyncio.wait_for(reader.readexactly(6), 10) == b"F\x01\x00\x00\x00x"
+    writer.close()
+    await asyncio.wait_for(sending, 10)
+    server.close()
+    assert len(looked) == 2 and closed == [True]
+
+
+async def test_its_sent_no_more_once_dl_ui_lets_go_though_nothing_changes(tmp_path, monkeypatch):
+    """(No frame for its letting go to be found by: the display isn't watched on and on.)"""
+    closed = []
+    sent = watch.Watch(":1", lambda: (0, 0, False), (0, 0, 64, 64))
+    monkeypatch.setattr(sent, "open", lambda: None)
+    monkeypatch.setattr(sent, "close", lambda: closed.append(True))
+    frames = iter([b"F" + struct.pack("<I", 1) + b"x"])
+    monkeypatch.setattr(sent, "look", lambda: next(frames, None))
+    heard: asyncio.Queue[tuple] = asyncio.Queue()
+
+    async def dl_ui(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        await heard.put((reader, writer))
+
+    path = tmp_path / "a1.screen.sock"
+    server = await asyncio.start_unix_server(dl_ui, str(path))
+    sending = asyncio.create_task(sent.send(str(path)))
+    reader, writer = await asyncio.wait_for(heard.get(), 10)
+    assert await reader.readexactly(6) == b"F\x01\x00\x00\x00x"
+    writer.write(watch.GOT)
+    await writer.drain()
+    writer.close()
+    await asyncio.wait_for(sending, 10)
+    server.close()
+    assert closed == [True]
+
+
+async def test_a_runs_screen_is_sent_from_its_display_on_and_to_the_last_socket_asked(
+    monkeypatch,
+):
+    """Asked for before its display is there, it waits for that; asked for again, it goes to
+    the new socket alone; and it's sent no more as the run ends. Its mouse is where its screen
+    has it, and what's sent is Firefox's window, where its desktop put it."""
+    began: asyncio.Queue[str] = asyncio.Queue()
+    ended: list[str] = []
+    made: list[Sent] = []
+
+    class Sent:
+        def __init__(self, name: str, mouse, part) -> None:
+            self.mouse, self.part = mouse, part
+            made.append(self)
+
+        async def send(self, path: str) -> None:
+            await began.put(path)
+            try:
+                await asyncio.Event().wait()
+            finally:
+                ended.append(path)
+
+    monkeypatch.setattr("dlui_browser.run.Watch", Sent)
+    one, pointer, _ = a_run()
+    pointer.at = (3, 4)
+    one.watch("/run/dl-ui-browser/first.sock")
+    await asyncio.sleep(0)
+    assert began.empty()  # (no display yet)
+    one._shown.set()
+    assert await asyncio.wait_for(began.get(), 10) == "/run/dl-ui-browser/first.sock"
+    assert made[0].mouse() == (3, 4, False) and made[0].part == one.browser.desktop.window
+    one.watch("/run/dl-ui-browser/second.sock")
+    assert await asyncio.wait_for(began.get(), 10) == "/run/dl-ui-browser/second.sock"
+    await one.unwatch()
+    assert ended == ["/run/dl-ui-browser/first.sock", "/run/dl-ui-browser/second.sock"]
+
+
+def test_where_its_screen_goes_is_a_socket_in_the_shared_folder():
+    message = {"run": "a1", "screen": "a1.screen.sock"}
+    assert protocol.screen(message) == "/run/dl-ui-browser/a1.screen.sock"
+    for wrong in ("../x.sock", "control.sock", "", None, 7, "x" * 65):
+        with pytest.raises(protocol.Wrong):
+            protocol.screen({**message, "screen": wrong})
 
 
 # --- its extension -----------------------------------------------------------------------------

@@ -72,6 +72,14 @@ def order(message: dict, shared: Path = SHARED) -> Order:
     )
 
 
+def screen(message: dict, shared: Path = SHARED) -> str:
+    """Where dl-ui wants a run's screen sent (``watch``): a socket of its, in the shared folder."""
+    sent = message.get("screen")
+    if not isinstance(sent, str) or not _NAME.fullmatch(sent) or sent == CONTROL:
+        raise Wrong(f"screen isn't a socket for it: {sent!r}")
+    return str(shared / sent)
+
+
 def name(message: dict) -> str:
     """The run a message is about."""
     run = message.get("run")

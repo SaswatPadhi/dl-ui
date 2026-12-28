@@ -11,6 +11,7 @@ import queue
 import shutil
 import socket
 import socketserver
+import struct
 import subprocess
 import tempfile
 import threading
@@ -19,7 +20,7 @@ from collections.abc import Iterator
 from pathlib import Path
 
 from tests.browser.hosts import AUTHORITY, HOSTS
-from tests.support.servers import _ProxyState, _Socks5Handler, _Threaded
+from tests.support.servers import _ProxyState, _recv_exact, _Socks5Handler, _Threaded
 
 ROOT = Path(__file__).parents[2]
 EXIT = {"address": "203.0.113.9", "trip": 0.06, "timezone": "Europe/Amsterdam"}
@@ -99,6 +100,58 @@ class Run:
 
     def end(self) -> None:
         self.half.say(do="end", run=self.name)
+
+    @contextlib.contextmanager
+    def watched(self) -> Iterator[Screen]:
+        """Its screen, as dl-ui watches it (``watch``): sent to a socket of dl-ui's, till the
+        block's over."""
+        path = self.half.folder / f"{self.name}.screen.sock"
+        listener = socket.socket(socket.AF_UNIX)
+        listener.bind(str(path))
+        path.chmod(0o666)
+        listener.listen(1)
+        listener.settimeout(60)
+        try:
+            self.half.say(do="watch", run=self.name, screen=path.name)
+            way, _ = listener.accept()
+            with way:
+                way.settimeout(60)
+                yield Screen(way)
+        finally:
+            listener.close()
+            path.unlink()
+
+
+class Screen:
+    """A run's screen, as its container sends it (docs/BROWSER.md, *Its screen*): kept whole."""
+
+    def __init__(self, way: socket.socket) -> None:
+        self.way = way
+        self.size: tuple[int, int] | None = None
+        self.pixels = bytearray()
+        self.mouse: tuple[int, int, bool] | None = None
+
+    def next(self) -> list[tuple[int, int, int, int]]:
+        """The next frame, put on the screen, and said to be had: the parts it changed."""
+        head = _recv_exact(self.way, 5)
+        assert head[:1] == b"F", head
+        body = _recv_exact(self.way, struct.unpack("<I", head[1:])[0])
+        width, height, mx, my, down, count = struct.unpack_from("<HHHHBH", body)
+        if self.size != (width, height):
+            self.size, self.pixels = (width, height), bytearray(width * height * 4)
+        at, parts = 11, []
+        for _ in range(count):
+            x, y, w, h = struct.unpack_from("<HHHH", body, at)
+            at += 8
+            for row in range(h):
+                start = ((y + row) * width + x) * 4
+                self.pixels[start : start + w * 4] = body[at : at + w * 4]
+                at += w * 4
+            parts.append((x, y, w, h))
+        assert at == len(body), (at, len(body))
+        self.mouse = None if mx == 0xFFFF else (mx, my, bool(down))
+        self.way.sendall(b"\x01")
+        return parts
 
 
 class Half:

@@ -167,6 +167,35 @@ def test_a_host_that_has_nothing_to_solve(half, hosts):
     assert ended["link"]["url"] == "https://media.test/files/a0/part1.rar"
 
 
+def test_its_screen_is_sent_as_it_changes_while_dl_ui_watches(half, hosts):
+    """Firefox's window, bars and all, where its desktop put it: all of it first, with its mouse;
+    then what changes, as the recipe presses its button; nothing more once dl-ui lets go of it, and
+    the run goes on to its end."""
+    assert half.hello["watch"] is True
+    steps = [
+        {"name": "slow", "press": "button", "says": r"^slow\s+for free$"},
+        {"wait": r"starts in (?<hours>\d+):(?<minutes>\d+):(?<seconds>\d+)", "alone": True},
+    ]
+    with half.run("https://media.test/alone", {**FORMS, "steps": steps}, hosts.port) as run:
+        desktop = run.next("opened")["desktop"]
+        wide = desktop["screen"][0] - desktop["left"] - desktop["right"]  # (its window)
+        high = desktop["screen"][1] - desktop["top"] - desktop["bottom"]
+        with run.watched() as screen:
+            (whole,) = screen.next()
+            width, height = screen.size
+            assert whole == (0, 0, width, height) and (width, height) == (wide, high)
+            assert screen.mouse and screen.mouse[0] < width and screen.mouse[1] < height
+            pixels = screen.pixels
+            colors = {bytes(pixels[i : i + 3]) for i in range(0, len(pixels), 4 * 1009)}
+            assert len(colors) > 2  # (what Firefox drew, not a screen of one color)
+            run.next("pressed")
+            while not screen.next():  # (its mouse alone, as it goes to the button)
+                pass
+            assert screen.size == (width, height)
+        ended = run.next("ended")
+    assert ended["how"] == "link", ended.get("why")
+
+
 def test_a_file_the_recipe_doesnt_know_is_handed_over_as_asked_for(half, hosts):
     recipe = {"pages": SCRIPTED["pages"], "steps": [{"press": "a.btn-free"}]}
     with half.run("https://media.test/surprise", recipe, hosts.port) as run:

@@ -20,6 +20,7 @@ from dlui_browser import protocol
 from dlui_browser.browser import Browser
 from dlui_browser.picture import png
 from dlui_browser.protocol import Order, Wrong
+from dlui_browser.watch import Watch
 
 log = logging.getLogger(__name__)
 
@@ -51,6 +52,8 @@ class Run:
         self._hands = asyncio.Lock()  # one thing pressed or typed at a time
         self._task: asyncio.Task | None = None
         self._stopped = False
+        self._shown = asyncio.Event()  # its display's there
+        self._watched: asyncio.Task | None = None  # its screen, sent to dl-ui
 
     def say(self, what: str, **more) -> bool:
         return self._say({"say": what, "run": self.order.run, **more})
@@ -69,6 +72,7 @@ class Run:
         except Exception as exc:
             log.exception("run %s", self.order.run)
             ended = {"how": "failed", "why": f"{type(exc).__name__}: {exc}"}
+        await self.unwatch()
         await asyncio.shield(self.browser.wipe())
         lasted = time.monotonic() - began
         log.info("run %s ended after %.0f s: %s", self.order.run, lasted, ended["how"])
@@ -82,6 +86,7 @@ class Run:
     async def _browse(self) -> dict:
         """How it ended, as dl-ui is told (docs/BROWSER.md)."""
         await self.browser.start()
+        self._shown.set()
         await self.browser.screen.open(self.order.link)
         self.say("opened", desktop=dataclasses.asdict(self.browser.desktop))
         # (the last two end only by going wrong)
@@ -207,6 +212,28 @@ class Run:
                 seconds=left,
             ):
                 last = (box, pixels)
+
+    # --- its screen, as dl-ui shows it ------------------------------------------------------------
+
+    def watch(self, path: str) -> None:
+        """Its screen, to dl-ui's socket at ``path``, from its display's first frame on (in place of
+        one it's sent to already)."""
+        if self._watched:
+            self._watched.cancel()
+        self._watched = asyncio.create_task(self._watch(path))
+
+    async def _watch(self, path: str) -> None:
+        await self._shown.wait()
+        if (screen := self.browser.screen) is None:  # (gone again)
+            return
+        mouse = lambda: (*screen.at, screen.pressed)  # noqa: E731
+        await Watch(f":{self.browser.slot}", mouse, self.browser.desktop.window).send(path)
+
+    async def unwatch(self) -> None:
+        """No more of its screen."""
+        if watched := self._watched:
+            watched.cancel()
+            await asyncio.gather(watched, return_exceptions=True)
 
     async def point(self, x: object, y: object, down: bool) -> None:
         """The user's finger, on its picture: never out of it. (After what's typed before.)"""

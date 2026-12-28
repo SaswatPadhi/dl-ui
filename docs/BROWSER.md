@@ -56,7 +56,7 @@ dl-ui listens on `control.sock` in the folder they share, and the browser's cont
 
 | | |
 |---|---|
-| `hello` | First of all: `protocol` (1), `firefox` (162.0.2) and the day it was `built`; `curl`, how `curl_cffi` says hello as that Firefox does; `room`, how many browsers at once there's memory for; `problem`, why nothing works here (`null`: it does) |
+| `hello` | First of all: `protocol` (1), `firefox` (162.0.2) and the day it was `built`; `curl`, how `curl_cffi` says hello as that Firefox does; `room`, how many browsers at once there's memory for; `problem`, why nothing works here (`null`: it does); `watch` (`true`), that it sends a run's screen as dl-ui asks (below: an image from before says nothing of it) |
 | `opened` | The link is being opened, on this `desktop` |
 | `title` | What the page calls the file: `text` |
 | `pressed` | A `step` of the recipe is done: its name |
@@ -80,8 +80,11 @@ dl-ui listens on `control.sock` in the folder they share, and the browser's cont
 | `run` | A new one: its name (`run`); `relay`, the name of its socket in the shared folder (SOCKS5, host names and all); `link`; `exit`, what's known of its profile's: `address`, `timezone`, and `trip`, the seconds there and back; and the host's `recipe` |
 | `point` | The user's finger on the captcha's picture: `x`, `y`, and whether it's `down`. A tap is one that is, and one that isn't |
 | `write` | `text` they typed, into the field they tapped, in place of what's in it: 400 keys at most, ASCII's letters and Enter (`\n`) |
+| `watch` | Its screen, sent to `screen`, the name of a socket of dl-ui's in the shared folder, once its browser is up, for as long as dl-ui keeps that open (another `watch` takes its place) |
 | `end` | That's enough |
 
 What a page made the browser say is the page's word, more or less. The container takes only what it knows of it, and dl-ui should too.
+
+**Its screen** (`watch`): Firefox's window, bars and all, where its desktop has it (where its page said it was came out wrong: the bars in it, and as much of the page's foot cut off). Frames, a frame at a time, each sent once dl-ui has said it has the one before (a byte, `1`), 30 a second at most, and only as something's drawn or the mouse moves. Little-endian: `F`, how many bytes follow (4 bytes); the screen's width and height (2 bytes each); the mouse's x and y (2 bytes each; `0xFFFF`: not known, or not on it) and whether its button's down (1); how many parts follow (2); and each part: its x, y, width and height (2 bytes each), then its pixels, row by row, 4 bytes each (blue, green, red, and one that isn't anything). The first frame has all of the screen; each after it, the 64 px tiles that changed since, as rectangles of them.
 
 </details>

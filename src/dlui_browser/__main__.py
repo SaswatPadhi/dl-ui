@@ -14,7 +14,7 @@ from collections.abc import Coroutine
 from pathlib import Path
 
 from dlui_browser import browser, jail, stun
-from dlui_browser.protocol import CONTROL, CURL, MOST, PROTOCOL, SHARED, Wrong, name, order
+from dlui_browser.protocol import CONTROL, CURL, MOST, PROTOCOL, SHARED, Wrong, name, order, screen
 from dlui_browser.run import Run
 
 log = logging.getLogger("dlui_browser")
@@ -124,6 +124,8 @@ class Driver:
                 self._later(run.point(*spot, message.get("down") is True))
             elif do == "write":
                 self._later(run.write(_typed(message.get("text"))))
+            elif do == "watch":
+                run.watch(screen(message))
             elif do == "end":
                 run.stop()
             else:
@@ -181,7 +183,7 @@ async def main() -> None:
     driver = Driver()
     driver.hears = await stun.serve(driver.seen)
     hello = {"say": "hello", "protocol": PROTOCOL, **browser.version()}
-    hello |= {"curl": CURL, "room": driver.room, "problem": problem}
+    hello |= {"curl": CURL, "room": driver.room, "problem": problem, "watch": True}
     log.info("Firefox %s, for %d at once", hello["firefox"], driver.room)
     serving = asyncio.create_task(driver.serve(hello))
     for told in (signal.SIGTERM, signal.SIGINT):
