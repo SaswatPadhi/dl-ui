@@ -174,6 +174,9 @@ class FileHost(OneFile):
             return True
         if "file" in said:
             return self._begins(said, state, ctx)
+        if "anew" in said:  # (its next runs too, if this one doesn't get it)
+            state.update(ranges=False)
+            return "[file host] its host sent another part than the rest: it starts over"
         if "done" in said:
             path = os.path.normpath(said["done"])
             if os.path.dirname(path) != os.path.normpath(ctx.download_dir / host_folder(ctx.url)):

@@ -20,6 +20,7 @@ A line that starts with NOTE is its own, JSON after it:
 
 - ``{"file": path, "had": 0, "size": 1000, "ranges": true}``: the file comes, to that part
 - ``{"got": 500, "speed": 100}``: twice a second
+- ``{"anew": true}``: its host sent another part of it than the rest: all of it is asked for
 - ``{"done": path}``
 - ``{"dead": why}``: the link isn't one of a file (any more); it takes another
 - ``{"failed": why}``: anything else; the link may do yet
@@ -191,6 +192,7 @@ class Download:
         self.part = self._there()
         self.had = self._size() if spec["resume"] else 0  # bytes of it, before this
         self.got = 0  # and of what came since
+        self.resumes = True  # its host sends the rest of a file, asked for that
         self.out: int | None = None  # the part, open
         self.body: bytes | None = None  # what's sent
         self.curl: Curl | None = None  # as it asks
@@ -241,8 +243,11 @@ class Download:
                 if self.body is not None and answer.status not in (307, 308):
                     self.body, headers = None, plain(headers)  # (a form's answer: looked at)
                 url, headers = sent_on(url, headers, onward)
-            elif answer.status == 416 and self.had:
-                if answer.whole == self.had:  # (all of it had come before)
+            elif self._not_the_rest(answer):
+                if answer.status != 416:
+                    self.resumes = False
+                    note(anew=True)
+                elif answer.whole == self.had:  # (all of it had come before)
                     return self._finish()
                 self.had = 0  # (it starts over)
             else:
@@ -270,7 +275,7 @@ class Download:
             raise self.trouble
         if (answer := self.answer) is None:
             raise Failed("no answer")
-        if answer.onward or (answer.status == 416 and self.had):
+        if answer.onward or self._not_the_rest(answer):
             return answer
         if self.out is None and (self.page or not self._file_comes(answer)):
             why = says(self.page, answer.status)
@@ -278,6 +283,12 @@ class Download:
         if self.out is None:  # (an empty one)
             self._begin(answer)
         return answer
+
+    def _not_the_rest(self, answer: Answer) -> bool:
+        """Whether the rest of what's there was asked for, and it's neither that nor all of the
+        file: there's no more (416), or a part from elsewhere, or that doesn't say from where."""
+        elsewhere = answer.status == 206 and answer.from_ != self.had
+        return bool(self.had) and (elsewhere or answer.status == 416)
 
     @staticmethod
     def _file_comes(answer: Answer) -> bool:
@@ -335,7 +346,7 @@ class Download:
         try:
             assert self.answer
             if self.out is None:
-                if self.answer.onward or (self.answer.status == 416 and self.had):
+                if self.answer.onward or self._not_the_rest(self.answer):
                     self.enough = True
                     return _STOP
                 if not self._file_comes(self.answer):
@@ -359,7 +370,7 @@ class Download:
         if self.curl:
             self.curl.setopt(CurlOpt.VERBOSE, 0)  # (it'd say each piece of it)
         ranges = answer.status == 206 or answer.headers.get("accept-ranges", "").lower() == "bytes"
-        if self.had and (answer.status != 206 or answer.from_ != self.had):
+        if self.had and answer.status != 206:
             self.had, ranges = 0, False  # (all of it is sent again)
         if self.part is None:
             self.folder.mkdir(parents=True, exist_ok=True)
@@ -368,7 +379,7 @@ class Download:
         self.out = os.open(self.part, flags, 0o666)
         os.ftruncate(self.out, self.had)
         size = None if answer.length is None else self.had + answer.length
-        note(file=str(self.part), had=self.had, size=size, ranges=ranges)
+        note(file=str(self.part), had=self.had, size=size, ranges=ranges and self.resumes)
 
     def _named(self, answer: Answer) -> Path:
         spec = self.spec

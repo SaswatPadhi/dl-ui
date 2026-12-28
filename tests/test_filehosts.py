@@ -22,11 +22,12 @@ from typing import Any
 
 import pytest
 
-from dlui.downloaders import default_registry, filehost_run
-from dlui.downloaders.filehost_run import Dead, numbered, safe_name, sent_on
+from dlui.downloaders import JobState, default_registry, filehost_run
+from dlui.downloaders.filehost_run import NOTE, Dead, numbered, safe_name, sent_on
 from dlui.downloaders.matchers import same_key
 from dlui.filehosts import browser
 from dlui.filehosts.hosts import KNOWN, PLUGINS, Hosts
+from dlui.queue.runs import kept_stats
 from tests.support.browser import HEADERS
 from tests.support.servers import HttpProxy, Socks5Proxy, make_payload
 
@@ -447,6 +448,12 @@ class _Handler(http.server.BaseHTTPRequestHandler):
         if what == "/named":
             name = "attachment; filename=\"x\"; filename*=UTF-8''Caf%C3%A9%20%281%29.rar"
             return self.say(200, FILE, Content_Disposition=name)
+        if what in ("/block", "/mute"):  # (its parts: from a block's start; or not a word of where)
+            start = int(at[6:-1]) // 65536 * 65536 if at else 0
+            said = {"Content_Type": "application/x-rar", "Accept_Ranges": "bytes"}
+            if at and what == "/block":
+                said["Content_Range"] = f"bytes {start}-{len(FILE) - 1}/{len(FILE)}"
+            return self.say(206 if at else 200, FILE[start:], **said)
         if what == "/cut":  # (600 KB of it at a time)
             start = int(at[6:-1]) if at else 0
             self.send_response(206 if at else 200)
@@ -674,6 +681,20 @@ def test_what_came_is_kept_for_the_next(fetch, host, tmp_path):
     assert fetch("/named")[0] == 0 and "Café (1).rar" in there(tmp_path)
     assert fetch("/named", name="mine.rar")[0] == 0 and "mine.rar" in there(tmp_path)
     assert fetch("/empty")[0] == 0 and there(tmp_path)["empty.bin"] == 0
+
+
+@pytest.mark.parametrize("path", ["/block", "/mute"])
+def test_another_part_than_the_rest_is_never_taken_for_the_file(fetch, host, tmp_path, path):
+    """All of it is asked for then, in its next runs too, if this one doesn't get it."""
+    (folder := tmp_path / "a.test").mkdir()
+    (folder / "told.rar.0123456789.part").write_bytes(FILE[:700_000])
+    code, said = fetch(path)
+    assert code == 0 and (folder / "told.rar").read_bytes() == FILE
+    assert [dict(headers).get("Range") for _, _, headers, _ in host[1]] == ["bytes=700000-", None]
+    assert said[0] == {"anew": True} and (said[1]["had"], said[1]["ranges"]) == (0, False)
+    tool, state = default_registry().get("filehost"), JobState()
+    tool.parse_line(f"{NOTE}{json.dumps(said[0])}", "out", state, None)
+    assert kept_stats(state.stats) == {"ranges": False}
 
 
 @pytest.mark.parametrize(
