@@ -28,9 +28,19 @@ export const STATUS = {
  * the running tasks' pause stops them. */
 export const lightning = (job) => (job.status === "running" || job.status === "queued") && job.stats?.grab?.length > 0;
 const LIGHTNING = ["bi-lightning-charge-fill", "text-warning", "Paused, getting files now", "warning"];
-/** One that needs the user, for its captcha: counted by itself, waiting for them or as they solve it. */
-export const CAPTCHA = ["bi-puzzle-fill", "text-primary", "Captcha needed", "primary"];
-const statusOf = (job) => (lightning(job) ? LIGHTNING : needsYou(job) ? CAPTCHA : STATUS[job.status] || STATUS.queued);
+// Purple: a host's gate, all that comes before its file does (blue: the file, coming). A captcha, which needs the
+// user, waiting for them or as they solve it.
+const CAPTCHA = ["bi-puzzle-fill", "text-host", "Captcha needed", "host"];
+/** Held back by its host, not the queue (never the queue's gray): one download at a time there, through a profile,
+ * or a wait between two; or by its profile's MEGA transfer quota. */
+const HOST = ["bi-hourglass-split", "text-host", "Host limit", "host"];
+const held = (job) => job.status === "queued" && (job.solve?.state === "line" || job.solve?.state === "wait" || job.quota);
+/** Its browser, at its host's page by itself: opening it, counting down, waiting for the site. */
+const PAGE = ["bi-hourglass-split", "text-host", "At its host's page", "host"];
+const statusOf = (job) => (lightning(job) ? LIGHTNING : needsYou(job) ? CAPTCHA : held(job) ? HOST
+  : job.solve?.state === "going" ? PAGE : STATUS[job.status] || STATUS.queued);
+/** Whether its host holds it, whatever by (its card's purple): counted as stuck, all of them together. */
+export const stuck = (job) => statusOf(job)[3] === "host";
 
 /** Whether a job has come to its end: done, failed or cancelled. */
 const over = (job) => !ACTIVE.has(job.status) && job.status !== "paused";
@@ -127,12 +137,13 @@ function goOn() {
  * its right, how fast it goes, or what goes on as it waits, or when it ended. */
 export function says(job) {
   const s = job.stats || {}, lacks = lacking(job);
-  if (job.status === "running") return [job.solve ? captchaText(job) : step(job), pace(job)];
+  if (job.status === "running") return job.solve ? captchaSays(job, pace(job)) : [step(job), pace(job)];
   if (job.status === "queued" || job.status === "paused") {
     const { state: listing, in_line: later, looking_up: sizing } = job.listing || {};
     const meanwhile = listing === "listing" ? `Listing ${later ? "soon" : "files"}` : sizing ? "Finding sizes" : lacks;
-    if (job.solve) return [captchaText(job), meanwhile];
+    if (job.solve) return captchaSays(job, meanwhile);
     if (lightning(job)) return [`Getting ${count(s.grab.length, "file")} next`, meanwhile];
+    if (job.quota) return ["Quota reached", `Retry${ends(job, here(job.retry_at)) || " soon"}`]; // (its chip says MEGA)
     if (job.status === "paused") return [after(job.why, "paused"), meanwhile];
     if (!job.retry_at) return [placeText(inLine.get(job.id)), meanwhile];
     return [after(job.why || lacks, again(job)), job.why || meanwhile !== lacks ? meanwhile : ""];
@@ -175,18 +186,19 @@ function lacking(job) {
   return [...files, leftOut(job.stats?.left_out)].filter(Boolean).join(", ");
 }
 
-/** What a file host's download says of its captcha: that it needs the user; where it is in line for its host
- * (one at a time through a profile); when its host lets it, past its limit; how its browser gets on; or that
- * there's none to use. */
-function captchaText(job) {
+/** What a file host's download says of its host, at its bar's left and right: that its captcha needs the user;
+ * that it waits for its host's other download (one at a time through a profile), its place in line at the right;
+ * that its host's limit is reached, when it's tried again at the right; how its browser gets on; or that there's
+ * none to use. ``aside``: what's at the right otherwise. */
+function captchaSays(job, aside) {
   const { state: at, place, until, why, phase, picture } = job.solve;
-  if (at === "wait") return `Limit reached; ready${ends(job, here(until)) || " soon"}`;
-  if (at === "off") return why;
-  if (at === "line") return placeText(place);
-  if (at !== "going" || picture != null) return "Captcha needed";
-  if (phase === "sent") return "Waiting for site";
-  if (phase !== "countdown") return "Opening page";
-  return `Countdown${ends(job, Date.now() + (secondsLeft(job) || 0) * 1000, ": ", " till ")}`;
+  if (at === "wait") return ["Bandwidth limit reached", `Retry${ends(job, here(until)) || " soon"}`];
+  if (at === "off") return [why, aside];
+  if (at === "line") return ["Parallel downloads limit reached", place ? placeText(place) : aside];
+  if (at !== "going" || picture != null) return ["Captcha needed", aside];
+  if (phase === "sent") return ["Waiting for site", aside];
+  if (phase !== "countdown") return ["Opening page", aside];
+  return [`Countdown${ends(job, Date.now() + (secondsLeft(job) || 0) * 1000, ": ", " till ")}`, aside];
 }
 
 /** Draw a job's status bar: its status icon, in whose color it is, then what it says. */
@@ -307,8 +319,8 @@ function actions(job) {
   }
   // A file host's browser, while it's open: its screen, watched (inspect.js); with Solve, as they're both of it
   const glass = job.solve?.state === "going" && job.solve.watch ? button("inspect", "bi-window", "Inspect its browser", id) : "";
-  if (needsYou(job)) { // (its icon alone: it's blue, and its bar says what's wanted)
-    return group(glass, `<button type="button" class="btn btn-primary solve" data-action="solve" data-id="${id}"
+  if (needsYou(job)) { // (its icon alone: it's purple, and its bar says what's wanted)
+    return group(glass, `<button type="button" class="btn btn-host solve" data-action="solve" data-id="${id}"
       title="Solve its captcha" aria-label="Solve its captcha" aria-haspopup="dialog"><i class="bi bi-puzzle-fill"
       aria-hidden="true"></i></button>`) + last;
   }

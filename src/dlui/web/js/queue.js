@@ -7,7 +7,7 @@
 
 import { ask } from "./ask.js";
 import {
-  BUTTONS, CAPTCHA, STATUS, changed, drop, lightning, lineUp, nodes, put, render, tick,
+  BUTTONS, STATUS, changed, drop, lightning, lineUp, nodes, put, render, stuck, tick,
 } from "./card.js";
 import { openDownloads } from "./downloads.js";
 import { openInspect } from "./inspect.js";
@@ -52,19 +52,21 @@ function tabButtons(shown = [...state.jobs.values()].filter(inTab)) {
 
 /** How many of ``jobs`` there are of each status, as markup, each in its status icon's color (queued and
  * cancelled: gray, as the rest; paused, a darker yellow, as text): its icon, the number and its word (app.css
- * shows the icon or the word). */
-const WORDS = { captcha: "captcha", running: "running", queued: "queued", paused: "paused", completed: "done", failed: "failed", cancelled: "cancelled" };
+ * shows the icon or the word). Those their host holds (purple: a captcha, a host's limit or wait, MEGA's quota,
+ * its page, a stuck browser) are counted together, as stuck, whatever their status. */
+const WORDS = { stuck: "stuck", running: "running", queued: "queued", paused: "paused", completed: "done", failed: "failed", cancelled: "cancelled" };
+const STUCK = ["bi-exclamation-diamond-fill", "text-host"];
 function countsHtml(jobs) {
   const counts = {};
   for (const job of jobs) {
-    const status = lightning(job) ? "paused" : needsYou(job) ? "captcha" : job.status;
+    const status = lightning(job) ? "paused" : stuck(job) ? "stuck" : job.status;
     counts[status] = (counts[status] || 0) + 1;
   }
   return Object.entries(WORDS).filter(([status]) => counts[status]).map(([status, word]) => {
-    const [icon, color] = status === "captcha" ? CAPTCHA : STATUS[status];
-    const n = counts[status], said = status === "captcha" && n > 1 ? "captchas" : word;
-    return `<span class="count ${status === "paused" ? "text-gold" : color}" title="${n} ${said}"><i class="bi ${icon} ${color}"
-      aria-hidden="true"></i><span class="n">${n}</span><span class="word"> ${said}</span></span>`;
+    const [icon, color] = status === "stuck" ? STUCK : STATUS[status];
+    const n = counts[status];
+    return `<span class="count ${status === "paused" ? "text-gold" : color}" title="${n} ${word}"><i class="bi ${icon} ${color}"
+      aria-hidden="true"></i><span class="n">${n}</span><span class="word"> ${word}</span></span>`;
   }).join(" ");
 }
 
@@ -160,7 +162,7 @@ function tabHtml(id, jobs) {
   const speed = jobs.some((job) => job.status === "running")
     ? `<i class="bi bi-arrow-down" role="img" aria-label="Speed"></i> ${bytes(pace(jobs))}/s` : "Idle";
   const asks = jobs.some((job) => inQueue(job) && needsYou(job))
-    ? ' <i class="bi bi-puzzle-fill text-primary ms-1" role="img" aria-label="Captcha needed" title="Captcha needed"></i>' : "";
+    ? ' <i class="bi bi-puzzle-fill text-host ms-1" role="img" aria-label="Captcha needed" title="Captcha needed"></i>' : "";
   return `${proxyBadge(profile(id))}<span class="pace">${speed}${asks}</span>`;
 }
 
@@ -506,7 +508,8 @@ on("job", ({ job, prev }) => {
   // A new job: on top, in its tab; one hidden: out of the list; one retried through another profile: in its tab;
   // one whose name's known now, say: in the list if it's what's filtered for
   if (!prev || prev.hidden !== job.hidden || prev.proxy !== job.proxy || found(prev) !== found(job)) soon(ORDER);
-  else if (prev.status !== job.status || lightning(prev) !== lightning(job) || needsYou(prev) !== needsYou(job)) soon(HEADER); // it stays where it is
+  else if (prev.status !== job.status || lightning(prev) !== lightning(job) || needsYou(prev) !== needsYou(job)
+    || stuck(prev) !== stuck(job)) soon(HEADER); // it stays where it is
   else soon(TOTALS); // its speed
 });
 on("job_removed", (id) => { // that card alone: the others stay as they are (a menu open in one, say)

@@ -273,8 +273,9 @@ def test_over_the_transfer_quota_from_the_start(client, mega):
 def test_a_profiles_quota_holds_its_mega_downloads_and_clips(client, mega, monkeypatch):
     """Over MEGA's transfer quota on a profile (Direct, here), found as a clip is cut (509, how
     long to wait), its MEGA clips and downloads wait for it, asking MEGA nothing meanwhile: a clip
-    says when to ask again (503, Retry-After), a job until when (Retrying). Checked again, it's
-    asked about one of its files (until when now); once MEGA lets it come, what waited goes on."""
+    says when to ask again (503, Retry-After), a job until when, held by it (``quota``; a paused
+    one isn't). Checked again, it's asked about one of its files (until when now); once MEGA lets
+    it come, what waited goes on."""
     monkeypatch.setattr(previews, "_PIECE", 16 * 1024)
     share = mega.share_folder("Album", {"film.mp4": video(20)})
     mega.quota.add(share.node("film.mp4").handle)  # (its data: 509, 1234 s to wait)
@@ -286,13 +287,14 @@ def test_a_profiles_quota_holds_its_mega_downloads_and_clips(client, mega, monke
     assert clip.status_code == 503, clip.text
     assert 1234 <= int(clip.headers["Retry-After"]) <= 1234 + mega_api.QUOTA_MARGIN + 2
     until = client.get("/api/state").json()["queue"]["mega_quota"]["direct"]
+    assert "quota" not in client.get(f"/api/jobs/{job['id']}").json()  # (paused: nothing holds it)
     asked = len(mega.requests)
     again = client.get(f"{base}/1")
     assert again.status_code == 503 and int(again.headers["Retry-After"]) > 1000
     client.post(f"/api/jobs/{job['id']}/resume")
     time.sleep(1.5)
     waiting = client.get(f"/api/jobs/{job['id']}").json()
-    assert (waiting["status"], waiting["retry_at"]) == ("queued", until), waiting
+    assert (waiting["status"], waiting["retry_at"], waiting.get("quota")) == ("queued", until, True)
     assert len(mega.requests) == asked  # (MEGA not asked: neither for the clip, nor the file)
     still = client.post("/api/proxies/direct/mega-quota/check")
     assert still.status_code == 200 and still.json()["until"] >= until, still.text

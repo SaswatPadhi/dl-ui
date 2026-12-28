@@ -383,7 +383,7 @@ class JobManager:
             waits = tool.quota and job.status == QUEUED
             until = self.quotas.until(job.proxy_id) if waits else None
             if until and until >= (job.retry_at or ""):
-                data |= {"retry_at": until, "why": "Over quota"}
+                data |= {"retry_at": until, "why": "Over quota", "quota": True}
         else:  # (its tool gone: which of them are secret isn't known, so none is shown)
             data["options"] = {key: MASK if value else value for key, value in job.options.items()}
         data["solve"] = self.solving.shown(job)  # its captcha: whose turn, how far (None: none)

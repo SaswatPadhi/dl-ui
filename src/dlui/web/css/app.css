@@ -514,6 +514,20 @@ div.tool-head > .tool-marker { visibility: hidden; }
    (the owner's pick); its own yellow on a dark one. Icons, bars and buttons keep the bright one, but for
    the icon in a card's yellow bar. */
 .text-gold { color: #b8860b; }
+/* A file host's own limit (one at a time, a wait): purple, as Bootstrap makes its colors' shades (5.3) */
+.text-host { color: #6f42c1; }
+.bg-host-subtle { background-color: #e2d9f3 !important; }
+.text-host-emphasis { color: #2c1a4d !important; }
+.border-host-subtle { border-color: #c5b3e6 !important; }
+[data-bs-theme="dark"] .text-host { color: #a98eda; }
+[data-bs-theme="dark"] .bg-host-subtle { background-color: #160d27 !important; }
+[data-bs-theme="dark"] .text-host-emphasis { color: #a98eda !important; }
+[data-bs-theme="dark"] .border-host-subtle { border-color: #432874 !important; }
+.btn-host { --bs-btn-color: #fff; --bs-btn-bg: #6f42c1; --bs-btn-border-color: #6f42c1; --bs-btn-hover-color: #fff;
+  --bs-btn-hover-bg: #5e38a4; --bs-btn-hover-border-color: #59359a; --bs-btn-focus-shadow-rgb: 133, 94, 202;
+  --bs-btn-active-color: #fff; --bs-btn-active-bg: #59359a; --bs-btn-active-border-color: #533291;
+  --bs-btn-active-shadow: inset 0 3px 5px rgba(0, 0, 0, 0.125); --bs-btn-disabled-color: #fff;
+  --bs-btn-disabled-bg: #6f42c1; --bs-btn-disabled-border-color: #6f42c1; }
 [data-bs-theme="dark"] .text-gold { color: var(--bs-warning); }
 .job :is(.stats, .aside):empty { display: none; } /* (a job's not listed yet; a bar with no more to say): no gap for it */
 .job .badge { font-size: .7rem; }

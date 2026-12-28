@@ -106,7 +106,7 @@ function renderProxies() {
   $("#proxy-list").innerHTML = state.proxies.profiles.map((p) => {
     const star = p.id === state.proxies.default;
     const busy = testing.has(p.id);
-    const quota = held[p.id] ? `<div class="mega-quota text-warning-emphasis">MEGA quota used up until ${esc(clock(held[p.id], true))}
+    const quota = held[p.id] ? `<div class="mega-quota text-host-emphasis">MEGA quota used up until ${esc(clock(held[p.id], true))}
       <button type="button" class="btn btn-link p-0" data-act="mega" title="Check again" aria-label="Check again"><i class="bi bi-arrow-clockwise"></i></button></div>` : "";
     return `<div class="list-group-item proxy-row" data-id="${esc(p.id)}">
       <button type="button" class="btn btn-link star${star ? " on" : ""}" data-act="default"

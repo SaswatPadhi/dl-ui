@@ -143,8 +143,10 @@ def test_captchas_one_after_another(solving: Solving) -> None:
     card = f'.job[data-id="{first}"]'
     page.wait_for_selector(f"{card} .solve")
     assert page.inner_text(f"{card} .foot") == "Captcha needed"
-    assert page.inner_text(f'.job[data-id="{third}"] .foot') == "#2 in line"
-    assert "2 captchas" in page.inner_text("#queue-counts").replace("\n", " ")
+    line = f'.job[data-id="{third}"]'  # (behind the first, at its host)
+    assert page.inner_text(f"{line} .says") == "Parallel downloads limit reached"
+    assert page.inner_text(f"{line} .aside") == "#2 in line"
+    assert "3 stuck" in page.inner_text("#queue-counts").replace("\n", " ")  # (each, by its host)
     page.tap(f"{card} .solve")
     until(page, ASKS)
     assert page.inner_text("#solve-title") == "a.rar"
@@ -612,7 +614,8 @@ def test_a_page_that_isnt_known_and_a_hosts_wait(solving: Solving) -> None:
     until(page, f"() => !({OPEN})()")
     assert page.inner_text(f'.job[data-id="{failed}"] .says') == "Can't read page"
     card = page.locator(f'.job[data-id="{waits}"]')
-    assert card.locator(".foot").inner_text().startswith("Limit reached; ready at ")
+    assert card.locator(".says").inner_text() == "Bandwidth limit reached"
+    assert card.locator(".aside").inner_text().startswith("Retry at ")
     with page.expect_download() as download:
         page.click(f'.job[data-id="{failed}"] a[download]')
     with zipfile.ZipFile(io.BytesIO(Path(download.value.path()).read_bytes())) as pack:
