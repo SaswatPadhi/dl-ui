@@ -742,27 +742,7 @@ class Unpacking:
                 named = stack.enter_context(files.named())
             argv = ["l", "-slt", "-ba", "-sccUTF-8", "--", named]
             proc = await self._seven(argv, files, password, "an archive's list", _LISTS)
-        assert proc.stdout and proc.stderr
-        reading, errors = _Reading(), asyncio.ensure_future(_start_of(proc.stderr))
-        try:
-            async with asyncio.timeout(_LISTING):
-                while not reading.full and (piece := await proc.stdout.read(PIECE)):
-                    await asyncio.to_thread(reading.feed, piece)
-                if reading.full:
-                    _kill(proc)
-                code, said = await proc.wait(), await errors
-        except TimeoutError:
-            raise Unreadable("This archive takes too long to list") from None
-        finally:
-            errors.cancel()
-            _kill(proc)
-        listing = reading.end()
-        if not listing.files:
-            if b"password" in reading.start + said:
-                raise Locked
-            if code:
-                raise Unreadable("This archive can't be opened")
-        listing.cut = bool(code) and not listing.more
+        listing = await _list_read(proc)
         await asyncio.to_thread(_measured, files, listing)
         return listing
 
@@ -992,6 +972,32 @@ class Unpacking:
                     await waiting
                 finally:
                     self._waiting.remove(waiting)
+
+
+async def _list_read(proc: asyncio.subprocess.Process) -> Listing:
+    """What 7-Zip lists (``l -slt``), as it comes. Raises as ``Unpacking.listed`` does."""
+    assert proc.stdout and proc.stderr
+    reading, errors = _Reading(), asyncio.ensure_future(_start_of(proc.stderr))
+    try:
+        async with asyncio.timeout(_LISTING):
+            while not reading.full and (piece := await proc.stdout.read(PIECE)):
+                await asyncio.to_thread(reading.feed, piece)
+            if reading.full:
+                _kill(proc)
+            code, said = await proc.wait(), await errors
+    except TimeoutError:
+        raise Unreadable("This archive takes too long to list") from None
+    finally:
+        errors.cancel()
+        _kill(proc)
+    listing = reading.end()
+    if not listing.files:
+        if b"password" in reading.start + said:
+            raise Locked
+        if code:
+            raise Unreadable("This archive can't be opened")
+    listing.cut = bool(code) and not listing.more
+    return listing
 
 
 async def _start_of(said: asyncio.StreamReader) -> bytes:
