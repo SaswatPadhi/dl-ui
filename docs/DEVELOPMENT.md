@@ -42,7 +42,7 @@ export PATH="$HOME/7zip/usr/bin:$PATH"
 ```sh
 uv run pytest -n auto                          # all but the page's, offline, on every core
 uv run pytest tests/test_trash.py -k folder    # some of them
-uv run ruff check . && uv run ruff format --check .
+uv run ruff check . && uv run ruff format --check . && uv run ty check
 npm install --no-save eslint @eslint/js && npx eslint src    # the page's code
 ```
 

@@ -81,7 +81,7 @@ class Seen:
     tool: Downloader | None
     pictures: set[str]  # kept: their names
     clips: set[str]
-    trashed: dict[int, tuple[str, str]]
+    trashed: set[int]
     count: int  # each video's clips, as Settings has them
 
 

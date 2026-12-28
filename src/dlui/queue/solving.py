@@ -127,7 +127,7 @@ class Solving:
         self.browser = Browser(self.settings.browser_dir, self._browser_changed)
         self.tools = {tool.id: tool for tool in manager.registry.all() if tool.needs_solving}
         for tool in self.tools.values():
-            tool.browser = self.browser
+            tool.browser = self.browser  # ty: ignore[missing-attribute]
         self._until: dict[Line, str] = {}  # when a host has the next one wait till
         # What's said of each job that waits (None: it waits as any other does)
         self._shown: dict[str, dict[str, Any] | None] = {}

@@ -77,6 +77,7 @@ jobs:
         run: |
           uv run ruff check .
           uv run ruff format --check .
+          uv run ty check
 
       # Integration tests run the real yt-dlp, gallery-dl, megatools, curl and
       # FFmpeg binaries against local test servers (no internet needed); as many at once as

@@ -38,6 +38,7 @@ dev = [
     "pytest-asyncio>=1.0",
     "pytest-xdist>=3.9",
     "ruff>=0.15",
+    "ty>=1.5",
 ]
 
 [build-system]
@@ -47,6 +48,28 @@ build-backend = "hatchling.build"
 # (src/dlui_browser, beside it, is for the browser's image alone)
 [tool.hatch.build.targets.wheel]
 packages = ["src/dlui"]
+
+# For what ruff can't tell: a name that an object or a module doesn't have, arguments that a function
+# doesn't take, an await forgotten. Those alone: what may be None, or of another type, it says of some
+# 270 places, and in each the code knows better.
+[tool.ty.src]
+include = ["src"]
+
+[tool.ty.analysis] # (these are in environments of their own)
+allowed-unresolved-imports = ["cyberdrop_dl.**", "Xlib.**"]
+
+[tool.ty.rules]
+all = "ignore"
+import-not-found = "error"
+invalid-await = "error"
+missing-argument = "error"
+missing-attribute = "error"
+missing-module-member = "error"
+not-callable = "error"
+parameter-already-assigned = "error"
+too-many-positional-arguments = "error"
+unknown-argument = "error"
+unused-coroutine = "error"
 
 [tool.ruff]
 line-length = 100

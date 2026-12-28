@@ -9,6 +9,7 @@ from __future__ import annotations
 import re
 import threading
 from functools import lru_cache
+from typing import Any
 from urllib.parse import parse_qsl, urlencode, urlsplit
 
 from dlui.downloaders.megatools_run import link_id
@@ -54,7 +55,7 @@ def _ytdlp_extractors() -> tuple:
 
 
 @lru_cache(maxsize=4096)
-def _ytdlp_ie(url: str) -> type | None:
+def _ytdlp_ie(url: str) -> Any:
     """yt-dlp's extractor for ``url``, or None."""
     with _lock:
         try:

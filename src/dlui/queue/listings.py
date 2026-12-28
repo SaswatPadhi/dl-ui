@@ -346,7 +346,7 @@ class Listings:
                 rest = await self.store.list_items(job_id)
                 feed.add([item for item in rest if item.size is None and not item.done], end=True)
                 with finding():
-                    await feed.task  # type: ignore[misc]
+                    await feed.task  # ty: ignore[invalid-await]
             elif not looked_up:  # right away, as other jobs' files are listed; while it runs too
                 with finding():
                     work = Lookup(self, job_id, downloader, rank, only).run()

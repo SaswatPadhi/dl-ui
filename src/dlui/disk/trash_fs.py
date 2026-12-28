@@ -170,7 +170,7 @@ def still_written(
                     kept.update(f"{path}/{each}" for each in own)
                     other = other or len(own) < len(files)
                 if left:
-                    each = left.pop()
+                    each = left.pop()  # ty: ignore[missing-attribute]
                     try:
                         inner = safefs.openat2(here, each, _READ)
                     except OSError:  # (gone meanwhile; or not to be read: moved as it is)

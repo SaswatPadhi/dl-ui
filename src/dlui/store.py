@@ -8,7 +8,7 @@ import json
 import os
 import re
 import secrets
-from collections.abc import Awaitable, Callable, Collection, Iterable
+from collections.abc import Awaitable, Callable, Collection, Coroutine, Iterable
 from dataclasses import asdict, dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -134,7 +134,7 @@ class Job:
             data[key] = json.loads(data[key])
         data["hidden"] = bool(data["hidden"])
         job = cls(**data)
-        job.as_read = read
+        job.as_read = read  # ty: ignore[missing-attribute]
         return job
 
     def to_api(self, download_dir: Path, max_files: int | None = 20) -> dict[str, Any]:
@@ -177,7 +177,7 @@ _R = TypeVar("_R")
 
 def _writes(
     method: Callable[Concatenate[Store, str, _P], Awaitable[_R]],
-) -> Callable[Concatenate[Store, str, _P], Awaitable[_R]]:
+) -> Callable[Concatenate[Store, str, _P], Coroutine[Any, Any, _R]]:
     """A method that writes a job's files, the job's id first: those who listen are told as
     they're written (``Store.listen``)."""
 
@@ -227,7 +227,8 @@ class Store:
             if k not in kept
         )
         row = await self.db.fetchone(f"UPDATE jobs SET {sets} WHERE id = :id RETURNING title", data)
-        job.as_read = {key: data[key] for key in _SET_ALONE}  # (saved, or as they were)
+        # (saved, or as they were)
+        job.as_read = {key: data[key] for key in _SET_ALONE}  # ty: ignore[missing-attribute]
         if row and job.title is None and row["title"]:
             job.title = row["title"]
 
@@ -262,7 +263,8 @@ class Store:
             return False
         job.tool, job.options, job.fallback = tool, options, fallback
         job.title, job.listing = title, None
-        job.as_read = {key: data[key] for key in _SET_ALONE}  # (as saved: see save_job)
+        # (as saved: see save_job)
+        job.as_read = {key: data[key] for key in _SET_ALONE}  # ty: ignore[missing-attribute]
         return True
 
     async def set_title(self, job_id: str, title: str | None) -> None:

@@ -75,7 +75,7 @@ class Quotas:
                 continue
             tool, (_, ctx) = self.registry.get(job.tool), await self.commands.context(job)
             try:
-                media = await tool.quota_source(
+                media = await tool.quota_source(  # ty: ignore[missing-attribute]
                     files[0],
                     ctx,
                     lambda argv, job=job, ctx=ctx: self.commands.capture(

@@ -1258,7 +1258,7 @@ class Get:
 def _lines(stream: IO[bytes]) -> Iterator[str]:
     """A stream's lines, ended by "\\n" or "\\r" (curl's progress meter), without their ends."""
     pending = b""
-    while chunk := stream.read1(65536):  # type: ignore[attr-defined]
+    while chunk := stream.read1(65536):  # ty: ignore[missing-attribute]
         pending += chunk
         *lines, pending = re.split(rb"\r\n|\r|\n", pending)
         for raw in lines:
