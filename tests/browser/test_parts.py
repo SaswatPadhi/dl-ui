@@ -163,6 +163,45 @@ def test_desktops_are_drawn_by_how_common_they_are():
     assert {desktops.draw(1, chance).processors for _ in range(20)} == {1}
 
 
+def test_no_desktop_is_drawn_that_fewer_than_1_in_2_15_people_have():
+    """All of it together, its parts' shares multiplied (of everyone's processors, not those
+    here): a rarer one's drawn again."""
+    table = json.loads(desktops.TABLE.read_text())
+
+    def share(desktop: desktops.Desktop) -> float:
+        fonts = next(
+            s for s in table["sets"] if (s["fonts"], s["font"]) == (desktop.fonts, desktop.font)
+        )
+        look = next(look for look in fonts["looks"] if look[:2] == [desktop.kind, desktop.accent])
+        colors = table["accents"][desktop.accent]
+        screen = next(s for s in table["screens"] if tuple(s[:2]) == desktop.screen)
+        count = next(p for p in table["processors"] if p[0] == desktop.processors)
+        part = lambda chances, yes: chances if yes else 1 - chances  # noqa: E731
+        voices = part(table["voices"], desktop.voices) if desktop.fonts.startswith("noble") else 1
+        of = lambda rows, weight: weight / sum(row[-1] for row in rows)  # noqa: E731
+        sets = [[s["share"]] for s in table["sets"]]
+        return (
+            of(sets, fonts["share"])
+            * of(fonts["looks"], look[-1])
+            * of(table["screens"], screen[-1])
+            * part(colors["dark"], desktop.dark)
+            * part(colors["ubuntu"], desktop.ubuntu)
+            * voices
+            * of(table["processors"], count[-1])
+        )
+
+    chance = random.Random(3)
+    drawn = [desktops.draw(4, chance) for _ in range(20_000)]  # (2 of its 6 counts here)
+    assert min(share(desktop) for desktop in drawn) >= 2**-15
+    assert len(set(drawn)) > 500  # (still, two runs are hardly ever alike)
+
+
+def test_a_table_with_no_desktop_common_enough_is_told(monkeypatch):
+    monkeypatch.setattr(desktops, "RARE", 1.0)  # (everyone's alone)
+    with pytest.raises(ValueError):
+        desktops.draw(8, random.Random(1))
+
+
 def test_a_desktops_settings():
     desktop = next(d for d in iter(lambda: desktops.draw(4), None) if d.ubuntu and not d.dark)
     told = desktop.settings("163.0.1")

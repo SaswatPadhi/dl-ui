@@ -7,7 +7,7 @@ How to add it is in [dl-ui's README](../README.md#adding-the-browser); how to bu
 - **No network.** The container has none at all. Firefox's way out is a local socket of dl-ui's, one for each browser, which leads through that download's proxy profile. With dl-ui gone, it leads nowhere.
 - **Jailed,** each in dl-ui's own jail (`src/dlui/jail`), so that browsers on different profiles can't get to each other. (Before Linux 6.12, one that a page has taken over could end another's, and no more than that.)
 - **Mozilla's own Firefox,** its folder as Mozilla ships it. What dl-ui sets is beside it: `policies.json`, and each run's profile.
-- **As any other.** Each is on a real Linux desktop, drawn by how common it is. What a page can't see is switched off; what it can see is as Mozilla ships it, which the tests compare.
+- **As any other.** Each is on a real Linux desktop, drawn by how common it is, but never one that fewer than 1 in 2^15 people have, all of it together (its screen, fonts, colors, panels, processors and voices: their shares multiplied). What a page can't see is switched off; what it can see is as Mozilla ships it, which the tests compare.
 - **For Intel and AMD alone.** On ARM, a page can tell the processor by its arithmetic, and hardly anyone browses with Firefox there.
 
 ## Recipes

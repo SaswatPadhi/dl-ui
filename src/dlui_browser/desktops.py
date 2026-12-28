@@ -1,7 +1,8 @@
 """The desktop a run's Firefox is on: a real one, drawn by how common it is (``desktops.json``),
-so that two runs look like two people. Everything a page can see of it is so, not said to be:
-its fonts, its colors, its screen, its panel, its processors, its voices. The one thing said is
-whose build of Firefox it is (``Ubuntu;`` in its name).
+so that two runs look like two people, but never one that fewer than 1 in 2^15 people have, all
+of it together (``RARE``). Everything a page can see of it is so, not said to be: its fonts, its
+colors, its screen, its panel, its processors, its voices. The one thing said is whose build of
+Firefox it is (``Ubuntu;`` in its name).
 
 What stays the same in every run (software graphics, the version, x86's arithmetic) is said as
 it is: a made-up one is easier to tell than the truth is to follow.
@@ -13,8 +14,10 @@ import json
 import random
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 TABLE = Path(__file__).with_name("desktops.json")
+RARE = 2**-15  # of people: a desktop fewer have, its parts' shares multiplied, is drawn again
 FONTS = Path("/opt/fonts")  # each set's fontconfig file, <set>.conf (../fonts.sh)
 
 
@@ -72,12 +75,33 @@ class Desktop:
 
 
 def draw(processors: int, chance: random.Random | None = None) -> Desktop:
-    """One, as they come. ``processors``: how many there are here, as it can't have more."""
+    """One, as they come, but none rarer than ``RARE``. ``processors``: how many there are here,
+    as it can't have more."""
     chance = chance or random.SystemRandom()
     table = json.loads(TABLE.read_text())
+    for _ in range(1000):  # (a few in a hundred are drawn again)
+        desktop, share = _drawn(table, processors, chance)
+        if share >= RARE:
+            return desktop
+    raise ValueError("no desktop in its table is common enough")
 
-    def one(of: list, share) -> list | dict:
-        return chance.choices(of, weights=[share(x) for x in of])[0]
+
+def _drawn(table: dict, processors: int, chance: random.Random) -> tuple[Desktop, float]:
+    """One, as it comes, and how many people have it (a share of 1: its parts', multiplied)."""
+    share = 1.0
+
+    def one(of: list, weight) -> Any:
+        nonlocal share
+        weights = [weight(x) for x in of]
+        picked = chance.choices(range(len(of)), weights=weights)[0]
+        share *= weights[picked] / sum(weights)
+        return of[picked]
+
+    def maybe(chances: float) -> bool:
+        nonlocal share
+        yes = chance.random() < chances
+        share *= chances if yes else 1 - chances
+        return yes
 
     fonts = one(table["sets"], lambda s: s["share"])
     kind, accent, _ = one(fonts["looks"], lambda look: look[-1])
@@ -86,19 +110,26 @@ def draw(processors: int, chance: random.Random | None = None) -> Desktop:
     panels = table["panels"]
     panel = panels[older if fonts["fonts"].startswith("jammy") and older in panels else kind]
     width, height, _ = one(table["screens"], lambda screen: screen[-1])
-    enough = [p for p in table["processors"] if p[0] <= processors] or [[max(1, processors), 1]]
-    return Desktop(
+    dark, ubuntu = maybe(colors["dark"]), maybe(colors["ubuntu"])
+    counts = table["processors"]
+    enough = [p for p in counts if p[0] <= processors] or [[max(1, processors), 1]]
+    count = chance.choices(enough, weights=[p[-1] for p in enough])[0]
+    everyone = sum(p[-1] for p in counts) + (0 if count in counts else count[-1])
+    share *= count[-1] / everyone  # (how many people have it: of everyone's, not those here)
+    # 24.04's list of voices is the image's: 22.04's is another, so there it's none
+    voices = fonts["fonts"].startswith("noble") and maybe(table["voices"])
+    desktop = Desktop(
         kind=kind,
         fonts=fonts["fonts"],
         font=fonts["font"],
         accent=accent,
         text=colors["text"],
-        dark=chance.random() < colors["dark"],
-        ubuntu=chance.random() < colors["ubuntu"],
+        dark=dark,
+        ubuntu=ubuntu,
         screen=(width, height),
         **{side: panel.get(side, 0) for side in ("left", "top", "right", "bottom")},
         x11=panel.get("x11", False),
-        processors=one(enough, lambda p: p[-1])[0],
-        # 24.04's list of voices is the image's: 22.04's is another, so there it's none
-        voices=fonts["fonts"].startswith("noble") and chance.random() < table["voices"],
+        processors=count[0],
+        voices=voices,
     )
+    return desktop, share
