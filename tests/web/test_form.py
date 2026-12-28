@@ -134,6 +134,8 @@ def test_a_row_a_link_in_its_tools_color(device, request):
     assert wrapped["lines"][1] - wrapped["lines"][0] < between - 4
     counts = page.inner_text("#tool-counts").split()
     assert counts.count("1") == 5
+    names = page.locator("#tool-counts .tool-count > :first-child").all_inner_texts()
+    assert names == sorted(names)
 
 
 def test_pasted_links_a_row_each_undone_at_once(page):

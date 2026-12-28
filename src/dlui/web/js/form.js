@@ -15,7 +15,7 @@ import { hasLink, LINK, SCHEMES, withScheme } from "./links.js";
 import { openLink, settle } from "./linksheet.js";
 import { inSettings, optionControls } from "./options.js";
 import { ACTIVE, emit, on, profile, proxyBadge, state, toolBadge, toolName } from "./state.js";
-import { $, api, debounce, esc, storage, toast } from "./util.js";
+import { $, api, byName, debounce, esc, storage, toast } from "./util.js";
 
 const KEY = "dlui.form.v1";
 const BOX = "dlui.links.v1"; // the box as it was left: {lines, own: its links' (but their secrets)}
@@ -234,10 +234,10 @@ async function lookForCookies() {
 // read the sign
 const TIMES = '<span class="times" aria-hidden="true"></span><span class="visually-hidden">×</span>';
 
-/** Which tools take the links, each its chip and how many ("yt-dlp ×&thinsp;2": a thin space apart),
- * the links on hover (those Auto hasn't picked one for yet, not yet); how many are left out, as the API
- * has it (in the queue already, or the same as one before it, with the same tool: their rows, noted);
- * and the lines without one. */
+/** Which tools take the links, by their names: each its chip and how many ("yt-dlp ×&thinsp;2": a thin
+ * space apart), the links on hover (those Auto hasn't picked one for yet, not yet); how many are left
+ * out, as the API has it (in the queue already, or the same as one before it, with the same tool: their
+ * rows, noted); and the lines without one. */
 function renderCounts() {
   const { found, other } = parse();
   const rows = [...box.children];
@@ -258,7 +258,8 @@ function renderCounts() {
     }
   });
   const all = (urls) => urls.slice(0, 20).join("\n") + (urls.length > 20 ? `\n… and ${urls.length - 20} more` : "");
-  $("#tool-counts").innerHTML = state.tools.filter((t) => links[t.id]?.length).map((t) =>
+  const used = state.tools.filter((t) => links[t.id]?.length).sort((a, b) => byName(a.name, b.name));
+  $("#tool-counts").innerHTML = used.map((t) =>
     `<span class="tool-count" title="${esc(all(links[t.id]))}">${toolBadge(t.id)}<span class="count">${TIMES}&thinsp;${links[t.id].length}</span></span>`).join("");
   const notes = [out.queued && `${plural(out.queued, "link")} already in the queue`,
     out.repeated && plural(out.repeated, "repeated link"),
