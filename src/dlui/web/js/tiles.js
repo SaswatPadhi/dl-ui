@@ -277,7 +277,8 @@ export function tileList(list, files) {
       else held.abort();
     };
     hold();
-    tiles.get(back)?.focus({ preventScroll: true });
+    // (Search, gone to meanwhile, keeps the focus)
+    if (!document.activeElement?.matches("input:not([type=checkbox])")) tiles.get(back)?.focus({ preventScroll: true });
     return true;
   }
 
@@ -496,10 +497,10 @@ export function tileList(list, files) {
       reach(idx, body.clientHeight / 2);
       tiles.get(idx)?.focus();
     },
-    /** Where a file is in view, for it to be there as it's shown again (show): how far down it is
-     * (``top``), and which it is, then those after it, and before (``idxs``: the first that's still
-     * there takes its place). */
-    spot(idx) {
+    /** Where a file is in view (the first there, unless it's said), for it to be there as it's shown
+     * again (show): how far down it is (``top``), and which it is, then those after it, and before
+     * (``idxs``: the first that's still there takes its place). */
+    spot(idx = firstInView()) {
       const tile = tiles.get(idx);
       const n = placed.indexOf(idx);
       return tile ? { idxs: [...placed.slice(n), ...placed.slice(0, n).reverse()], top: downTo(tile) } : null;

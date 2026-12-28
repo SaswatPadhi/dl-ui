@@ -152,7 +152,7 @@ class Downloads extends FolderFiles {
         $("#files-filter").value = ""; // (a search is for the folder it was typed in)
         return this.list(parentOf(to), { top });
       }
-      this.going = null;
+      this.going = this.spot = null;
       if (!this.failing && !e.unreachable) toast(e);
       this.failing = true;
       return;
@@ -180,14 +180,17 @@ class Downloads extends FolderFiles {
   moveTo(to) { return this.list(to); }
 
   /** Its finds listed, once typing stops a moment. */
-  search() { this.list(this.at, { top: true }).finally(() => this.poll()); }
+  search() {
+    clearTimeout(this.polling); // (it'd be listed by itself meanwhile, and not from its top)
+    this.list(this.at, { top: true }).finally(() => this.poll());
+  }
 
   pause() { return 300; }
 
   /** The trash, a step from here. */
   swap() {
     const files = this.anew();
-    files.was = { query: $("#files-filter").value };
+    files.was = { query: $("#files-filter").value, spot: tiles.spot() };
     stepIn({ kind: this.kind, key: this.at, depth: folderDepth(this.at), back: () => show(files) });
     show(new Trash(files));
   }

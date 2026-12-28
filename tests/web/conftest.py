@@ -345,6 +345,19 @@ TOP = "(sel) => Math.round(document.querySelector(sel)?.getBoundingClientRect().
 AT = f"([sel, top]) => Math.abs(({TOP})(sel) - top) <= 2"
 
 
+# The folder that the file window shows, as its title has it
+HERE = """() => document.querySelector('#files-path :is(.here, .root-now)')?.textContent.trim()"""
+
+
+def into(page: Any, name: str) -> list[Any]:
+    """A folder, far down a list of them, tapped: where it was then (AT's)."""
+    row = f"#files-list .folder-row:has([title='{name}'])"
+    top = scrolled_to(page, row)
+    page.click(f"{row} .name-clamp")
+    until(page, f"(name) => ({HERE})() === name", name)
+    return [row, top]
+
+
 def scrolled_to(page: Any, selector: str) -> int:
     """How far down the window a file is, scrolled to, once the list is as it's searched (drawn from
     its top again, maybe, as its finds come). (Screen by screen, from the top again after the end:

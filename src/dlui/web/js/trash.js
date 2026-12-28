@@ -66,10 +66,10 @@ export class Trash extends FolderFiles {
 
   // --- its places ------------------------------------------------------------------------------
 
-  /** Each place in it is shown anew. */
-  goTo(to) {
+  /** Each place in it is shown anew (as it was left, if it's gone back to: ``was``). */
+  goTo(to, was = { query: "" }) { // (a search is for the folder it was typed in)
     const place = new Trash(this.from, to);
-    place.was = { query: "" }; // (a search is for the folder it was typed in)
+    place.was = was;
     show(place);
   }
 
