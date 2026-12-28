@@ -17,6 +17,9 @@ AWAY = "() => !document.querySelector('#offline-banner').classList.contains('d-n
 # What's said anywhere else of its being out of reach: in a window, a dialog or a toast
 SAID = """() => [...document.querySelectorAll('.modal.show, dialog[open], .toast')]
   .map((el) => el.innerText).filter((text) => /reach|answering/i.test(text))"""
+# Whether the Tasks window has slid down to its place
+IN_PLACE = """() => getComputedStyle(document.querySelector('#tasks-modal .modal-dialog'))
+  .transform === 'none'"""
 
 
 @pytest.fixture
@@ -53,7 +56,8 @@ def test_a_banner_says_so_over_everything(device, request):
     window = "#tasks-modal .modal-content"
     page.click('.navbar [data-bs-target="#tasks-modal"]')
     page.wait_for_selector("#tasks-modal.show")
-    page.clock.run_for(1000)  # (it has faded in)
+    page.clock.run_for(1000)  # (it has faded in, and slid down to its place:)
+    until(page, IN_PLACE)
     top = settled(page, RECT, window)["top"]
     page.context.set_offline(True)
     passes(page, AWAY)

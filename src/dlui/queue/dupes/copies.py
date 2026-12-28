@@ -395,7 +395,7 @@ class Copies:
 
     async def _later(self, job_id: str) -> None:
         # (a tenth of the time, at most: one that downloads thousands of files changes all along)
-        await asyncio.sleep(max(folder.AGAIN_AFTER, 10 * self._took.get(job_id, 0)))
+        await asyncio.sleep(max(folder.AGAIN_AFTER, folder.RESTS * self._took.get(job_id, 0)))
         self._due.pop(job_id, None)
         try:
             await self._gather(job_id)

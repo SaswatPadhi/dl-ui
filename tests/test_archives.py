@@ -10,6 +10,7 @@ import os
 import random
 import shutil
 import struct
+import subprocess
 import tarfile
 import time
 import zipfile
@@ -454,20 +455,25 @@ def test_a_bomb_does_no_more_than_its_asked(settings, registry):
     with serve_app(app) as port:
         unpacking = app.state.services.archives.unpacking
 
-        def ask(path: str, *how: str) -> str:
+        def ask(path: str) -> str:
             url = f"http://127.0.0.1:{port}/api{path}"
-            return asyncio.run(_curl(*how, "-w", "%{http_code}", "-o", os.devnull, url))[-3:]
+            return asyncio.run(_curl("-w", "%{http_code}", "-o", os.devnull, url))[-3:]
 
         assert ask("/files?path=x.zip") == "200"
         for made_of_it in ("/thumbs/x.zip/a.jpg", "/thumbs/x.zip/b.mp4", "/clips/1/x.zip/b.mp4"):
             assert ask(made_of_it) == "404"
             assert not unpacking.kept
-        ask("/files/x.zip/c.txt", "-r", f"{(2 << 30) - 9}-", "--max-time", "0.3")
+        end = ["-r", f"{(2 << 30) - 9}-", f"http://127.0.0.1:{port}/api/files/x.zip/c.txt"]
+        with subprocess.Popen(["curl", "-s", "-o", os.devnull, *end]) as asking:
+            try:
+                wait_until(lambda: unpacking.kept and unpacking.kept[0].far)  # (on its way there)
+            finally:
+                asking.kill()
         [inflater] = unpacking.kept
         wait_until(lambda: inflater.unused)
         far = inflater.far
         time.sleep(0.3)
-        assert far == inflater.far < 2 << 30
+        assert far == inflater.far < (2 << 30) - unpack._STEP  # (it never got there)
 
 
 async def _curl(*args: str) -> str:

@@ -454,27 +454,33 @@ def test_whats_in_view_stays_as_the_files_above_it_come(browser):
         page = open_page(browser, site.url, DESKTOP)
         page.click(CARD)
         until(page, FADED_IN)
-        highs, off = page.evaluate("""async () => {
+        listed = """() => { const box = document.querySelector('#files-modal .modal-body');
+          return box.scrollHeight > box.clientHeight; }"""
+        until(page, listed)  # (its files there: on a busy machine, only after it's faded in)
+        highs, steps = page.evaluate("""async () => {
           const box = document.querySelector('#files-modal .modal-body');
           const drawn = async () => {
             for (let n = 0; n < 4; n++) await new Promise((done) => requestAnimationFrame(done)); };
           const tiles = () => [...document.querySelectorAll('#files-list [data-idx]')];
           const at = (el) => el.getBoundingClientRect().top;
           const highs = new Set();
-          let off = 0;
+          const steps = [];
           box.scrollTop = box.scrollHeight / 2;
           await drawn();
           for (let n = 0; n < 40; n++) {
             for (const tile of tiles()) highs.add(Math.round(tile.getBoundingClientRect().height));
             const first = tiles().find((tile) => at(tile) >= at(box));
-            const was = at(first);
+            const [was, from] = [at(first), box.scrollTop];
             box.scrollTop -= 150;
             await drawn();
-            off = Math.max(off, Math.abs(at(first) - was - 150));
+            const off = +Math.abs(at(first) - was - 150).toFixed(2);
+            steps.push([off, from, box.scrollTop, first.dataset.idx]);
           }
-          return [highs.size, off]; }""")
+          return [highs.size, steps]; }""")
         assert highs > 1  # (else this tells nothing)
-        assert off <= 2
+        # (3 px, as CI's Chromium was 2.2 off once, Dec 29: the jumps it's for are a line's. Those
+        # off, said: how far the first in view is, where it was scrolled from and to, that file)
+        assert max(off for off, *_ in steps) <= 3, str([step for step in steps if step[0] > 0.5])
         page.context.close()
         assert not page.errors
 

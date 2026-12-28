@@ -29,7 +29,7 @@ from dlui.jail.runner import run_process
 from dlui.jail.sandbox import Jail
 from dlui.queue import dispatcher, runs
 from dlui.store import Store
-from tests.conftest import wait_job, wait_listed, wait_until
+from tests.conftest import wait_job, wait_listed, wait_retry, wait_until
 from tests.support.dummy import Dummy
 
 # A tool that ignores SIGTERM, with a child process of its own (as yt-dlp has ffmpeg).
@@ -688,17 +688,11 @@ def test_links_on_one_line(client):
 
 def test_retry_now_a_job_waiting_to_be_retried(client):
     job = add(client, "dummy", options={"fail": "HTTP Error 503: Service Unavailable"})
-    for _ in range(100):
-        if (job := client.get(f"/api/jobs/{job['id']}").json())["retry_at"]:
-            break
-        time.sleep(0.05)
+    job = wait_retry(client, job["id"])
     assert job["status"] == "queued" and job["attempts"] == 1
     res = client.post(f"/api/jobs/{job['id']}/retry")
     assert res.status_code == 200 and res.json()["retry_at"] is None
-    for _ in range(100):  # it ran again at once, and failed again
-        if (job := client.get(f"/api/jobs/{job['id']}").json())["retry_at"]:
-            break
-        time.sleep(0.05)
+    job = wait_retry(client, job["id"])  # it ran again at once, and failed again
     assert job["attempts"] == 1 and "503" in job["error"]
 
 
@@ -737,16 +731,9 @@ def test_start_a_waiting_job_next(client):
     assert client.post(f"/api/jobs/{third['id']}/next").status_code == 409  # it runs
     retried = add(client, "dummy", "https://a.b/4", options={"fail": "HTTP Error 503"})
     client.put("/api/settings", json={"max_active": 2})
-    for _ in range(100):
-        if (retried := client.get(f"/api/jobs/{retried['id']}").json())["retry_at"]:
-            break
-        time.sleep(0.05)
+    wait_retry(client, retried["id"])
     assert client.post(f"/api/jobs/{retried['id']}/next").json()["retry_at"] is None
-    for _ in range(100):  # it ran again at once, and failed again
-        if (retried := client.get(f"/api/jobs/{retried['id']}").json())["retry_at"]:
-            break
-        time.sleep(0.05)
-    assert retried["attempts"] == 2
+    assert wait_retry(client, retried["id"])["attempts"] == 2  # it ran again at once, and failed
 
 
 # --- restarts ------------------------------------------------------------------------------

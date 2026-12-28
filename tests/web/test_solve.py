@@ -482,10 +482,9 @@ def test_what_theyve_done_gets_there_in_order(solving: Solving) -> None:
         page.press("#solve-text", "Enter")
     page.locator(".toast", has_text="No way").wait_for()
     page.press("#solve-text", "Enter")
-    until(page, f"() => {len(slow)} === 0")
     deadline = time.monotonic() + 10
-    while len(hands) < 4:
-        assert time.monotonic() < deadline, hands
+    while slow or len(hands) < 4:  # (each of the way's answers given: the last, the retry's)
+        assert time.monotonic() < deadline, (slow, hands)
         page.wait_for_timeout(50)
     assert hands == ["a", "ab", "abc", "abcd"]
     page.keyboard.press("Escape")

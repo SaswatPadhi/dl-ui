@@ -13,6 +13,7 @@ import shutil
 import socket
 from collections import Counter
 from collections.abc import Iterator
+from pathlib import Path
 
 import pytest
 
@@ -117,10 +118,18 @@ def downloaded(dlui: DlUi, job: dict) -> None:
     assert (done["status"], done["error"]) == ("failed" if lacks else "completed", None), log
     assert not lacks or (done["listing"]["missing"], done["listing"]["failed"]) == (1, 0), log
     assert UNSAID.findall(log) == []
-    files = [path for path in dlui.downloads.rglob("*") if path.is_file()]
-    assert files
-    for path in files:
-        assert UNSAID.findall(path.read_bytes().decode("latin-1")) == [], path
+    for path, said in until(lambda: contents(dlui.downloads), "no files").items():
+        assert UNSAID.findall(said) == [], path
+
+
+def contents(folder: Path) -> dict[Path, str]:
+    """What each file in a folder says; nothing yet if one went as they were read: dl-ui makes
+    pictures and clips of what's downloaded, each written under another name first."""
+    files = [path for path in folder.rglob("*") if path.is_file()]
+    try:
+        return {path: path.read_bytes().decode("latin-1") for path in files}
+    except FileNotFoundError:
+        return {}
 
 
 @pytest.fixture(scope="module", autouse=True)

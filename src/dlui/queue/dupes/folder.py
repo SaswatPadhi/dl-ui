@@ -35,6 +35,7 @@ if TYPE_CHECKING:
 log = logging.getLogger(__name__)
 
 AGAIN_AFTER = 1.0  # s: files are read again once their changes stop for so long (jobs' too)
+RESTS = 10  # times as long as it took: jobs' files gathered, or the sets listed, again, at soonest
 FIRST_WALK = 60.0  # s after dl-ui starts: the download folder's files are compared from then on
 WALK_EVERY = 300.0  # s: it's walked again (for what others put there, or took away)
 PRUNE_EVERY = 86400.0  # s: what's kept that nothing explains, made that long ago, goes (``_sweep``)

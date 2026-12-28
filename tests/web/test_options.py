@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import json
+from typing import Any
 
 import pytest
 
@@ -215,14 +216,22 @@ def test_ftp_tls_is_an_ftp_links_alone(page):
 def test_clips_spread_again_just_after_keys_moved_one(page):
     """Settings' clips: one moved by keys (saved once they stop), then spread again at once (Reset):
     as Reset has them, not moved back by the keys' save, still to come then. One more at once
-    (+), or one dragged: saved once, with the keys' move."""
+    (+), or one dragged: saved once, with the keys' move. (The page's clock held: the keys' save
+    comes only as it's run on, however long a click takes.)"""
+    page.clock.install()
     page.click('[data-bs-target="#settings-modal"]')
     page.click("#pv-track .clip-handle")
+    page.clock.pause_at(page.evaluate("Date.now()") + 1000)
     page.keyboard.press("ArrowRight")
     assert page.get_attribute("#pv-track .clip-handle", "aria-valuenow") == "11"
-    with page.expect_request(lambda r: r.method == "PUT" and "clip_count" in r.post_data):
+
+    def spread(answer: Any) -> bool:
+        return answer.request.method == "PUT" and "clip_count" in answer.request.post_data
+
+    with page.expect_response(spread):
         page.click("#pv-spread")
-    page.wait_for_timeout(900)  # (the keys' save: by now, if it came)
+    page.clock.run_for(900)  # (the keys' save, if it's still to come)
+    page.wait_for_timeout(300)  # (and its answer, which mustn't come)
     places = "async () => (await (await fetch('api/state')).json()).queue.previews.clip_places"
     assert page.evaluate(places) == [0.1, 0.3, 0.5, 0.7, 0.9]
     saves = []
@@ -232,5 +241,6 @@ def test_clips_spread_again_just_after_keys_moved_one(page):
         page.focus("#pv-track .clip-handle")
         page.keyboard.press("ArrowRight")
         page.click(then)
-        page.wait_for_timeout(900)
+        page.clock.run_for(900)
+        page.wait_for_timeout(300)  # (a second save, which mustn't come)
         assert len(saves) == 1

@@ -25,6 +25,7 @@ from dlui.api.common import MOST_AT_ONCE, Route, Svc, Tagged
 from dlui.api.items import Index, Seen, seen_of, shown_item
 from dlui.disk import browse
 from dlui.errors import JobError, UserError
+from dlui.queue.dupes import folder
 from dlui.queue.dupes.copies import Copies
 from dlui.queue.dupes.prints import key_of
 from dlui.services import Services
@@ -238,7 +239,7 @@ class _Sets:
         may have) once RELISTED. But listing them takes a tenth of the time, at most: as tens of
         thousands of files are fingerprinted, they change all along."""
         age = time.monotonic() - self.at
-        return age >= 10 * self.took and (age >= RELISTED or not self.same(copies))
+        return age >= folder.RESTS * self.took and (age >= RELISTED or not self.same(copies))
 
 
 def _as_of(copies: Copies) -> tuple[int, bool, int]:

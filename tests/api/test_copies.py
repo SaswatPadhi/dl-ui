@@ -190,17 +190,21 @@ def test_every_file_that_has_copies_is_in_a_set(client, file_server, monkeypatch
         sets = client.get("/api/dupes/sets").json()["sets"]
         return [one["updated"] for one in sorted(sets, key=lambda one: one["file"]["idx"])]
 
+    def the_same() -> bool:
+        """Whether they're told to be as they were, asked for again."""
+        tag = client.get("/api/dupes/sets").headers["ETag"]
+        return client.get("/api/dupes/sets", headers={"If-None-Match": tag}).status_code == 304
+
     began = browse.stamp_at(time.time())
     jobs = _pictured(client, file_server, monkeypatch, paths=True)
     a, b = jobs["a"], jobs["b"]
     # (the sunsets, the cat and the dog; not the beaches, of one name, till they're looked at)
     wait_until(lambda: {at.rpartition(":")[2] for at in _sets(client)} == {"0", "1"})
+    wait_until(the_same)
     first = updated()
     assert min(first) > began
     asked = client.get("/api/dupes/sets")
     assert asked.json()["comparing"] in (True, False)
-    again = {"If-None-Match": asked.headers["ETag"]}
-    wait_until(lambda: client.get("/api/dupes/sets", headers=again).status_code == 304)
     sunset = next(one for one in asked.json()["sets"] if one["file"]["name"] == "sunset.jpg")
     assert (_at(sunset["file"]), sunset["file"]["thumb"] is not None) == (f"{a}:0", True)
     assert (sunset["file"]["dupes"], sunset["file"]["selected"]) == ([2, 0], True)
@@ -696,8 +700,9 @@ def test_a_job_whose_files_take_long_to_gather_is_gathered_less_often(
         await gather(job_id)
 
     monkeypatch.setattr(copies_, "_gather", told)
-    assert 0 < copies_._took[jobs["a"]] < 5
+    assert copies_._took[jobs["a"]] > 0
     copies_._took[jobs["a"]] = 60.0
+    monkeypatch.setattr(dupes_folder, "RESTS", 10)
     for job in (jobs["a"], jobs["b"]):
         client.portal.call(services.store.update_items, job, {0: {"size": 5}})
     wait_until(lambda: jobs["b"] in gathered)

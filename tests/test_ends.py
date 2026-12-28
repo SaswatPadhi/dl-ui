@@ -411,9 +411,12 @@ def queued(client, url: str) -> dict:
 
 
 def kept(settings, job_id: str) -> list[bytes]:
-    """A job's files' ends, as kept."""
+    """The ends kept for a job's files. Files still being written are skipped: safefs writes each
+    as a temporary ".dlui-..." file and renames it, so one listed may be gone a moment later."""
     folder = settings.previews_dir / job_id / "ends"
-    return [path.read_bytes() for path in folder.iterdir()] if folder.is_dir() else []
+    if not folder.is_dir():
+        return []
+    return [path.read_bytes() for path in folder.iterdir() if not path.name.startswith(".dlui-")]
 
 
 def ranges(file_server) -> list[str]:

@@ -118,19 +118,19 @@ def test_sizes_a_server_never_gives_are_left_after_a_few_tries(client, monkeypat
 def test_a_running_jobs_sizes_are_still_looked_up(client):
     """A job resumed while its sizes are looked up goes on looking them up as it runs (its
     sizes, as its files, come before paused jobs')."""
-    body = {"files": "a,b,c,d", "look_up": True, "delay": "1", "look_delay": "0.1"}
+    body = {"files": "a,b,c,d", "look_up": True, "delay": "5", "look_delay": "0.1"}
     job = client.post(
         "/api/jobs", json={"url": "https://a.b/r", "tool": "dummy", "paused": True, "options": body}
     ).json()[0]
     wait_listed(client, job["id"], looked_up=False)  # sizes still being looked up
     client.post(f"/api/jobs/{job['id']}/resume")
-    for _ in range(200):
+
+    def found() -> bool:
+        """All of them, as it runs."""
         now = client.get(f"/api/jobs/{job['id']}").json()
-        if now["status"] == "running" and now["listing"].get("looked_up"):
-            break  # all found as it runs
-        time.sleep(0.02)
-    else:
-        raise AssertionError(f"its sizes weren't all found as it ran: {now}")
+        return now["status"] == "running" and bool(now["listing"].get("looked_up"))
+
+    wait_until(found)
     sizes = [i["size"] for i in client.get(f"/api/jobs/{job['id']}/items").json()]
     assert sizes[1:] == [1000] * 3  # (the first may be downloaded already: its size on disk)
 

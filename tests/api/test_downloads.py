@@ -77,7 +77,7 @@ def test_the_file_being_downloaded_plays_as_far_as_it_has_it(client, settings, m
     In the download folder too, a partial file is what the name before ``.part`` says."""
     part = settings.download_dir / "dummy" / "a.bin.part"
     monkeypatch.setattr(Dummy, "partial", lambda self, ctx, item, state: str(part))
-    job = add_paused(client, files="a,b", delay="3")  # (on each for 3 s)
+    job = add_paused(client, files="a,b", delay="30")  # (on the first till it's cancelled)
     wait_listed(client, job["id"])
     client.post(f"/api/jobs/{job['id']}/resume")
     for _ in range(200):

@@ -296,10 +296,12 @@ def add(page: Any, n: int = 0, tool: str = "ytdlp") -> str:
 
 def until(page: Any, script: str, arg: Any = None, timeout: float = 5000) -> Any:
     """What ``script`` returns once it's true (the page's policy turns Playwright's own waits for a
-    function down: they run code from a string)."""
+    function down: they run code from a string). If it never is, what the page says is told, and its
+    errors: a test that fails once in a while can be found out by that."""
     waited = 0
     while not (value := page.evaluate(script, arg)):
-        assert waited < timeout, f"never: {script}"
+        if waited >= timeout:
+            raise AssertionError(f"never: {script}\n{page.errors}\n{page.inner_text('body')}")
         page.wait_for_timeout(50)
         waited += 50
     return value

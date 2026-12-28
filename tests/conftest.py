@@ -61,6 +61,14 @@ def nothing_unasked(monkeypatch) -> None:
 
 
 @pytest.fixture(autouse=True)
+def duplicates_at_once(monkeypatch) -> None:
+    """Files are compared again, and the sets of copies listed, as soon as they change, not ten
+    times as long after as that took the last time: once a busy machine had been slow for a second,
+    a test waited for over 10."""
+    monkeypatch.setattr(dupes_folder, "RESTS", 0)
+
+
+@pytest.fixture(autouse=True)
 def local_sites(monkeypatch) -> None:
     """The tests' servers, on this machine, stand in for sites: Direct jobs reach them (a test
     of where Direct reaches takes them away)."""

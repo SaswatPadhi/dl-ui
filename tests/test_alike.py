@@ -305,6 +305,8 @@ def test_sets_of_files_that_are_all_the_same(rules, monkeypatch):
             key = f"p:{p.key}.jpg"
             if rng.random() < 0.1:  # (these look just the same; some are the same bytes as others)
                 p = replace(p, picture=1, width=None, height=None)
+            elif p.checksum and p.width:  # (the same bytes: of the same size)
+                p = replace(p, width=800)
             copies._from_jobs[key] = replace(p, key=key)
             copies._listed[key] = (f"{p.name}.jpg", rng.choice([None, 5, 9]))
             copies._show(key)
