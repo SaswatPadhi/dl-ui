@@ -68,6 +68,9 @@ _PROGRESS = (
 )
 _POSTPROCESS = "%(progress.{status,postprocessor})j"
 _EXPECTED = "%(id)s %(filesize,filesize_approx)s"
+# Where each file of a video comes from (its picture's and its sound's, or its only one)
+_LINK = "{format_id,url,protocol,http_headers}"
+_LINKS = f"%(requested_formats.:.{_LINK})j\t%(.{_LINK})j"
 # yt-dlp saves no file of an extension it doesn't know (it fails the video: "The extracted
 # extension ('v1694136009') is unusual"), and takes one from the end of a link's path, which
 # some sites end with a version or a time (".v1694136009", ".1694136009"). Such a video's is
@@ -362,6 +365,7 @@ class YtDlp(Downloader):
         argv += ["--progress-template", f"download:{_mark(ctx)}{_PROGRESS}"]
         argv += ["--progress-template", f"postprocess:{_mark(ctx, 'pp')}{_POSTPROCESS}"]
         argv += ["--print", f"before_dl:{_mark(ctx, 'size')}{_EXPECTED}"]
+        argv += ["--print", f"before_dl:{_mark(ctx, 'links')}{_LINKS}"]
         argv += ["--no-quiet"]  # (--print alone would quiet it)
         files = str(ctx.job_dir / _FILES)
         argv += ["--print-to-file", "after_move:%(id)s\t%(webpage_url)s\t%(filepath)s", files]
@@ -635,6 +639,10 @@ class YtDlp(Downloader):
         there = writing and safefs.is_file(Path(writing), ctx.download_dir)
         return writing if there and item.key in on else None
 
+    def named(self, path: str, url: str, item: Item | None = None) -> str:
+        """As it's written: a video is listed by its title."""
+        return os.path.basename(path).removesuffix(".part")
+
     def previews(self, item: Item) -> bool:
         return True  # a video, or else what its extraction says
 
@@ -668,20 +676,31 @@ class YtDlp(Downloader):
         if not url.startswith(("http://", "https://")):
             return None
         try:
-            said = {str(k): str(v) for k, v in json.loads(headers).items()}
-        except (ValueError, AttributeError):
-            said = {}
-        # (what its site needs: not what yt-dlp says of itself, dl-ui's own asking for it; nor the
-        # link's password, which the page's link has as its Referer)
-        sent = {k: v for k, v in said.items() if not _ITS_OWN.match(f"{k}: {v}")}
-        if login := _login(ctx.url):
-            sent = _cleaned(sent, login)
-        try:
             length = float(duration)
         except ValueError:  # "NA"
             length = None
-        # (a link's credentials, which yt-dlp keeps in its videos' links: for its server, apart)
-        return Media(without_credentials(url), sent, length, args=credentials_on(url, ctx.url))
+        try:
+            return _media(url, json.loads(headers), ctx, length)
+        except ValueError:
+            return _media(url, None, ctx, length)
+
+    async def file_source(
+        self,
+        item: Item,
+        options: dict[str, Any],
+        ctx: RunContext,
+        run: Callable[[list[str]], Awaitable[str]],
+        state: JobState | None = None,
+    ) -> Media | None:
+        """The file that the run on it is writing, where it has that from: one of its video's (its
+        picture, say: ``.f137.mp4``) or its only one. None if it comes in parts."""
+        on, writing = (state.notes.get("writing") if state else None) or ((), "")
+        links = state.notes.get("links", []) if state and item.key in on else []
+        name = os.path.basename(writing)
+        its = [one for one in links if len(links) == 1 or f".f{one.get('format_id')}." in name]
+        if not its or its[0].get("protocol") not in ("http", "https"):
+            return None
+        return _media(str(its[0].get("url")), its[0].get("http_headers"), ctx)
 
     def asks_with(
         self, item: Item, url: str, ctx: RunContext
@@ -723,6 +742,11 @@ class YtDlp(Downloader):
             video, _, size = line[len(mark) :].rpartition(" ")
             if size.isdigit():  # else "NA"
                 state.notes.setdefault("expected", {})[video] = int(size)
+            return True
+        if line.startswith(mark := _mark(ctx, "links")):
+            several, _, one = line[len(mark) :].partition("\t")
+            with contextlib.suppress(ValueError):
+                state.notes["links"] = json.loads(several) or [json.loads(one)]
             return True
         if line.startswith("[download] Unable to resume"):  # all of the file sent again
             state.update(ranges=False)  # (paused, a file starts over: the card says so)
@@ -923,6 +947,18 @@ def _link(*urls: str) -> list[str]:
     if all(urlsplit(url).username is None for url in urls):
         return ["--", *urls]
     return ["--batch-file", Secret("link.txt", "".join(f"{url}\n" for url in urls))]
+
+
+def _media(url: str, said: Any, ctx: RunContext, length: float | None = None) -> Media:
+    """A file at ``url``, with the headers that yt-dlp asks for it with (``said``): what its site
+    needs, not what yt-dlp says of itself, dl-ui's own asking for it; nor the link's password, which
+    the page's link has as its Referer."""
+    said = said if isinstance(said, dict) else {}
+    sent = {str(k): str(v) for k, v in said.items() if not _ITS_OWN.match(f"{k}: {v}")}
+    if login := _login(ctx.url):
+        sent = _cleaned(sent, login)
+    # (a link's credentials, which yt-dlp keeps in its videos' links: for its server, apart)
+    return Media(without_credentials(url), sent, length, args=credentials_on(url, ctx.url))
 
 
 def _login(url: str) -> str | None:

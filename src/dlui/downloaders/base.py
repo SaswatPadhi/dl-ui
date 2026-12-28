@@ -116,6 +116,10 @@ class Media:
     # curl's options of its own for it, over the job's (an FTP server's: its protocols and TLS;
     # its link's credentials, in a file of their own)
     args: tuple[str, ...] = ()
+    # A file host's: what it's asked for as (``look.headers``), as its download is, not as what's to
+    # come of it would have it; and the fields it's to be sent, by a form (None: not by one)
+    kind: str = ""
+    form: str | None = None
 
 
 @dataclass
@@ -599,17 +603,18 @@ class Downloader:
         options: dict[str, Any],
         ctx: RunContext,
         run: Callable[[list[str]], Awaitable[str]],
+        state: JobState | None = None,
     ) -> Media | None:
-        """Where a listed file that a run is downloading can be fetched from, part by part, as
-        that run asks for it: for its end, fetched beside it (``queue.ends``). None where it
-        can't say. ``run`` is as for ``list_items``."""
+        """Where a listed file can be fetched from, part by part: for what it says of itself, an
+        archive's list of files, or its end as a run downloads it (``queue.ends``; ``state``:
+        that run's, which may say what link it has it from). None where it can't say. ``run`` is
+        as for ``list_items``."""
         return None
 
-    def picture_source(self, item: Item, ctx: RunContext) -> Media | None:
-        """Where a listed picture can be fetched from, part by part, for what it says of itself
-        (``media.about``), by a tool with no ``file_source``: at its listed link, as its picture
-        would be fetched (``asks_with``), where that's the file itself. None where it isn't."""
-        return None
+    def named(self, path: str, url: str, item: Item | None = None) -> str:
+        """The name that the file a run of ``url``'s writes at ``path`` is to have, once it's
+        saved: its listed one (``item``'s), if it has that; else as it's written."""
+        return (item and item.name) or os.path.basename(path)
 
     def listed_source(self, item: Item, link: str = "") -> bool:
         """Whether a file's video (for its clips: ``preview_source``) and picture come from the

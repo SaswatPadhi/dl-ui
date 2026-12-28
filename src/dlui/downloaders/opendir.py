@@ -20,6 +20,7 @@ from dlui.downloaders.base import (
     RATE_LIMIT,
     Details,
     Item,
+    JobState,
     LeftOut,
     Media,
     RunContext,
@@ -244,6 +245,7 @@ class OpenDirectory(ListedFiles):
         options: dict[str, Any],
         ctx: RunContext,
         run: Callable[[list[str]], Awaitable[str]],
+        state: JobState | None = None,
     ) -> Media | None:
         """The file itself, at its link, part by part (a web server's, or an FTP server's: its
         protocols and TLS as the job's), with the job's link's credentials."""

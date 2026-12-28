@@ -892,8 +892,10 @@ def test_dl_ui_started_again_carries_on_with_its_link(settings, registry, file_s
 
 def test_its_file_is_listed_and_played_as_it_comes(client, settings, file_server):
     """Its file, listed as it comes, by the name it'll have (not its part's), plays as far as it's
-    there; saved, it's the same one, downloaded."""
-    whole, file = video(4), file_server.url("/videos/clip.mp4?seconds=4&rate=20000")
+    there, its end fetched beside it, asked for as the file was; saved, it's the same one,
+    downloaded."""
+    whole, file = video(20, index_last=True), file_server.url("/given/clip.mp4?pause=200000")
+    file_server.given["/given/clip.mp4"] = whole
     with StandIn(settings.browser_dir, solved(lambda visit: file)):
         url = file_server.url("/stand/c/clip.mp4.html")
         job = client.post("/api/jobs", json={"url": url}).json()[0]
@@ -904,9 +906,14 @@ def test_its_file_is_listed_and_played_as_it_comes(client, settings, file_server
         items = f"/api/jobs/{job['id']}/items"
         [item] = client.get(items).json()
         assert (item["name"], item["done"]) == ("clip.mp4", False)
-        half = client.get(f"{items}/{item['idx']}/file")
+        url = f"{items}/{item['idx']}/file"
+        half = client.get(url)
         assert (half.status_code, half.headers["content-type"]) == (200, "video/mp4")
         assert 0 < len(half.content) < len(whole) and whole.startswith(half.content)
+        assert client.head(url).headers["x-whole"] == str(len(whole))
+        asked = [h for _, path, h in file_server.requests if path.startswith("/given/")]
+        assert len({(h["User-Agent"], h["Accept"], h["Cookie"]) for h in asked}) == 1
+        file_server.held.set()
         assert wait_job(client, job["id"])["status"] == "completed", log(client, job)
     [saved] = client.get(items).json()
     assert (saved["idx"], saved["done"], saved["size"]) == (item["idx"], True, len(whole))

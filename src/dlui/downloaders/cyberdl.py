@@ -27,6 +27,7 @@ from dlui.downloaders.base import (
     RATE_LIMIT,
     Details,
     Item,
+    JobState,
     LeftOut,
     Media,
     RunContext,
@@ -320,6 +321,7 @@ class Cyberdl(ListedFiles):
         options: dict[str, Any],
         ctx: RunContext,
         run: Callable[[list[str]], Awaitable[str]],
+        state: JobState | None = None,
     ) -> Media | None:
         """The file itself, by its link."""
         if not item.url:

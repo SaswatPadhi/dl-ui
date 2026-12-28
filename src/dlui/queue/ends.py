@@ -62,6 +62,7 @@ class Ends:
         self._fetching: dict[str, asyncio.Task[None]] = {}
         # What an earlier run left (dl-ui stopped as it ran): taken away as the first end is kept
         self._cleared = False
+        self._writing: object = None  # what its tool says it's writing, as it was last looked at
         self._clearing = asyncio.Lock()
         # Set (another in its place) each time it's looked at what its tool is on: there may be
         # more of a file by then, or it's no longer on it
@@ -76,12 +77,21 @@ class Ends:
         end fetched; one it's no longer on (whole, or left) has its end taken away."""
         keys = set(self.on())
         now = time.monotonic()
+        self._turn()
         for key in [key for key in self._seen if key not in keys]:
             self._drop(key)
         for key in keys:
             if now - self._seen.setdefault(key, now) >= AFTER and key not in self._fetching:
                 self._fetching[key] = asyncio.create_task(self._fetch(key))
         self._tell()
+
+    def _turn(self) -> None:
+        """Its tool may be on another file of the same (a video's sound, after its picture): what
+        was kept isn't that one's end."""
+        if (writing := self.run.state.notes.get("writing")) != self._writing:
+            self._writing = writing
+            for key in list(self._seen):
+                self._drop(key)
 
     def tool_ends(self) -> None:
         """Its tool stopped: its files' ends are taken away (fetched again as it runs again)."""
@@ -96,6 +106,7 @@ class Ends:
     async def now(self, key: str) -> bool:
         """Once the end of a file its tool is on is fetched, now if it wasn't yet; or isn't to be.
         False if what says where it is isn't there yet, or its tool left the file meanwhile."""
+        self._turn()
         self._seen.setdefault(key, time.monotonic())
         if not (task := self._fetching.get(key)):
             task = self._fetching[key] = asyncio.create_task(self._fetch(key))
@@ -127,12 +138,18 @@ class Ends:
         tool, ctx = run.tool, run.ctx
         if not (tool and ctx) or (tool.quota and not chosen.ends_quota):
             return None
-        items = await self.manager.store.undone(job.id, {key})
-        item = items[0] if items else Item(key=key, name="")  # (one file, not listed yet: curl's)
+        on = self.on()
+        items = await self.manager.store.undone(job.id, {key, *on})
+        item = next((one for one in items if one.key == key), None)
+        if not item:  # (one not listed yet, curl's; or a video, said by its id and its link)
+            if items or key not in on[:1]:
+                return None
+            item = Item(key=key, name="")
         if not (found := await asyncio.to_thread(tool.partial, ctx, item, run.state)):
             return _LATER
         path = Path(found)
-        kind = ends.group(item.name or path.name)
+        name = tool.named(found, ctx.url, item)
+        kind = ends.group(name)
         if not (kind and getattr(chosen, f"ends_{kind}")):
             return None
         if tool.quota and self.manager.quotas.until(job.proxy_id):
@@ -162,18 +179,21 @@ class Ends:
             lambda argv: self.manager.commands.capture(
                 job.id, argv, ctx, "finding a file's end", quiet=True
             ),
+            run.state,
         )
         if media is None:
             return None
         for _ in range(2):  # (a zip's or 7z's: where its list is, then that)
             asked = part if kind == "archives" else ends.in_blocks(part)
             room = most + ends.BLOCK  # (its block's start comes on top of what Settings lets it be)
-            data, start, total = await previews.fetch_part(media, ctx, asked, room, _AS[kind])
+            data, start, total = await previews.fetch_part(
+                media, ctx, asked, room, media.kind or _AS[kind], patient=True
+            )
             at = start if part.start is None else part.start
             more = await asyncio.to_thread(ends.then, how, read, data[at - start :], at, total)
             if more is None:
                 end = End(self._path(key), start, total, how in ends.NEEDED)
-                return await self._keep(key, item.name or path.name, data, end)
+                return await self._keep(key, name, data, end)
             if (more.stop or total) - (more.start or 0) > most:
                 return None
             part = more

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import json
 import os
 import random
 import subprocess
@@ -18,7 +19,7 @@ from dlui import alike
 from dlui.config import Settings
 from dlui.db import Database
 from dlui.disk import sums
-from dlui.downloaders import Item, Media, RunContext, default_registry
+from dlui.downloaders import Item, JobState, Media, RunContext, default_registry
 from dlui.errors import NoSourceNow, UserError
 from dlui.jail import sandbox
 from dlui.media import previews, thumbs
@@ -27,7 +28,7 @@ from dlui.queue import JobManager, tasks
 from dlui.queue.dupes import copies, fingerprints
 from tests.support.servers import scene, video
 from tests.test_alike import prints
-from tests.units.common import GDL, YT, ctx, flag, runner
+from tests.units.common import GDL, YT, ctx, flag, marked, runner
 
 
 def test_names_with_other_digits_sort_by_their_decimal_ones():
@@ -90,6 +91,34 @@ async def test_where_videos_are_for_previews(tmp_path):
     for link in ("url", "url_transparent"):
         listed = Item("a", "A", data={"_type": link, "url": "https://v/a"})
         assert not YT.listed_source(listed) and YT.listed_link(listed)
+
+
+async def test_a_file_is_fetched_from_where_its_run_has_it(tmp_path):
+    """A part of the file that a run is on: of a video's two, yt-dlp's, that being written (what
+    its site needs, and nothing of yt-dlp's own); gallery-dl's from its run's link, as its listed
+    one may be old by now, or else from that."""
+    c, state = ctx(tmp_path), JobState()
+    video, sound = (
+        {"format_id": f, "url": f"https://v/{f}", "protocol": "https", "http_headers": {"X": f}}
+        for f in ("137", "140")
+    )
+    assert YT.parse_line(
+        marked(f"[dlui-links] {json.dumps([video, sound])}\t{{}}", c), "out", state, c
+    )
+    for writing, media in {
+        "A [a].f137.mp4.part": Media("https://v/137", {"X": "137"}),
+        "A [a].f140.m4a.part": Media("https://v/140", {"X": "140"}),
+        "A [a].f9.mp4.part": None,
+    }.items():
+        state.notes["writing"] = ["a"], f"/dl/{writing}"
+        assert await YT.file_source(Item("a", "A"), {}, c, None, state) == media
+    hls = json.dumps({**video, "protocol": "m3u8_native"})
+    YT.parse_line(marked(f"[dlui-links] []\t{hls}", c), "out", state, c)
+    assert await YT.file_source(Item("a", "A"), {}, c, None, state) is None  # (it comes in parts)
+    item = Item("g/1", "g/1.zip", url="https://g/listed.zip")
+    assert await GDL.file_source(item, {}, c, None) == Media("https://g/listed.zip")
+    GDL.parse_line('[dlui] g/1\t"https://g/now.zip"', "out", state, c)
+    assert await GDL.file_source(item, {}, c, None, state) == Media("https://g/now.zip")
 
 
 def test_pictures_that_cant_be_made(tmp_path, monkeypatch):

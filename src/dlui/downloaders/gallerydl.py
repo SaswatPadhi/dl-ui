@@ -265,7 +265,10 @@ class GalleryDl(Downloader):
         argv = self._shared(options, ctx)
         done, key = str(ctx.job_dir / _DONE), rf"\fE {_KEY} + chr(10)"
         argv += ["--Print-to-file", f"after:{key}", done, "--Print-to-file", f"skip:{key}", done]
-        argv += ["--Print", rf"prepare:\fE '[dlui] ' + {_KEY} + chr(10)"]  # the file it is on
+        # The file it is on, and the link it has it from (a post's text, say, comes by none)
+        link = "std.json.dumps(_url if _url[:4] == 'http' else None)"
+        on = rf"\fE '[dlui] ' + {_KEY} + chr(9) + {link} + chr(10)"
+        argv += ["--Print", f"prepare:{on}"]
         argv += ["--Print", rf"error:\fE '{_FAILED_KEY}' + category + chr(9) + {_KEY} + chr(10)"]
         if cursor := ctx.last.get("cursor"):  # (from where the last run stopped, its site failing)
             argv += ["-o", f"cursor={cursor}"]
@@ -498,19 +501,30 @@ class GalleryDl(Downloader):
     def listed_source(self, item: Item, link: str = "") -> bool:
         return True  # (its listed URL)
 
-    def picture_source(self, item: Item, ctx: RunContext) -> Media | None:
-        """The file itself, at its listed link, with the link's credentials there."""
-        if not (item.url and _web(item.url)):
+    async def file_source(
+        self,
+        item: Item,
+        options: dict[str, Any],
+        ctx: RunContext,
+        run: Callable[[list[str]], Awaitable[str]],
+        state: JobState | None = None,
+    ) -> Media | None:
+        """The file itself, with the link's credentials there: where the run on it has it from,
+        or else at its listed link."""
+        key, url = (state.notes.get("from") if state else None) or (None, None)
+        if not _web(url := url if key == item.key else item.url):
             return None
-        own, headers = self.asks_with(item, item.url, ctx)
-        return Media(item.url, headers, args=own)
+        own, headers = self.asks_with(item, url, ctx)
+        return Media(url, headers, args=own)
 
     def parse_line(
         self, line: str, stream: str, state: JobState, ctx: RunContext
     ) -> bool | str | None:
         if stream == "out" and line.startswith("[dlui] "):
-            key = line[len("[dlui] ") :]
+            key, _, link = line[len("[dlui] ") :].partition("\t")
             state.update(downloading=[key], stage="downloading")
+            with contextlib.suppress(ValueError):
+                state.notes["from"] = key, json.loads(link or "null")
             # What a run before this one left of the file: less of it soon, and it started
             # over (see poll).
             if (had := size_in(_part_file(key, ctx)[0] or "", ctx.download_dir)) is not None:

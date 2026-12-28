@@ -41,7 +41,7 @@ from dlui.errors import OverQuota
 from dlui.jail import sandbox
 from dlui.media.ends import Part
 from dlui.media.unpack import Source
-from dlui.proxies import redact, scrubbed_env
+from dlui.proxies import curl_quoted, redact, scrubbed_env
 
 log = logging.getLogger(__name__)
 
@@ -540,6 +540,8 @@ async def _curl(
         ctx = replace(ctx, cookies=None)
         argv = [find_binary("curl"), "-q", *header_args(media.headers), *side_args(ctx)]
     argv += [*media.args, "--fail", *args]
+    if media.form is not None:
+        argv += ["-K", sandbox.Secret("form.curlrc", f"data-raw = {curl_quoted(media.form)}\n")]
     cookies = ctx.cookies and ctx.cache_dir and sandbox.Beneath(ctx.cache_dir, ctx.cookies)
     jail = sandbox.Jail(to=ctx.reach, read=(cookies,) if cookies else (), what="a video's fetch")
     return await sandbox.spawn(
@@ -553,14 +555,20 @@ async def _curl(
     )
 
 
+# curl's options to wait as long as anything comes, and give up after 30 s of nothing
+_PATIENT = "--max-time 0 --connect-timeout 30 --speed-limit 1 --speed-time 30".split()
+
+
 async def fetch_part(
-    media: Media, ctx: RunContext, part: Part, most: int, kind: str = "video"
+    media: Media, ctx: RunContext, part: Part, most: int, kind: str = "video", patient: bool = False
 ) -> tuple[bytes, int, int]:
     """A part of a remote file (``media``'s), fetched as the relay fetches a video's (``kind``: as
     its page would ask for it): its bytes, where they begin in the file, and how big the file is,
-    as its server says (MEGA's: as it said when asked where the file is). At most ``most`` bytes.
-    Raises OSError saying why if it didn't come whole (Refused, OverQuota: as ``_why`` has it),
-    or Unseekable if its server sends all of the file, not a part."""
+    as its server says (MEGA's: as it said when asked where the file is). At most ``most`` bytes,
+    in 30 s (``patient``: however long they take, while they come). Raises OSError saying why if
+    it didn't come whole (Refused, OverQuota: as ``_why`` has it), or Unseekable if its server
+    sends all of the file, not a part."""
+    wait = _PATIENT if patient else ()
     if media.ctr is not None:  # MEGA's: by its place in the URL, encrypted
         total = media.size or 0
         at = max(0, total - part.last) if part.start is None and part.last else part.start or 0
@@ -568,7 +576,8 @@ async def fetch_part(
         if not 0 <= at <= end < total or end - at + 1 > most:
             raise OSError(f"MEGA's file has no such part, of at most {most} bytes")
         plain = _Decrypted(media.ctr, at)
-        proc = await _curl(media, ctx, *_SAYS_TIME_LEFT, url=f"{media.url}/{plain.first}-{end}")
+        url = f"{media.url}/{plain.first}-{end}"
+        proc = await _curl(media, ctx, *wait, *_SAYS_TIME_LEFT, url=url)
         data, err = await _all(proc, end - plain.first + 1)
         if proc.returncode:
             raise _why(proc.returncode, err)
@@ -581,8 +590,10 @@ async def fetch_part(
     else:
         wanted = f"{part.start}-{'' if part.stop is None else part.stop - 1}"
     said = f"[dlui-part {ctx.token}] "  # (of the run's own: no header can pose as it)
-    told = ["-w", f"%{{stderr}}\n{said}%{{http_code}} %header{{content-range}}\n"]
-    proc = await _curl(media, ctx, "-r", wanted, "--max-filesize", str(most), *told, kind=kind)
+    told = [*wait, "-w", f"%{{stderr}}\n{said}%{{http_code}} %header{{content-range}}\n"]
+    # (with a form, curl says -r to no server)
+    its = ("-r", wanted) if media.form is None else ("-H", f"Range: bytes={wanted}")
+    proc = await _curl(media, ctx, *its, "--max-filesize", str(most), *told, kind=kind)
     data, err = await _all(proc, most)
     lines = [line for line in err.decode("latin-1").splitlines() if line.startswith(said)]
     status, _, told = lines[-1][len(said) :].strip().partition(" ") if lines else ("", "", "")

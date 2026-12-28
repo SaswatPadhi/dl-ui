@@ -14,6 +14,7 @@ import hashlib
 import json
 import os
 import sys
+from collections.abc import Awaitable, Callable
 from dataclasses import replace
 from pathlib import Path
 from typing import Any
@@ -23,6 +24,7 @@ from dlui.downloaders.base import (
     RATE_LIMIT,
     Item,
     JobState,
+    Media,
     Outcome,
     RunContext,
     fit_name,
@@ -79,7 +81,7 @@ class FileHost(OneFile):
         host = KNOWN.of(url)
         return options.get("filename") or (host.file_name(url) if host else None)
 
-    def named(self, path: str, url: str) -> str:
+    def named(self, path: str, url: str, item: Item | None = None) -> str:
         """Its ``<name>.<tag>.part``'s name, once it's whole: ``<name>``."""
         return os.path.basename(path).removesuffix(f".{_tag(url)}.part")
 
@@ -120,6 +122,20 @@ class FileHost(OneFile):
         return safefs.is_file(job_dir / _LINK, job_dir) and _kept(job_dir, via) is not None
 
     # --- downloading ------------------------------------------------------------------------------
+
+    async def file_source(
+        self,
+        item: Item,
+        options: dict[str, Any],
+        ctx: RunContext,
+        run: Callable[[list[str]], Awaitable[str]],
+        state: JobState | None = None,
+    ) -> Media | None:
+        """Its file, as its run downloads it alone (its link may not do for more): at that link,
+        asked for as the browser had it ready, by a form too."""
+        if state is None or item.key != ctx.url or not (link := self.kept_link(ctx)):
+            return None
+        return Media(link["url"], dict(link["headers"]), kind="page", form=link["body"])
 
     def environment(self, ctx: RunContext) -> dict[str, str]:
         return look.ENVIRONMENT

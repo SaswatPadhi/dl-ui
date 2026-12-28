@@ -371,7 +371,7 @@ class _Reader:
                     lambda argv: self.manager.commands.capture(
                         self.job_id, argv, ctx, "finding a file", quiet=True
                     ),
-                ) or tool.picture_source(item, ctx)
+                )
                 if media is None:
                     raise Cant("its site's files can't be fetched a part at a time", lasting=False)
                 found = media

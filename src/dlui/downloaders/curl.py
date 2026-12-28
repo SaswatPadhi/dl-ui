@@ -387,10 +387,6 @@ class OneFile(Downloader):
         path = stats.get("partial")
         return path if isinstance(path, str) and os.path.isabs(path) else None
 
-    def named(self, path: str, url: str) -> str:
-        """The name of the file written at ``path``, once it's saved: as it is."""
-        return os.path.basename(path)
-
     async def list_items(
         self,
         url: str,
@@ -662,6 +658,7 @@ class Curl(OneFile):
         options: dict[str, Any],
         ctx: RunContext,
         run: Callable[[list[str]], Awaitable[str]],
+        state: JobState | None = None,
     ) -> Media | None:
         """Its file, at its link, part by part: from the page its run names (its Referer),
         through the protocols it takes, with the link's credentials."""

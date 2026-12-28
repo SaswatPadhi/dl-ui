@@ -227,7 +227,8 @@ class Files:
         found = await asyncio.to_thread(tool.partial, ctx, item, run.state)
         if not (found and in_folder(found, ctx.download_dir)):
             return None
-        return Downloading(Path(found), item.name, Coming(run.ends, item.key))
+        name = tool.named(found, run.job.url, item)
+        return Downloading(Path(found), name, Coming(run.ends, item.key))
 
     async def place(self, job_id: str, idx: int) -> str:
         """Where a listed file is in the downloads (as they name it): one downloaded, or one being
@@ -277,7 +278,8 @@ class Files:
                 if (at := downloads_path(path, root)) is None:
                     continue
                 item = None if idx is None else await self.store.get_item(run.job.id, idx)
-                name = _name(item.name if item else "", os.path.basename(path))
+                named = self.registry.get(run.job.tool).named(path, run.job.url, item)
+                name = _name(named, os.path.basename(path))
                 found.append((at, name, Coming(run.ends, item and item.key)))
         return found
 

@@ -86,10 +86,10 @@ def policy(media_type: str) -> str:
 
 
 def _ext(name: str) -> str:
-    """A file's extension, as what it is: a partial file's (``.part``, as yt-dlp and gallery-dl
-    write one as they download it), the one before that."""
+    """A file's extension, as what it is: a partial file's (``.part``, or ``.<tag>.part``: see
+    ``partials``), the one before that."""
     stem, ext = os.path.splitext(name)
-    return (os.path.splitext(stem)[1] if ext.lower() == ".part" else ext).lower()
+    return (os.path.splitext(_TAGGED.sub("", stem))[1] if ext.lower() == ".part" else ext).lower()
 
 
 def kind(name: str) -> str | None:
@@ -232,6 +232,7 @@ def resolve(base: Path, rel: str) -> Path | None:
 # (a video's picture and subtitles, to be embedded, are listed: they're whole files)
 # (yt-dlp: utils.prepend_extension, downloader/common.py and fragment.py, postprocessor/; a
 # format id has no spaces, ",", "/", "+", brackets or parentheses: YoutubeDL._sanitize_format)
+_TAGGED = re.compile(r"\.[0-9a-f]{10}$")  # (dl-ui's own mark of whose a partial file is)
 _OWN = re.compile(r"(?:\.part(?:-Frag\d+(?:\.part)?)?|\.ytdl|\.partial\.\d{8}-\d{6})$", re.I)
 _OWN_TAIL = 32  # (its longest name: the end of a name, at most)
 _OWN_HIDDEN = (".dl-ui-held-", ".megatmp.")

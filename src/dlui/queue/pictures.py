@@ -511,7 +511,7 @@ class Pictures:
             lambda argv: self.commands.capture(
                 job.id, argv, ctx, "finding a file", quiet=True, idle=True
             ),
-        ) or tool.picture_source(item, ctx)
+        )
         if media is None or media.size == 0:
             return {}
         start = Part(start=0, stop=min(about.HEAD, media.size or about.HEAD))  # (MEGA's: no more)

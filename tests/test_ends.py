@@ -264,6 +264,9 @@ class Tool:
     def partial(self, ctx: object, item: Item, state: JobState) -> str | None:
         return str(self.file) if self.file and self.file.exists() else None
 
+    def named(self, path: str, url: str, item: Item) -> str:
+        return item.name
+
     async def file_source(self, *args: object) -> None:
         self.asked += 1
 
@@ -277,7 +280,7 @@ def stand_in(root: Path, tool: Tool, name: str, over_quota: bool = False) -> que
         settings=SimpleNamespace(download_dir=root, previews_dir=root / ".dl-ui"),
         job=SimpleNamespace(id="j", proxy_id="direct", options={}),
         tool=tool,
-        ctx=object(),
+        ctx=SimpleNamespace(url="https://a.example/"),
         state=JobState(stats={"downloading": ["k"]}),
     )
     return queue_ends.Ends(run)
@@ -313,6 +316,20 @@ async def test_a_files_end_is_fetched_where_settings_and_its_format_say(tmp_path
     song = Tool(tmp_path / "a.flac")  # (its end: twice that)
     assert await fetched(previews.Choice(ends_most=1), song, "a.flac") is None and not song.asked
     assert await fetched(previews.Choice(ends_most=2), song, "a.flac") is None and song.asked == 1
+
+
+def test_a_videos_sound_isnt_taken_for_its_picture(tmp_path):
+    """yt-dlp has a video's two files one after the other, both known as that video: the first's end
+    goes as it's on the second."""
+    its = stand_in(tmp_path, Tool(None), "clip.mp4")
+    its.run.state.notes["writing"] = ["k"], "a.f1.mp4.part"
+    its.look()
+    its.kept["k"] = queue_ends.End(tmp_path / "end", 1, 2, False)
+    its.look()
+    assert its.kept
+    its.run.state.notes["writing"] = ["k"], "a.f2.m4a.part"
+    its.look()
+    assert not its.kept
 
 
 async def test_a_files_end_that_its_tool_doesnt_find_isnt_fetched(tmp_path):
@@ -463,6 +480,25 @@ def test_a_video_still_downloading_is_sent_as_all_of_it(client, file_server, the
     assert (res.status_code, res.content) == (206, data[150_000:])
     assert wait_job(client, job["id"])["status"] == "completed"
     assert part(0).headers["etag"] == res.headers["etag"]  # (the same file, to its player)
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("tool", ["ytdlp", "gallerydl"])
+def test_its_end_comes_whichever_tool_it_is(client, file_server, tool):
+    """What a file is says whether its end's fetched, not what downloads it (the other tools' are
+    in their own tests)."""
+    data = video(20, index_last=True)
+    file_server.given["/given/clip.mp4"] = data
+    link = {"url": file_server.url("/given/clip.mp4?pause=200000"), "tool": tool, "proxy": "direct"}
+    job = client.post("/api/jobs", json=link).json()[0]
+    items = f"/api/jobs/{job['id']}/items"
+    wait_until(lambda: client.get(items).json())
+    url = f"{items}/{client.get(items).json()[0]['idx']}/file"
+    wait_until(lambda: client.head(url).headers.get("x-whole") == str(len(data)))
+    res = client.get(url, params={"size": len(data)}, headers={"Range": "bytes=-9000"})
+    assert (res.status_code, res.content) == (206, data[-9000:])
+    file_server.held.set()
+    assert wait_job(client, job["id"])["status"] == "completed"
 
 
 @pytest.mark.integration

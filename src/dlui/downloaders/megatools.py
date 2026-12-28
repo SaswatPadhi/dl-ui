@@ -311,6 +311,7 @@ class Megatools(Downloader):
         options: dict[str, Any],
         ctx: RunContext,
         run: Callable[[list[str]], Awaitable[str]],
+        state: JobState | None = None,
     ) -> Media | None:
         """Where MEGA has the file, for a while: its parts come encrypted, and are decrypted
         as they come (its key known)."""

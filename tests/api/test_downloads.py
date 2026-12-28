@@ -112,6 +112,7 @@ def test_the_file_being_downloaded_plays_as_far_as_it_has_it(client, settings, m
     client.post(f"/api/jobs/{job['id']}/cancel")
     assert browse.kind("A video [a].f137.mp4.part") == "video" and browse.kind("x.part") is None
     assert browse.media_type("1.jpg.part", -1) == "image/jpeg"
+    assert browse.media_type("1.jpg.0123456789.part", -1) == "image/jpeg"  # (open-dir's, say)
 
 
 def test_the_download_folder_looked_through(client, settings):
