@@ -552,7 +552,7 @@ def test_exact_extras_go_and_come_back_as_the_server_has_them(browser, monkeypat
         page = open_page(browser, site.url, DESKTOP)
         page.click("#open-dupes")
         until(page, f"() => ({SAID})()[1] === 'Trash exact extras · 2.9 MB'", timeout=20000)
-        assert page.evaluate(SETS) == ["sunset.png"]
+        until(page, f"() => ({SETS})().join() === 'sunset.png'")  # (the small one's, once compared)
         page.click("#sets-trash")
         until(page, f"() => ({SAID})()[1] === null")
         until(
