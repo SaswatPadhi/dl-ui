@@ -41,13 +41,13 @@ A self-hosted web app that queues links for [yt-dlp], [gallery-dl], [cyberdrop-d
 <p align="center">
   <a href="docs/screenshots/explorer.png"><picture>
     <source media="(max-width: 767px)" srcset="docs/screenshots/explorer.png" width="47.50%">
-    <img src="docs/screenshots/explorer.png" alt="The downloads folder on a phone: a gallery's pictures and a video, as tiles, the way there its title" width="19.78%" hspace="0.75%"></picture></a>
+    <img src="docs/screenshots/explorer.png" alt="The downloads folder on a phone: a gallery's pictures and a video, as tiles, the way there its title" width="23.43%" hspace="0.75%"></picture></a>
   <a href="docs/screenshots/viewer.png"><picture>
     <source media="(max-width: 767px)" srcset="docs/screenshots/viewer.png" width="47.50%">
-    <img src="docs/screenshots/viewer.png" alt="One of its pictures, in the viewer" width="19.78%" hspace="0.75%"></picture></a>
+    <img src="docs/screenshots/viewer.png" alt="One of its pictures, in the viewer" width="23.43%" hspace="0.75%"></picture></a>
   <a href="docs/screenshots/settings.png"><picture>
     <source media="(max-width: 767px)" srcset="docs/screenshots/settings.png" width="95.00%">
-    <img src="docs/screenshots/settings.png" alt="Settings: the speed limit, downloads at once and how previews are fetched, with duplicates, tools, proxies and the account in tabs of their own" width="52.94%" hspace="0.75%"></picture></a>
+    <img src="docs/screenshots/settings.png" alt="Settings: the speed limit, downloads at once and how previews are fetched, with duplicates, tools, proxies and the account in tabs of their own" width="45.63%" hspace="0.75%"></picture></a>
 </p>
 
 <p align="center">

@@ -48,7 +48,7 @@ from dlui.filehosts.hosts import PLUGINS  # noqa: E402
 from dlui.media.previews import preview_id  # noqa: E402
 from dlui.media.thumbs import thumb_id  # noqa: E402
 from dlui.proxies import ProxyProfile  # noqa: E402
-from dlui.queue import copies  # noqa: E402
+from dlui.queue.dupes import folder as dupes_folder  # noqa: E402
 from dlui.queue.tasks import CLIPS, FILES, FOLDER, HASHING, PICTURES, SIZES, TITLE, Task  # noqa: E402
 from dlui.store import Job, Store  # noqa: E402
 from tests.support import listings  # noqa: E402
@@ -484,7 +484,7 @@ def main() -> None:
     tmp = Path(tempfile.mkdtemp(prefix="dlui-screenshots-"))
     listings.TREE = APOLLO_TREE  # (in this run alone: the tests keep theirs)
 
-    copies.FIRST_WALK = 0  # (the download folder's pictures compared at once: their copies window)
+    dupes_folder.FIRST_WALK = 0  # (the download folder's pictures compared at once: their copies)
     with FileServer() as files, local_proxy() as proxy:
         settings = Settings(
             config_dir=tmp / "config",
