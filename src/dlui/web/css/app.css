@@ -586,8 +586,8 @@ div.tool-head > .tool-marker { visibility: hidden; }
 .crumbs .root .bi::before, .crumbs .root-now .bi::before { display: block; vertical-align: 0; }
 .crumbs .sep { color: var(--bs-secondary-color); }
 .crumbs .up { letter-spacing: .06em; }
-.crumbs .host { flex-shrink: 100; min-width: 3rem; overflow: hidden; text-overflow: ellipsis; }
-.crumbs .here { max-width: 60%; overflow: hidden; text-overflow: ellipsis; }
+.crumbs .host { flex-shrink: 100; min-width: 2rem; overflow: hidden; text-overflow: ellipsis; }
+.crumbs .here { flex-shrink: 1; min-width: 0; max-width: 60%; overflow: hidden; text-overflow: ellipsis; }
 .crumbs .here:first-child { max-width: 100%; } /* (a job's title, alone) */
 /* Toasts (util.js), each as wide as its words: in the middle of the bar at the screen's top (the navbar, a window's,
    the viewer's), where it's empty. On a small screen, a window's lie over its title, clear of its ✕; the navbar's
