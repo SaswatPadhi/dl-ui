@@ -993,6 +993,31 @@ class Store:
         """Files no longer said not to be copies of each other."""
         await self.db.executemany("DELETE FROM ignored WHERE a = ? AND b = ?", pairs)
 
+    async def forget_ignored(
+        self, keys: Collection[str] = (), jobs: Collection[str] = ()
+    ) -> set[tuple[str, str]]:
+        """What these files (``keys``) were said not to be copies of, and what these jobs' files
+        were (``jobs``: theirs as they're compared, not downloaded), forgotten: the pairs that
+        were."""
+        gone: set[tuple[str, str]] = set()
+        async with self.db.transaction():
+            if keys:
+                listed = json.dumps(list(keys))
+                rows = await self.db.fetchall(
+                    f"DELETE FROM ignored WHERE a IN {_EACH} OR b IN {_EACH} RETURNING a, b",
+                    (listed, listed),
+                )
+                gone |= {(row["a"], row["b"]) for row in rows}
+            for job_id in jobs:
+                mine = f"j:{job_id}:"
+                rows = await self.db.fetchall(
+                    "DELETE FROM ignored WHERE substr(a, 1, ?1) = ?2 OR substr(b, 1, ?1) = ?2"
+                    " RETURNING a, b",
+                    (len(mine), mine),
+                )
+                gone |= {(row["a"], row["b"]) for row in rows}
+        return gone
+
     async def rekey_ignored(self, was: str, now: str) -> None:
         """A file known by another name as compared (``was``: a job's file; ``now``: its path, as
         it's downloaded): what it was said not to be a copy of, it still isn't."""

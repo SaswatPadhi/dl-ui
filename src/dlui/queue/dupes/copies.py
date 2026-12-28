@@ -581,6 +581,12 @@ class Copies:
         self._ignoring(self.ignored - pairs)
         self.acts += 1
 
+    async def forget_ignored(self, keys: Collection[str] = (), jobs: Collection[str] = ()) -> None:
+        """What files gone for good (``keys``, as they're compared; and ``jobs``' files) were said
+        not to be copies of: forgotten, as nothing else is kept of them."""
+        if (keys or jobs) and (gone := await self.manager.store.forget_ignored(keys, jobs)):
+            self._ignoring(self.ignored - gone)
+
     def went(self, keys: Iterable[str]) -> None:
         """Files just moved to the trash, or no longer chosen: copies of none from now on, not only
         once their jobs' are gathered again and the download folder's walked. (Both are soon, as

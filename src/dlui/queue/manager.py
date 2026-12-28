@@ -72,6 +72,7 @@ from dlui.store import (
 log = logging.getLogger(__name__)
 
 SETTLING = 10  # seconds what's asked of a job waits for its run's end to be saved (_settled)
+ORPHANS_EVERY = 86400.0  # s: what removed jobs left is looked for again (_remove_orphans)
 
 
 def lists(downloader: Downloader) -> bool:
@@ -129,6 +130,7 @@ class JobManager:
         # has it
         self.claiming = asyncio.Lock()
         self._purger: asyncio.Task | None = None  # deletes partial files held long enough
+        self._orphans: asyncio.Task | None = None  # deletes what removed jobs left, daily
         self._telling: asyncio.Task | None = None  # tells the pages how many tasks there are
         self.stopping = False
 
@@ -165,6 +167,7 @@ class JobManager:
         await self.dispatcher.start()
         self._refresher = asyncio.create_task(self.listings.refresh_due())
         self._purger = asyncio.create_task(self.partials.purge_hourly())
+        self._orphans = asyncio.create_task(self._remove_orphans_daily())
         self._telling = asyncio.create_task(self.tasks.telling())
         self.copies.start()
         self.idle.start()
@@ -210,7 +213,7 @@ class JobManager:
             *self.titles.under_way.values(),
             *self.pictures.cutting(),
         ]
-        side += filter(None, [self._refresher, self._purger, self._telling])
+        side += filter(None, [self._refresher, self._purger, self._orphans, self._telling])
         for task in side:
             task.cancel()
         for fetch in fetching().values():  # pictures, of any job
@@ -817,16 +820,28 @@ class JobManager:
 
     async def _remove_orphans(self) -> None:
         """Delete logs, scratch dirs, pictures and clips left behind by jobs that no longer
-        exist."""
-        known = {job.id for job in await self.store.list_jobs()}
+        exist (made as one was removed, say), and what their files were said not to be copies
+        of. What's there is found before the jobs are: a job's own are made once it's there."""
         found = {f.stem for f in self.settings.logs_dir.glob("*.log")}
         found |= {d.name for d in self.settings.jobs_dir.iterdir() if d.is_dir()}
         # (never through a link: a tool could make .dl-ui one, to the user's files, say)
         with contextlib.suppress(OSError):  # none kept yet, or no download folder
             found |= safefs.names(self.settings.previews_dir, self.settings.download_dir)
         found.discard(peeks.FILES)  # (no job's: the Downloads window's, by path)
+        pairs = await self.store.ignored()
+        known = {job.id for job in await self.store.list_jobs()}
+        ignored = {key.split(":")[1] for pair in pairs for key in pair if key.startswith("j:")}
+        await self.copies.forget_ignored(jobs=ignored - known)
         for job_id in found - known:
             await self._forget(job_id)
+
+    async def _remove_orphans_daily(self) -> None:
+        while True:
+            await asyncio.sleep(ORPHANS_EVERY)
+            try:
+                await self._remove_orphans()
+            except Exception:  # a disk that's gone, say: tomorrow
+                log.exception("couldn't delete what removed downloads left")
 
     def _move_kept(self) -> None:
         """Move the pictures and clips that an older dl-ui (before 1.4) kept in /config to the
@@ -865,6 +880,7 @@ class JobManager:
         self.tasks.removed(job_id)
         self.copies.removed(job_id)
         self.idle.forget(job_id)
+        await self.copies.forget_ignored(jobs=[job_id])
         await asyncio.to_thread(self._delete, job_id)  # (thousands of pictures, on a NAS)
 
     def _delete(self, job_id: str) -> None:

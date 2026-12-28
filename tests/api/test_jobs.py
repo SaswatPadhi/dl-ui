@@ -15,8 +15,10 @@ import pytest
 from fastapi.testclient import TestClient
 
 from dlui.app import create_app
+from dlui.disk import peeks
 from dlui.downloaders.options import OptionSpec
 from dlui.proxies import MASK
+from dlui.queue import manager as manager_module
 from dlui.queue import partials, runs
 from dlui.store import Job, now
 from tests.api.common import _meanwhile, add, add_paused
@@ -186,6 +188,28 @@ def test_a_removed_jobs_partial_files_are_held(client, settings):
     client.portal.call(manager.partials.purge)
     assert shown() == ["a.bin", "a.bin.part"] and held() == []
     assert client.portal.call(db.fetchall, "SELECT path FROM held") == []
+
+
+def test_what_removed_jobs_left_is_deleted_every_day(settings, registry, monkeypatch):
+    """What removed jobs left (their logs, scratch folders, pictures, made as they went, say) is
+    looked for every day, as dl-ui starts too, and deleted; a job's own stay."""
+    monkeypatch.setattr(manager_module, "ORPHANS_EVERY", 0.05)
+    with TestClient(create_app(settings, registry)) as client:
+        job = add_paused(client)["id"]
+        (settings.logs_dir / "gone0.log").write_text("x")
+        (settings.jobs_dir / "gone1").mkdir(parents=True)
+        (settings.previews_dir / "gone2" / "thumbs").mkdir(parents=True)
+        (settings.previews_dir / job / "thumbs").mkdir(parents=True)
+
+        def left() -> set[str]:
+            return {
+                *(p.stem for p in settings.logs_dir.glob("*.log")),
+                *(p.name for p in settings.jobs_dir.iterdir()),
+                *(p.name for p in settings.previews_dir.iterdir()),
+            } - {job, peeks.FILES}
+
+        wait_until(lambda: not left())
+        assert (settings.previews_dir / job / "thumbs").is_dir()
 
 
 def test_held_files_put_back_as_dl_ui_stopped_are_hidden_again(settings, registry):

@@ -627,6 +627,29 @@ def test_clips_cut_without_hashes_get_them_from_themselves(
         wait_until(lambda: _dupes(client, jobs["a"]) == [[2, 1]])  # (by their clips, again)
 
 
+def test_what_a_removed_jobs_files_were_said_not_to_be_copies_of_goes_with_it(
+    client, file_server, monkeypatch
+):
+    """A job removed, what its files were said not to be copies of is forgotten: kept no more,
+    nor known (what another job's were, still is); so it is of a job that's gone, as what
+    removed jobs left is looked for (as dl-ui starts, and every day)."""
+    jobs = _pictured(client, file_server, monkeypatch)
+    wait_until(lambda: _dupes(client, jobs["b"]) == [[2, 0], [2, 0], None])
+    for idx in (0, 1):
+        pair = {"file": {"job": jobs["a"], "idx": idx}, "copies": [{"job": jobs["b"], "idx": idx}]}
+        assert client.post("/api/dupes/ignore", json=pair).json() == {"ignored": 1}
+    services = client.app.state.services
+    store, copies_ = services.store, services.manager.copies
+    kept = (f"j:{jobs['b']}:0", f"j:{jobs['b']}:2")
+    others = {kept, tuple(sorted(("j:gone:0", f"j:{jobs['b']}:1")))}
+    client.portal.call(store.ignore, {*others, (f"j:{jobs['a']}:5", "j:zz:0")})  # (either way)
+    assert client.delete(f"/api/jobs/{jobs['a']}").status_code == 204
+    assert client.portal.call(store.ignored) == others
+    assert copies_.ignored == set()  # (those added by hand weren't known)
+    client.portal.call(services.manager._remove_orphans)
+    assert client.portal.call(store.ignored) == {kept}
+
+
 def test_a_job_removed_as_its_files_are_gathered_is_no_longer_compared(
     client, file_server, monkeypatch
 ):
