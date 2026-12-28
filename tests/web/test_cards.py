@@ -1,6 +1,6 @@
-"""The queue's cards, in a browser: what's on a card and where (its eye under its status icon, its
-way out the last of its buttons, red as Remove), its tool's chip and the sheet that opens (its
-options, its log), and the navbar, on top as the page scrolls past them."""
+"""The queue's cards, in a browser: what's on a card and where (its way out at its left, red as
+Remove; its status in the bar at its foot), its tool's chip and the sheet that opens (its options,
+its log), and the navbar, on top as the page scrolls past them."""
 
 from __future__ import annotations
 
@@ -43,37 +43,58 @@ def card(job: str) -> str:
     return f'#jobs .job[data-id="{job}"]'
 
 
-def test_a_card_its_eye_under_its_status_its_way_out_last(page):
-    """On top, its tool's chip (its icon and its name) and when it was added; its eye
-    under its status icon; its way out the last of its buttons, a little apart: Cancel. Cancelled,
-    from keys: Remove there, in red, and the focus on Retry, the first, not on it."""
+def plain(text: str) -> str:
+    """(Its spaces that don't break a line, as any other.)"""
+    return text.replace("\u00a0", " ")
+
+
+@pytest.mark.parametrize("screen", [DESKTOP, PHONE])
+def test_where_a_cards_parts_are(browser, screen):
+    """On top, its tool's chip, with a triangle if pausing would start it over; at the right, when
+    it was added, then its eye. Its way out at its left, in the middle of the lines beside it, two
+    or three, which start at one edge. At its foot, its status icon, right before what it says."""
+    with serve(jobs=[gallery(0, "completed")]) as site:
+        page = open_page(browser, site.url, screen)
+        job = card("done00")
+        page.wait_for_selector(job)
+        running = {"status": "running", "resumable": False}
+        page.evaluate(SAYS, ["done00", running | {"stats": {"stage": "downloading"}}])
+
+        def at(part: str) -> dict[str, float]:
+            box = page.evaluate(RECT, f"{job} {part}")
+            return box | {"middle": (box["top"] + box["bottom"]) / 2}
+
+        def lines(last: str) -> None:
+            way, top, bottom = at(".way > button"), at(".head")["top"], at(last)["bottom"]
+            assert abs(way["middle"] - (top + bottom) / 2) <= 0.5
+            assert way["right"] < at(".head")["left"] == at(".chips")["left"]
+
+        lines(".actions")
+        page.evaluate(SAYS, ["done00", running | {"stats": {"bytes_done": 3 << 30}}])
+        lines(".stats")
+        assert at(".stats")["left"] == at(".chips")["left"]
+        folder, eye = at("[data-action='folder']"), at(".job-eye")
+        assert at(".way > button")["middle"] == folder["middle"]
+        chip, icon = at(".job-tool"), at(".foot .status-icon")
+        assert at(".way > button")["left"] == chip["left"] == icon["left"]
+        assert chip["right"] < at(".restarts")["left"] < at(".added")["left"]
+        assert at(".added")["right"] < eye["left"] and abs(eye["right"] - folder["right"]) < 0.1
+        assert 0 < at(".says")["left"] - icon["right"] < 8
+        assert icon["middle"] == at(".foot")["middle"]
+        page.evaluate(SAYS, ["done00", {**running, "status": "cancelled"}])
+        assert page.locator(f"{job} .restarts").count() == 0  # (over: no pausing it)
+        page.context.close()
+        assert not page.errors
+
+
+def test_a_card_cancelled_from_keys(page):
+    """Its way out, Cancel; cancelled, Remove there, in red, and the focus on Retry, the first of
+    its other buttons, not on it."""
     job = card(add(page))
-    page.wait_for_selector(f"{job} .job-tool")
-    top = page.evaluate(
-        """(job) => [...document.querySelector(`${job} .top`).children].map((e) =>
-             ['job-tool', 'added'].find((c) => e.classList.contains(c)) || e.className)""",
-        job,
-    )
-    assert top == ["job-tool", "added"]
-    assert page.inner_text(f"{job} .job-tool") == "yt-dlp"
-    eye = page.evaluate(RECT, f"{job} .eye [data-action='hide']")
-    icon = page.evaluate(RECT, f"{job} .status-icon")
-    assert abs((eye["left"] + eye["right"]) / 2 - (icon["left"] + icon["right"]) / 2) < 1
-    assert eye["top"] > icon["bottom"]
-    buttons = (
-        f"() => [...document.querySelectorAll('{job} .actions button')]"
-        ".map((b) => [b.dataset.action, b.className])"
-    )
-    last = page.evaluate(buttons)[-1]
-    assert last[0] == "cancel" and "btn-outline-danger" not in last[1]
-    way = page.evaluate(RECT, f"{job} .actions > .way")
-    folder = page.evaluate(RECT, f"{job} [data-action='folder']")
-    assert round(way["left"] - folder["right"]) == 8  # (.5rem: twice the others' gap)
-    page.focus(f"{job} [data-action='cancel']")
+    page.focus(f"{job} .way [data-action='cancel']")
+    assert page.locator(f"{job} .way .btn-outline-danger").count() == 0
     page.keyboard.press("Enter")
-    page.wait_for_selector(f"{job} [data-action='remove']")
-    last = page.evaluate(buttons)[-1]
-    assert last[0] == "remove" and "btn-outline-danger" in last[1]
+    page.wait_for_selector(f"{job} .way .btn-outline-danger[data-action='remove']")
     assert page.evaluate("() => document.activeElement.dataset.action") == "retry"
 
 
@@ -81,13 +102,13 @@ def test_the_eye_hides_a_card_and_shows_it_again(page):
     """Its eye takes a card out of the queue; with the hidden ones shown (the navbar's eye), its eye
     shut, which shows it again."""
     job = card(add(page))
-    page.click(f"{job} .eye [data-action='hide']")
+    page.click(f"{job} .job-eye")
     page.wait_for_selector(job, state="detached")
     page.click("#hidden-btn")
-    page.wait_for_selector(f"{job} .eye .bi-eye-slash")
+    page.wait_for_selector(f"{job} .job-eye .bi-eye-slash")
     page.wait_for_timeout(700)  # (past the card's double-tap guard)
-    page.click(f"{job} .eye [data-action='hide']")
-    page.wait_for_selector(f"{job} .eye .bi-eye")
+    page.click(f"{job} .job-eye")
+    page.wait_for_selector(f"{job} .job-eye .bi-eye")
     page.click("#hidden-btn")
     page.wait_for_timeout(300)
     assert page.locator(job).count() == 1
@@ -151,14 +172,15 @@ SAYS = """async ([id, change]) => {
   state.jobs.set(id, job);
   emit('job', { job, prev });
   const foot = document.querySelector(`.job[data-id="${id}"] .foot`);
-  return [...foot.children].map((span) => span.textContent);
+  return [...foot.querySelectorAll('span')].map((part) => part.textContent).filter(Boolean);
 }"""
 
 
 def test_a_card_says_what_its_download_lacks(browser):
-    """How many of its files failed, and how many its site no longer has: as the others come, as it
-    waits to try those that failed again, paused, and failed for those alone. With an error of its
-    own, that first. And what of its link was left out, and why."""
+    """Its numbers count those of its files that it went past, failed or no longer at its site: as
+    the others come, as it waits to try them again, paused, or failed for an error of its own, which
+    its bar says. Failed for them, its bar says how many of each. And what of its link was left out,
+    and why."""
     listing = {"state": "ready", "total": 12, "selected": 10, "gone": 2, "missing": 2}
     listing |= {"done": 9, "failed": 1, "size": 5 << 30, "done_size": 3 << 30}
     waits = {"status": "queued", "retry_at": "2020-01-01T00:00:00+00:00"}
@@ -166,12 +188,19 @@ def test_a_card_says_what_its_download_lacks(browser):
     with serve(jobs=[gallery(0, "completed")]) as site:
         page = open_page(browser, site.url, DESKTOP)
         page.wait_for_selector(card("done00"))
-        for change in ({"status": "running"}, waits, {"status": "paused"}, refused):
+        numbers = page.locator(f"{card('done00')} .stats")
+        for change, bar in (
+            ({"status": "running"}, "Starting"),
+            (waits, "Retrying soon"),
+            ({"status": "paused"}, "Paused"),
+            (refused, "No space left"),
+        ):
             says = page.evaluate(SAYS, ["done00", {"listing": listing, **change}])
-            assert any("1 file failed, 2 unavailable" in part for part in says), (change, says)
-        assert says[0] == "No space left"
+            assert says[0] == bar and not any("failed" in part for part in says)
+            assert plain(numbers.inner_text()).startswith("9 / 12 files (3 skipped) · ")
         says = page.evaluate(SAYS, ["done00", {"listing": listing, "status": "failed"}])
         assert says[0] == "1 file failed, 2 unavailable"
+        assert plain(numbers.inner_text()) == "9 / 12 files · 3.0 / 5.0 GB"
         folders = {"what": "folder", "count": 3, "why": "Access denied"}
         folder = {"what": "folder", "count": 1, "why": None}
         posts = {"what": "post", "count": None, "why": "DRM-protected"}
@@ -185,6 +214,29 @@ def test_a_card_says_what_its_download_lacks(browser):
             assert says[0] == words
             says = page.evaluate(SAYS, ["done00", {**waits, "stats": stats}])
             assert says[0] == f"{words}; retrying soon"
+        page.context.close()
+        assert not page.errors
+
+
+def test_a_running_download_says_how_fast_in_its_bar(browser):
+    """As it downloads, its speed and how long it has to go, at its bar's right. Not listed, its
+    files that were there already are counted with those it went past; of one file, none are."""
+    with serve(jobs=[gallery(0, "completed")]) as site:
+        page = open_page(browser, site.url, DESKTOP)
+        page.wait_for_selector(card("done00"))
+        numbers = page.locator(f"{card('done00')} .stats")
+        stats = {"stage": "downloading", "speed": 6 << 20, "eta": 49, "bytes_done": 3 << 20}
+        one = {"state": "ready", "total": 1, "selected": 1, "done": 0, "failed": 1, "size": 9 << 20}
+        for more, listing, says in (
+            ({}, None, "3.0 MB+"),
+            ({"files_done": 5, "files_skipped": 40}, None, "5+ files (40 skipped) · 3.0 MB+"),
+            ({"files_skipped": 40}, None, "40 files skipped · 3.0 MB+"),
+            ({}, one, "3.0 / 9.0 MB"),
+        ):
+            change = {"status": "running", "stats": stats | more, "listing": listing}
+            bar = page.evaluate(SAYS, ["done00", change])
+            assert bar == ["Downloading", "6.0\u00a0MB/s · ETA 0:49"]
+            assert plain(numbers.inner_text()) == says
         page.context.close()
         assert not page.errors
 
@@ -259,9 +311,10 @@ def test_a_status_bars_text_is_on_its_middle(browser, scale):
         settled(page, RECT, f"{card('done00')} .foot")  # (the line over the queue: counted anew)
         boxes = page.evaluate(
             """() => [...document.querySelectorAll('.job .foot')].map((foot) => {
-              for (const text of foot.children) text.textContent = 'H';
+              const text = foot.querySelector('.says');
+              text.textContent = 'H';
               const { left, top, bottom } = foot.getBoundingClientRect();
-              return [left, top, bottom, foot.firstElementChild.getBoundingClientRect().left]; })"""
+              return [left, top, bottom, text.getBoundingClientRect().left]; })"""
         )
         off = [None]
         for _ in range(20):
@@ -383,7 +436,7 @@ def test_quiet_buttons_stay_bare(page):
         page.mouse.move(1, 1)
         page.mouse.up()
 
-    each_way("#jobs .job .eye [data-action='hide']")
+    each_way("#jobs .job .job-eye")
     page.click('[data-bs-target="#settings-modal"]')
     page.click("#tab-btn-tools")
     page.wait_for_selector('#tool-list [data-defaults="ytdlp"]')

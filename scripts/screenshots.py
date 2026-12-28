@@ -331,7 +331,7 @@ def moving(page: Page, timeout: float = 30.0) -> None:
     phones' pages keep their policy, which turns down Playwright's own waits.)"""
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
-        said = page.locator("#jobs .job.status-running .stats").all_inner_texts()
+        said = page.locator("#jobs .job.status-running .foot").all_inner_texts()
         if said and all("/s" in each for each in said):
             return
         page.wait_for_timeout(50)

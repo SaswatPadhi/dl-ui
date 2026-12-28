@@ -334,7 +334,7 @@ function openCard(card) {
   else if (open === "folder") openFolder(id).catch((e) => toast(e));
 }
 
-const tapped = new WeakMap(); // a card's buttons (its eye, the others, its chip) -> when they were last tapped, and which
+const tapped = new WeakMap(); // a card's buttons (those of one of BUTTONS' places) -> when they were last tapped, and which
 const SETTLE = 600; // ms: a tap this soon after one on them is a double tap's second, if they changed since or it's the same
 
 list.addEventListener("click", async (ev) => {

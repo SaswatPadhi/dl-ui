@@ -32,18 +32,23 @@ const LIGHTNING = ["bi-lightning-charge-fill", "text-warning", "Paused, getting 
 export const CAPTCHA = ["bi-puzzle-fill", "text-primary", "Captcha needed", "primary"];
 const statusOf = (job) => (lightning(job) ? LIGHTNING : needsYou(job) ? CAPTCHA : STATUS[job.status] || STATUS.queued);
 
+/** Whether a job has come to its end: done, failed or cancelled. */
+const over = (job) => !ACTIVE.has(job.status) && job.status !== "paused";
+/** Whether a job failed for files it's without, not for an error of its own: its status bar says which. */
+const forFiles = (job) => job.status === "failed" && !job.error;
 const count = (n, word) => `${n.toLocaleString()} ${word}${n === 1 ? "" : "s"}`;
 /** Whether a job's listing is the one file it saved (curl's), to play: its card says nothing of it. */
 const oneFile = (job) => Boolean(state.tools.find((t) => t.id === job.tool)?.one_file);
 
-/** A job's numbers, on a line under its title, as markup. At its left, how much it has got: its files,
- * "184 / 615 files" (downloaded, of those chosen: those its site no longer has too), "615 files" (all of
- * them downloaded, or none yet of a job waiting to), "5 / 10 files" (completed, downloaded of all that it
- * has: some weren't chosen, or new ones were found since), "13+ files" (more than are known: being listed,
- * or its listing's limits stopped it); and how big: "300 MB / 1.2 GB", or "1.2 GB" as its files are (a paused
- * or waiting one's of one file too, as far as it got); "+" while there's more than is known. At its right, as
- * it runs, its speed and ETA. (How far it is, in all, its bar says; what it's at, or how it ended, its foot.) */
-function statsHtml(job) {
+/** A job's numbers, on a line under its chips: how much it has got. Its files, "184 / 615 files"
+ * (downloaded, of those chosen: those its site no longer has too), "615 files" (all of them downloaded, or
+ * none yet of a job waiting to), "5 / 10 files" (completed, downloaded of all that it has: some weren't
+ * chosen, or new ones were found since), "13+ files" (more than are known: being listed, or its listing's
+ * limits stopped it), and how many it went past, "(3 skipped)"; and how big: "300 MB / 1.2 GB", or "1.2 GB"
+ * as its files are (a paused or waiting one's of one file too, as far as it got); "+" while there's more
+ * than is known. (How far it is, in all, its bar says; what it's at and how fast, or how it ended, its
+ * foot.) On two lines where one won't do, each part whole. */
+function statsText(job) {
   const s = job.stats || {};
   const running = job.status === "running", waiting = job.status === "queued" || job.status === "paused";
   // Listed: its chosen files, over all its runs (a waiting job's as they're found). (A curl job's
@@ -52,8 +57,9 @@ function statsHtml(job) {
   const l = listed && !oneFile(job) ? job.listing : null;
   const more = l?.state === "listing"; // more may be found
   const cut = Object.keys(l?.cut || {}).length > 0; // its limits stopped its listing: more are there
-  const has = [], pace = [];
+  const has = [];
   const chosen = l ? l.selected + (l.missing || 0) : 0;
+  const one = oneFile(job) || (l?.total === 1 && chosen === 1 && !more && !cut); // a download of one file: not counted
   // All of its files downloaded, or none yet of one waiting to: just how many and how big they are.
   const whole = l && ((!more && l.done >= chosen) || (waiting && !l.done));
   // Completed without all of its files (some not chosen, new ones found since): downloaded, of all
@@ -64,24 +70,21 @@ function statsHtml(job) {
   else if (l?.total > 0) {
     const of = `${chosen.toLocaleString()}${more || cut ? "+" : ""}`;
     const files = `${whole ? of : `${l.done.toLocaleString()} / ${of}`} file${chosen === 1 && !more && !cut ? "" : "s"}`;
-    const one = l.total === 1 && chosen === 1 && !more && !cut; // (a download of one file: not counted)
     if (!one) has.push(chosen ? files : "No files chosen");
   } else if (running && s.items) has.push(`${(s.item - 1).toLocaleString()} / ${s.items.toLocaleString()} files`); // (those before the one it's on)
   else if (running && s.files_done) has.push(`${s.files_done.toLocaleString()}+ files`);
   else if (endedWell(job) && job.file_count > 1) has.push(count(job.file_count, "file"));
+  const past = one ? 0 : skipped(job);
+  if (past) has[0] = has.length ? `${has[0]} (${past.toLocaleString()} skipped)` : `${count(past, "file")} skipped`;
   if (running) {
     const total = s.bytes_total || l?.size;
     has.push(sizes(s.bytes_done, total, !s.bytes_total && (!l || l.unsized > 0), whole));
-    if (s.speed) pace.push(`${bytes(s.speed)}/s`);
-    const left = eta(s.eta); // (none past 99 days)
-    if (left && (l || s.stage === "downloading")) pace.push(`ETA ${left}`);
   } else if (short) has.push(sizes(l.done_size, l.size_all, l.unsized_all > 0, false));
   else if (l) has.push(sizes(l.done_size, l.size, more || l.unsized > 0, whole));
   else if (waiting && s.bytes_done) has.push(sizes(s.bytes_done, s.bytes_total, !s.bytes_total, false)); // (one file: so far)
   // How much its files take, over all its runs (of jobs done before dl-ui kept that: the last run's)
   else if (endedWell(job)) has.push(sizes(0, s.saved ?? (job.file_count > 1 ? null : s.bytes_total || s.bytes_done), false, true));
-  const line = (parts) => parts.filter(Boolean).map(esc).join(" · ");
-  return line([...has, ...pace]) && `<span>${line(has)}</span><span>${line(pace)}</span>`;
+  return has.filter(Boolean).map((part) => part.replaceAll(" ", "\u00a0")).join(" · ");
 }
 
 // --- a card's status bar, at its foot ---
@@ -120,11 +123,11 @@ function goOn() {
 }
 
 /** What a job's status bar says, at its left and at its right, in as few words as do: nothing that its chips,
- * its icon or its color say already. At its left, what it's at, or waits for, or why it failed; at its right,
- * what else there is to say: how many of its files it's without, what goes on as it waits, when it ended. */
+ * its icon, its color or its numbers say already. At its left, what it's at, or waits for, or why it failed; at
+ * its right, how fast it goes, or what goes on as it waits, or when it ended. */
 function says(job) {
   const s = job.stats || {}, lacks = lacking(job);
-  if (job.status === "running") return [job.solve ? captchaText(job) : step(job), lacks];
+  if (job.status === "running") return [job.solve ? captchaText(job) : step(job), pace(job)];
   if (job.status === "queued" || job.status === "paused") {
     const { state: listing, in_line: later, looking_up: sizing } = job.listing || {};
     const meanwhile = listing === "listing" ? `Listing ${later ? "soon" : "files"}` : sizing ? "Finding sizes" : lacks;
@@ -156,12 +159,19 @@ function step(job) {
   return stage || pace || downloading?.length ? "Downloading" : "Starting";
 }
 
-/** Which of its files a job is without, and why: "1 file failed, 2 unavailable"; or passed by (there already); and what
- * else of its link: "1 folder: access denied". */
+/** How fast a running job goes, and how long it has to go: "7.7 MB/s · ETA 0:49". */
+function pace(job) {
+  const { stage, speed: rate, eta: time } = job.stats || {};
+  const known = stage === "downloading" || (job.listing?.state === "ready" && !oneFile(job));
+  const left = known && eta(time); // (none past 99 days)
+  return [rate && `${bytes(rate)}/s`, left && `ETA ${left}`].filter(Boolean).join(" · ");
+}
+
+/** What a job is without, and why: of its files, if it failed for those (else its numbers count them: skipped), "1 file
+ * failed, 2 unavailable", or passed by (there already); and what else of its link: "1 folder: access denied". */
 function lacking(job) {
-  const passed = job.listing?.state !== "ready" && (job.status === "running" || endedWell(job)) ? job.stats?.files_skipped : 0;
-  const files = [[failedFiles(job), "failed"], [unavailable(job), "unavailable"], [passed, "skipped"]].filter(([n]) => n)
-    .map(([n, what], i) => `${i ? n.toLocaleString() : count(n, "file")} ${what}`);
+  const files = (forFiles(job) ? [[failedFiles(job), "failed"], [unavailable(job), "unavailable"], [passed(job), "skipped"]] : [])
+    .filter(([n]) => n).map(([n, what], i) => `${i ? n.toLocaleString() : count(n, "file")} ${what}`);
   return [...files, leftOut(job.stats?.left_out)].filter(Boolean).join(", ");
 }
 
@@ -179,14 +189,19 @@ function captchaText(job) {
   return `Countdown${ends(job, Date.now() + (secondsLeft(job) || 0) * 1000, ": ", " till ")}`;
 }
 
-/** Draw a job's status bar, in its status icon's color. */
+/** Draw a job's status bar: its status icon, in whose color it is, then what it says. */
 function drawFoot(job) {
   const el = nodes.get(job.id).querySelector(".foot");
   waits.delete(job.id);
-  const [text, aside] = says(job);
-  const tone = statusOf(job)[3];
+  const [icon, color, label, tone] = statusOf(job);
   el.className = `foot bg-${tone}-subtle text-${tone}-emphasis`;
-  put(el, `<span class="says">${esc(text)}</span>${aside ? `<span>${esc(aside)}</span>` : ""}`);
+  const status = el.querySelector(".status-icon");
+  status.className = `bi ${icon} ${tone === "warning" ? "text-gold" : color} status-icon`; // (bright yellow: hard to see on yellow)
+  status.title = label;
+  status.setAttribute("aria-label", label);
+  const [text, aside] = says(job);
+  put(el.querySelector(".says"), esc(text));
+  put(el.querySelector(".aside"), esc(aside || ""));
 }
 
 /** When a job was added, with its day: "Dec 15, 4:31 PM" (another year's with it), as its card's time
@@ -204,6 +219,12 @@ const unavailable = (job) => Math.max(job.listing?.missing || 0, job.stats?.file
 /** How many of a job's files failed to download, not for good (tried again): of a listed job, those
  * chosen. */
 const failedFiles = (job) => (job.listing?.state === "ready" ? job.listing.failed : job.stats?.files_failed) || 0;
+
+/** How many of its files a run of a job not listed passed by, as they were there already. */
+const passed = (job) => (job.listing?.state !== "ready" && (job.status === "running" || endedWell(job)) && job.stats?.files_skipped) || 0;
+
+/** How many of its files a job went past: all of these (none of one that failed for them, whose foot says which). */
+const skipped = (job) => (forFiles(job) ? 0 : failedFiles(job) + unavailable(job) + passed(job));
 
 /** How big: "300 MB / 1.2 GB" (downloaded, of all), "1.1 / 4.2 GB" (in the same unit); ``whole`` (or all of
  * it downloaded), just "1.2 GB"; "+" if there's more than ``total`` says (some sizes not known, more files
@@ -266,22 +287,21 @@ function pick(job) {
 
 const group = (...buttons) => `<div class="btn-group btn-group-sm">${buttons.join("")}</div>`;
 
-/** A job's way out, the last of its buttons, a little apart from them (a tap meant for its folder stays
- * clear of it): Cancel while it's unfinished, Remove (red) once it's finished. */
+/** A job's way out, at its left, away from its other buttons (a tap meant for one of them stays clear of
+ * it): Cancel while it's unfinished, Remove (red) once it's finished. */
 function exit(job) {
   const id = esc(job.id);
-  const way = ACTIVE.has(job.status) || job.status === "paused" ? button("cancel", "bi-x-lg", "Cancel", id)
-    : button("remove", "bi-trash3", "Remove from list (files stay)", id, "btn-outline-danger");
-  return `<div class="btn-group btn-group-sm way">${way}</div>`;
+  return over(job) ? button("remove", "bi-trash3", "Remove from list (files stay)", id, "btn-sm btn-outline-danger")
+    : button("cancel", "bi-x-lg", "Cancel", id, "btn-sm btn-outline-secondary");
 }
 
 function actions(job) {
   const id = esc(job.id);
   const saved = hasFiles(job);
   const folderTitle = saved ? "Open folder" : "No downloaded files yet";
-  // Last on every card: its folder, then its way out
+  // Last on every card: its folder
   const last = group(`<button type="button" class="btn btn-outline-secondary" data-action="folder" data-id="${id}"
-    title="${folderTitle}" aria-label="${folderTitle}"${saved ? "" : " disabled"}><i class="bi bi-folder2-open"></i></button>`) + exit(job);
+    title="${folderTitle}" aria-label="${folderTitle}"${saved ? "" : " disabled"}><i class="bi bi-folder2-open"></i></button>`);
   if (lightning(job)) {
     return group(button("resume", "bi-play-fill", "Resume: the rest too, once these are in", id, "btn-outline-success")) + last;
   }
@@ -337,22 +357,22 @@ export function drop(el) {
 // A card, made once: render() changes only what changed in it, so that its bar slides on (and its
 // stripes keep moving) rather than starting over with each update, and buttons stay under the finger.
 const CARD = `<div class="top"></div>
-  <i class="bi status-icon" role="img"></i>
-  <i class="bi bi-exclamation-triangle-fill text-warning restarts" title="Can't resume: paused, the file it's on starts over"></i>
   <div class="head d-flex align-items-center gap-2"></div>
+  <div class="way"></div>
   <div class="body text-body-secondary">
-    <div class="eye"></div><div class="chips"></div>
+    <div class="chips"></div>
     <div class="progress" role="progressbar" aria-valuemin="0" aria-valuemax="100"><div class="progress-bar"></div></div>
     <div class="actions"></div><div class="stats"></div>
   </div>
-  <div class="foot"></div>`;
+  <div class="foot"><i class="bi status-icon" role="img"></i><span class="says"></span><span class="aside"></span></div>`;
 const drawn = new WeakMap(); // element -> the markup in it
-export const changed = new WeakMap(); // a card's buttons (its eye, the others, its chip) -> when they last changed
-export const BUTTONS = ["eye", "actions", "top"]; // a card's buttons: its eye, under its status icon, the others (its way out the last), its tool's chip
+export const changed = new WeakMap(); // a card's buttons (those of one of these places) -> when they last changed
+export const BUTTONS = ["top", "way", "actions"]; // where a card's buttons are: its tool's chip and its eye, its way out, the others
 
 /** Set an element's markup, unless it has it already. The focus, if it was in there, goes to what's
- * in its place (the button for the same action, else the first: never Remove where Cancel was, the
- * last, whose key pressed again would remove the job it stopped), not lost (keys would start over). */
+ * in its place (the button for the same action, else the first; of a card's others, for its way out:
+ * never to Remove where Cancel was, whose key pressed again would remove the job it stopped), not lost
+ * (keys would start over). */
 export function put(el, html) {
   if (drawn.get(el) === html) return;
   const before = drawn.has(el); // (a card's first buttons: no taps to take for a double tap's)
@@ -361,7 +381,8 @@ export function put(el, html) {
   el.innerHTML = html;
   if (focused !== null && !el.contains(document.activeElement)) {
     const same = el.querySelector(`[data-action="${CSS.escape(focused)}"]`);
-    (same || el.querySelector("button"))?.focus({ preventScroll: true });
+    const others = el.matches(".way") ? el.parentElement.querySelector(".actions") : el;
+    (same || others.querySelector("button"))?.focus({ preventScroll: true });
   }
   if (before && BUTTONS.some((c) => el.classList.contains(c))) changed.set(el, performance.now()); // (events' timeStamp's clock)
 }
@@ -433,9 +454,8 @@ export function render(job) {
     el.innerHTML = CARD;
     nodes.set(job.id, el);
   }
-  const [icon, color, label, tone] = statusOf(job);
   const how = pick(job);
-  el.className = `job status-${job.status} border-${tone}-subtle${how ? " job-clickable" : ""}`; // (framed in its bar's color)
+  el.className = `job status-${job.status} border-${statusOf(job)[3]}-subtle${how ? " job-clickable" : ""}`; // (framed in its bar's color)
   el.dataset.id = job.id;
   if (how) {
     el.dataset.open = how;
@@ -444,12 +464,6 @@ export function render(job) {
     delete el.dataset.open;
     el.removeAttribute("tabindex");
   }
-  const status = el.querySelector(".status-icon");
-  status.className = `bi ${icon} ${color} status-icon`;
-  status.title = label;
-  status.setAttribute("aria-label", label);
-  // Under the status icon: a download that pausing would start over, as it can't resume.
-  el.querySelector(".restarts").hidden = !(job.resumable === false && (ACTIVE.has(job.status) || job.status === "paused"));
   // A finished job whose link has new files (found by listing it again): how many, by its title.
   const added = endedWell(job) && job.listing?.new
     ? `<span class="badge rounded-pill text-bg-info" title="New files: choose them in the file picker">${job.listing.new}&nbsp;new</span>` : "";
@@ -459,26 +473,29 @@ export function render(job) {
   const copy = `<button type="button" class="copy-link job-copy" data-action="copy" data-id="${job.id}"
     title="Copy the link" aria-label="Copy the link"><i class="bi bi-copy small"></i></button>`;
   put(el.querySelector(".head"), `<span class="job-name">${copy}${opens}${added}</span>`);
-  // Above it: its tool's chip, which opens its own options and its log; at the right, when it was added
-  // (today's: the time alone). (Its profile, its tab says.)
+  // Above it: its tool's chip, which opens its own options and its log; a triangle, if pausing would start
+  // it over, as it can't resume; at the right, when it was added (today's: the time alone), and its eye:
+  // open, it hides the job from the queue; shut (a hidden job, shown as the navbar's eye is open), it shows
+  // it again. (Its profile, its tab says.)
   const when = esc(stamp(job.added_at));
   const toolText = esc(toolName(job.tool));
   const tool = `<button type="button" class="badge rounded-pill tool tool-${esc(job.tool)} job-tool" data-action="options"
     data-id="${esc(job.id)}" title="Options and log" aria-label="${toolText}: options and log" aria-haspopup="dialog"><i
     class="bi bi-gear" aria-hidden="true"></i>${toolText}</button>`;
-  put(el.querySelector(".top"), `${tool}
-    <span class="added" title="Added ${esc(addedAt(job.added_at))}"><span class="visually-hidden">Added </span>${when}</span>`);
-  // Under its status icon, its eye: open, it hides the job from the queue; shut (a hidden job, shown as
-  // the navbar's eye is open), it shows it again.
+  const starts = "Can't resume: paused, the file it's on starts over";
+  const restarts = job.resumable === false && !over(job)
+    ? `<i class="bi bi-exclamation-triangle-fill text-warning restarts" role="img" title="${starts}" aria-label="${starts}"></i>` : "";
   const eye = job.hidden ? button("hide", "bi-eye-slash", "Hidden: show it in the queue again", esc(job.id), "quiet job-eye")
     : button("hide", "bi-eye", "Hide from the queue", esc(job.id), "quiet job-eye");
+  put(el.querySelector(".top"), `${tool}${restarts}
+    <span class="added" title="Added ${esc(addedAt(job.added_at))}"><span class="visually-hidden">Added </span>${when}</span>${eye}`);
   const own = parseSpeed(job.options?.rate_limit); // its own speed limit
   const limit = own ? `<span class="badge rounded-pill site number" title="This download's speed limit">
     <i class="bi bi-speedometer2"></i> ${speed(own)}</span>` : "";
   put(el.querySelector(".chips"), `${job.site ? siteBadge(job.site) : ""}${limit}`);
-  put(el.querySelector(".stats"), statsHtml(job));
-  put(el.querySelector(".eye"), group(eye));
+  put(el.querySelector(".stats"), esc(statsText(job)));
   put(el.querySelector(".actions"), actions(job));
+  put(el.querySelector(".way"), exit(job));
   drawBar(el.querySelector(".progress"), job);
   drawFoot(job);
   goOn(); // (its wait, if it's in one)
