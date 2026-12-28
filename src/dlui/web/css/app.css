@@ -443,14 +443,12 @@ div.tool-head > .tool-marker { visibility: hidden; }
 
 #jobs { display: flex; flex-direction: column; gap: .625rem; }
 /* A job: a card of its own, framed in its status bar's color (card.js), for that to be plainly its own.
-   Its status icon beside its title; under the icon, its eye (hide it from the queue, or show
-   it again), on the line of its buttons. The icon's column is as wide as a button (.875rem, its
-   padding and its border), and the body takes it in, in a column as wide (its gap is .1rem less). */
-.job { --side: calc(1.875rem + 2px); position: relative; display: grid; grid-template-columns: var(--side) minmax(0, 1fr); column-gap: .5rem;
+   At its left, its way out; beside that, all starting at one edge, its title, its chips with its bar and
+   its buttons, and its numbers. */
+.job { position: relative; display: grid; grid-template-columns: auto minmax(0, 1fr); column-gap: .5rem;
   padding: .4375rem .6rem 0; background: var(--bs-body-bg); border: var(--bs-border-width) solid var(--bs-border-color); border-radius: .5rem; }
-@media (min-width: 576px) { .job { --side: calc(1.675rem + 2px); } }
-/* On top, across the card in small type (as the add form's "on … with …"): its tool's chip, and at the
-   right when it was added (its profile, its tab says); then its title beside its icon, then the rest. */
+/* On top, across the card in small type (as the add form's "on … with …"): its tool's chip; at the right,
+   when it was added (its profile, its tab says), then its eye (hide it from the queue, or show it again). */
 .job .top { grid-area: 1 / 1 / 2 / -1; display: flex; align-items: center; gap: .4rem; min-width: 0; height: 1.1875rem; margin-bottom: .3125rem;
   font-size: .75rem; color: var(--bs-secondary-color); }
 .job .top .badge { font-size: inherit; --bs-badge-padding-y: .2em; --bs-badge-padding-x: .45em; }
@@ -467,57 +465,56 @@ div.tool-head > .tool-marker { visibility: hidden; }
 .job .top .job-tool:focus-visible { outline: 0; box-shadow: 0 0 0 .25rem rgba(var(--bs-secondary-rgb), .5); }
 @media (hover: hover) { .job .top .job-tool:hover { filter: brightness(.94); } }
 @media (forced-colors: active) { .job .top .job-tool { border: 1px solid ButtonText; } }
-.job .status-icon, .job .restarts { grid-area: 2 / 1; align-self: center; line-height: 1; text-align: center; }
-.job .status-icon { font-size: 1.05rem; }
-/* A download that pausing starts over, as it can't resume: a warning at the icon's corner, ringed in
-   the card's color, not moving it */
-.job .restarts { position: relative; left: .5rem; top: -.45rem; font-size: .65rem;
-  text-shadow: 1px 0 var(--bs-body-bg), -1px 0 var(--bs-body-bg), 0 1px var(--bs-body-bg), 0 -1px var(--bs-body-bg),
-    1px 1px var(--bs-body-bg), -1px -1px var(--bs-body-bg), 1px -1px var(--bs-body-bg), -1px 1px var(--bs-body-bg); }
+/* A download that pausing starts over, as it can't resume: a warning, after its tool */
+.job .top .restarts { font-size: .8125rem; }
+/* Its eye, a bare icon, tappable well beyond it */
+.job .top .job-eye { position: relative; padding: 0; border: 0; font-size: .9375rem; }
+.job .top .job-eye::after { content: ""; position: absolute; inset: -.5rem -.6rem -.4rem -.4rem; }
+/* These icons, and the status icon: boxes as big as they're drawn, not text on a baseline, and of odd pixels as
+   their lines are, for their middles to be the same */
+.job .job-eye .bi, .job :is(.job-eye .bi, .restarts, .status-icon)::before { display: block; line-height: 1; }
 .job .head { grid-area: 2 / 2; }
+/* Its way out, in the middle of the lines beside it (a pixel lower, with its numbers there: in line with its other buttons) */
+.job .way { grid-area: 2 / 1 / 4 / 2; display: flex; align-self: center; margin-top: 1px; }
+.job:has(.stats:empty) .way { margin-top: 0; }
 .job .title { font-weight: 500; }
 /* A job without a title yet (links are shown in logs only) */
 .untitled, .job .title.untitled { font-style: italic; font-weight: 400; color: var(--bs-secondary-color); }
 /* Under the title: the chips, a running job's progress bar and the actions on one line, each on its
-   middle (the buttons are the tallest), the eye under the icon; then its numbers, across the card. A
-   running job's bar keeps a little room: its chips wrap first. */
+   middle (the buttons are the tallest); then its numbers. A running job's bar keeps a little room: its
+   chips wrap first. */
 .job { --bar: 0px; }
 .job.status-running { --bar: 2.5rem; }
-.job .body { grid-area: 3 / 1 / 4 / -1; display: grid; grid-template-columns: calc(var(--side) + .1rem) minmax(0, auto) minmax(var(--bar), 1fr) auto;
+.job .body { grid-area: 3 / 2; display: grid; grid-template-columns: minmax(0, auto) minmax(var(--bar), 1fr) auto;
   align-items: center; gap: .25rem .4rem; font-size: .78rem; }
-/* Its eye: quiet, as wide as the column */
-.job .eye { grid-area: 1 / 1; display: flex; }
-.job .eye .btn { width: var(--side); }
-.job .chips { grid-area: 1 / 2; display: flex; flex-wrap: wrap; gap: .25rem; min-width: 0; }
+.job .chips { grid-area: 1 / 1; display: flex; flex-wrap: wrap; gap: .25rem; min-width: 0; }
 .job .chips .site { max-width: 100%; overflow: hidden; text-overflow: ellipsis; } /* (a long one's, on a small phone) */
-.job .progress { grid-area: 1 / 3; }
-.job .actions { grid-area: 1 / 4; display: flex; gap: .25rem; }
-.job .actions > .way { margin-left: .25rem; } /* its way out, the last: a little apart */
+.job .progress { grid-area: 1 / 2; }
+.job .actions { grid-area: 1 / 3; display: flex; gap: .25rem; }
 .job .actions .btn.solve { padding-inline: .9rem; }
 .job .actions [data-action="folder"]:disabled { --bs-btn-disabled-opacity: .38; }
-/* Its numbers: how much it has at the left, how fast it goes at the right (on a line of its own where they
-   don't both fit); digits as wide as each other: no wobble */
-.job .stats { grid-area: 2 / 1 / 3 / -1; display: flex; flex-wrap: wrap; column-gap: .9rem; line-height: 1.1875rem; font-variant-numeric: tabular-nums; }
-.job .stats > :last-child { margin-left: auto; }
-/* Its status bar, at its foot, as wide as the card, in its status icon's color: what it's at, or how it ended
-   and why, cut short where it must be; at its end, how many of its files it's without. Its text on its middle
+/* Its numbers: how much it has; digits as wide as each other: no wobble */
+.job .stats { grid-area: 2 / 1 / 3 / -1; line-height: 1.1875rem; font-variant-numeric: tabular-nums; }
+/* Its status bar, at its foot, as wide as the card, in its status icon's color: the icon, then what it's at, or
+   how it ended and why, cut short where it must be; at its end, how fast it goes, or when it ended. Its text on its middle
    line by its capitals: the browser trims its line to them (from their baseline to cap height), padded alike
    over and under (room for a "g", which the cut would take). A capital's 9 pixels tall in it, and it's 25, an
    odd number too, on whole pixels: so are the rows above it (their heights in sixteenths of a rem), else its
    edges and its text each went to the nearest ones, a pixel apart in some cards. */
-.job .foot { grid-area: 4 / 1 / 5 / -1; display: flex; align-items: center; column-gap: .9rem; height: 1.5625rem; margin: .25rem -.6rem 0;
+.job .foot { grid-area: 4 / 1 / 5 / -1; display: flex; align-items: center; column-gap: .4rem; height: 1.5625rem; margin: .25rem -.6rem 0;
   padding-inline: .6rem; border-radius: 0 0 calc(.5rem - var(--bs-border-width)) calc(.5rem - var(--bs-border-width)); white-space: nowrap;
   font-size: .78rem; font-variant-numeric: tabular-nums; }
 .job:has(.stats:empty) .foot { margin-top: .375rem; } /* (under its buttons: a little further) */
 .job .foot > span { text-box: trim-both cap alphabetic; padding-block: .4em; }
 .job .foot > .says { flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-/* On a computer, both in line with its title */
-@media (min-width: 576px) { .job .stats { padding-left: calc(var(--side) + .5rem); } .job .foot { padding-left: calc(var(--side) + 1.1rem); } }
+.job .foot > .aside { margin-left: .5rem; }
+.job .foot > .status-icon { font-size: .9375rem; }
 /* Yellow text: a darker gold on a light background, where Bootstrap's yellow is hard to read
-   (the owner's pick); its own yellow on a dark one. Icons, bars and buttons keep the bright one. */
+   (the owner's pick); its own yellow on a dark one. Icons, bars and buttons keep the bright one, but for
+   the icon in a card's yellow bar. */
 .text-gold { color: #b8860b; }
 [data-bs-theme="dark"] .text-gold { color: var(--bs-warning); }
-.job .stats:empty { display: none; } /* (a job's not listed yet): no gap for it under the buttons */
+.job :is(.stats, .aside):empty { display: none; } /* (a job's not listed yet; a bar with no more to say): no gap for it */
 .job .badge { font-size: .7rem; }
 .job .progress { height: 4px; --bs-progress-bar-transition: transform 1s linear; } /* sliding on between updates (card.js: slide) */
 /* How far, as a scale: sliding, it lays nothing out again (by its width, each frame laid out every
@@ -529,7 +526,7 @@ div.tool-head > .tool-marker { visibility: hidden; }
   background: linear-gradient(90deg, transparent, rgba(255, 255, 255, .45), transparent); animation: bar-flow 2.4s var(--light, ease-in-out) infinite; }
 @keyframes bar-flow { to { transform: translateX(100%); } }
 @media (prefers-reduced-motion: reduce) { .job .progress-bar.flowing::after { display: none; } }
-@media (min-width: 576px) { .job :is(.eye, .actions) .btn { padding: .125rem .4rem; } } /* full size for fingers */
+@media (min-width: 576px) { .job :is(.way, .actions) .btn { padding: .125rem .4rem; } } /* full size for fingers */
 .min-w-0 { min-width: 0; }
 
 .files-filter { flex: 1 1 8rem; } /* beside the select and view buttons from 360px */

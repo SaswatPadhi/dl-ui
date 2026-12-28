@@ -147,7 +147,7 @@ Downloading from the web to a home server, from a phone as easily as from a desk
 - **One window for files.** A download's files, the download folder and the trash: a folder at a time, listed again every second.
 - **Playing, the browser's own**: its players and PDF viewer; what it can't show says so.
 - **Questions of the page's own** (a `<dialog>`), never `confirm()`.
-- **Cancel last**, a little apart from a card's other buttons, Remove (red) in its place once it's finished; Retry only where it can help.
+- **Cancel apart**: at a card's left, its other buttons at its right; Remove (red) in its place once it's finished; Retry only where it can help.
 - **Back closes a dialog**, rather than leave dl-ui.
 - **Bootstrap's spinners**, nothing turned by hand.
 - **Arrows for which way a sort goes**, before its name; a caret only opens a menu.
