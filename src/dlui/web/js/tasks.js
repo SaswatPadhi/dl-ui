@@ -239,10 +239,10 @@ function render() {
   showEyes();
 }
 
-/** The eyes, one for each kind there are tasks of (those there were stay while the menu's open, so that
- * nothing moves under a finger): open while they're shown, shut while they're hidden, and how many there
- * are; how many are shown, on the button that opens the menu ("All 12 tasks", or "3 of 12 shown" and its
- * eye shut while some are hidden); and the one that shows them all again, greyed out while they are. */
+/** The eyes, one for each kind (one there are none of now too: it can be hidden before it comes): open while
+ * its tasks are shown, shut while they're hidden, and how many there are; how many are shown, on the button
+ * that opens the menu ("All 12 tasks", or "3 of 12 shown" and its eye shut while some are hidden); and the
+ * one that opens them all again, greyed out while they are. */
 function showEyes() {
   const many = (of) => { const { running, waiting } = counts(of); return running + waiting; };
   const groups = last.flatMap((p) => p.jobs).flatMap((j) => j.groups);
@@ -251,7 +251,6 @@ function showEyes() {
   for (const eye of kinds.querySelectorAll("[data-kind]")) {
     const { kind } = eye.dataset;
     const n = many(groups.filter((g) => g.kind === kind));
-    eye.parentElement.hidden = !n && (!opened || eye.parentElement.hidden);
     eye.setAttribute("aria-pressed", show[kind]);
     eye.firstElementChild.className = `bi bi-eye${show[kind] ? "" : "-slash"}`;
     eye.title = `${show[kind] ? "Hide" : "Show"} ${KINDS[kind][2].toLowerCase()}`;
@@ -263,7 +262,7 @@ function showEyes() {
   menu.firstElementChild.className = `bi bi-eye${shown < all ? "-slash" : ""}`;
   put(menu.lastElementChild, !all ? "All tasks" : shown < all ? `${shown.toLocaleString()} of ${all.toLocaleString()} shown`
     : all === 1 ? "1 task" : `All ${all.toLocaleString()} tasks`);
-  $("#tasks-show-all").disabled = shown === all;
+  $("#tasks-show-all").disabled = Object.values(show).every(Boolean);
 }
 
 /** Show the tasks of some kinds, or hide them. */

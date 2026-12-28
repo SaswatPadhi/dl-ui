@@ -204,18 +204,19 @@ def test_all_tasks_fold_and_unfold_at_once(browser, width):
         assert not page.errors
 
 
-# The eyes the open menu lists: each kind, how many there are, and whether they're shown
+# The eyes the open menu lists, but those open of kinds there are none of: each kind, how many there
+# are, and whether they're shown
 EYES = """() => [...document.querySelectorAll('#tasks-kinds .dropdown-item')]
   .filter((el) => el.checkVisibility())
+  .filter((el) => /\\d/.test(el.textContent) || el.ariaPressed === 'false')
   .map((el) => [el.textContent.trim().replace(/ +/g, ' '), el.ariaPressed].join(': '))"""
 
 
 @pytest.mark.parametrize("width", [320, 1280])
 def test_an_eye_for_each_kind_of_task(browser, width):
     """In the footer, before Log at its right edge, the eyes, as the file picker has: one for each
-    kind of task there is, with how many, hides them or shows them again, remembered; another
-    shows them all. While its menu's open, a kind that's over stays in it. A profile or a job some
-    of whose tasks are hidden stops those shown alone."""
+    kind of task, with how many there are, hides them or shows them again, remembered; another
+    shows them all. A profile or a job some of whose tasks are hidden stops those shown alone."""
 
     def group(kind: str, waiting: int) -> dict:
         task = {"id": kind, "what": kind, "began": BEGAN}
@@ -264,7 +265,6 @@ def test_an_eye_for_each_kind_of_task(browser, width):
         page.keyboard.press("Escape")
         until(page, "() => !document.querySelector('#tasks-kinds').checkVisibility()")
         page.click("#tasks-shown")
-        assert page.evaluate(EYES) == ["Thumbnails 1: true", "Hashing 8: false"]
         page.click("#tasks-kinds [data-kind=pictures]")
         page.wait_for_selector("#tasks-none-shown:not(.d-none)")
         page.click("#tasks-none-shown [data-show-all]")
@@ -284,6 +284,37 @@ def test_an_eye_for_each_kind_of_task(browser, width):
             assert stopped.pop() == none | what | {"kind": "pictures"} and not stopped
         page.click("#tasks-show-all")
         assert page.evaluate(said) == "All 11 tasks" and not page.query_selector(".part")
+        page.context.close()
+        assert not page.errors
+
+
+def test_a_kind_is_hidden_before_it_comes(browser):
+    """Each kind has its eye while there are none of it, too: with downloads alone shown, what's
+    made of a file once it's downloaded, the server's own work, doesn't come among them."""
+
+    def group(kind: str) -> dict:
+        return {"kind": kind, "tasks": [{"id": kind, "what": kind, "began": BEGAN}], "waiting": 0}
+
+    mine = {"profile": "direct", "jobs": [{"id": "done00", "groups": [group("download")]}]}
+    made = [group("pictures"), group("clips"), group("hashing")]
+    planned = [mine]
+    said = "() => document.querySelector('#tasks-shown').textContent.trim()"
+    with serve(finished=1) as site:
+        page = open_page(browser, site.url, DESKTOP)
+        page.route("**/api/tasks", lambda route: route.fulfill(json=planned))
+        page.click("[data-bs-target='#tasks-modal']")
+        until(page, f"() => ({said})() === '1 task'")
+        page.click("#tasks-shown")
+        for eye in page.query_selector_all("#tasks-kinds [data-kind]:not([data-kind=download])"):
+            eye.click()
+        assert page.is_enabled("#tasks-show-all")
+        planned.insert(0, {"profile": ":server", "jobs": [{"id": "downloads", "groups": made}]})
+        until(page, f"() => ({said})() === '1 of 4 shown'")
+        assert page.evaluate(NODES, "task-profile") == [["Direct", True]]
+        assert page.evaluate(NODES, "task-group") == [["Download", True]]
+        page.click("#tasks-show-all")
+        assert len(page.evaluate(NODES, "task-group")) == 4
+        assert page.is_disabled("#tasks-show-all")
         page.context.close()
         assert not page.errors
 
