@@ -393,7 +393,6 @@ export class Files {
    * ``whole`` of them, those between as one "…" menu, then the one shown. */
   heading() {
     if (!this.shown) return;
-    const el = $("#files-path");
     const names = this.names();
     const parts = [this.root()];
     const between = [];

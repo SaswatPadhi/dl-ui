@@ -84,6 +84,18 @@ jobs:
       - name: Test
         run: uv run pytest -q -n auto
 
+  js:
+    # The page's code and the browser's extension's (eslint.config.mjs). ESLint isn't one of dl-ui's
+    # dependencies: added for this job alone.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Lint
+        run: |
+          npm install --no-save --no-fund --no-audit eslint@10.17.0 @eslint/js@10.0.1
+          npx eslint src
+
   web:
     # The page itself (tests/web), in Chromium and in WebKit, Safari's engine. Playwright isn't
     # one of dl-ui's dependencies: added for these jobs alone, at the version the tests were last

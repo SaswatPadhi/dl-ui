@@ -43,6 +43,7 @@ export PATH="$HOME/7zip/usr/bin:$PATH"
 uv run pytest -n auto                          # all but the page's, offline, on every core
 uv run pytest tests/test_trash.py -k folder    # some of them
 uv run ruff check . && uv run ruff format --check .
+npm install --no-save eslint @eslint/js && npx eslint src    # the page's code
 ```
 
 They run the real tools against local servers, through a local proxy that alone can resolve the test host, so a download passes only if it went through the proxy. MEGA's are skipped without megatools, shared files' without cyberdrop-dl, archives' without 7-Zip. CI runs them all on amd64 and arm64, and in the image.
