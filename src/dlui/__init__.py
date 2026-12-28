@@ -1,4 +1,4 @@
-"""dl-ui: a small web UI that queues downloads for yt-dlp, gallery-dl, megatools and curl."""
+"""dl-ui: a web UI to queue downloads for yt-dlp, gallery-dl, cyberdrop-dl, megatools and curl."""
 
 from importlib.metadata import version
 

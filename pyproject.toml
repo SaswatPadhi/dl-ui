@@ -1,7 +1,7 @@
 [project]
 name = "dl-ui"
 version = "3.9"
-description = "A small self-hosted web UI that queues downloads for yt-dlp, gallery-dl, megatools and curl."
+description = "A small self-hosted web UI that queues downloads for yt-dlp, gallery-dl, cyberdrop-dl, megatools and curl."
 readme = "README.md"
 license = "MIT"
 license-files = ["LICENSE"]
