@@ -61,8 +61,8 @@ Downloading from the web to a home server, from a phone as easily as from a desk
 
 - **4.0,** in this order:
   1. A file host's browser, live from its card, taken over where its recipe gets stuck.
-  2. Any file host: done once by hand, and its recipe recorded and saved.
-  3. An archive tool, for modern pages full of scripts: a page, and those it links to as many links deep as asked, saved as a folder that can be served, with their scripts and styles and their links pointing within it.
+  2. Recipes learned from what's done by hand: a stuck one mended by how it was got going again, and any new file host's written as it's done once.
+  3. An archive tool, for modern pages full of scripts: a page, and those of its site that it links to as many links deep as asked, saved as a folder with their scripts and styles, the scripts still running and the links pointing within it, and opened apart from dl-ui.
 - **Ideas** (nothing promised): per-site proxy rules; a profile's health, and a queue held while it's down; fallback profiles; presets (*Music: m4a, Direct*); subscriptions; a share target, an iOS Shortcut, a bookmarklet; notifications (ntfy, Apprise, a webhook); more tools as plugins (aria2c, spotdl, gdown, wget); cookie files uploaded in Settings.
 
 ## Decisions
