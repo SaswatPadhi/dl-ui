@@ -97,6 +97,9 @@ async def seen_of(svc: Services, job_id: str) -> Seen:
     )
 
 
+_UNSAID = ("url", "data", "path", "via", "width", "height")  # (the last two: only if known)
+
+
 def shown_item(job_id: str, item: Item, seen: Seen, svc: Services) -> dict[str, Any]:
     """A job's file, as its window shows it (``GET /jobs/{id}/items``)."""
     tool, pictures, clips = seen.tool, seen.pictures, seen.clips
@@ -122,11 +125,12 @@ def shown_item(job_id: str, item: Item, seen: Seen, svc: Services) -> dict[str, 
         preview = None
     cut = [n for n in range(seen.count) if f"{preview}-{n}.mp4" in clips] if preview else []
     return (
-        {k: v for k, v in asdict(item).items() if k not in ("url", "data", "path", "via")}
+        {k: v for k, v in asdict(item).items() if k not in _UNSAID}
         | {"thumb": thumb, "pictured": bool(thumb) and f"{thumb}.webp" in pictures}
         | {"preview": preview, "clips": cut, "trashed": item.idx in seen.trashed}
         | {"dupes": svc.manager.copies.counts(key_of(job_id, item))}
         | ({"archive": True} if unpack.is_archive(item.name) and not video else {})
+        | ({"width": item.width, "height": item.height} if item.width and not item.done else {})
     )
 
 
@@ -191,8 +195,9 @@ async def get_about(job_id: str, idx: IndexParam, svc: Svc) -> dict[str, Any]:
     f-number), ``shutter`` (in seconds), ``iso`` and ``place`` ([latitude, longitude]), those it
     says: looked at as its picture is fetched from its site (its first 64 KB, and a part further
     on where those say), else now, before anything else of its job's pictures and clips. Of a
-    video: its ``width`` and ``height``, found as its clips are cut, else now. Empty where nothing
-    is known, or can be (its server sends nothing but all of a file, say)."""
+    video: its ``width`` and ``height``, as its site says of the version that's downloaded (which
+    its clips may not be cut from: yt-dlp's), else found as its clips are cut, or now. Empty where
+    nothing is known, or can be (its server sends nothing but all of a file, say)."""
     return await svc.manager.pictures.known(job_id, idx)
 
 

@@ -99,6 +99,9 @@ class Item:
     # Whom its links were given to (``RunContext.via``), as it was listed, if it's asked for by
     # any (``Downloader.listed_link``)
     via: str | None = None
+    # A video's picture, as it's to be downloaded, where its site says how big it is (yt-dlp's)
+    width: int | None = None
+    height: int | None = None
 
 
 @dataclass
@@ -338,6 +341,9 @@ class Downloader:
     # Its title is looked up as it waits (``find_title``), from its first file: before a listing
     # of all of them names it. Not where a listing asks its site no more (MEGA's).
     quick_title = False
+    # Its videos' clips are cut from another version than it downloads, a smaller one (yt-dlp's):
+    # how big the one downloaded is, ``as_downloaded`` says
+    clips_smaller = False
     # Its site counts what it sends against a transfer quota (MEGA's): its videos' clips aren't
     # cut ahead of time, only as the file picker asks for them (a downloaded one's are, from it).
     quota = False
@@ -595,6 +601,19 @@ class Downloader:
     ) -> Media | None:
         """Where a listed video can be fetched from, for its clips; None if it has no video.
         ``run`` is as for ``list_items``; raising means: maybe next time."""
+        return None
+
+    async def as_downloaded(
+        self,
+        item: Item,
+        options: dict[str, Any],
+        ctx: RunContext,
+        run: Callable[[list[str]], Awaitable[str]],
+    ) -> dict[str, int] | Media | None:
+        """A listed video as it's to be downloaded, where its clips are cut from another version
+        (``clips_smaller``): how big its picture is (``width``, ``height``), if its site says;
+        else where it can be fetched from, for it to say; None if neither. ``run`` is as for
+        ``list_items``."""
         return None
 
     async def file_source(

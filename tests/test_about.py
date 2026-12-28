@@ -6,6 +6,7 @@ from __future__ import annotations
 import io
 import json
 import random
+import sqlite3
 import struct
 import threading
 import time
@@ -21,6 +22,7 @@ from dlui.media.about import HEAD, MOST_READS, look, picture
 from dlui.media.thumbs import thumb_id
 from dlui.queue.tasks import PICTURES
 from dlui.store import Job
+from tests.conftest import wait_listed
 from tests.support.servers import video
 
 SAID = {
@@ -257,6 +259,51 @@ def test_a_files_window_has_what_it_says_of_itself(client, settings, file_server
     assert json.loads(kept.read_text()) == {"width": 320, "height": 240}
     assert client.get(f"/api/jobs/{job}/items/2/about").json() == {}
     assert not asked(file_server, "/given/notes.txt")
+
+
+@pytest.mark.integration
+def test_a_videos_size_is_that_of_the_version_it_downloads(client, settings, file_server):
+    """A video whose clips are cut from a smaller version than is downloaded (yt-dlp's) is as big
+    as the one its quality picks: as its site says, listed with it, or asked again (one listed
+    by 3.9); else as that version's own file says. Not as its clips are."""
+    client.put("/api/settings", json={"previews": {"prefetch": 0}})
+    file_server.given["/given/small.mp4"] = video(2)
+    file_server.given["/given/big.mp4"] = video(2, size="640x360")
+
+    def listed(name: str, small: str, big: str) -> str:
+        page = "<!doctype html><title>Two versions</title><video>"
+        for version, said in (("small", small), ("big", big)):
+            page += f'<source src="/given/{version}.mp4" type="video/mp4" {said}>'
+        file_server.given[f"/given/{name}.html"] = f"{page}</video>".encode()
+        body = {"url": file_server.url(f"/given/{name}.html"), "tool": "ytdlp", "paused": True}
+        job = client.post("/api/jobs", json=body).json()[0]["id"]
+        assert wait_listed(client, job)["listing"]["state"] == "ready"
+        return job
+
+    def about(job: str) -> dict[str, int]:
+        return client.get(f"/api/jobs/{job}/items/0/about").json()
+
+    job = listed("both", 'width="854" height="480"', 'width="1920" height="1080"')
+    item = client.get(f"/api/jobs/{job}/items").json()[0]
+    assert (item["width"], item["height"]) == (1920, 1080)
+    assert client.get(f"/api/jobs/{job}/items/0/preview/0").status_code == 200
+    assert asked(file_server, "/given/small.mp4") and not asked(file_server, "/given/big.mp4")
+    assert about(job) == {"width": 1920, "height": 1080}
+    db = sqlite3.connect(settings.db_path)
+    db.execute("UPDATE items SET width = NULL, height = NULL")
+    db.commit()
+    db.close()
+    assert about(job) == {"width": 1920, "height": 1080}
+    assert not asked(file_server, "/given/big.mp4")
+    options = client.get(f"/api/jobs/{job}").json()["options"] | {"quality": "480"}
+    assert client.patch(f"/api/jobs/{job}", json={"options": options}).status_code == 200
+    wait_listed(client, job)
+    assert about(job) == {"width": 854, "height": 480}
+
+    job = listed("high", 'label="480p"', 'label="1080p"')
+    assert "width" not in client.get(f"/api/jobs/{job}/items").json()[0]
+    assert about(job) == {"width": 640, "height": 360}
+    assert asked(file_server, "/given/big.mp4")
 
 
 @pytest.mark.integration

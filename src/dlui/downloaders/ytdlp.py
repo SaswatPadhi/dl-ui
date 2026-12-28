@@ -71,6 +71,7 @@ _EXPECTED = "%(id)s %(filesize,filesize_approx)s"
 # Where each file of a video comes from (its picture's and its sound's, or its only one)
 _LINK = "{format_id,url,protocol,http_headers}"
 _LINKS = f"%(requested_formats.:.{_LINK})j\t%(.{_LINK})j"
+_SIZED = f"%(.{{width,height}})j\t{_LINKS}"
 # yt-dlp saves no file of an extension it doesn't know (it fails the video: "The extracted
 # extension ('v1694136009') is unusual"), and takes one from the end of a link's path, which
 # some sites end with a version or a time (".v1694136009", ".1694136009"). Such a video's is
@@ -283,6 +284,7 @@ class YtDlp(Downloader):
         "sponsorblock": ("cut_sponsor",),
     }
     sized_by = frozenset({"quality", "container"})  # (the format chosen: -S)
+    clips_smaller = True  # (_PREVIEW)
 
     def score(self, url: str) -> int:
         if not is_web_url(url):
@@ -436,10 +438,11 @@ class YtDlp(Downloader):
             return mended(json.loads(await run([*argv, *_LOAD, onward])))
 
         info = await flat(url)
+        picture = options["quality"] != "audio"
         if "entries" not in info:
             if login:
                 safefs.write(ctx.job_dir / _LISTED, ctx.job_dir, json.dumps(info))
-            return [_item(info)]
+            return [_item(info, picture=picture)]
         turns = asyncio.Semaphore(max(ctx.lookups, 1))
 
         expanded: list[dict[str, Any]] = []
@@ -478,7 +481,7 @@ class YtDlp(Downloader):
             safefs.write(
                 ctx.job_dir / _LISTED, ctx.job_dir, json.dumps(header | {"entries": entries})
             )
-        return [_item(entry, data=entry) for entry in entries]
+        return [_item(entry, data=entry, picture=picture) for entry in entries]
 
     def left_out(self, ctx: RunContext, said: list[str]) -> list[LeftOut]:
         """A playlist's videos from the page on that its site sent without them."""
@@ -487,14 +490,15 @@ class YtDlp(Downloader):
     def details_command(
         self, options: dict[str, Any], ctx: RunContext, items: list[Item]
     ) -> Details:
-        """Each video's size (in the chosen quality), date and duration, from extracting
-        it in full: a few seconds per video. And of those listed without them, their titles
-        and pictures (some sites' playlists have only links)."""
+        """Each video's size, and its picture's (in the chosen quality), date and duration, from
+        extracting it in full: a few seconds per video. And of those listed without them, their
+        titles and pictures (some sites' playlists have only links)."""
         videos = [item for item in items if item.data is not None]
         if not videos or not (ctx.job_dir / _PLAYLIST).is_file():
             return None
         fields = (
-            "playlist_index,filesize,filesize_approx,duration,timestamp,upload_date,title,"
+            "playlist_index,filesize,filesize_approx,width,height,"
+            "duration,timestamp,upload_date,title,"
             "playlist_title,playlist_channel,playlist_uploader,channel,uploader"
         )
         if any(not item.thumb for item in videos):  # (YouTube's have theirs: dozens each)
@@ -509,6 +513,8 @@ class YtDlp(Downloader):
                 return None
             found = _item(info)
             details = {"size": found.size, "duration": found.duration, "date": found.date}
+            if options["quality"] != "audio":
+                details |= _sized(info)
             if found.titled and _untitled(item):  # (listed without its title)
                 details["name"] = found.name
             if found.thumb and not item.thumb:  # (listed without its picture)
@@ -657,10 +663,7 @@ class YtDlp(Downloader):
         format, or its sound alone); NoSourceNow if it has none of one file (streamed in parts
         alone, as its site has it for now), for its clips to be tried again later."""
         argv = [*self._shared(options, ctx, quality=False), "-f", _PREVIEW, "--print", _SOURCE]
-        if item.data is None:  # the job's only video
-            argv += _listed(ctx) if _login(ctx.url) else _link(ctx.url)
-        else:
-            argv += _playlist_of([item], ctx, f"preview-{item.idx}.json")
+        argv += _video(item, ctx, "preview")
         try:
             out = await run(argv)
         except UserError as exc:
@@ -683,6 +686,32 @@ class YtDlp(Downloader):
             return _media(url, json.loads(headers), ctx, length)
         except ValueError:
             return _media(url, None, ctx, length)
+
+    async def as_downloaded(
+        self,
+        item: Item,
+        options: dict[str, Any],
+        ctx: RunContext,
+        run: Callable[[list[str]], Awaitable[str]],
+    ) -> dict[str, int] | Media | None:
+        """In the chosen quality, from extracting it: as its site says (some say how high it is
+        alone, or nothing), else its file, unless it's streamed in parts."""
+        if options["quality"] == "audio":
+            return None
+        argv = [*self._shared(options, ctx), "--print", _SIZED, *_video(item, ctx, "sized")]
+        try:
+            out = await run(argv)
+        except UserError as exc:
+            if "Requested format is not available" in str(exc):
+                return None
+            raise
+        said, several, one = out.strip().split("\n")[-1].split("\t")
+        if size := _sized(json.loads(said)):
+            return size
+        file = (json.loads(several) or [json.loads(one)])[0]  # (its picture's, then its sound's)
+        if file.get("protocol") not in ("http", "https"):
+            return None
+        return _media(str(file.get("url")), file.get("http_headers"), ctx)
 
     async def file_source(
         self,
@@ -1032,6 +1061,13 @@ def _playlist_of(items: list[Item], ctx: RunContext, name: str) -> list[str]:
     return [*_LOAD, str(path)]
 
 
+def _video(item: Item, ctx: RunContext, name: str) -> list[str]:
+    """What yt-dlp is given of one listed video, to extract it (``name``: what for)."""
+    if item.data is not None:
+        return _playlist_of([item], ctx, f"{name}-{item.idx}.json")
+    return _listed(ctx) if _login(ctx.url) else _link(ctx.url)  # the job's only one
+
+
 def _thumb(info: dict[str, Any]) -> str | None:
     """A picture of the video: the smallest as big as pictures are kept, else the biggest
     of known size (yt-dlp makes up others, which may not be there), else the best."""
@@ -1086,8 +1122,15 @@ def _title_of(video: str, path: str) -> str:
     return stem.removesuffix(f" [{_named_id(video)}]") or stem  # (ids cut to 40 bytes)
 
 
-def _item(info: dict[str, Any], data: dict[str, Any] | None = None) -> Item:
-    """A listing item for a video (flat playlist entries lack most details)."""
+def _sized(info: dict[str, Any]) -> dict[str, int]:
+    """How big a video's picture is, in the format chosen, if its site says so both ways."""
+    wide, high = info.get("width"), info.get("height")
+    return {"width": int(wide), "height": int(high)} if wide and high else {}
+
+
+def _item(info: dict[str, Any], data: dict[str, Any] | None = None, picture: bool = True) -> Item:
+    """A listing item for a video (flat playlist entries lack most details); ``picture``: not of
+    one whose sound alone is downloaded."""
     key = str(info.get("id") or info.get("url"))
     date = None
     if timestamp := info.get("timestamp") or info.get("release_timestamp"):
@@ -1105,4 +1148,5 @@ def _item(info: dict[str, Any], data: dict[str, Any] | None = None) -> Item:
         date=date,
         thumb=thumb and without_credentials(thumb),
         data=data,
+        **(_sized(info) if picture else {}),
     )

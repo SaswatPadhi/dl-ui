@@ -444,7 +444,10 @@ async def test_ytdlp_lists_a_channel(tmp_path):
         "duration": 7,
         "upload_date": "20261103",
     }
-    assert read(json.dumps(line)) == (items[2], {"size": 1234, "duration": 7, "date": "2026-11-03"})
+    said = {"size": 1234, "duration": 7, "date": "2026-11-03"}
+    assert read(json.dumps(line)) == (items[2], said)
+    line |= {"width": 1920, "height": 1080}
+    assert read(json.dumps(line)) == (items[2], said | {"width": 1920, "height": 1080})
     for noise in ("WARNING: slow", '{"playlist_index": 9}', '{"playlist_index": null}', "{}"):
         assert read(noise) is None
     # Pictures, of those listed without one (v2), and only then asked for: YouTube's have dozens

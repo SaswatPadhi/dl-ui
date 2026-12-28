@@ -123,11 +123,11 @@ function draw(it) {
   else clips.stop(); // (another's: a tile's, or the file's before)
 }
 
-/** What the server knows of a picture or a video past its listing, asked for once (where it knows of it):
- * shown as it comes. */
+/** What the server knows of a picture or a video past its listing, asked for once (where it knows of it;
+ * not of a video listed with its resolution: that's all): shown as it comes. */
 function learn(it) {
   const where = files.aboutOf(it);
-  if (!where || known.has(it.idx) || !(it.preview || /-(image|play)$/.test(kindOf(it.name)[1]))) return;
+  if (!where || it.width || known.has(it.idx) || !(it.preview || /-(image|play)$/.test(kindOf(it.name)[1]))) return;
   known.set(it.idx, {}); // (asked for)
   const picker = files;
   api(where).then((said) => {
@@ -161,13 +161,14 @@ function tell(it) {
   const [icon, word, color] = files.mark(it);
   const dupes = files.dupesOf(it);
   const said = known.get(it.idx) || {};
+  const { width, height } = it.width ? it : said;
   const rows = [
     ["Name", esc(baseName(it.name))],
     folder && ["In", esc(folder)],
     ["Type", esc(kindOf(it.name)[0])],
     it.size != null && ["Size", esc(bytes(it.size))],
     it.duration && ["Duration", esc(duration(it.duration))],
-    said.width && said.height && ["Resolution", esc(`${said.width} × ${said.height}`)],
+    width && height && ["Resolution", esc(`${width} × ${height}`)],
     it.date && ["Date", esc(dated(it.date))],
     said.taken && ["Taken", esc(taken(said.taken))],
     said.camera && ["Camera", esc(said.camera)],

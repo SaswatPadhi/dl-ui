@@ -383,13 +383,15 @@ class Pictures:
     async def known(self, job_id: str, idx: int) -> dict[str, object]:
         """What's known of a listed file past its listing, for its window: a picture's size and
         EXIF (``about.look``: looked at as its picture's fetched from its site, else now, before
-        anything else of its job's pictures and clips), a video's size (as its clips are cut).
-        Empty where nothing is, or can be."""
+        anything else of its job's pictures and clips), a video's size (as it was listed, or as
+        its clips are cut). Empty where nothing is, or can be."""
         job = await self.manager.get_job(job_id)
         item = await self.store.get_item(job_id, idx)
         if not item:
             raise JobError("No such file", 404)
-        if (kept := await asyncio.to_thread(self._known, job.id, item)) is not None:
+        if item.width and item.height and not item.done:
+            return {"width": item.width, "height": item.height}
+        if (kept := await asyncio.to_thread(self._known, job, item)) is not None:
             return kept
         tool = self.registry.find(job.tool)
         if not (tool and (about.picture(item.name) or tool.previews(item))):
@@ -397,22 +399,28 @@ class Pictures:
         _, ctx = await self.commands.context(job)
         return await self._learn(job, tool, ctx, item, first=True) or {}
 
-    def _known_path(self, job_id: str, item: Item) -> Path:
-        return self.folder(job_id) / "about" / f"{thumb_id(f'about:{item.key}')}.json"
+    def _known_path(self, job: Job, item: Item) -> Path:
+        """Where it's kept. Of a video whose clips are cut from another version than it downloads,
+        by what picks that one, till it's downloaded (3.9 kept those clips' size, as ``about:``)."""
+        what, tool = "about", self.registry.find(job.tool)
+        if tool and tool.clips_smaller:
+            by = [] if item.done else [job.options.get(key) for key in sorted(tool.sized_by)]
+            what = f"video:{json.dumps(by)}"
+        return self.folder(job.id) / "about" / f"{thumb_id(f'{what}:{item.key}')}.json"
 
-    def _known(self, job_id: str, item: Item) -> dict[str, object] | None:
+    def _known(self, job: Job, item: Item) -> dict[str, object] | None:
         """What's kept of what's known of a file; None if nothing has been looked at."""
         with contextlib.suppress(OSError, ValueError):
-            if data := safefs.read(self._known_path(job_id, item), self.settings.download_dir):
+            if data := safefs.read(self._known_path(job, item), self.settings.download_dir):
                 said = json.loads(data)
                 return said if isinstance(said, dict) else None
         return None
 
-    def _keep_known(self, job_id: str, item: Item, said: dict[str, object]) -> None:
-        path, root = self._known_path(job_id, item), self.settings.download_dir
+    def _keep_known(self, job: Job, item: Item, said: dict[str, object]) -> None:
+        path, root = self._known_path(job, item), self.settings.download_dir
         with contextlib.suppress(OSError):  # (no download folder: looked at again next time)
             makedirs(path.parent, root)
-            safefs.write(path, root, json.dumps((self._known(job_id, item) or {}) | said))
+            safefs.write(path, root, json.dumps((self._known(job, item) or {}) | said))
 
     def _learn_later(self, job: Job, tool: Downloader, ctx: RunContext, item: Item) -> None:
         """What a picture says of itself, looked at in the background (``_learn``)."""
@@ -454,7 +462,7 @@ class Pictures:
         """What a picture says of itself, kept (nothing, of one whose server sends nothing but all
         of it); None if it couldn't be looked at just now (its server refused, say)."""
         key = (job.id, item.key)
-        if (kept := await asyncio.to_thread(self._known, job.id, item)) is not None:
+        if (kept := await asyncio.to_thread(self._known, job, item)) is not None:
             return kept
         look = self._look if about.picture(item.name) else self._measure
         try:
@@ -469,7 +477,7 @@ class Pictures:
             log.info("job %s: nothing known yet of %s: %s", job.id, item.name, exc)
             return None
         if said is not None:
-            await asyncio.to_thread(self._keep_known, job.id, item, said)
+            await asyncio.to_thread(self._keep_known, job, item, said)
         return said
 
     async def _look(
@@ -534,7 +542,8 @@ class Pictures:
         self, job: Job, tool: Downloader, ctx: RunContext, item: Item, first: bool = False
     ) -> dict[str, object] | None:
         """A video's size (``previews.dimensions``): of its file, downloaded; else of the video its
-        tool finds, through the relay. None where it isn't to be fetched now (as ``_look``)."""
+        tool finds, through the relay: the one it downloads, not a smaller one for its clips.
+        None where it isn't to be fetched now (as ``_look``)."""
         root = ctx.download_dir
         if item.done and (here := await asyncio.to_thread(downloaded_path, tool, ctx, item)):
             return dict(await previews.dimensions(f"file:{here}", root))
@@ -542,7 +551,20 @@ class Pictures:
             return None
         if tool.quota and self.manager.quotas.until(job.proxy_id):
             return None
-        if (video := await self._source(job, tool, ctx, item)) is None:
+        if tool.clips_smaller:
+            video = await tool.as_downloaded(
+                item,
+                job.options,
+                ctx,
+                lambda argv: self.commands.capture(
+                    job.id, argv, ctx, "finding a video's resolution", quiet=True, idle=not first
+                ),
+            )
+            if isinstance(video, dict):  # (its site says)
+                return dict(video)
+        else:
+            video = await self._source(job, tool, ctx, item)
+        if video is None:
             return {}
         async with self.relay.serving(video, ctx) as url:
             return dict(await previews.dimensions(url, root))
@@ -557,17 +579,17 @@ class Pictures:
             tool.quota and not first and not chosen.prefetch_quota
         )
 
-    async def _measured(self, job_id: str, item: Item, url: str, root: Path) -> None:
+    async def _measured(self, job: Job, item: Item, url: str, root: Path) -> None:
         """A video's size, found once (a clip of it just cut: what it says of itself is in the
         relay's hands still, or in its file) and kept."""
-        if await asyncio.to_thread(self._known, job_id, item) is not None:
+        if await asyncio.to_thread(self._known, job, item) is not None:
             return
         try:
             said = await previews.dimensions(url, root)
         except Exception as exc:  # (never its clip's: that's cut)
-            log.info("job %s: no size of %s yet: %s", job_id, item.name, exc)
+            log.info("job %s: no size of %s yet: %s", job.id, item.name, exc)
             return
-        await asyncio.to_thread(self._keep_known, job_id, item, dict(said))
+        await asyncio.to_thread(self._keep_known, job, item, dict(said))
 
     async def preview(self, job_id: str, idx: int, n: int) -> Path:
         """Clip ``n`` of a listed video, from across it (cut first if need be, through the
@@ -663,7 +685,7 @@ class Pictures:
                         if not (n < len(at) and await cut(file, at[n], path, root)):
                             return None
                         frames_later(path, root, at[n], what)  # (once it's shown)
-                        await self._measured(job.id, item, file, root)
+                        await self._measured(job, item, file, root)
                         return path
                     if previews.spared(tool.quota, done=False):  # (Settings: not MEGA's)
                         return None
@@ -685,7 +707,8 @@ class Pictures:
                                 await self.relay.fetched(url, at[n], root)
                                 if await cut(url, at[n], path, root):
                                     frames_later(path, root, at[n], what)  # (once it's shown)
-                                    await self._measured(job.id, item, url, root)
+                                    if not tool.clips_smaller:  # (else it's not its own)
+                                        await self._measured(job, item, url, root)
                                     return path
                             self.relay.check(url)  # (a part that didn't come: not none, for now)
                             return None  # (none from past its end)

@@ -360,6 +360,11 @@ MIGRATIONS: list[str] = [
     -- When each file compared last got a copy (3.9; queue.dupes says it of those of old).
     ALTER TABLE compared ADD COLUMN updated REAL;
     """,
+    """
+    -- How big a listed video's picture is, as it's to be downloaded, where its site says (4.0).
+    ALTER TABLE items ADD COLUMN width INTEGER;
+    ALTER TABLE items ADD COLUMN height INTEGER;
+    """,
 ]
 
 

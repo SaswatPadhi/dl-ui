@@ -144,13 +144,14 @@ def test_a_file_tapped_opens_its_window_and_its_box_chooses_it(browser):
 def test_a_pictures_window_shows_what_the_server_knows_of_it(browser):
     """A picture's window asks the server what it knows of it past its listing, once, and shows
     it as it comes: its size, when, with which camera and lens, its exposure, where. A PDF's asks
-    nothing."""
+    nothing, nor a video's that was listed with its size (yt-dlp's): it's shown."""
     said = {
         "width": 4080, "height": 3072, "taken": "2026-07-01T10:29:00", "camera": "Google Pixel 8",
         "lens": "Pixel 8 back camera 6.9mm f/1.68", "aperture": 1.7, "shutter": 1 / 640,
         "iso": 45, "place": [36.62, -121.9],
     }  # fmt: skip
-    files = [Item("a", "a.jpg"), Item("b", "b.pdf")]
+    video = Item("c", "c.mp4", width=1920, height=1080)
+    files = [Item("a", "a.jpg"), Item("b", "b.pdf"), video]
     with serve(jobs=[gallery()], items={"done00": files}) as site:
         page = open_page(browser, site.url, DESKTOP)
         asks = []
@@ -179,6 +180,9 @@ def test_a_pictures_window_shows_what_the_server_knows_of_it(browser):
             assert shown in facts, facts
         page.keyboard.press("ArrowRight")
         until(page, f"() => ({ABOUT})() === 'b.pdf'")
+        page.keyboard.press("ArrowRight")
+        until(page, f"() => ({FACTS})().includes('1920 × 1080')")
+        page.keyboard.press("ArrowLeft")
         page.keyboard.press("ArrowLeft")
         until(page, f"() => ({FACTS})().includes('Google Pixel 8')")
         assert len(asks) == 1 and "/items/0/about" in asks[0]
