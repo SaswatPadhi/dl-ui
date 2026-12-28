@@ -125,7 +125,7 @@ function goOn() {
 /** What a job's status bar says, at its left and at its right, in as few words as do: nothing that its chips,
  * its icon, its color or its numbers say already. At its left, what it's at, or waits for, or why it failed; at
  * its right, how fast it goes, or what goes on as it waits, or when it ended. */
-function says(job) {
+export function says(job) {
   const s = job.stats || {}, lacks = lacking(job);
   if (job.status === "running") return [job.solve ? captchaText(job) : step(job), pace(job)];
   if (job.status === "queued" || job.status === "paused") {
@@ -305,8 +305,10 @@ function actions(job) {
   if (lightning(job)) {
     return group(button("resume", "bi-play-fill", "Resume: the rest too, once these are in", id, "btn-outline-success")) + last;
   }
+  // A file host's browser, while it's open: its screen, watched (inspect.js); with Solve, as they're both of it
+  const glass = job.solve?.state === "going" && job.solve.watch ? button("inspect", "bi-window", "Inspect its browser", id) : "";
   if (needsYou(job)) { // (its icon alone: it's blue, and its bar says what's wanted)
-    return group(`<button type="button" class="btn btn-primary solve" data-action="solve" data-id="${id}"
+    return group(glass, `<button type="button" class="btn btn-primary solve" data-action="solve" data-id="${id}"
       title="Solve its captcha" aria-label="Solve its captcha" aria-haspopup="dialog"><i class="bi bi-puzzle-fill"
       aria-hidden="true"></i></button>`) + last;
   }
@@ -314,7 +316,7 @@ function actions(job) {
     const pause = button("pause", "bi-pause-fill", "Pause (choose files, resume later)", id);
     const now = job.retry_at || job.solve?.state === "wait" ? button("next", "bi-arrow-clockwise", "Retry now", id)
       : (inLine.get(job.id) ?? job.solve?.place) > 1 ? button("next", "bi-chevron-double-up", "Start next", id) : "";
-    return group(now, pause) + last;
+    return (glass && group(glass)) + group(now, pause) + last;
   }
   if (job.status === "paused") {
     return group(button("resume", "bi-play-fill", "Resume", id, "btn-outline-success")) + last;

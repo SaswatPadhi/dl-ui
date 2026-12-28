@@ -10,6 +10,7 @@ import {
   BUTTONS, CAPTCHA, STATUS, changed, drop, lightning, lineUp, nodes, put, render, tick,
 } from "./card.js";
 import { openDownloads } from "./downloads.js";
+import { openInspect } from "./inspect.js";
 import { openFiles } from "./jobfiles.js";
 import { openOptions } from "./jobsheet.js";
 import { needsYou, openSolve } from "./solve.js";
@@ -361,6 +362,7 @@ list.addEventListener("click", async (ev) => {
   try {
     if (["cancel", "pause", "resume", "next"].includes(action)) await api(`/jobs/${id}/${action}`, { method: "POST" });
     if (action === "solve") await openSolve(id);
+    else if (action === "inspect") openInspect(id);
     else if (action === "copy") await copyText(btn, state.jobs.get(id)?.url);
     else if (action === "hide") await hide(state.jobs.get(id), ev.detail === 0);
     else if (action === "retry") {

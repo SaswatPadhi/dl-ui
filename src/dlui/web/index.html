@@ -380,6 +380,40 @@
       class="bi bi-chevron-right"></i></button>
   </dialog>
 
+  <!-- A file host's browser, watched as it goes (inspect.js): its page, live, with its mouse (a spinner till
+       the first picture); what its card says, how many frames came in the last second, and the picture's
+       quality. Nothing done in it: a look, no more -->
+  <dialog id="inspect" class="viewer inspect" aria-labelledby="inspect-name" data-bs-theme="dark">
+    <div class="viewer-bar">
+      <span class="viewer-name" id="inspect-name"><span class="inspect-title"></span><span
+        class="inspect-says"></span></span>
+      <span class="inspect-fps" title="Frames in the last second"></span>
+      <!-- The picture's quality: a menu of dl-ui's own (a <select>'s list didn't open in some browsers here), the
+           chosen one ticked; on a phone, its gear alone -->
+      <div class="dropdown inspect-quality-at">
+        <button type="button" class="inspect-quality" data-bs-toggle="dropdown" aria-expanded="false"
+          title="Picture quality"><i class="bi bi-gear" aria-hidden="true"></i><span class="inspect-quality-name"></span><i
+          class="bi bi-chevron-down" aria-hidden="true"></i></button>
+        <ul class="dropdown-menu dropdown-menu-end inspect-qualities">
+          <li><button type="button" class="dropdown-item" data-quality="60"><i class="bi bi-check2" aria-hidden="true"></i> Data saver</button></li>
+          <li><button type="button" class="dropdown-item" data-quality="75"><i class="bi bi-check2" aria-hidden="true"></i> Balanced</button></li>
+          <li><button type="button" class="dropdown-item" data-quality="90"><i class="bi bi-check2" aria-hidden="true"></i> Sharp</button></li>
+        </ul>
+      </div>
+      <button type="button" class="viewer-open inspect-fit" autofocus><i class="bi" aria-hidden="true"></i></button>
+      <button type="button" class="btn-close" aria-label="Close"></button>
+    </div>
+    <div class="viewer-stage inspect-stage">
+      <canvas class="inspect-screen" role="img" aria-label="Its browser's screen" width="0" height="0"></canvas>
+      <div class="inspect-wait" role="status"><span class="spinner-border" aria-hidden="true"></span><span
+        class="visually-hidden">Waiting for its browser</span></div>
+      <span class="inspect-pointer" hidden><svg viewBox="0 0 12 19" aria-hidden="true"><path
+        d="M1 1v15l3.6-3.4 2.6 5.9 2.3-1-2.6-5.8H12z" fill="#fff" stroke="#000" stroke-width="1.1"
+        stroke-linejoin="round"/></svg></span>
+      <div class="inspect-pill inspect-says" hidden></div>
+    </div>
+  </dialog>
+
   <!-- A file not downloaded yet, tapped in its file picker: what's known of it (about.js). Its clips (a video's),
        picture or kind's icon above, what's known of it under them; Choose (as its box) and Download now at its
        foot. The others the picker shows that aren't downloaded, with ←/→, a swipe or the arrows at its sides -->

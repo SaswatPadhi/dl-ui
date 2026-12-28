@@ -4,8 +4,8 @@ import js from "@eslint/js";
 
 // What they use of the browser's. Not the usual list, which has `name`, `open`, `status` and `top` too:
 // a variable of ours called so, lost as code moves, would pass for the browser's.
-const NAMES = `AbortController addEventListener clearInterval clearTimeout CSS CustomEvent devicePixelRatio
-  document DOMParser Event EventSource fetch getComputedStyle getSelection history Image innerHeight
+const NAMES = `AbortController addEventListener Blob clearInterval clearTimeout createImageBitmap CSS CustomEvent
+  devicePixelRatio document DOMParser Event EventSource fetch getComputedStyle getSelection history Image innerHeight
   innerWidth InputEvent localStorage location matchMedia MutationObserver navigator Node NodeFilter
   performance removeEventListener requestAnimationFrame ResizeObserver scrollBy scrollX scrollY setInterval
   setTimeout TextDecoder TextEncoder URL URLSearchParams window

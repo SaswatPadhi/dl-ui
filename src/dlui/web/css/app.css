@@ -648,6 +648,47 @@ dialog.viewer.zoomed .viewer-stage, dialog.viewer.zoomed .viewer-text { touch-ac
 .viewer-go[data-go="1"] { right: .5rem; }
 .viewer-go:disabled { visibility: hidden; }
 @media (hover: none) { dialog.viewer:not(:has(.viewer-doc)) .viewer-go { display: none; } }
+/* A file host's browser, watched (inspect.js): the viewer's frame; its screen as big as fits, from its top (a
+   phone's, in its middle), or as big as it is, scrolled (.big); on a phone, .big fills its height, moved sideways
+   to where its mouse is (by inspect.js, and a finger: pinches are the browser's). What its card says, after its
+   name (a phone's, at its foot); how many frames came in the last second, before ⤢ */
+dialog.inspect .viewer-name { display: flex; align-items: baseline; gap: .75rem; }
+.inspect-title { flex-shrink: 0; max-width: 60%; overflow: hidden; text-overflow: ellipsis; }
+.inspect-says { min-width: 0; overflow: hidden; text-overflow: ellipsis; color: rgba(255, 255, 255, .6); }
+.inspect-fps { flex-shrink: 0; font-size: .8125rem; font-variant-numeric: tabular-nums; color: rgba(255, 255, 255, .6); }
+/* The picture's quality: its name and a chevron, framed (on a phone, a gear alone), its menu under it, the chosen
+   one ticked and gray, as Sort's is */
+.inspect-quality-at { flex-shrink: 0; }
+.inspect-quality { display: flex; align-items: center; gap: .4rem; padding: .125rem .5rem; font-size: .8125rem; line-height: 1.5;
+  color: rgba(255, 255, 255, .75); background: transparent; border: var(--bs-border-width) solid rgba(255, 255, 255, .15);
+  border-radius: var(--bs-border-radius-sm); }
+.inspect-quality:hover, .inspect-quality:focus-visible, .inspect-quality[aria-expanded="true"] { color: #fff; }
+.inspect-quality:focus-visible, .inspect-quality[aria-expanded="true"] { border-color: rgba(255, 255, 255, .5); outline: 0; }
+.inspect-quality .bi-gear { display: none; }
+.inspect-quality .bi-chevron-down { font-size: .6875rem; }
+.inspect-qualities { --bs-dropdown-min-width: 0; --bs-dropdown-font-size: .875rem; --bs-dropdown-link-active-bg: var(--bs-secondary);
+  --bs-dropdown-link-active-color: #fff; }
+.inspect-qualities .dropdown-item:not(.active) .bi { visibility: hidden; }
+.inspect-wait { position: absolute; inset: 0; display: grid; place-items: center; pointer-events: none; color: rgba(255, 255, 255, .6); }
+.inspect-stage { position: relative; place-items: stretch; }
+.inspect-screen { width: 100%; height: 100%; object-fit: contain; object-position: 50% 0; }
+dialog.inspect.big .inspect-stage { place-items: start; overflow: auto; touch-action: auto; }
+dialog.inspect.big .inspect-screen { width: auto; height: auto; object-fit: none; }
+.inspect-pointer { position: absolute; top: 0; left: 0; pointer-events: none; filter: drop-shadow(0 1px 1px rgba(0, 0, 0, .35)); }
+.inspect-pointer svg { display: block; width: 14px; height: 22px; }
+.inspect-pill { position: absolute; bottom: 1rem; left: 50%; translate: -50% 0; max-width: calc(100% - 1.5rem);
+  padding: .45rem 1rem; overflow: hidden; border-radius: 1rem; font-size: .8125rem; white-space: nowrap; text-overflow: ellipsis;
+  color: #fff; background: rgba(20, 20, 24, .82); box-shadow: 0 .25rem 1rem rgba(0, 0, 0, .4); pointer-events: none; }
+@media (min-width: 576px) { .inspect-pill { display: none; } }
+@media (max-width: 575.98px) {
+  .inspect-screen { object-position: 50% 50%; }
+  .viewer-bar .inspect-says { display: none; }
+  .inspect-quality { padding: .25rem; border-color: transparent; font-size: inherit; line-height: 1; }
+  .inspect-quality .bi-gear { display: block; }
+  .inspect-quality-name, .inspect-quality .bi-chevron-down { display: none; }
+  dialog.inspect.big .inspect-stage { place-items: stretch; overflow: hidden; touch-action: pinch-zoom; }
+  dialog.inspect.big .inspect-screen { width: 100%; height: 100%; object-fit: cover; }
+}
 /* A file not downloaded yet, tapped in its picker (about.js): what's known of it, over the picker. Its clips,
    picture or icon as big as a 16:9 box lets them be, whole (a phone's: all the room what's known of it leaves,
    at least 40% of its height), what's known under them; its title and buttons stay as it scrolls */
