@@ -80,7 +80,7 @@ DLUI_IMAGE=dl-ui uv run pytest tests/image    # Linux, 3 minutes
 uv run --with playwright python scripts/screenshots.py
 ```
 
-Keep those that show something new. Settings lists the tools, so megatools and cyberdrop-dl have to be on `PATH`, or they're shown as not installed.
+Keep those that show something new. Settings lists the tools, so megatools and cyberdrop-dl have to be on `PATH`, or they're shown as not installed (and the overview's shared links as other tools').
 
 ## Changing it
 

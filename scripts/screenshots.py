@@ -543,16 +543,18 @@ def main() -> None:
             queue({"url": files.url(APOLLO, host=HOSTS[1]), "tool": "opendir"})
             page.request.post(f"{base}api/auth/tokens", data={"name": "iOS Shortcut"})
 
-            # A link to each tool (FTP and FTPS ones too), a note (no link: no cell, and a word
-            # under the box), and a line with nothing on it yet, at the end
+            # A link to each tool (FTP and FTPS ones too), one that will be in the queue already
+            # (marked), a note (no link: no cell, and a word under the box), and a line with
+            # nothing on it yet, at the end
             page.fill(
                 "#urls",
                 "https://www.youtube.com/watch?v=YE7VzlLtp-4\n"
                 "https://www.flickr.com/photos/nasa2explore/albums/72157719264386711\n"
                 "ftp://ftp.example.org/pub/notes.txt\n"
                 "https://mega.nz/folder/NkQ2xbZT#Lr8yP3dVwqH5sT0aE7cJ1g\n"
-                "https://attic.example/f/8Kd2mQxZ/night-sky-pack.zip\n"
-                "https://attic.example/f/5Wb9tGhE/star-trails.zip\n"
+                f"{HOSTED}\n"
+                "https://www.dropbox.com/scl/fo/7kq2m9xw4t1r8zp/h?dl=0\n"
+                "https://photos.app.goo.gl/Qm4tZ8rWc2KpNd7XA\n"
                 "https://crate.example/x4Tn9wLb\n"
                 "For the homelab:\n"
                 "https://cdimage.debian.org/debian-cd/current/amd64/iso-cd/debian-13.2.0-amd64-netinst.iso\n"
@@ -613,6 +615,7 @@ def main() -> None:
 
             queue({"url": HOSTED})
             page.wait_for_selector("#jobs .solve")
+            page.wait_for_selector("#detected:has-text('already in the queue')")
 
             # By status: running ones first, then paused, failed, completed
             page.click("#sort-btn")
