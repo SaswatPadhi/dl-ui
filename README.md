@@ -154,7 +154,8 @@ A host's free download takes a countdown, a captcha, then a link that works once
 - **Each host is a plugin** of your own; dl-ui comes with none. It's a small JSON file, `/config/file-host/plugins/<host>.json`, that says which links are the host's and what to press on its pages ([how to write one](docs/BROWSER.md#recipes)). That folder can be one of yours, mounted there, read-only too. Settings lists the plugins; one that's changed is taken as it is at once.
 - **Solve** (its puzzle piece) is on a download's card once it's its turn: hosts let an address have one free download at a time, and most want a wait between two. Each proxy profile has its own turns and waits. Where a host mostly asks for nothing, its plugin can say so (`alone`): its downloads start by themselves, and have Solve only if a captcha comes all the same.
 - **Inspect** (its window icon) shows the page in its browser, live, while it's open: to see what it's at, sharper or taking less data, as you choose. You can only watch; nothing's done in it from there.
-- **When a host changes its pages,** its downloads fail, and the card has the page to download: what its plugin is mended by.
+- **Take over** (✋): where a host's page isn't as its plugin says, its browser waits for you, 5 minutes at first (*Wait if stuck*, a file host option), each thing you do in it starting that over. Its window is Inspect's, and your clicks, scrolling and typing go to the browser; on a phone, a tap clicks, two fingers scroll, a pinch zooms, and a tap on a text field brings up the keyboard. Once it has the file's link, the file downloads as ever.
+- **When a host changes its pages,** a download that nobody takes over fails, and the card has the page to download: what its plugin is mended by.
 
 ### Adding the browser
 

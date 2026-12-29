@@ -32,6 +32,7 @@ from dlui.downloaders.base import (
 )
 from dlui.downloaders.curl import Curl, OneFile
 from dlui.downloaders.matchers import same_key
+from dlui.downloaders.options import OptionSpec
 from dlui.downloaders.rates import kept_rate
 from dlui.errors import UserError
 from dlui.filehosts.browser import Browser
@@ -50,14 +51,29 @@ class FileHost(OneFile):
     description = "File hosts' free downloads, whose captchas you solve. Each host is a plugin."
     options = (
         next(option for option in Curl.options if option.key == "filename"),
+        OptionSpec(
+            "take_over",
+            "Wait if stuck",
+            "select",
+            "300",
+            choices=(("0", "Off"), ("120", "2 min"), ("300", "5 min"), ("600", "10 min")),
+            help="How long a stuck browser waits for you to take it over",
+        ),
         replace(RATE_LIMIT, follows=Curl.id),
     )
-    # Its runs go on as these change, and get them the next time: a link may work but once
-    lists_alone = frozenset({"filename", "rate_limit"})
+    # Its runs go on as these change, and get them the next time: a link may work but once (a
+    # stuck browser's wait, the next time it's stuck)
+    lists_alone = frozenset({"filename", "rate_limit", "take_over"})
     needs_solving = True
 
     def __init__(self) -> None:
         self.browser: Browser | None = None  # dl-ui's, once it has started
+
+    @staticmethod
+    def waits(options: dict[str, Any]) -> int:
+        """The seconds a stuck browser waits for the user (``take_over``; 0: none, it fails)."""
+        given = str(options.get("take_over", "300"))
+        return int(given) if given in ("0", "120", "300", "600") else 300
 
     # --- the links it's for -----------------------------------------------------------------------
 

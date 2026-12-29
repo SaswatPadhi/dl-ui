@@ -25,7 +25,7 @@ from datetime import date
 from pathlib import Path
 from typing import Any
 
-from dlui.filehosts.screen import Screen, Watcher
+from dlui.filehosts.screen import Box, Screen, Watcher
 
 log = logging.getLogger(__name__)
 
@@ -214,6 +214,7 @@ class Session:
     captcha: Captcha | None = None
     looks: int = 0  # how often it has changed
     screen: Screen | None = None  # its screen, while a page watches it
+    typed: list[Box] = field(default_factory=list)  # where its page's text fields are, if stuck
 
     @property
     def watchable(self) -> bool:
@@ -221,11 +222,13 @@ class Session:
         return bool((self.browser.hello or {}).get("watch")) and not self.ended.is_set()
 
     @contextlib.asynccontextmanager
-    async def watched(self, quality: int) -> AsyncIterator[Watcher]:
-        """A page that watches its screen, sent JPEGs of that ``quality``, for as long as the block
-        lasts: the container sends it while one does."""
+    async def watched(self, quality: int, fields: bool = False) -> AsyncIterator[Watcher]:
+        """A page that watches its screen, sent JPEGs of that ``quality`` (and with ``fields``,
+        where its page's text fields are), for as long as the block lasts: the container sends it
+        while one does."""
         if self.screen is None or self.screen.over:
             self.screen = screen = Screen(self.browser.folder, self.name, self.browser.say)
+            screen.typed = self.typed
             try:
                 await screen.start()
             except BaseException:
@@ -236,7 +239,7 @@ class Session:
             if self.ended.is_set():  # (meanwhile)
                 screen.end()
         screen = self.screen
-        watcher = screen.join(quality)
+        watcher = screen.join(quality, fields)
         try:
             yield watcher
         finally:
@@ -272,6 +275,26 @@ class Session:
 
     def write(self, text: str) -> None:
         self.browser.say(do="write", run=self.name, text=text)
+
+    # (stuck, and taken over: anywhere on its screen, as it's sent)
+
+    def type_at(self, boxes: list[Box]) -> None:
+        """Where its page's text fields are now: pages that watch its screen are told."""
+        self.typed = boxes
+        if self.screen:
+            self.screen.type_at(boxes)
+
+    def mouse(self, x: float, y: float, down: bool) -> None:
+        self.browser.say(do="mouse", run=self.name, x=x, y=y, down=down)
+
+    def wheel(self, x: float, y: float, down: int, right: int) -> None:
+        self.browser.say(do="wheel", run=self.name, x=x, y=y, down=down, right=right)
+
+    def key(self, key: str, ctrl: bool, shift: bool) -> None:
+        self.browser.say(do="key", run=self.name, key=key, ctrl=ctrl, shift=shift)
+
+    def typed_in(self, text: str) -> None:
+        self.browser.say(do="type", run=self.name, text=text)
 
 
 # --- what it says, as far as it's what it should be ---------------------------------------------
@@ -313,6 +336,20 @@ def _captcha(said: dict[str, Any]) -> Captcha | None:
     left = number(said.get("seconds"))
     until = None if left is None else time.time() + left
     return Captcha(data, width, height, said.get("typing") is True, until)
+
+
+def boxes(said: Any, most: int = 32) -> list[Box]:
+    """Where a page's text fields are, as its browser says (each its x, y, width and height, on its
+    screen as it's sent): those that are, ``most`` of them."""
+    if not isinstance(said, list):
+        return []
+    found: list[Box] = []
+    for one in said[:most]:
+        if not isinstance(one, list) or len(one) != 4:
+            continue
+        if all(type(side) is int and 0 <= side <= 0xFFFF for side in one) and one[2] and one[3]:
+            found.append((one[0], one[1], one[2], one[3]))
+    return found
 
 
 def link(said: Any) -> dict[str, Any] | None:

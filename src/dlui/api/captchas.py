@@ -1,5 +1,6 @@
 """File hosts' captchas: solved by the user, on a picture of each; a browser's screen, as it
-changes (Inspect); and the page a browser gave up on."""
+changes (Inspect), and the user's hand on it as they take a stuck one over; and the page a browser
+gave up on."""
 
 from __future__ import annotations
 
@@ -11,7 +12,7 @@ from typing import Annotated, Any
 
 from fastapi import APIRouter, HTTPException, Query, Response
 from fastapi.responses import StreamingResponse
-from pydantic import BaseModel, Field, StringConstraints
+from pydantic import BaseModel, Field, StringConstraints, model_validator
 
 from dlui import safefs
 from dlui.api.common import Route, Svc
@@ -36,6 +37,43 @@ class Touch(BaseModel):
     points: list[Point] = Field(default_factory=list, max_length=MOST_POINTS)
     # Into the field it tapped, in place of what's in it (ASCII's letters, as a keyboard has them)
     text: Annotated[str, StringConstraints(max_length=400, pattern=r"^[ -~]*$")] = ""
+
+
+Clicks = Annotated[int, Field(ge=-20, le=20)]
+KeyName = Annotated[str, StringConstraints(min_length=1, max_length=10, pattern=r"^[ -~]+$")]
+Typed = Annotated[str, StringConstraints(min_length=1, max_length=400, pattern=r"^[ -~\n]*$")]
+
+
+class Doing(BaseModel):
+    """One thing the user does on a stuck browser's screen: one of these."""
+
+    mouse: Point | None = None  # where it went, whether its button's down, ms since the last
+    wheel: tuple[At, At, Clicks, Clicks] | None = None  # where, clicks down (up) and right (left)
+    key: KeyName | None = None  # as a page names it (KeyboardEvent.key), with these held down
+    ctrl: bool = False
+    shift: bool = False
+    text: Typed | None = None  # typed where the page's cursor is (ASCII's letters, and Enter)
+
+    @model_validator(mode="after")
+    def _one(self) -> Doing:
+        if sum(what is not None for what in (self.mouse, self.wheel, self.key, self.text)) != 1:
+            raise ValueError("one of mouse, wheel, key and text")
+        return self
+
+    def done(self) -> tuple[Any, ...]:
+        if self.mouse is not None:
+            return ("mouse", *self.mouse)
+        if self.wheel is not None:
+            return ("wheel", *self.wheel)
+        if self.key is not None:
+            return ("key", self.key, self.ctrl, self.shift)
+        return ("text", self.text)
+
+
+class Hand(BaseModel):
+    """The user's hand on a stuck browser's screen as they take it over: what they did, in order."""
+
+    did: list[Doing] = Field(min_length=1, max_length=MOST_POINTS)
 
 
 @router.post("/jobs/solve")
@@ -69,21 +107,32 @@ async def touch(job_id: str, body: Touch, svc: Svc) -> None:
 
 @router.get("/jobs/{job_id}/screen")
 async def screen(
-    job_id: str, svc: Svc, quality: Annotated[int, Query(ge=1, le=95)] = QUALITY
+    job_id: str,
+    svc: Svc,
+    quality: Annotated[int, Query(ge=1, le=95)] = QUALITY,
+    fields: bool = False,
 ) -> StreamingResponse:
     """A download's browser's screen, as it changes (Inspect), while it's open (``solve.watch``):
     ``S`` and its width and height; ``F`` for each frame, the mouse and the parts that changed, as
-    JPEGs of that ``quality``; ``E`` once the browser's closed (docs/API.md has the bytes)."""
+    JPEGs of that ``quality``; ``E`` once the browser's closed. With ``fields``: ``T``, where its
+    page's text fields are, while it's stuck (docs/API.md has the bytes)."""
     await svc.manager.get_job(job_id)
     session = svc.manager.solving.screen(job_id)
 
     async def said() -> AsyncIterator[bytes]:
-        async with session.watched(quality) as watcher:
+        async with session.watched(quality, fields) as watcher:
             async for message in watcher.said():
                 yield message
 
     headers = {"Cache-Control": "no-store", "X-Accel-Buffering": "no"}
     return StreamingResponse(said(), media_type="application/octet-stream", headers=headers)
+
+
+@router.post("/jobs/{job_id}/screen", status_code=204)
+async def hand(job_id: str, body: Hand, svc: Svc) -> None:
+    """The user's hand on a stuck browser's screen, as they take it over (``solve.phase``:
+    ``stuck``): its wait for them starts over."""
+    await svc.manager.solving.hand(job_id, [one.done() for one in body.did])
 
 
 @router.get("/jobs/{job_id}/page")

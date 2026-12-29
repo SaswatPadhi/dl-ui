@@ -78,7 +78,6 @@ def test_what_downloads_with_curl_has_curls_speed(page):
     speeds = page.locator('#tool-list [data-key="rate_limit"]')
     tools = speeds.evaluate_all("(els) => els.map((el) => el.dataset.tool)")
     assert tools == ["curl", "gallerydl", "megatools", "ytdlp"]
-    assert page.locator('#tool-list [data-defaults="filehost"]').count() == 0  # (it had no other)
     page.click('#tool-list [data-defaults="curl"]')
     page.fill('#defaults-curl [data-key="rate_limit"]', "7M")
     page.keyboard.press("Escape")

@@ -382,7 +382,8 @@
 
   <!-- A file host's browser, watched as it goes (inspect.js): its page, live, with its mouse (a spinner till
        the first picture); what its card says, how many frames came in the last second, and the picture's
-       quality. Nothing done in it: a look, no more -->
+       quality. Nothing done in it: a look, no more; or, taken over (a stuck one's), the user's hand goes to it:
+       a hint at its foot as it opens, a ring where a finger taps, and on a phone, its keyboard -->
   <dialog id="inspect" class="viewer inspect" aria-labelledby="inspect-name" data-bs-theme="dark">
     <div class="viewer-bar">
       <span class="viewer-name" id="inspect-name"><span class="inspect-title"></span><span
@@ -400,10 +401,12 @@
           <li><button type="button" class="dropdown-item" data-quality="90"><i class="bi bi-check2" aria-hidden="true"></i> Sharp</button></li>
         </ul>
       </div>
+      <button type="button" class="viewer-open inspect-type" title="Keyboard" aria-label="Keyboard"><i
+        class="bi bi-keyboard" aria-hidden="true"></i></button>
       <button type="button" class="viewer-open inspect-fit" autofocus><i class="bi" aria-hidden="true"></i></button>
       <button type="button" class="btn-close" aria-label="Close"></button>
     </div>
-    <div class="viewer-stage inspect-stage">
+    <div class="viewer-stage inspect-stage" tabindex="-1">
       <canvas class="inspect-screen" role="img" aria-label="Its browser's screen" width="0" height="0"></canvas>
       <div class="inspect-wait" role="status"><span class="spinner-border" aria-hidden="true"></span><span
         class="visually-hidden">Waiting for its browser</span></div>
@@ -411,6 +414,10 @@
         d="M1 1v15l3.6-3.4 2.6 5.9 2.3-1-2.6-5.8H12z" fill="#fff" stroke="#000" stroke-width="1.1"
         stroke-linejoin="round"/></svg></span>
       <div class="inspect-pill inspect-says" hidden></div>
+      <div class="inspect-hint" hidden></div>
+      <span class="inspect-ring" hidden></span>
+      <input class="inspect-keys" type="text" tabindex="-1" aria-label="What's typed into the field tapped"
+        autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false">
     </div>
   </dialog>
 

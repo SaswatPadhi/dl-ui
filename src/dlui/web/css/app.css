@@ -704,6 +704,31 @@ dialog.inspect.big .inspect-screen { width: auto; height: auto; object-fit: none
   dialog.inspect.big .inspect-stage { place-items: stretch; overflow: hidden; touch-action: pinch-zoom; }
   dialog.inspect.big .inspect-screen { width: 100%; height: 100%; object-fit: cover; }
 }
+/* Taken over (.taking): the user's hand goes to it, its own mouse not drawn; a phone's moves, pinches and scrolls
+   are dl-ui's, none of them the browser's (inspect.js places it). As it opens, a hint at its foot, as the pill is
+   (a phone's pill gives way to it), which fades; a ring where a finger taps; on a phone, a keyboard in the bar.
+   Its browser closed, its picture dims under what its card says, a moment */
+dialog.inspect.taking .inspect-stage { touch-action: none; }
+.inspect-stage:focus { outline: 0; }
+.inspect-hint { position: absolute; bottom: 1rem; left: 50%; translate: -50% 0; max-width: calc(100% - 1.5rem);
+  padding: .45rem 1rem; overflow: hidden; border-radius: 1rem; font-size: .8125rem; white-space: nowrap;
+  text-overflow: ellipsis; color: #fff; background: rgba(20, 20, 24, .82); box-shadow: 0 .25rem 1rem rgba(0, 0, 0, .4);
+  pointer-events: none; transition: opacity .5s; }
+.inspect-hint.gone { opacity: 0; }
+dialog.inspect.hinting .inspect-pill { visibility: hidden; }
+.inspect-ring { position: absolute; top: 0; left: 0; width: 2.75rem; height: 2.75rem; margin: -1.375rem 0 0 -1.375rem;
+  border-radius: 50%; background: rgba(255, 255, 255, .35); box-shadow: 0 0 0 2px rgba(255, 255, 255, .85);
+  pointer-events: none; opacity: 0; }
+.inspect-ring.ringing { animation: inspect-ring .6s ease-out; }
+@keyframes inspect-ring { from { opacity: 1; scale: .7; } to { opacity: 0; scale: 1.15; } }
+.inspect-keys { position: absolute; bottom: 0; left: 0; width: 1px; height: 1px; padding: 0; border: 0; opacity: 0;
+  font-size: 16px; pointer-events: none; }
+.inspect-type { display: none; }
+@media (max-width: 575.98px) {
+  dialog.inspect.taking .inspect-type { display: inline-block; }
+  dialog.inspect.taking .inspect-stage { overflow: hidden; }
+}
+.inspect-stage.over .inspect-screen { opacity: .4; transition: opacity .3s; }
 /* A file not downloaded yet, tapped in its picker (about.js): what's known of it, over the picker. Its clips,
    picture or icon as big as a 16:9 box lets them be, whole (a phone's: all the room what's known of it leaves,
    at least 40% of its height), what's known under them; its title and buttons stay as it scrolls */

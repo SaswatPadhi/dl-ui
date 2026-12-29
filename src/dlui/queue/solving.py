@@ -32,7 +32,7 @@ from dlui.downloaders import Outcome
 from dlui.downloaders.filehost import FileHost
 from dlui.downloaders.matchers import same_key
 from dlui.errors import JobError
-from dlui.filehosts.browser import Browser, Captcha, Session, link, new_name, number, words
+from dlui.filehosts.browser import Browser, Captcha, Session, boxes, link, new_name, number, words
 from dlui.filehosts.hosts import KNOWN, Host
 from dlui.filehosts.relay import way_out
 from dlui.proxies import DIRECT_ID, cache_key, check_proxy, redact
@@ -65,8 +65,9 @@ class Going:
 
     host: Host
     out: TextIO  # its job's log
-    phase: str = "opening"  # then "countdown", "captcha" and "sent", as its host's pages go
-    until: float | None = None  # when the countdown ends, or it's too late to answer
+    phase: str = "opening"  # then "countdown", "captcha" and "sent", as its host's pages go; or
+    # "stuck": its recipe is, and it waits for the user to take it over
+    until: float | None = None  # when the countdown ends, it's too late to answer, or it closes
     lasts: float | None = None  # how long that is in all
     session: Session | None = None
     alone: bool = False  # it started by itself: the user hasn't come to it
@@ -76,6 +77,15 @@ class Going:
     leaving: asyncio.TimerHandle | None = None  # as they haven't come to its captcha
     hand: asyncio.Lock = field(default_factory=asyncio.Lock)  # one touch after another
     steps: list[str] = field(default_factory=list)  # of its recipe, done
+    stuck: dict[str, Any] | None = None  # its browser's word of it: how it failed, but for the user
+    holds: float = 0.0  # seconds it waits for them then, from each thing they do in it
+    told: float = 0.0  # when that wait ends, as its card was told last
+
+    def held(self) -> float | None:
+        """Seconds it waits for the user still, while it's stuck (0: no longer); else None."""
+        if self.stuck is None:
+            return None
+        return max(0.0, (self.until or 0) - time.time())
 
     def at(self, phase: str, seconds: float | None = None) -> None:
         self.phase, self.lasts = phase, seconds and round(seconds, 1)
@@ -480,6 +490,36 @@ class Solving:
             if going.session:
                 going.session.write(text)
 
+    async def hand(self, job_id: str, did: Sequence[tuple[Any, ...]]) -> None:
+        """The user's hand on a stuck browser's screen (Take over), as it came: their mouse, as a
+        finger's way is for a captcha (``("mouse", x, y, down, ms)``), its wheel (``("wheel", x,
+        y, down, right)``), a key (``("key", name, ctrl, shift)``) and what they typed (``("text",
+        text)``). Its wait for them starts over."""
+        going = self._going.get(job_id)
+        if not going or not going.session or not going.held():
+            raise JobError("Its browser isn't waiting for you", 409)
+        alone = going.alone
+        going.take()
+        going.at("stuck", going.holds)
+        moved = (going.until or 0) - going.told >= 1  # (its card's time: once a second, at most)
+        if (alone or moved) and (job := self.manager.active.get(job_id)):
+            going.told = going.until or 0
+            self.manager.publish(job.job)
+        async with going.hand:
+            for kind, *what in did[:MOST_POINTS]:
+                if (session := going.session) is None:  # (it's gone meanwhile)
+                    return
+                if kind == "mouse":
+                    x, y, down, ms = what
+                    await asyncio.sleep(min(max(ms / 1000, 0), PAUSE))
+                    session.mouse(x, y, bool(down))
+                elif kind == "wheel":
+                    session.wheel(*what)
+                elif kind == "key":
+                    session.key(*what)
+                elif kind == "text":
+                    session.typed_in(*what)
+
     # --- a run's browser --------------------------------------------------------------------------
 
     async def lead(self, run: Run) -> Outcome | None:
@@ -594,6 +634,7 @@ class Solving:
             "recipe": going.host.recipe,
             "exit": {k: exit_.get(v) for k, v in (("address", "ip"), ("timezone", "timezone"))}
             | {"trip": exit_.get("trip")},
+            "hold": FileHost.waits(run.job.options) > 0,  # (stuck, it waits: Take over)
         }
         async with (
             way_out(relay, ctx.proxy, ctx.reach, heard, what) as way,
@@ -605,18 +646,27 @@ class Solving:
                 while True:
                     said = asyncio.create_task(session.next())
                     try:
-                        await asyncio.wait([said, *told, way], return_when=asyncio.FIRST_COMPLETED)
+                        await asyncio.wait(
+                            [said, *told, way],
+                            timeout=going.held(),  # (stuck: till it's waited for the user)
+                            return_when=asyncio.FIRST_COMPLETED,
+                        )
                     finally:
                         if not said.done():
                             said.cancel()
-                    if not said.done() or said.cancelled():
-                        if way.done():
-                            return {"how": "failed", "why": "its way out ended"}
+                    if said.done() and not said.cancelled():
+                        message = said.result()
+                        if message.get("say") == "ended":
+                            return message
+                        self._follow(run, going, message)
+                    elif way.done():
+                        return {"how": "failed", "why": "its way out ended"}
+                    elif any(task.done() for task in told):
                         return {"how": "stopped"}
-                    message = said.result()
-                    if message.get("say") == "ended":
-                        return message
-                    self._follow(run, going, message)
+                    elif going.stuck is not None and going.held() == 0:
+                        going.say("nobody took it over in time")
+                        kept = ("why", "page", "picture", "html")
+                        return {"how": "failed", **{key: going.stuck.get(key) for key in kept}}
             finally:
                 going.session = None
                 self.manager.publish(run.job)
@@ -652,6 +702,14 @@ class Solving:
             elif asking:
                 going.say("solved, or gone")
                 self._show(run, going, "sent")
+        elif what == "stuck":  # (its recipe is: the user's to take it over, if they come)
+            going.stuck, going.holds = said, FileHost.waits(run.job.options)
+            going.stay()
+            waits = f"; it waits {going.holds / 60:.0f} min for you" if going.holds else ""
+            going.say(f"stuck: {words(said.get('why')) or '?'}{waits}")
+            self._show(run, going, "stuck", going.holds)
+        elif what == "fields" and going.session:
+            going.session.type_at(boxes(said.get("boxes")))
 
     @staticmethod
     def _show(run: Run, going: Going, phase: str, seconds: float | None = None) -> None:
@@ -660,6 +718,7 @@ class Solving:
             "countdown": "Countdown",
             "captcha": "Captcha needed",
             "sent": "Waiting for site",
+            "stuck": "Recipe failed",
         }
         going.at(phase, seconds)
         run.show(stages[phase])

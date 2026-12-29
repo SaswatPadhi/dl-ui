@@ -7,7 +7,7 @@
 
 import { ask } from "./ask.js";
 import {
-  BUTTONS, STATUS, changed, drop, lightning, lineUp, nodes, put, render, stuck, tick,
+  BUTTONS, STATUS, changed, drop, lightning, lineUp, nodes, put, render, stuck, takeOver, tick,
 } from "./card.js";
 import { openDownloads } from "./downloads.js";
 import { openInspect } from "./inspect.js";
@@ -157,13 +157,15 @@ function settle() {
 }
 
 /** What a profile's tab says: its chip, and under it how fast its downloads (``jobs``) come, "Idle" while none
- * runs; and that one needs the user, for its captcha. */
+ * runs; and that one needs the user, for its captcha, or to take its browser over. */
 function tabHtml(id, jobs) {
   const speed = jobs.some((job) => job.status === "running")
     ? `<i class="bi bi-arrow-down" role="img" aria-label="Speed"></i> ${bytes(pace(jobs))}/s` : "Idle";
   const asks = jobs.some((job) => inQueue(job) && needsYou(job))
     ? ' <i class="bi bi-puzzle-fill text-host ms-1" role="img" aria-label="Captcha needed" title="Captcha needed"></i>' : "";
-  return `${proxyBadge(profile(id))}<span class="pace">${speed}${asks}</span>`;
+  const takes = jobs.some((job) => inQueue(job) && takeOver(job))
+    ? ' <i class="bi bi-hand-index-thumb-fill text-host ms-1" role="img" aria-label="Stuck: take over" title="Stuck: take over"></i>' : "";
+  return `${proxyBadge(profile(id))}<span class="pace">${speed}${asks}${takes}</span>`;
 }
 
 /** Draw the tabs, as far as they changed: made once each, so that they stay under the finger. */
@@ -365,6 +367,7 @@ list.addEventListener("click", async (ev) => {
     if (["cancel", "pause", "resume", "next"].includes(action)) await api(`/jobs/${id}/${action}`, { method: "POST" });
     if (action === "solve") await openSolve(id);
     else if (action === "inspect") openInspect(id);
+    else if (action === "take") openInspect(id, true);
     else if (action === "copy") await copyText(btn, state.jobs.get(id)?.url);
     else if (action === "hide") await hide(state.jobs.get(id), ev.detail === 0);
     else if (action === "retry") {
@@ -509,7 +512,7 @@ on("job", ({ job, prev }) => {
   // one whose name's known now, say: in the list if it's what's filtered for
   if (!prev || prev.hidden !== job.hidden || prev.proxy !== job.proxy || found(prev) !== found(job)) soon(ORDER);
   else if (prev.status !== job.status || lightning(prev) !== lightning(job) || needsYou(prev) !== needsYou(job)
-    || stuck(prev) !== stuck(job)) soon(HEADER); // it stays where it is
+    || stuck(prev) !== stuck(job) || takeOver(prev) !== takeOver(job)) soon(HEADER); // it stays where it is
   else soon(TOTALS); // its speed
 });
 on("job_removed", (id) => { // that card alone: the others stay as they are (a menu open in one, say)

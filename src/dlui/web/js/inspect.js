@@ -6,17 +6,27 @@
 // first, and the window closes by itself once the browser does (its file's request had: curl's to download
 // now). On a desktop it's as big as fits, from its top (⤢: as big as it is, scrolled); on a phone it fills the
 // height, its mouse in view (⤡: all of it), and a finger moves it sideways. ✕, Esc and back close it.
+//
+// Taken over (Take over, a stuck browser's: its card's hand), the user's hand goes to it (POST
+// /api/jobs/{id}/screen), and a hint says so as it opens. On a desktop, their mouse (its own isn't drawn), wheel
+// and keys, Esc aside (it closes the window); on a phone, a tap clicks, with a ring where; a drag moves it, a
+// pinch zooms it, two fingers scroll the page; a tap on one of the page's text fields (where they are comes with
+// its screen) brings up the keyboard, and its button in the bar does for one it can't tell (in another site's
+// frame). Once the browser's closed (its file's request had, say), the window says what the card does, then closes.
 
 import { opened } from "./back.js";
 import { says } from "./card.js";
 import { jobTitle, on, state } from "./state.js";
-import { $, storage, toast } from "./util.js";
+import { $, api, storage, toast } from "./util.js";
 
 const dialog = $("#inspect");
 const stage = dialog.querySelector(".inspect-stage");
 const canvas = dialog.querySelector(".inspect-screen");
 const pointer = dialog.querySelector(".inspect-pointer");
 const pill = dialog.querySelector(".inspect-pill");
+const hint = dialog.querySelector(".inspect-hint");
+const ring = dialog.querySelector(".inspect-ring");
+const keys = dialog.querySelector(".inspect-keys"); // (a phone's keyboard comes up for it)
 const fit = dialog.querySelector(".inspect-fit");
 const fps = dialog.querySelector(".inspect-fps");
 const quality = dialog.querySelector(".inspect-quality"); // its menu's button
@@ -26,19 +36,32 @@ const draw = canvas.getContext("2d");
 const narrow = matchMedia("(max-width: 575.98px)"); // (a phone's: Bootstrap's sm)
 const NOWHERE = 0xffff; // where its mouse is, if that isn't known
 const QUALITY = "dlui.inspect.quality";
-const [SIZE, FRAME, END] = ["S", "F", "E"].map((letter) => letter.charCodeAt(0));
+const [SIZE, FRAME, END, TYPED] = ["S", "F", "E", "T"].map((letter) => letter.charCodeAt(0));
+const HINT = 4000; // ms the hint's there, taken over
+const FAREWELL = 1500; // ms it says what its card does, closed, before it goes
+const SLOP = 10; // px a finger moves before it's more than a tap
+const TAP = 600; // ms a tap lasts, at most
+const MOST_ZOOM = 4; // times a pinch makes it bigger
+const NOTCH = 50; // px of a wheel's turn (two fingers' way, on a phone) for a click of the browser's
 
 let shown = null; // the download's id
+let taking = false; // the user's hand goes to it (Take over)
 let chosen = "75"; // the picture's quality, as its menu has it
 let reading = null; // its screen's stream, to stop it by (an AbortController)
 let leaving = null; // the one before, of another quality: stopped once this one has drawn a frame
 let came = []; // when the frames of the last second came (performance.now())
 let ticking = null;
+let hinting = null; // (a timer: the hint goes)
+let closing = null; // (a timer: the window goes, once it's said what its card does)
 let mouse = null; // [x, y], on its screen
 let big = false; // a phone's, filling its height; a desktop's, as big as it is
-let offset = 0; // px it's moved left by, filling a phone's height
+let offset = 0; // px it's moved left by, filling a phone's height (or zoomed in, taken over)
+let lift = 0; // px it's moved up by (zoomed in, taken over)
+let zoom = 1; // times as big as it would be (a phone's pinch, taken over)
+let centered = false; // its middle's been put in view (a phone's, taken over: as it's first drawn)
 let followed = null; // the mouse, as the view last went to it
 let finger = null; // a finger that moves it: its pointer, where it came down, and the offset then
+let typed = []; // where its page's text fields are on its screen, taken over: [x, y, width, height] each
 
 class Ended extends Error {} // (the stream, before what it was saying was said)
 
@@ -70,23 +93,43 @@ class Bytes {
   }
 }
 
-/** Watch a download's browser, while it's open (its card has the glass then). */
-export function openInspect(id) {
+/** Watch a download's browser, while it's open (its card has the glass then); or (``take``) take it over, stuck. */
+export function openInspect(id, take = false) {
   if (dialog.open) dialog.close();
   shown = id;
+  taking = take;
   big = narrow.matches;
-  [came, mouse, followed, offset] = [[], null, null, 0];
+  [came, mouse, followed, offset, lift, zoom, typed, centered] = [[], null, null, 0, 0, 1, [], false];
   canvas.width = canvas.height = 0;
   wait.hidden = false;
+  dialog.classList.toggle("taking", take);
+  stage.classList.remove("over");
   const kept = String(storage.get(QUALITY, ""));
   choose(qualities.querySelector(`[data-quality="${CSS.escape(kept)}"]`) ? kept : "75");
+  hinted(take);
   tell();
   count();
   layout();
   dialog.showModal();
   opened(dialog);
+  if (take) stage.focus({ preventScroll: true }); // (its keys go to the browser)
   ticking = setInterval(() => { tell(); count(); }, 1000); // (a countdown, and frames no longer coming)
   stream();
+}
+
+/** What's done in it, said at its foot as it's taken over, for a while: what a desktop's hand does, or a phone's. */
+function hinted(take) {
+  clearTimeout(hinting);
+  hint.textContent = narrow.matches ? "Tap to click, pinch to zoom" : "Your clicks, scrolling and typing go to the browser";
+  hint.classList.remove("gone");
+  hint.hidden = !take;
+  dialog.classList.toggle("hinting", take);
+  if (take) {
+    hinting = setTimeout(() => {
+      hint.classList.add("gone");
+      dialog.classList.remove("hinting");
+    }, HINT);
+  }
 }
 
 /** Its screen, as JPEGs of the quality chosen: a stream of them (one of another quality is stopped once this one
@@ -115,7 +158,7 @@ function choose(value) {
 async function watch(id, controller, asked) {
   const { signal } = controller;
   try {
-    const url = `api/jobs/${encodeURIComponent(id)}/screen?quality=${asked}`;
+    const url = `api/jobs/${encodeURIComponent(id)}/screen?quality=${asked}${taking ? "&fields=true" : ""}`;
     const res = await fetch(url, { signal, cache: "no-store" });
     if (!res.ok) throw new Error(await failure(res));
     const bytes = new Bytes(res.body.getReader());
@@ -127,6 +170,9 @@ async function watch(id, controller, asked) {
         const [width, height] = [size.getUint16(0, true), size.getUint16(2, true)];
         if (width !== canvas.width || height !== canvas.height) [canvas.width, canvas.height] = [width, height];
         place();
+      } else if (kind === TYPED) {
+        const count = (await bytes.take(2)).getUint16(0, true), all = await bytes.take(8 * count);
+        typed = Array.from({ length: count }, (_, i) => [0, 2, 4, 6].map((at) => all.getUint16(8 * i + at, true)));
       } else if (kind === FRAME) await frame(bytes, controller);
       else throw new Error("dl-ui sent what isn't a browser's screen");
     }
@@ -134,7 +180,24 @@ async function watch(id, controller, asked) {
     if (signal.aborted || controller === leaving) return;
     if (!(e instanceof Ended)) toast(e.name === "TypeError" ? "Can't reach the dl-ui server" : e);
   }
-  if (controller === reading && dialog.open && shown === id) dialog.close(); // (its browser's closed)
+  if (controller === reading && dialog.open && shown === id) { // (its browser's closed)
+    if (taking) farewell();
+    else dialog.close();
+  }
+}
+
+/** Taken over, its browser closed: what its card says now (its file coming, say), over its last picture, and
+ * then it goes. */
+function farewell() {
+  clearTimeout(hinting);
+  stage.classList.add("over");
+  tell();
+  const job = state.jobs.get(shown);
+  hint.textContent = (job && says(job)[0]) || "Closed";
+  hint.classList.remove("gone");
+  hint.hidden = false;
+  dialog.classList.add("hinting");
+  closing = setTimeout(() => dialog.open && dialog.close(), FAREWELL);
 }
 
 async function failure(res) {
@@ -200,17 +263,36 @@ function layout() {
   place();
 }
 
+/** Whether a phone's is taken over: its own moves and zooms, none of the browser's (a pinch's, say). */
+const handled = () => taking && narrow.matches;
+
 /** Its mouse, where it is on the screen as it's drawn; filling a phone's height, the screen moved to it as it
- * moves (a finger moves it too, till the mouse does again). */
+ * moves (a finger moves it too, till the mouse does again). A phone's that's taken over: as big as it fills its
+ * height (or all of it, in view), times its zoom, its middle in view at first, then where a finger moved it; with
+ * no mouse (a tap's ring is shown). */
 function place() {
   const [width, height] = [canvas.width, canvas.height];
   const filling = big && narrow.matches;
   canvas.style.objectPosition = "";
+  for (const side of ["position", "left", "top", "width", "height", "objectFit"]) canvas.style[side] = "";
   if (!width || !height) {
     pointer.hidden = true;
     return;
   }
   const box = stage.getBoundingClientRect();
+  if (handled()) {
+    const most = big ? Math.max : Math.min;
+    const scale = most(box.width / width, box.height / height) * zoom;
+    const [w, h] = [width * scale, height * scale];
+    if (!centered) [offset, lift, centered] = [(w - box.width) / 2, (h - box.height) / 2, true];
+    offset = Math.min(Math.max(offset, 0), Math.max(0, w - box.width));
+    lift = Math.min(Math.max(lift, 0), Math.max(0, h - box.height));
+    const left = w > box.width ? -offset : (box.width - w) / 2, top = h > box.height ? -lift : (box.height - h) / 2;
+    Object.assign(canvas.style, { position: "absolute", left: `${left}px`, top: `${top}px`, width: `${w}px`,
+      height: `${h}px`, objectFit: "fill" });
+    pointer.hidden = true;
+    return;
+  }
   let scale = 1, left = 0, top = 0; // (as big as it is: the stage scrolls, and it with it)
   if (filling) {
     scale = Math.max(box.width / width, box.height / height);
@@ -226,9 +308,262 @@ function place() {
     left = (box.width - width * scale) / 2;
     top = narrow.matches ? (box.height - height * scale) / 2 : 0; // (a desktop's from its top)
   }
-  pointer.hidden = !mouse;
+  pointer.hidden = !mouse || taking; // (taken over: the user's own mouse is over it, or a finger's ring)
   if (mouse) pointer.style.translate = `${left + mouse[0] * scale}px ${top + mouse[1] * scale}px`;
 }
+
+/** Where its picture is drawn, in the window: its top left corner, and how big a pixel of its screen is. */
+function drawn() {
+  const at = canvas.getBoundingClientRect(), [width, height] = [canvas.width, canvas.height];
+  if (handled() || (big && !narrow.matches)) return { left: at.left, top: at.top, scale: at.width / width };
+  if (big) {
+    const scale = Math.max(at.width / width, at.height / height);
+    return { left: at.left - offset, top: at.top, scale };
+  }
+  const scale = Math.min(at.width / width, at.height / height);
+  const top = narrow.matches ? (at.height - height * scale) / 2 : 0;
+  return { left: at.left + (at.width - width * scale) / 2, top: at.top + top, scale };
+}
+
+/** Where a place in the window is on its screen, whole pixels (``inside``: never off it, else null there). */
+function onScreen(x, y, inside = false) {
+  const [width, height] = [canvas.width, canvas.height];
+  if (!width || !height) return null;
+  const { left, top, scale } = drawn();
+  let [across, along] = [Math.floor((x - left) / scale), Math.floor((y - top) / scale)];
+  const off = across < 0 || along < 0 || across >= width || along >= height;
+  if (off && !inside) return null;
+  [across, along] = [Math.min(Math.max(across, 0), width - 1), Math.min(Math.max(along, 0), height - 1)];
+  return [across, along];
+}
+
+/** Whether a place on its screen is on one of its page's text fields: a tap there brings up a phone's keyboard. */
+const typedAt = (x, y) => typed.some(([left, top, width, height]) =>
+  x >= left && x < left + width && y >= top && y < top + height);
+
+// --- the user's hand, taken over ------------------------------------------------------------------------------
+
+// What they do, still to be sent, in its order, as POST /api/jobs/{id}/screen has it: where their mouse went
+// ([x, y, down, ms since the last]), its wheel, keys, and what they typed
+let hand = [];
+let sending = null; // while it's sent: a promise, till all of it has been
+let last = 0; // when their mouse was there last (its event's timeStamp)
+let down = false;
+let turned = [0, 0]; // px of a wheel's turn (or two fingers' way) not sent yet: down, right
+
+function push(doing) {
+  hand.push(doing);
+  sending ??= sendAll().finally(() => { sending = null; });
+}
+
+/** What they do, sent on, one thing after another, for it to arrive in its order. */
+async function sendAll() {
+  while (hand.length && shown && taking) {
+    const id = shown, did = hand.splice(0, 200);
+    try {
+      await api(`/jobs/${encodeURIComponent(id)}/screen`, { method: "POST", body: { did } });
+    } catch (e) {
+      hand = [];
+      if (e.status !== 409) toast(e); // (409: it's done waiting for them, and its window closes as it does)
+    }
+  }
+}
+
+/** Their mouse there, on its screen: down or up, the ms since it was there last as it's sent. */
+function moved(at, pressed, ev) {
+  if (ev.timeStamp - last < 12 && pressed === down) return; // (as many as a screen shows)
+  const since = hand.length || sending ? Math.min(ev.timeStamp - last, 60_000) : 0;
+  push({ mouse: [...at, pressed, Math.max(0, Math.round(since))] });
+  last = ev.timeStamp;
+  down = pressed;
+}
+
+/** A wheel's turn there, as so many clicks of the browser's as it makes, each way. */
+function wheeled(at, across, along) {
+  turned = [turned[0] + along, turned[1] + across];
+  const clicks = turned.map((px) => Math.trunc(px / NOTCH));
+  if (!clicks[0] && !clicks[1]) return;
+  turned = turned.map((px, i) => px - clicks[i] * NOTCH);
+  push({ wheel: [...at, Math.max(-20, Math.min(20, clicks[0])), Math.max(-20, Math.min(20, clicks[1]))] });
+}
+
+// A desktop's keys, as the browser takes them: a letter's own (or another of ASCII's), these by their names, and
+// Ctrl with those that edit alone (none that would close it). Esc closes the window, as anywhere.
+const NAMED = new Set(["Enter", "Backspace", "Tab", "Delete", "ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown",
+  "Home", "End", "PageUp", "PageDown", "F5"]);
+const WITH_CTRL = new Set([..."acvxyz", "Backspace", "Delete", "ArrowLeft", "ArrowRight", "Home", "End"]);
+
+function keyOf(ev) {
+  const { key } = ev, single = key.length === 1 && key >= " " && key <= "~";
+  if (ev.altKey || ev.metaKey || !(single || NAMED.has(key)) || (ev.ctrlKey && !WITH_CTRL.has(key))) return null;
+  return { key, ctrl: ev.ctrlKey, shift: ev.shiftKey && !single };
+}
+
+/** A tap of a finger's, there: a click; and the keyboard, if it's on one of its page's text fields (else, gone). */
+function tapped([x, y]) {
+  const at = onScreen(x, y);
+  if (!at) return;
+  const box = stage.getBoundingClientRect();
+  ring.hidden = false;
+  ring.style.translate = `${x - box.left}px ${y - box.top}px`;
+  ring.classList.remove("ringing");
+  void ring.offsetWidth; // (its animation again)
+  ring.classList.add("ringing");
+  push({ mouse: [...at, true, 0] });
+  push({ mouse: [...at, false, 80] });
+  if (typedAt(...at)) keys.focus({ preventScroll: true });
+  else keys.blur();
+}
+
+// A phone's fingers on it: where each is (client), and what they're doing together
+const fingers = new Map();
+let gesture = null;
+
+const midst = () => {
+  const [[ax, ay], [bx, by]] = [...fingers.values()];
+  return [(ax + bx) / 2, (ay + by) / 2, Math.hypot(ax - bx, ay - by)];
+};
+
+stage.addEventListener("pointerdown", (ev) => {
+  if (!taking) return;
+  if (ev.pointerType === "mouse") {
+    if (ev.button !== 0) return;
+    const at = onScreen(ev.clientX, ev.clientY);
+    if (!at) return;
+    ev.preventDefault(); // (no selection, nor the picture dragged)
+    stage.focus({ preventScroll: true });
+    stage.setPointerCapture(ev.pointerId);
+    moved(at, true, ev);
+    return;
+  }
+  if (!handled()) return;
+  ev.preventDefault();
+  stage.setPointerCapture(ev.pointerId);
+  fingers.set(ev.pointerId, [ev.clientX, ev.clientY]);
+  if (fingers.size === 1) gesture = { kind: "tap", at: [ev.clientX, ev.clientY], when: ev.timeStamp, from: [offset, lift] };
+  else if (fingers.size === 2) {
+    const [x, y, apart] = midst(), box = stage.getBoundingClientRect(), { left, top, scale } = drawn();
+    // (what's under them on its screen stays under them as it's zoomed)
+    const under = [(x - left) / scale, (y - top) / scale];
+    gesture = { kind: "two", mid: [x, y], apart, zoom, under, box, at: onScreen(x, y, true), last: [x, y] };
+  } else gesture = null;
+});
+
+stage.addEventListener("pointermove", (ev) => {
+  if (!taking) return;
+  if (ev.pointerType === "mouse") {
+    const at = onScreen(ev.clientX, ev.clientY, down);
+    if (at) moved(at, down, ev);
+    return;
+  }
+  if (!fingers.has(ev.pointerId)) return;
+  fingers.set(ev.pointerId, [ev.clientX, ev.clientY]);
+  if (!gesture) return;
+  if (fingers.size === 1 && (gesture.kind === "tap" || gesture.kind === "pan")) {
+    const [dx, dy] = [ev.clientX - gesture.at[0], ev.clientY - gesture.at[1]];
+    if (gesture.kind === "tap" && Math.hypot(dx, dy) > SLOP) gesture.kind = "pan";
+    if (gesture.kind === "pan") {
+      [offset, lift] = [gesture.from[0] - dx, gesture.from[1] - dy];
+      place();
+    }
+  } else if (fingers.size === 2 && ["two", "pinch", "scroll"].includes(gesture.kind)) {
+    const [x, y, apart] = midst();
+    if (gesture.kind === "two") {
+      // (told apart a move later: a frame's fingers come one at a time, and one that's moved before the other has
+      // looks as if they'd parted, more so the further they go at once, as a busy page has them)
+      const [spread, slid] = [Math.abs(apart - gesture.apart), Math.hypot(x - gesture.mid[0], y - gesture.mid[1])];
+      if (Math.max(spread, slid) > SLOP) {
+        if (gesture.ripe) gesture.kind = spread > slid ? "pinch" : "scroll";
+        gesture.ripe = true;
+      }
+    }
+    if (gesture.kind === "pinch") {
+      zoom = Math.min(Math.max(gesture.zoom * apart / gesture.apart, 1), MOST_ZOOM);
+      place();
+      const { scale } = drawn(), { box } = gesture;
+      const [left, top] = [canvas.offsetLeft, canvas.offsetTop]; // (as place() has it: where it's moved to)
+      offset += left - (x - box.left - gesture.under[0] * scale);
+      lift += top - (y - box.top - gesture.under[1] * scale);
+      place();
+    } else if (gesture.kind === "scroll" && gesture.at) {
+      // (the page goes the way the fingers do: up, it's scrolled down)
+      wheeled(gesture.at, gesture.last[0] - x, gesture.last[1] - y);
+      gesture.last = [x, y];
+    }
+  }
+});
+
+for (const type of ["pointerup", "pointercancel", "lostpointercapture"]) {
+  stage.addEventListener(type, (ev) => {
+    if (!taking) return;
+    if (ev.pointerType === "mouse") {
+      if (down) moved(onScreen(ev.clientX, ev.clientY, true) ?? [0, 0], false, ev);
+      return;
+    }
+    if (!fingers.delete(ev.pointerId)) return;
+    const tap = gesture?.kind === "tap" && type === "pointerup" && ev.timeStamp - gesture.when <= TAP;
+    if (tap && !fingers.size) tapped(gesture.at);
+    if (!fingers.size) gesture = null;
+    else if (gesture && gesture.kind !== "tap" && gesture.kind !== "pan") gesture = { kind: "done" }; // (till all are up)
+  });
+}
+
+stage.addEventListener("wheel", (ev) => {
+  if (!taking) return;
+  const at = onScreen(ev.clientX, ev.clientY);
+  if (!at) return;
+  ev.preventDefault();
+  const px = ev.deltaMode === 1 ? 40 : ev.deltaMode === 2 ? 800 : 1;
+  wheeled(at, ev.deltaX * px, ev.deltaY * px);
+}, { passive: false });
+stage.addEventListener("contextmenu", (ev) => { if (taking) ev.preventDefault(); });
+
+addEventListener("keydown", (ev) => {
+  if (!dialog.open || !taking || ev.isComposing || ev.target === keys) return;
+  if (ev.target.closest?.(".viewer-bar")) return; // (its own buttons, and the quality's menu)
+  const key = keyOf(ev);
+  if (!key) return;
+  ev.preventDefault();
+  push(key);
+});
+
+// A phone's keyboard, for the field tapped: what's typed into the field kept here goes to the browser as it
+// changes, by what changed (its keyboard may put in whole words, and take them back): so many Backspaces, and
+// what's new; Enter, as itself. It's never empty, for a Backspace to have something to take whatever there is
+// in the page's field.
+const BLANK = "_".repeat(32);
+let kept = BLANK;
+let composing = false;
+
+function blank() {
+  keys.value = kept = BLANK;
+  keys.setSelectionRange(BLANK.length, BLANK.length);
+}
+
+keys.addEventListener("focus", blank);
+keys.addEventListener("compositionstart", () => { composing = true; });
+keys.addEventListener("compositionend", () => { composing = false; });
+keys.addEventListener("input", () => {
+  const now = keys.value;
+  let same = 0;
+  while (same < kept.length && same < now.length && kept[same] === now[same]) same++;
+  for (let i = same; i < kept.length; i++) push({ key: "Backspace" });
+  const added = now.slice(same).replace(/[^ -~]/g, ""); // (ASCII's alone: the browser types none else)
+  if (added) push({ text: added });
+  kept = now;
+  if (!composing && (now.length < 8 || now.length > 64)) blank();
+});
+keys.addEventListener("keydown", (ev) => {
+  if (ev.key !== "Enter") return;
+  ev.preventDefault();
+  push({ key: "Enter" });
+});
+dialog.querySelector(".inspect-type").addEventListener("click", () => {
+  if (document.activeElement === keys) keys.blur();
+  else keys.focus({ preventScroll: true });
+});
+
+// --- as Inspect has it -------------------------------------------------------------------------------------
 
 qualities.addEventListener("click", (ev) => {
   const item = ev.target.closest("[data-quality]");
@@ -246,12 +581,13 @@ addEventListener("keydown", (ev) => {
 }, true);
 fit.addEventListener("click", () => {
   big = !big;
-  followed = null;
+  [followed, zoom, offset, lift, centered] = [null, 1, 0, 0, false];
   layout();
 });
 // A finger moves it sideways, filling a phone's height; two are a pinch, the browser's (touch-action: app.css).
+// (Taken over, its own: above.)
 stage.addEventListener("pointerdown", (ev) => {
-  if (!big || !narrow.matches || ev.pointerType === "mouse") return;
+  if (taking || !big || !narrow.matches || ev.pointerType === "mouse") return;
   finger = finger ? null : { id: ev.pointerId, x: ev.clientX, offset };
 });
 stage.addEventListener("pointermove", (ev) => {
@@ -270,7 +606,15 @@ dialog.addEventListener("close", () => {
   reading?.abort();
   leaving?.abort();
   clearInterval(ticking);
-  [reading, leaving, ticking, shown, mouse, finger, came] = [null, null, null, null, null, null, []];
+  clearTimeout(hinting);
+  clearTimeout(closing);
+  keys.blur();
+  fingers.clear();
+  [reading, leaving, ticking, shown, mouse, finger, came, typed] = [null, null, null, null, null, null, [], []];
+  [taking, hand, down, gesture, turned] = [false, [], false, null, [0, 0]];
+  dialog.classList.remove("taking", "hinting");
+  stage.classList.remove("over");
+  hint.hidden = ring.hidden = true;
   canvas.width = canvas.height = 0; // (its pixels let go of)
 });
 on("job", ({ job }) => { if (job.id === shown) tell(); });

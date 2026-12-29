@@ -37,8 +37,11 @@ const HOST = ["bi-hourglass-split", "text-host", "Host limit", "host"];
 const held = (job) => job.status === "queued" && (job.solve?.state === "line" || job.solve?.state === "wait" || job.quota);
 /** Its browser, at its host's page by itself: opening it, counting down, waiting for the site. */
 const PAGE = ["bi-hourglass-split", "text-host", "At its host's page", "host"];
-const statusOf = (job) => (lightning(job) ? LIGHTNING : needsYou(job) ? CAPTCHA : held(job) ? HOST
-  : job.solve?.state === "going" ? PAGE : STATUS[job.status] || STATUS.queued);
+/** Its browser, stuck where its recipe got it: it waits for the user to take it over (Take over), for a while. */
+export const takeOver = (job) => job.solve?.state === "going" && job.solve.phase === "stuck";
+const TAKE = ["bi-hand-index-thumb-fill", "text-host", "Stuck", "host"];
+const statusOf = (job) => (lightning(job) ? LIGHTNING : takeOver(job) ? TAKE : needsYou(job) ? CAPTCHA
+  : held(job) ? HOST : job.solve?.state === "going" ? PAGE : STATUS[job.status] || STATUS.queued);
 /** Whether its host holds it, whatever by (its card's purple): counted as stuck, all of them together. */
 export const stuck = (job) => statusOf(job)[3] === "host";
 
@@ -100,16 +103,18 @@ function statsText(job) {
 // --- a card's status bar, at its foot ---
 
 const SOON = 300; // s: with no more left than this, a wait counts down
-const waits = new Map(); // the jobs whose bars say when a wait ends -> when (ms, by this device's clock)
+// The jobs whose bars say when a wait ends -> when (ms, by this device's clock), and from how many s left it counts
+// down
+const waits = new Map();
 let ticking = 0; // (a timer: when the next of them changes)
 
 /** When a job's wait ends (``at``: ms, by this device's clock): " in 4:32", counting down, once that's under 5
- * minutes; else " at 4:53 PM" (its day too, past midnight). None once it's over. */
-function ends(job, at, soon = " in ", later = " at ") {
+ * minutes (``within``: so many s); else " at 4:53 PM" (its day too, past midnight). None once it's over. */
+function ends(job, at, soon = " in ", later = " at ", within = SOON) {
   const left = Math.round((at - Date.now()) / 1000);
   if (left <= 0) return "";
-  waits.set(job.id, at);
-  return left > SOON ? `${later}${clock(at, true)}` : `${soon}${duration(left)}`;
+  waits.set(job.id, [at, within]);
+  return left > within ? `${later}${clock(at, true)}` : `${soon}${duration(left)}`;
 }
 
 /** Draw the bars that say when a wait ends again as they change: each second, as they count down; once,
@@ -125,9 +130,9 @@ function goOn() {
   clearTimeout(ticking);
   if (!waits.size) return;
   const half = 500; // (what's left is rounded: it changes half a second off)
-  const next = [...waits.values()].map((at) => {
+  const next = [...waits.values()].map(([at, within]) => {
     const left = at - Date.now() + half;
-    return left > (SOON + 1) * 1000 ? left - (SOON + 1) * 1000 : left % 1000;
+    return left > (within + 1) * 1000 ? left - (within + 1) * 1000 : left % 1000;
   });
   ticking = setTimeout(tick, Math.min(...next, 3_600_000) + 10); // (looked at again within the hour: timers go no further than days)
 }
@@ -187,11 +192,16 @@ function lacking(job) {
 }
 
 /** What a file host's download says of its host, at its bar's left and right: that its captcha needs the user;
- * that it waits for its host's other download (one at a time through a profile), its place in line at the right;
- * that its host's limit is reached, when it's tried again at the right; how its browser gets on; or that there's
- * none to use. ``aside``: what's at the right otherwise. */
+ * that its recipe failed, and how long its browser waits for the user (a countdown, however long); that it waits
+ * for its host's other download (one at a time through a profile), its place in line at the right; that its
+ * host's limit is reached, when it's tried again at the right; how its browser gets on; or that there's none to
+ * use. ``aside``: what's at the right otherwise. */
 function captchaSays(job, aside) {
   const { state: at, place, until, why, phase, picture } = job.solve;
+  if (takeOver(job)) {
+    const left = ends(job, Date.now() + (secondsLeft(job) || 0) * 1000, " in ", " at ", Infinity);
+    return ["Recipe failed", `Closes${left || " in 0:00"}`];
+  }
   if (at === "wait") return ["Bandwidth limit reached", `Retry${ends(job, here(until)) || " soon"}`];
   if (at === "off") return [why, aside];
   if (at === "line") return ["Parallel downloads limit reached", place ? placeText(place) : aside];
@@ -317,8 +327,14 @@ function actions(job) {
   if (lightning(job)) {
     return group(button("resume", "bi-play-fill", "Resume: the rest too, once these are in", id, "btn-outline-success")) + last;
   }
-  // A file host's browser, while it's open: its screen, watched (inspect.js); with Solve, as they're both of it
+  // A file host's browser, while it's open: its screen, watched (inspect.js); with Solve or Take over, as they're
+  // all of it
   const glass = job.solve?.state === "going" && job.solve.watch ? button("inspect", "bi-window", "Inspect its browser", id) : "";
+  if (takeOver(job) && glass) { // (its icon alone, as Solve's)
+    return group(glass, `<button type="button" class="btn btn-host take" data-action="take" data-id="${id}"
+      title="Take over its browser" aria-label="Take over its browser" aria-haspopup="dialog"><i
+      class="bi bi-hand-index-thumb-fill" aria-hidden="true"></i></button>`) + last;
+  }
   if (needsYou(job)) { // (its icon alone: it's purple, and its bar says what's wanted)
     return group(glass, `<button type="button" class="btn btn-host solve" data-action="solve" data-id="${id}"
       title="Solve its captcha" aria-label="Solve its captcha" aria-haspopup="dialog"><i class="bi bi-puzzle-fill"

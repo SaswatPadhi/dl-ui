@@ -233,6 +233,28 @@ class Hand:
         self.down(selector)
         self.up()
 
+    def tap_at(self, x: float, y: float) -> None:
+        self._touch("touchStart", (x, y))
+        self._touch("touchEnd")
+
+    def two(
+        self,
+        a: tuple[float, float],
+        b: tuple[float, float],
+        da: tuple[float, float],
+        db: tuple[float, float],
+        steps: int = 10,
+    ) -> None:
+        """Two fingers down at ``a`` and ``b``, moved so far each in a sixth of a second, lifted (in
+        fewer ``steps``: as a page that's busy gets them, each move all of a frame's)."""
+        self._touch("touchStart", a, b)
+        for step in range(1, steps + 1):
+            pairs = ((a, da), (b, db))
+            at = [(x + dx * step / steps, y + dy * step / steps) for (x, y), (dx, dy) in pairs]
+            self._touch("touchMove", *at)
+            self.page.wait_for_timeout(16)
+        self._touch("touchEnd")
+
     def composes(self, word: str) -> None:
         """A word typed as a phone's keyboard does: given anew with each letter, then put in."""
         for end in range(1, len(word) + 1):

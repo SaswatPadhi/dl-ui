@@ -103,8 +103,11 @@ def near(color: tuple[int, ...], wanted: tuple[int, int, int]) -> bool:
 class Page:
     """A page that watches a job's screen: what it's sent, as it comes, drawn as a page draws it."""
 
-    def __init__(self, http: httpx2.Client, job: dict, quality: int | None = None) -> None:
+    def __init__(
+        self, http: httpx2.Client, job: dict, quality: int | None = None, fields: bool = False
+    ) -> None:
         asked = {} if quality is None else {"quality": quality}
+        asked |= {"fields": "true"} if fields else {}
         self._stream = http.stream("GET", f"/api/jobs/{job['id']}/screen", params=asked)
         self.response = self._stream.__enter__()
         self._chunks = self.response.iter_bytes()
@@ -126,13 +129,17 @@ class Page:
         return taken
 
     def next(self) -> tuple:
-        """The next thing it's sent: its size (``S``), a frame (``F``: the mouse, and each part,
-        where it is and its picture), or the end (``E``)."""
+        """The next thing it's sent: its size (``S``), where its page's text fields are (``T``),
+        a frame (``F``: the mouse, and each part, where it is and its picture), or the end
+        (``E``)."""
         kind = self._take(1)
         if kind == b"S":
             size = struct.unpack("<HH", self._take(4))
             self.canvas = Image.new("RGB", size)
             return ("S", size)
+        if kind == b"T":
+            (count,) = struct.unpack("<H", self._take(2))
+            return ("T", [struct.unpack("<HHHH", self._take(8)) for _ in range(count)])
         if kind == b"E":
             return ("E",)
         assert kind == b"F", kind

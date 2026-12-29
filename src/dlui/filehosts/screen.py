@@ -39,6 +39,7 @@ _SIZE = struct.Struct("<HH")
 _SHOWN = struct.Struct("<HHBH")  # to a page: the mouse, and how many parts
 _JPEG = struct.Struct("<HHHHI")  # where a part is, how big, and its JPEG's length
 _LENGTH = struct.Struct("<I")
+_COUNT = struct.Struct("<H")
 _ASKED = struct.Struct("<HHB")  # a part, to the encoder: its width and height, and its quality
 _JPEGS = Path(__file__).with_name("jpegs.py")
 
@@ -157,6 +158,7 @@ class Screen:
         self.watchers: set[Watcher] = set()
         self.encoder = Encoder()
         self.over = False  # nothing more comes: the browser's closed, or what it sent was wrong
+        self.typed: list[Box] = []  # where its page's text fields are (a stuck one's, taken over)
         self._server: asyncio.Server | None = None
         self._writer: asyncio.StreamWriter | None = None
         self._late: asyncio.TimerHandle | None = None
@@ -253,14 +255,22 @@ class Screen:
 
     # --- those that watch it ------------------------------------------------------------------
 
-    def join(self, quality: int = QUALITY) -> Watcher:
-        """A page that watches it, sent JPEGs of that quality."""
-        watcher = Watcher(self, quality)
+    def join(self, quality: int = QUALITY, fields: bool = False) -> Watcher:
+        """A page that watches it, sent JPEGs of that quality (and with ``fields``, where its
+        page's text fields are)."""
+        watcher = Watcher(self, quality, fields)
         self.watchers.add(watcher)
         if self.size:  # (all of it, at once)
             watcher.dirty = tiles([(0, 0, *self.size)])
+        if self.size or self.typed:
             watcher.wake.set()
         return watcher
+
+    def type_at(self, boxes: list[Box]) -> None:
+        """Where its page's text fields are now: told to the pages that asked."""
+        self.typed = boxes
+        for watcher in self.watchers:
+            watcher.wake.set()
 
     def leave(self, watcher: Watcher) -> None:
         self.watchers.discard(watcher)
@@ -269,19 +279,22 @@ class Screen:
 
 
 class Watcher:
-    """A page that watches a screen: what's to be sent to it, as JPEGs of its ``quality``."""
+    """A page that watches a screen: what's to be sent to it, as JPEGs of its ``quality``, and
+    (``fields``) where the page's text fields are."""
 
-    def __init__(self, screen: Screen, quality: int) -> None:
-        self.screen, self.quality = screen, quality
+    def __init__(self, screen: Screen, quality: int, fields: bool = False) -> None:
+        self.screen, self.quality, self.fields = screen, quality, fields
         self.dirty: set[tuple[int, int]] = set()  # tiles changed since it was sent them
         self.wake = asyncio.Event()
         self._size: tuple[int, int] | None = None  # as it was told
         self._mouse: Mouse | None = None
+        self._typed: list[Box] = []
 
     async def said(self) -> AsyncIterator[bytes]:
         """What the page is sent, as docs/API.md has it: ``S`` and the screen's size, first and
-        as it changes; ``F`` for each frame, the mouse and the parts that changed (JPEGs); ``E``
-        once the browser's closed."""
+        as it changes; ``T``, where its page's text fields are, as that changes, if it asked;
+        ``F`` for each frame, the mouse and the parts that changed (JPEGs); ``E`` once the
+        browser's closed."""
         screen = self.screen
         while True:
             await self.wake.wait()
@@ -289,6 +302,9 @@ class Watcher:
             if screen.size and screen.size != self._size:
                 self._size = screen.size
                 yield b"S" + _SIZE.pack(*screen.size)
+            if self.fields and screen.typed != self._typed:
+                self._typed = typed = screen.typed
+                yield b"T" + _COUNT.pack(len(typed)) + b"".join(_PART.pack(*box) for box in typed)
             if screen.size and (self.dirty or screen.mouse != self._mouse):
                 found, self.dirty = self.dirty, set()
                 width, pixels = screen.size[0], screen.pixels
