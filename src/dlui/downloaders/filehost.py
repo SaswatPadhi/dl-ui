@@ -48,7 +48,7 @@ class FileHost(OneFile):
     id = "filehost"
     name = "file host"
     homepage = "https://github.com/SaswatPadhi/dl-ui#file-hosts"
-    description = "File hosts' free downloads, whose captchas you solve. Each host is a plugin."
+    description = "File hosts' free downloads, whose captchas you solve."
     options = (
         next(option for option in Curl.options if option.key == "filename"),
         OptionSpec(

@@ -52,10 +52,7 @@ class OpenDirectory(ListedFiles):
     # are saved.
     VERSION = "1.3"  # (its pictures come from behind its link's password)
     homepage = "https://github.com/SaswatPadhi/dl-ui#open-directories"
-    description = (
-        "A folder's files, as its web server lists them (Index of /…), an S3 bucket's or an FTP "
-        "server's."
-    )
+    description = "Open directories (Index of /…), S3 buckets and FTP servers."
     # Runs the listing and the downloads (see there), with the standard library only: -I.
     runner = Path(__file__).with_name("opendir_run.py")
     tentative = True  # (Auto's, for a web link to a folder: yt-dlp's if it isn't a listing)

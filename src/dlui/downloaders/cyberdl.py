@@ -68,7 +68,7 @@ class Cyberdl(ListedFiles):
     name = "cyberdrop-dl"
     binary = "cyberdrop-dl"
     homepage = "https://github.com/Cyberdrop-DL/cyberdrop-dl"
-    description = "Files and folders shared on cloud storage and file hosts, downloaded with curl."
+    description = "Files and folders shared on cloud storage and file hosts."
     runner = Path(__file__).with_name("cyberdl_run.py")
     own_server = False  # (its files are on its sites' servers: none gets its link's credentials)
     tentative = True  # (it's known by its links' hosts alone: it may have nothing for one)
