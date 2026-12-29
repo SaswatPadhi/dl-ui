@@ -31,6 +31,12 @@ from dlui.reasons import MOST, short
          "Not found"),
         ("unable to download video data: HTTP Error 403: Forbidden", "Access denied"),
         ("Unable to download webpage: <urlopen error timed out>", "No answer"),
+        # (gallery-dl's, of a name that DNS blocks)
+        (
+            "HttpError:  NewConnectionError: Failed to establish a new connection: "
+            "[Errno 1] Operation not permitted",
+            "No answer",
+        ),
         ("Unsupported URL: https://example.com/page", "Unsupported link"),
         # gallery-dl's, curl's
         ("HttpError: '429 Too Many Requests' for 'https://x.com/i/api'", "Too many requests"),

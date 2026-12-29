@@ -99,6 +99,7 @@ _ROWS = (
         "No answer",
         r"\b408\b|timed? ?-?out|no answer|empty reply|unreachable"
         r"|connection (?:refused|reset|aborted|error|broken)|closed connection"
+        r"|failed to establish a new connection"
         r"|(?:could ?n.t|could not|failed to) connect|\bETEMPUNAVAIL\b|\bEAGAIN\b",
     ),
     ("Damaged", r"\bMAC mismatch\b"),

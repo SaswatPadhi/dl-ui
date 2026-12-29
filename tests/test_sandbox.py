@@ -1044,6 +1044,38 @@ def test_a_tool_that_goes_around_its_proxy_is_stopped(client, monkeypatch):
     elsewhere.close()
 
 
+@jailed
+def test_a_name_that_dns_blocks_is_a_server_thats_down(client):
+    """It's at 0.0.0.0, which is refused too. A download that did without it is done; one that
+    couldn't is tried again. Through a proxy, a tool can't ask DNS: there it's a way around that."""
+    from tests.conftest import wait_until
+
+    proxy = Listener()
+    res = client.post("/api/proxies", json={"name": "A", "url": f"http://127.0.0.1:{proxy.port}"})
+
+    def ended(connect: str, via: str = "direct") -> tuple[dict, str]:
+        body = {"url": f"https://a.b/{connect}", "tool": "dummy", "options": {"connect": connect}}
+        job = client.post("/api/jobs", json={**body, "proxy": via}).json()[0]
+        link = f"/api/jobs/{job['id']}"
+
+        def over() -> bool:
+            job.update(client.get(link).json())
+            return job["status"] in ("completed", "failed") or bool(job["retry_at"])
+
+        wait_until(over)
+        return job, client.get(f"{link}/log").text
+
+    for at in ("[::]:443", "0.0.0.0:443"):  # (the first where there's IPv6 alone)
+        job, log = ended(f"?{at}")
+        assert job["status"] == "completed", log
+    assert "[killswitch] refused a connection to 0.0.0.0:443 (python" in log
+    job, log = ended("0.0.0.0:443")
+    assert (job["status"], job["attempts"]) == ("queued", 1), log
+    job, log = ended("?0.0.0.0:443", via=res.json()["id"])
+    assert (job["status"], job["why"]) == ("failed", "Blocked by killswitch"), log
+    proxy.close()
+
+
 def test_what_a_listing_was_refused_is_in_its_jobs_log(client, monkeypatch):
     """As what a run was: a tool may do all its connecting as it lists a link's files."""
     from dlui.downloaders import Item

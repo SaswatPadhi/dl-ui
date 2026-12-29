@@ -21,9 +21,13 @@ from dlui.downloaders.options import OptionSpec
 _SCRIPT = """
 import socket, sys, time
 steps, delay, error, done, gone, broken, slow, connect, *files = sys.argv[1:]
-if connect:  # as a tool that goes around its proxy would
-    host, port = connect.rsplit(":", 1)
-    socket.create_connection((host, int(port)), 5).close()
+if connect:  # as a tool that goes around its proxy would ("?...": it can do without that)
+    host, port = connect.lstrip("?").rsplit(":", 1)
+    try:
+        socket.create_connection((host.strip("[]"), int(port)), 5).close()
+    except OSError:
+        if connect[0] != "?":
+            raise
 if error.startswith("!"):  # its site's error, before any file
     sys.exit(f"ERROR: {error[1:]}")
 for i, name in enumerate(files or [None] * int(steps), 1):
@@ -96,7 +100,8 @@ class Dummy(Downloader):
         OptionSpec("look_delay", "Lookup takes", "text", default=""),  # a file; empty: Delay
         OptionSpec("busy", "Busy", "text", default=""),  # files the first lookup gets no size
         # of; "!name": none ever does
-        OptionSpec("connect", "Connects to", "text", default=""),  # host:port, around its proxy
+        # host:port, around its proxy ("?...": and does without it if it can't)
+        OptionSpec("connect", "Connects to", "text", default=""),
         OptionSpec("unlisted", "Unlisted", "bool", default=False),  # its site lists nothing
     )
     lists_by = lists_alone = frozenset({"files"})  # (its files, listed again as they change)

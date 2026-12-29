@@ -183,15 +183,20 @@ class Jail:
     idle: bool = False
     listens: bool = False  # it may listen: where there's no network (dl-ui's browser's)
     refusals: list[str] = field(default_factory=list)
+    # Those that were a way out of it: not a name that DNS blocks (which is at 0.0.0.0, nobody's
+    # address), a server that's down as far as a tool goes, which it may do without
+    ways_out: list[str] = field(default_factory=list)
     loop: asyncio.AbstractEventLoop | None = None
     datagrams: set[int] = field(default_factory=set)  # its UDP sockets (the broker's): inodes
 
     def allows(self, where: Address) -> bool:
         return self.to.allows(where) if isinstance(self.to, Direct) else where in self.to
 
-    def refuse(self, text: str) -> None:
-        """(In the broker's thread.)"""
+    def refuse(self, text: str, blocked: bool = False) -> None:
+        """(In the broker's thread.) ``blocked``: by DNS."""
         self.refusals.append(text)
+        if not blocked:
+            self.ways_out.append(text)
         if not self.quiet:
             log.warning("killswitch: refused %s, from %s", text, self.what)
         if self.refused and self.loop and not self.loop.is_closed():
@@ -427,8 +432,10 @@ class Broker:
         datagram = inode in jail.datagrams
         allowed = jail.allows(where)
         if not allowed and not datagram:
-            public = ", not a public address" if isinstance(jail.to, Direct) else ""
-            jail.refuse(f"a connection to {_text(where)} ({_name(pid)}){public}")
+            direct = isinstance(jail.to, Direct)  # (the others' tools can't ask DNS)
+            blocked = direct and ipaddress.ip_address(where[0]).is_unspecified
+            public = ", not a public address" if direct else ""
+            jail.refuse(f"a connection to {_text(where)} ({_name(pid)}){public}", blocked)
             return self._reply(listener, nid, errno.EPERM)
         sock = socket.socket(family, socket.SOCK_DGRAM if datagram else socket.SOCK_STREAM)
         try:

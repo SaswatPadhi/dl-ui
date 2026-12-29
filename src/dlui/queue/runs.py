@@ -722,8 +722,8 @@ class Run:
                     await updates
                 self.ends.tool_ends()
             outcome = tool.finish(returncode, state, ctx)
-            if jail.refusals:  # it would only be refused again
-                error = f"The killswitch refused {jail.refusals[0]}"
+            if jail.ways_out:  # it would only be refused again
+                error = f"The killswitch refused {jail.ways_out[0]}"
                 outcome = Outcome(ok=False, error=error, permanent=True)
             if outcome.error:
                 outcome.error = redact(outcome.error)
