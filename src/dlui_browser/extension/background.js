@@ -11,7 +11,7 @@ const SHOWN = /^(text\/|image\/|application\/(xhtml\+xml|xml|json|javascript|pdf
 const PLAYED = /^(video|audio)\//i;
 const ALL = { urls: ["<all_urls>"] };
 
-let ours = null; // the run's tab
+let ours = null; // the run's tab (a profile's browser: the one in view)
 let files = []; // the addresses of files, as the recipe tells them
 let pages = null; // and of the host's pages
 let status = null; // the page's, as its host sent it
@@ -53,6 +53,7 @@ function tell(what) {
 }
 
 browser.runtime.onMessage.addListener((what, sender) => {
+  if (RUN.taken && "taken" in what) return Promise.resolve(true); // (whichever tab's)
   if (sender.tab?.id !== ours || sender.frameId !== 0) return undefined;
   if ("taken" in what) return Promise.resolve(taken); // (a page asks, as it comes)
   if ("stuck" in what) taken = true;
@@ -145,22 +146,29 @@ browser.webRequest.onErrorOccurred.addListener(({ requestId, tabId, type, url, e
 // Hosts' pages open others over themselves, for ads, as one presses a button. They're closed, as a
 // person would close them, but before they're asked for. One that opens a page of the host's own is
 // the run's from then on (that page asked for as it was: by a form, from where it came), and the
-// one it came from is closed.
+// one it came from is closed. A profile's browser is the user's, and so is each of its tabs: none
+// is closed, whatever it's for.
 function leave(id) {
   setTimeout(() => id !== ours && browser.tabs.remove(id).catch(() => {}), 5000);
 }
 function show(id) {
   browser.tabs.update(id, { active: true }).catch(() => {});
 }
+browser.tabs.onActivated.addListener(({ tabId }) => {
+  if (!RUN.taken) return;
+  ours = tabId;
+  tell({ fields: [] }); // (the last one's; its own, it's asked for)
+  browser.tabs.sendMessage(tabId, { again: true }).catch(() => {}); // (a blank page has none)
+});
 browser.tabs.onCreated.addListener(({ id }) => {
-  if (ours === null || id === ours) return;
+  if (RUN.taken || ours === null || id === ours) return;
   show(ours);
   leave(id); // (one that stays empty)
 });
 browser.webRequest.onBeforeRequest.addListener(
   ({ tabId, type, url }) => {
     if (tabId === ours && type === "main_frame") tell({ loading: true }); // (it's not stuck)
-    if (ours === null || tabId === ours || tabId < 0) return {};
+    if (RUN.taken || ours === null || tabId === ours || tabId < 0) return {};
     if (type === "main_frame") {
       if (isFile(url)) return {}; // (stopped above)
       if (pages?.test(url)) {

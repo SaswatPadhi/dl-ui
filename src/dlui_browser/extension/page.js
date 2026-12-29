@@ -52,6 +52,7 @@
   let title = null; // what it calls the file, as it was last said
   let over = false;
   let yours = false; // stuck: the user's, from now on
+  let fielded = "[]"; // where its text fields are, as it was last said
 
   // --- the page ---------------------------------------------------------------------------------
 
@@ -298,15 +299,14 @@
    * they change; nothing else. */
   async function takenOver() {
     const ends = steps.filter((step) => ["limit", "gone", "refused"].some((kind) => step[kind]));
-    let told = "[]";
     while (!over) {
       words = null;
       try {
         for (const step of ends) if (await apply(step, true)) return;
         const fields = typing();
         const now = JSON.stringify(fields);
-        if (now !== told) {
-          told = now;
+        if (now !== fielded) {
+          fielded = now;
           say({ fields });
         }
       } catch {
@@ -335,6 +335,9 @@
     }
     if (yours) await takenOver();
   }
+
+  // (its tab's come into view again: they're said anew, those of the one before being gone)
+  browser.runtime.onMessage.addListener(() => void (fielded = "[]"));
 
   // Once the page is read, or after a while: what's on it can keep it from ever being
   const read = new Promise((resolve) => {

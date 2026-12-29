@@ -181,12 +181,22 @@ class Solving:
 
     # --- whose turn it is -------------------------------------------------------------------------
 
+    @property
+    def room(self) -> int:
+        """How many browsers downloads may have at once: a proxy profile's own takes one's place
+        while it's open (``Browsing``)."""
+        return self.browser.room - (self.manager.browsing.profile is not None)
+
+    def freed(self) -> None:
+        """A browser's place is free again: another's turn, maybe."""
+        self._due.set()
+
     def solved(self) -> tuple[list[str], list[str]]:
         """The tools whose jobs don't start by themselves, and those of them that do now (as the
         store's ``claim_next`` takes them): those with their link; and, while there's room for one
         browser more, those that need nobody."""
         claimed = sum(job_id in self.manager.active for job_id in self._alone)  # (not begun yet)
-        room = self.browser.room - len(self._begun) - len(self._told) - claimed
+        room = self.room - len(self._begun) - len(self._told) - claimed
         return list(self.tools), [*self._solved, *(self._alone if room > 0 else ())]
 
     async def _look_for_files(self, jobs: Collection[Job]) -> None:
@@ -426,7 +436,7 @@ class Solving:
         """Those told to be solved, begun as there's room for their browsers (just looked at):
         which have been."""
         begun = set()
-        while self._told and len(self._begun) < self.browser.room:
+        while self._told and len(self._begun) < self.room:
             job_id = self._told.pop(0)
             self._begun.add(job_id)
             started = False
@@ -549,7 +559,7 @@ class Solving:
             host is not None
             and host.alone
             and not {(host.id, profile)} & {*self._asked, *self._until}
-            and len(self._begun) < self.browser.room
+            and len(self._begun) < self.room
         )
 
     @contextlib.contextmanager

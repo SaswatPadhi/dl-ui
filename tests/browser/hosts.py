@@ -104,7 +104,9 @@ class _Handler(BaseHTTPRequestHandler):
             if path == "/letters":  # (or somebody else's captcha: letters, typed into its frame)
                 field = "<input oninput='parent.postMessage(this.value, \"*\")'>"
                 return self.page("Letters", f"{field}<p>7Kq</p>")
-            return self.page("ADS", "Buy!")
+            # (by itself, once a file host's page that opened it would have been closed)
+            closes = "<script>setTimeout(() => close(), 6000)</script>"
+            return self.page("ADS", f"Buy!{closes if path == '/brief' else ''}")
         if (FOLDER / f"{path[1:]}.html").is_file():
             return self.answer((FOLDER / f"{path[1:]}.html").read_bytes())
         cookie = {"Set_Cookie": "session=1; Path=/"}

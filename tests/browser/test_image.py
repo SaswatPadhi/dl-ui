@@ -429,6 +429,37 @@ def test_a_profiles_browser_is_the_users_from_a_blank_page_its_address_bar_a_fie
     assert "link" not in run.heard and "pressed" not in run.heard
 
 
+def test_a_profiles_browser_leaves_its_users_tabs_alone(half, hosts):
+    """A link that opens in a tab of its own, an ad over that, which closes itself: the others stay,
+    and the text fields told are those of the one in view."""
+    with half.run(None, None, hosts.port, browse=True) as run:
+        desktop = run.next("opened")["desktop"]
+        (bar,) = run.next("fields")["boxes"]
+
+        def told(where: tuple[int, int]) -> None:
+            while run.next("fields")["boxes"] != [bar]:  # (the last one's are gone)
+                pass
+            fields(run, where)
+
+        run.click(bar[0] + bar[2] // 2, bar[1] + bar[3] // 2)
+        run.type("https://media.test/tabs\n")
+        places = found(hosts, "at")
+        name, picture, download, leave = (
+            middle(desktop, places["at"], places[thing])
+            for thing in ("name", "picture", "download", "leave")
+        )
+        fields(run, name)
+        run.click(*picture)
+        found(hosts, "at")
+        told(name)
+        run.click(*download)
+        told(name)  # (the ad has come and gone)
+        run.click(*leave)
+        told(name)  # (the album's)
+        run.end()
+        assert run.next("ended")["how"] == "stopped"
+
+
 def test_what_goes_wrong_is_said(half, hosts):
     """A host that can't be reached; a recipe that isn't one; what isn't a link; a browser that
     ends by itself."""

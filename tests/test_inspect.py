@@ -104,11 +104,17 @@ class Page:
     """A page that watches a job's screen: what it's sent, as it comes, drawn as a page draws it."""
 
     def __init__(
-        self, http: httpx2.Client, job: dict, quality: int | None = None, fields: bool = False
+        self,
+        http: httpx2.Client,
+        job: dict | None,
+        quality: int | None = None,
+        fields: bool = False,
+        path: str | None = None,  # (a profile's browser's)
     ) -> None:
         asked = {} if quality is None else {"quality": quality}
         asked |= {"fields": "true"} if fields else {}
-        self._stream = http.stream("GET", f"/api/jobs/{job['id']}/screen", params=asked)
+        path = path or f"/api/jobs/{job and job['id']}/screen"
+        self._stream = http.stream("GET", path, params=asked)
         self.response = self._stream.__enter__()
         self._chunks = self.response.iter_bytes()
         self._buffer = b""

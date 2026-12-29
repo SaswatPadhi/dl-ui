@@ -1,0 +1,30 @@
+<!doctype html>
+<meta charset="utf-8" />
+<title>an album</title>
+<body style="margin: 0; font: 16px sans-serif">
+  <input id="name" style="display: block; width: 300px; height: 30px" />
+  <a id="picture" href="/tabs" target="_blank" style="display: block; width: 300px; height: 40px">
+    A picture
+  </a>
+  <button id="download" style="display: block; width: 300px; height: 40px">Download</button>
+  <button id="leave" style="display: block; width: 300px; height: 40px">Close</button>
+  <script>
+    // A page whose links open in tabs of their own, and whose button opens an ad over it, which
+    // closes itself, for a browser that's the user's (test_image.py). Where things are on the
+    // display is sent to /found.
+    const place = (id) => {
+      const { x, y, width, height } = document.getElementById(id).getBoundingClientRect();
+      return [x, y, width, height];
+    };
+    addEventListener("load", () => {
+      const at = [mozInnerScreenX, mozInnerScreenY, devicePixelRatio];
+      const things = ["name", "picture", "download", "leave"].map((id) => [id, place(id)]);
+      fetch("/found", {
+        method: "POST",
+        body: JSON.stringify({ at, ...Object.fromEntries(things) }),
+      });
+    });
+    download.addEventListener("click", () => open("https://ads.test/brief"));
+    leave.addEventListener("click", () => close());
+  </script>
+</body>

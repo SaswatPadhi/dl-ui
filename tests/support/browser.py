@@ -25,6 +25,7 @@ HELLO = {
     "room": 2,
     "problem": None,
     "watch": True,
+    "browse": True,
 }
 # The headers that Firefox has ready for a file, but the host's
 HEADERS = [

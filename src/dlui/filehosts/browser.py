@@ -313,6 +313,7 @@ def _hello(said: Any) -> dict[str, Any]:
         "room": min(max(room, 0), 32) if isinstance(room, int) else 1,
         "problem": words(said.get("problem"), 500),
         "watch": said.get("watch") is True,  # it can send a run's screen (Inspect)
+        "browse": said.get("browse") is True,  # it can open a profile's own browser
     }
 
 

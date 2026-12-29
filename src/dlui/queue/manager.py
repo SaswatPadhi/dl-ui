@@ -33,6 +33,7 @@ from dlui.media.previews import Choice
 from dlui.media.thumbs import fetching, makedirs
 from dlui.proxies import MASK, ProxyProfile, cache_key
 from dlui.queue import runs
+from dlui.queue.browsing import Browsing
 from dlui.queue.choosing import Choosing
 from dlui.queue.commands import Commands
 from dlui.queue.dispatcher import Dispatcher
@@ -111,6 +112,7 @@ class JobManager:
         self.insides = Insides(self)  # what's in archives not downloaded
         self.listings = Listings(self)
         self.solving = Solving(self)
+        self.browsing = Browsing(self)  # a proxy profile's own browser
         self.titles = Titles(self)
         self.partials = Partials(self)
         self.choosing = Choosing(self)
@@ -224,6 +226,7 @@ class JobManager:
         await self.copies.stop()
         self.pictures.relay.stop()
         await self.dispatcher.finish()
+        await self.browsing.close()
         await self.solving.stop()
 
     # --- queue state -----------------------------------------------------------
@@ -769,6 +772,7 @@ class JobManager:
         self.pictures.moved(old.id)
         self.idle.moved(old.id)
         await self.solving.forget_profile(old.id)
+        await self.browsing.close(old.id)
         for run in self.active.values():
             if run.job.proxy_id == old.id:
                 run.restart()

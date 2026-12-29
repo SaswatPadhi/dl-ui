@@ -87,7 +87,8 @@ class Run:
         await self.unwatch()
         await asyncio.shield(self.browser.wipe())
         lasted = time.monotonic() - began
-        log.info("run %s ended after %.0f s: %s", self.order.run, lasted, ended["how"])
+        how = f"{ended['how']} ({ended['why']})" if ended.get("why") else ended["how"]
+        log.info("run %s ended after %.0f s: %s", self.order.run, lasted, how)
         self.say("ended", **ended)
 
     def stop(self) -> None:

@@ -1,14 +1,17 @@
-"""Proxy profiles, and each one's limits."""
+"""Proxy profiles, each one's limits, and a browser through one."""
 
 from __future__ import annotations
 
 import os
 from typing import Annotated, Any, Literal
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Query
+from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field, StringConstraints
 
+from dlui.api.captchas import Hand, streamed
 from dlui.api.common import Route, Svc
+from dlui.filehosts.screen import QUALITY
 from dlui.proxies import COLORS, DIRECT, DIRECT_ID, ICONS, ProxyProfile, check_proxy, submitted_url
 from dlui.services import Services
 
@@ -125,8 +128,41 @@ async def delete_proxy(proxy_id: str, svc: Svc) -> None:
     await svc.manager.lookup_turns.set({proxy_id: None})
     await svc.manager.quotas.clear(proxy_id)
     await svc.manager.solving.forget_profile(proxy_id)
+    await svc.manager.browsing.close(proxy_id)
     svc.manager.forget_cache(profile)
     await publish_proxies(svc)
+
+
+@router.post("/proxies/{proxy_id}/browser", status_code=204)
+async def open_browser(proxy_id: str, svc: Svc) -> None:
+    """A browser through a profile, the user's from a blank page (its screen and their hand on it:
+    below), in place of another profile's: there's one at a time. It's closed once no window has
+    shown it for 5 minutes."""
+    await svc.manager.browsing.open(proxy_id)
+
+
+@router.delete("/proxies/{proxy_id}/browser", status_code=204)
+async def close_browser(proxy_id: str, svc: Svc) -> None:
+    """A profile's browser closed, nothing of it left."""
+    await svc.manager.browsing.close(proxy_id)
+
+
+@router.get("/proxies/{proxy_id}/browser/screen")
+async def browser_screen(
+    proxy_id: str,
+    svc: Svc,
+    quality: Annotated[int, Query(ge=1, le=95)] = QUALITY,
+    fields: bool = False,
+) -> StreamingResponse:
+    """A profile's browser's screen, as it changes, as a download's is (``GET
+    /api/jobs/{id}/screen``): once it's open."""
+    return streamed(await svc.manager.browsing.screen(proxy_id), quality, fields)
+
+
+@router.post("/proxies/{proxy_id}/browser/screen", status_code=204)
+async def browser_hand(proxy_id: str, body: Hand, svc: Svc) -> None:
+    """The user's hand on its screen, as on a stuck download's (``POST /api/jobs/{id}/screen``)."""
+    await svc.manager.browsing.hand(proxy_id, [one.done() for one in body.did])
 
 
 @router.post("/proxies/{proxy_id}/mega-quota/check")

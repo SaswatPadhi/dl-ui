@@ -216,6 +216,10 @@ What's deleted stays in the trash for 30 days, then it's purged (every hour, dl-
 | `PUT /api/proxies/{id}` | change one; a masked password stands for the saved one, for the same host, port and user (a name longer than 8 characters, from before 3.4, is to be shortened) |
 | `DELETE /api/proxies/{id}` | delete one: not the default, nor one that unfinished jobs (waiting, running or paused) use |
 | `POST /api/proxies/test` | `{"id": "home-ssh"}`, or `{"url": "socks5h://…"}` before saving: status, latency, exit IP and location |
+| `POST /api/proxies/{id}/browser` | a browser through a profile (Direct too), the user's from a blank page, to see how sites answer there and what a page can tell of it: one at a time, in place of another profile's; closed once no window has shown it for 5 minutes. `409` while all of dl-ui's browsers are in use, or with an image too old for it |
+| `DELETE /api/proxies/{id}/browser` | its browser closed, nothing of it left |
+| `GET /api/proxies/{id}/browser/screen` | its screen, as it changes, as a download's is (`GET /api/jobs/{id}/screen`, `quality` and `fields` too: Firefox's address bar first), once it's open; `404` once it has closed |
+| `POST /api/proxies/{id}/browser/screen` | the user's hand on its screen, as on a stuck download's (`POST /api/jobs/{id}/screen`); `409` while it isn't open |
 | `POST /api/proxies/{id}/mega-quota/check` | ask MEGA again, through a profile, whether its transfer quota is used up there (about a file of one of its MEGA jobs: its download answer, then its first 16 bytes): `{"until"}`, when it lets them come if so, else null, and its MEGA downloads and clips that waited go on now (`502`: MEGA couldn't be asked) |
 
 ## Server log and running tasks
