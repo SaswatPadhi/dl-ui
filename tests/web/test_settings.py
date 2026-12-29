@@ -271,6 +271,28 @@ def test_retries_are_chosen_in_downloads(page):
     assert page.evaluate(retries) == {"max": None, "every": 600}
 
 
+def test_a_retries_menu_open_as_the_other_is_saved_stays_open(page):
+    """Settings' Retries: one's menu, opened as what was chosen in the other is saved, stays open
+    as that's shown."""
+    shown = """() => [...document.querySelectorAll('#retry-max .count, #retry-every .count')]
+      .map((el) => el.textContent)"""
+    held = []
+    page.route("**/api/settings", held.append)
+    page.click('[data-bs-target="#settings-modal"]')
+    until(page, f'() => JSON.stringify(({shown})()) === \'["3","5 min"]\'')
+    page.click("#retry-max > button")
+    with page.expect_request("**/api/settings"):
+        page.click('#retry-max [data-count=""]')
+    while not held:  # (asked to be saved: held, till the other's menu is open)
+        page.wait_for_timeout(50)
+    page.click("#retry-every > button")
+    held[0].continue_()
+    page.unroute("**/api/settings")
+    until(page, f'() => JSON.stringify(({shown})()) === \'["No limit","5 min"]\'')
+    page.click('#retry-every [data-count="600"]')
+    until(page, f'() => JSON.stringify(({shown})()) === \'["No limit","10 min"]\'')
+
+
 def test_an_image_with_no_smaller_picture_has_one_if_settings_says_so(browser):
     """An image that its site has no smaller picture of has none, till Settings has full images
     fetched for their thumbnails (Previews; off at first), saved as it's flipped."""

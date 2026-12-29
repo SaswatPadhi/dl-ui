@@ -15,7 +15,7 @@ const range = $("#speed-range");
 const text = $("#speed-text");
 let held = false; // while the slider is held, or a change waits to be saved, the server's updates wait
 let count = null; // downloads at once, as shown
-let retries = ""; // Settings' Retries, as shown: "max every"
+let retryMax, retryEvery; // Settings' Retries, as shown: how many times (null: no end), how far apart
 let press = null; // a pointer on the slider: where it came down, and the slider's place then
 let lastUp = 0; // when a pointer last let go of it (its change comes just before or after)
 let pending = null; // a change, saved in a moment
@@ -147,9 +147,12 @@ on("queue", () => {
     $("#at-once").innerHTML = atOnce(count, "Downloads at once");
   }
   const { max, every } = state.queue.retries || {};
-  if (every && retries !== `${max} ${every}`) { // (as at once: an open menu stays open)
-    retries = `${max} ${every}`;
+  if (every && retryMax !== max) { // (each as at once: an open menu stays open, the other's too)
+    retryMax = max;
     $("#retry-max").innerHTML = atOnce(max, "Max. retries", "No limit", { icon: "arrow-clockwise", counts: TIMES });
+  }
+  if (every && retryEvery !== every) {
+    retryEvery = every;
     $("#retry-every").innerHTML = atOnce(every, "Retry interval", false, { icon: "hourglass-split", counts: WAITS, said: wait });
   }
 });
