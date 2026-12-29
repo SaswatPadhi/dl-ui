@@ -45,7 +45,7 @@ from dlui.downloaders.curl import Curl
 from dlui.downloaders.cyberdl_run import ENDLESS, JAR, PASSWORD, PATHS, UNKNOWN, unlocked
 from dlui.downloaders.gallerydl import plugin_modules
 from dlui.downloaders.listed import DONE, PICTURES, ListedFiles, part
-from dlui.downloaders.matchers import host, on_site, same_key
+from dlui.downloaders.matchers import host, on_site, same_key, site_shown
 from dlui.downloaders.opendir_run import safe_path
 from dlui.downloaders.options import OptionSpec
 from dlui.errors import UserError
@@ -131,10 +131,11 @@ class Cyberdl(ListedFiles):
 
     def site(self, url: str) -> str | None:
         """What it calls the site: by the longest part of its host's name that it knows, as it finds
-        its crawler for it."""
+        its crawler for it; by its domain where it names it by its host (``site_shown``)."""
         at = host(url)
         known = max((part for part in self.sites if part in at), key=len, default="")
-        return self.sites.get(known)
+        name = self.sites.get(known)
+        return site_shown(name) if name else None
 
     # --- the program ------------------------------------------------------------------------------
 

@@ -22,7 +22,8 @@ from dlui.disk import peeks, storage
 from dlui.downloaders import AUTO, Downloader, Item, Registry
 from dlui.downloaders.auto import Preference
 from dlui.downloaders.base import forget_failed, forget_gone
-from dlui.downloaders.matchers import same_key, site_label
+from dlui.downloaders.filehost import FileHost
+from dlui.downloaders.matchers import same_key, site_label, site_shown
 from dlui.downloaders.options import masked, unmasked
 from dlui.downloaders.rates import MOST, format_rate, kept_rate
 from dlui.downloaders.registry import given_after
@@ -151,6 +152,8 @@ class JobManager:
         for job in await self.store.list_jobs():
             if job.site is None:  # (added before sites were kept)
                 await self.store.set_site(job.id, await asyncio.to_thread(site_label, job.url))
+            elif job.tool != FileHost.id and (site := site_shown(job.site)) != job.site:
+                await self.store.set_site(job.id, site)  # (by its host, cyberdrop-dl's, before 4.0)
             if job.listing and "total" in job.listing and "missing" not in job.listing:
                 # (counted before 3.8, without those chosen that its site no longer has)
                 await self.store.patch_listing(job.id, await self.store.item_counts(job.id))

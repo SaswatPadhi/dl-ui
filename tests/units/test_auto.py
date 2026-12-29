@@ -348,3 +348,23 @@ def test_site_labels():
     # Sites the tools have no name for: Mega (megatools')
     assert site_label(MEGA_FILE) == site_label("https://mega.co.nz/#!x!y") == "MEGA"
     assert site_label("https://www.mega.app/folder/x#y") == "MEGA"
+
+
+def test_cyberdrop_dls_sites_named_by_their_hosts_are_shown_by_their_domains():
+    """As sites the tools have no name for are: "mail.ru" of "cloud.mail.ru"; a site of more than
+    one host by the domain of the one it's named by. Its other names are as it writes them."""
+    tool = default_registry().get("cyberdl")
+    tool.sites = {
+        "cloud.mail.ru": "cloud.mail.ru",
+        "archive.org": "Archive.org",
+        "videos.example": "Videos.example",
+        "mirror.test": "Videos.example",
+        "kick.com": "Kick",
+    }
+    shown = {
+        "https://cloud.mail.ru/public/abc/def": "mail.ru",
+        "https://ia800.us.archive.org/1/items/x/y.mp4": "archive.org",
+        "https://www.mirror.test/e/abc": "videos.example",
+        "https://kick.com/someone": "Kick",
+    }
+    assert {url: tool.site(url) for url in shown} == shown

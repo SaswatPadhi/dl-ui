@@ -109,6 +109,26 @@ def test_megas_links_are_named_again(settings, registry):
         assert (sites[mega["id"]], sites[other["id"]]) == ("MEGA", "Example")
 
 
+def test_sites_named_by_their_hosts_are_named_by_their_domains(settings, registry):
+    """Before 4.0, cyberdrop-dl's sites named by their hosts were shown so ("cloud.mail.ru",
+    "Archive.org"): by their domains now, as those the tools have no name for are, whichever
+    tool has the job since. Other sites are as they were, a file host's as its plugin names it."""
+    named = ["cloud.mail.ru", "Archive.org", "Kick", "Files.Example"]
+    with TestClient(create_app(settings, registry)) as c:
+        jobs = [add(c, f"https://www.example.org/{n}.zip") for n in range(len(named))]
+        for job in jobs:
+            wait_job(c, job["id"])
+    db = sqlite3.connect(settings.db_path)
+    for job, site in zip(jobs, named, strict=True):
+        db.execute("UPDATE jobs SET site = ? WHERE id = ?", (site, job["id"]))
+    db.execute("UPDATE jobs SET tool = 'filehost' WHERE id = ?", (jobs[3]["id"],))
+    db.commit()
+    db.close()
+    with TestClient(create_app(settings, registry)) as c:
+        sites = {job["id"]: job["site"] for job in c.get("/api/jobs").json()}
+    assert [sites[job["id"]] for job in jobs] == ["mail.ru", "archive.org", "Kick", "Files.Example"]
+
+
 def test_videos_named_by_their_links_are_named_again(settings, registry):
     """Before 2.1, yt-dlp's videos listed by their links alone (no titles or ids) were named
     by them: by what follows the links' last "/" now."""

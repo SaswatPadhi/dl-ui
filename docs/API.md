@@ -99,7 +99,7 @@ A job:
 
 | Field | What it is |
 |---|---|
-| `id`, `url`, `site`, `title` | `site` is the link's (*YouTube*); `title`, once known |
+| `id`, `url`, `site`, `title` | `site` is the link's (*YouTube*), else its domain (*mail.ru* of *cloud.mail.ru*); `title`, once known |
 | `status` | `queued`, `running`, `paused`, `completed`, `failed` or `cancelled`; `failed` with no `error`: its run ended well but for files of it that failed each time they were tried, or that its site no longer has |
 | `tool`, `requested_tool` | the tool it runs with, and the one asked for (`auto`, say) |
 | `proxy`, `cookies`, `options` | how it downloads; a secret option that's set (gallery-dl's or cyberdrop-dl's `password`) shows as `••••`, which, given back (`PATCH`, `retry` with the same tool), stands for the one it has |

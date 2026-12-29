@@ -41,6 +41,8 @@ _SITE_NAMES = {
 _DOMAIN_NAMES = {"mega.nz": "MEGA", "mega.co.nz": "MEGA", "mega.app": "MEGA"}  # (as MEGA writes it)
 # Second levels that country codes register sites under, as in "bbc.co.uk".
 _SECOND_LEVELS = frozenset({"ac", "co", "com", "edu", "go", "gob", "gov", "ne", "net", "or", "org"})
+# A name that's a host's, as a tool may name a site ("cloud.mail.ru", "Archive.org")
+_HOST_NAME = re.compile(r"[\w-]+(\.[\w-]+)+")
 
 # gallery-dl loads extractor modules lazily from one shared iterator, so two
 # threads matching at once can each see only part of the list. Serialize.
@@ -198,6 +200,13 @@ def _ytdlp_site(url: str, host: str, domain: str) -> str | None:
         return None
     label = domain.split(".")[0]
     return label if len(label) > 2 and not label.isdigit() else None
+
+
+def site_shown(name: str) -> str:
+    """A site as a tool names it, shown: by its domain where that's its host's ("mail.ru" of
+    "cloud.mail.ru", "archive.org" of "Archive.org"), as a site the tools have no name for is;
+    else as it's named."""
+    return _domain(name.lower()) if _HOST_NAME.fullmatch(name) else name
 
 
 def _domain(host: str) -> str:
