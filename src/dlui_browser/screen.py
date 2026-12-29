@@ -14,6 +14,7 @@ from Xlib import XK, X, display, error
 from Xlib.ext import xtest
 
 from dlui_browser.desktops import Desktop
+from dlui_browser.protocol import KEYS
 
 Box = tuple[int, int, int, int]  # x, y, width, height
 
@@ -120,6 +121,16 @@ class Screen:
             await asyncio.sleep(LETTER)
         await self._key(XK.XK_Return)
 
+    async def key(self, name: str, ctrl: bool = False, shift: bool = False) -> None:
+        """A key that the user pressed, held as long as a person's is: by its name
+        (``protocol.KEYS``, or a letter's own), with Ctrl, or Shift, held down (Shift for a named
+        key: a letter has its own)."""
+        sym = XK.string_to_keysym(KEYS[name]) if name in KEYS else ord(name)
+        held = [XK.XK_Control_L] if ctrl else []
+        if shift and name in KEYS:
+            held.append(XK.XK_Shift_L)
+        await self._key(sym, *held, hold=random.uniform(0.03, 0.08))
+
     async def write(self, text: str, over: bool = False) -> None:
         """Text typed into the page, where its cursor is, at a person's pace (ASCII alone, whose
         letters are their own keysyms); ``over``: all that's in that field is marked first, so
@@ -144,6 +155,17 @@ class Screen:
         """Its button up, if it's down, where it is."""
         if self.pressed:
             self.point(*self.at, False)
+
+    async def wheel(self, x: int, y: int, down: int, right: int) -> None:
+        """Its wheel, turned there: so many clicks down (up, if fewer than none), then right."""
+        self.point(x, y, self.pressed)
+        for clicks, ahead, back in ((down, 5, 4), (right, 7, 6)):
+            for _ in range(abs(clicks)):
+                button = ahead if clicks > 0 else back
+                xtest.fake_input(self.x, X.ButtonPress, button)
+                xtest.fake_input(self.x, X.ButtonRelease, button)
+                self.x.sync()
+                await asyncio.sleep(random.uniform(0.01, 0.02))
 
     async def press(self, x: int, y: int) -> None:
         """Move there as a hand would, then click, as long as one lasts."""

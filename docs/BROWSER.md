@@ -1,6 +1,6 @@
 # dl-ui's browser
 
-An optional container beside dl-ui, for links that need a browser: file hosts whose free downloads have a countdown and a captcha. For each link it opens a Firefox that has never been anywhere, does the host's steps, has the user solve the captcha, and hands dl-ui the request for the file, for its curl to make. Then there's nothing left of that browser.
+An optional container beside dl-ui, for links that need a browser: file hosts whose free downloads have a countdown and a captcha. For each link it opens a Firefox that has never been anywhere, does the host's steps, has the user solve the captcha, and hands dl-ui the request for the file, for its curl to make. Then there's nothing left of that browser. Where the steps get stuck, the user can take it over for a while, as dl-ui says.
 
 How to add it is in [dl-ui's README](../README.md#adding-the-browser); how to build and test it, in [DEVELOPMENT.md](DEVELOPMENT.md#the-browser).
 
@@ -62,6 +62,8 @@ dl-ui listens on `control.sock` in the folder they share, and the browser's cont
 | `pressed` | A `step` of the recipe is done: its name |
 | `wait` | The host's countdown began: `seconds`; `alone`: the user isn't needed after it either |
 | `captcha` | Its `picture` (PNG, base64), each time it changes, `width` by `height`; `typing`: it has a text field; `seconds` left to answer it, if the recipe has a limit. No `picture`: it's answered, or gone |
+| `stuck` | The recipe's stuck, and the run held for the user (`hold`): `why`, `page`, `picture` and `html`, as `failed` has them. Its browser waits for them till dl-ui ends it, on the pages they go to too; nothing of the recipe's is done from then on but what ends it: the file's request, or the host's `limit`, `gone` or `refused` |
+| `fields` | While it's held: where the page's text fields are on its window, as it's sent (below), each time that changes: `boxes`, each its x, y, width and height (32 at most). Those a tap reaches alone: in view, and not under anything else |
 | `ended` | `how`, below. Nothing's left of that browser by then |
 
 | `how` | |
@@ -77,9 +79,13 @@ dl-ui listens on `control.sock` in the folder they share, and the browser's cont
 
 | | |
 |---|---|
-| `run` | A new one: its name (`run`); `relay`, the name of its socket in the shared folder (SOCKS5, host names and all); `link`; `exit`, what's known of its profile's: `address`, `timezone`, and `trip`, the seconds there and back; and the host's `recipe` |
+| `run` | A new one: its name (`run`); `relay`, the name of its socket in the shared folder (SOCKS5, host names and all); `link`; `exit`, what's known of its profile's: `address`, `timezone`, and `trip`, the seconds there and back; the host's `recipe`; and with `hold` (`true`), stuck, it waits for the user (`stuck`) rather than failing |
 | `point` | The user's finger on the captcha's picture: `x`, `y`, and whether it's `down`. A tap is one that is, and one that isn't |
 | `write` | `text` they typed, into the field they tapped, in place of what's in it: 400 keys at most, ASCII's letters and Enter (`\n`) |
+| `mouse` | While it's held: the user's mouse, or finger, moved to `x`, `y` on its window, as it's sent (below), and whether its button's `down` |
+| `wheel` | While it's held: its wheel, turned at `x`, `y`: so many clicks `down` (fewer than none: up), and `right` (left), 20 each at most |
+| `key` | While it's held: a key they pressed, by its name as a page has it (`KeyboardEvent.key`): one of ASCII's letters, or `Enter`, `Backspace`, `Tab`, `Delete`, the arrows, `Home`, `End`, `PageUp`, `PageDown` or `F5`; with `shift`, and with `ctrl`, which goes with `a`, `c`, `v`, `x`, `y`, `z`, `Backspace`, `Delete`, `ArrowLeft`, `ArrowRight`, `Home` and `End` alone (none that closes the browser, or opens another) |
+| `type` | While it's held: `text` they typed, where the page's cursor is, as `write` has it |
 | `watch` | Its screen, sent to `screen`, the name of a socket of dl-ui's in the shared folder, once its browser is up, for as long as dl-ui keeps that open (another `watch` takes its place) |
 | `end` | That's enough |
 

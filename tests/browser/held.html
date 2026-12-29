@@ -1,0 +1,51 @@
+<!doctype html>
+<meta charset="utf-8" />
+<title>part1.rar</title>
+<body style="margin: 0; font: 16px sans-serif">
+  <div style="padding: 20px">
+    <input id="code" style="width: 300px; height: 30px" />
+    <button id="free" style="width: 200px; height: 40px; margin-left: 40px">Free download</button>
+    <a id="mirror" href="/held-mirror" style="margin-left: 40px">Mirror</a>
+  </div>
+  <div style="height: 3000px; background: linear-gradient(#cde, #edc)"></div>
+  <div id="wall" style="position: fixed; inset: 0; background: rgba(0, 0, 0, 0.5)">
+    <button id="accept" style="position: absolute; left: 400px; top: 300px; width: 160px; height: 50px">
+      Accept all
+    </button>
+  </div>
+  <script>
+    // A host's page with a wall over its button that its recipe doesn't know of, for a run that's
+    // taken over (test_image.py): where things are on the display, and what a person's hand does
+    // to it, are sent to /found.
+    const tell = (what) => fetch("/found", { method: "POST", body: JSON.stringify(what) });
+    const place = (id) => {
+      const { x, y, width, height } = document.getElementById(id).getBoundingClientRect();
+      return [x, y, width, height];
+    };
+    const ids = ["code", "free", "accept", "mirror"];
+    addEventListener("load", () =>
+      tell({
+        at: [mozInnerScreenX, mozInnerScreenY, devicePixelRatio],
+        ...Object.fromEntries(ids.map((id) => [id, place(id)])),
+      }),
+    );
+    // (each in braces: a handler that returns false cancels what it's for, a key, say)
+    const trusted = (element, type, then) =>
+      element.addEventListener(type, (e) => {
+        if (e.isTrusted) then(e);
+      });
+    trusted(accept, "click", () => {
+      wall.remove();
+      tell({ accepted: true });
+    });
+    trusted(code, "focus", () => tell({ focused: true }));
+    trusted(code, "input", () => tell({ typed: code.value }));
+    trusted(code, "keydown", (e) => {
+      if (e.key === "Enter") tell({ entered: code.value });
+    });
+    trusted(free, "click", () => {
+      location = "/files/hd/part1.rar";
+    });
+    addEventListener("scroll", () => tell({ scrolled: scrollY }));
+  </script>
+</body>

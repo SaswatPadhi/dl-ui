@@ -5,6 +5,12 @@ The extension says what's on the page, by the host's recipe (``extension/page.js
 here: buttons are pressed, by the display's mouse; the captcha is shown to the user (its part of
 the display, and no other), and their finger moved on it. dl-ui is told how it ended once there's
 nothing left of the browser.
+
+A run that the recipe gets stuck in (``stuck``) has failed; or, if dl-ui says to hold it, it's the
+user's to take over: dl-ui is told how it is, as it would be of its failure, and the browser waits,
+till dl-ui ends it, for the user's hand, anywhere on its window (``mouse``, ``wheel``, ``key``,
+``type``). Nothing of the recipe's is done from then on but what ends it: the file's request, or
+the host's word that there's none.
 """
 
 from __future__ import annotations
@@ -29,6 +35,7 @@ ANSWER = 900  # seconds a captcha waits for the user, where its host doesn't say
 LONGEST = 2 * 3600  # seconds a run may last
 LOOK = 0.25  # seconds between two looks at the captcha
 ANOTHER = 5  # seconds without any, from which on the next is another, with its own time
+SETTLE = 0.1  # seconds after the user's mouse is moved, before it's pressed (50 ms will do)
 WEEK = 7 * 86400
 
 
@@ -54,6 +61,7 @@ class Run:
         self._stopped = False
         self._shown = asyncio.Event()  # its display's there
         self._watched: asyncio.Task | None = None  # its screen, sent to dl-ui
+        self._stuck: dict | None = None  # how it failed, held for the user to take over
 
     def say(self, what: str, **more) -> bool:
         return self._say({"say": what, "run": self.order.run, **more})
@@ -104,15 +112,19 @@ class Run:
         """What the extension says, one thing after another, up to what ends it."""
         until, lost = time.monotonic() + SILENCE, None
         while True:
-            by = self._answer_by if self._captcha else until
+            by = None if self._stuck else self._answer_by if self._captcha else until
             try:
-                left = max(0, by - time.monotonic())
+                left = None if by is None else max(0, by - time.monotonic())
                 said = await asyncio.wait_for(self.browser.heard.get(), left)
             except TimeoutError:
                 if self._captcha:
                     return {"how": "late"}
                 why = f"its host can't be reached ({lost})" if lost else "its page says nothing"
                 return self._failed(why)
+            if self._stuck:
+                if (ended := self._yours(said)) is not None:
+                    return ended
+                continue
             wait, lost = protocol.number(said.get("wait"), WEEK), None
             until = time.monotonic() + SILENCE + wait
             if "pressed" in said:
@@ -138,7 +150,28 @@ class Run:
                 return self._told(said)
             elif "stuck" in said:
                 html = protocol.words(said.get("html"), 4 << 20)
-                return self._failed(protocol.words(said["stuck"]), html=html)
+                failed = self._failed(protocol.words(said["stuck"]), html=html)
+                if not self.order.hold:
+                    return failed
+                self._asked(None)  # (a captcha that was there is the user's too, from now on)
+                self._stuck = failed
+                self.say("stuck", **{key: value for key, value in failed.items() if key != "how"})
+
+    def _yours(self, said: dict) -> dict | None:
+        """What the extension says while the run's held for the user, as they take it over: where
+        the page's text fields are, and what ends it (how it ended, then)."""
+        if "fields" in said:
+            boxes = protocol.boxes(said["fields"], self.browser.desktop.window)
+            self.say("fields", boxes=boxes)
+        elif "page" in said:
+            self._at(said["page"])
+        elif "title" in said:
+            self.say("title", text=protocol.words(said["title"], 300))
+        elif "link" in said:
+            return {"how": "link", "link": protocol.link(said["link"])}
+        elif said.get("ended") in ("limit", "gone", "refused"):
+            return self._told(said)
+        return None
 
     def _at(self, page: object) -> None:
         """At another page: nothing of the last one's is there any more."""
@@ -249,3 +282,43 @@ class Run:
             if self._captcha and self._typing:  # (still)
                 await self.browser.screen.write(text, over=self._filled)
                 self._filled = True
+
+    # --- the user's hand, anywhere on its window, as they take it over ----------------------------
+
+    def _on(self, x: object, y: object) -> tuple[int, int]:
+        """A place on its window, as it's sent (``watch``), on the display: never out of it."""
+        left, top, width, height = self.browser.desktop.window
+        return left + int(protocol.number(x, width - 1)), top + int(protocol.number(y, height - 1))
+
+    async def mouse(self, x: object, y: object, down: bool) -> None:
+        """Their mouse, moved there, its button down or up. Before it's pressed, it's moved there
+        (aside and back, if it's there already), and Firefox given a moment: a page that's new to
+        the mouse takes no press that comes with its first move, nor one that comes with none."""
+        async with self._hands:
+            if not (self._stuck and (screen := self.browser.screen)):
+                return
+            spot = self._on(x, y)
+            if down and not screen.pressed:
+                if spot == screen.at:
+                    screen.point(spot[0] - 1 if spot[0] else 1, spot[1], False)
+                screen.point(*spot, False)
+                await asyncio.sleep(SETTLE)
+            screen.point(*spot, down)
+
+    async def wheel(self, x: object, y: object, down: int, right: int) -> None:
+        """Their wheel, turned there: so many clicks down (or up), and right (or left)."""
+        async with self._hands:
+            if self._stuck and (screen := self.browser.screen):
+                await screen.wheel(*self._on(x, y), down, right)
+
+    async def key(self, name: str, ctrl: bool, shift: bool) -> None:
+        """A key they pressed (``protocol.key``)."""
+        async with self._hands:
+            if self._stuck and (screen := self.browser.screen):
+                await screen.key(name, ctrl, shift)
+
+    async def typed(self, text: str) -> None:
+        """What they typed, where the page's cursor is."""
+        async with self._hands:
+            if self._stuck and (screen := self.browser.screen):
+                await screen.write(text)

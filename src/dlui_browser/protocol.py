@@ -43,6 +43,7 @@ class Order:
     address: str | None = None  # its exit's, IPv4 (None: not known, or IPv6 alone)
     trip: float = 0.1  # seconds there and back
     timezone: str = "UTC"
+    hold: bool = False  # stuck, it waits for the user (Take over), till dl-ui ends it
 
 
 def order(message: dict, shared: Path = SHARED) -> Order:
@@ -69,6 +70,7 @@ def order(message: dict, shared: Path = SHARED) -> Order:
         address=address,
         trip=trip,
         timezone=_zone(exit_.get("timezone")),
+        hold=message.get("hold") is True,
     )
 
 
@@ -78,6 +80,49 @@ def screen(message: dict, shared: Path = SHARED) -> str:
     if not isinstance(sent, str) or not _NAME.fullmatch(sent) or sent == CONTROL:
         raise Wrong(f"screen isn't a socket for it: {sent!r}")
     return str(shared / sent)
+
+
+# Keys the user may press in a run they've taken over, by their names in a page's
+# KeyboardEvent.key, as X names them; a letter, a digit or any other of ASCII's is its own
+KEYS = {
+    "Enter": "Return",
+    "Backspace": "BackSpace",
+    "Tab": "Tab",
+    "Delete": "Delete",
+    "ArrowLeft": "Left",
+    "ArrowRight": "Right",
+    "ArrowUp": "Up",
+    "ArrowDown": "Down",
+    "Home": "Home",
+    "End": "End",
+    "PageUp": "Prior",
+    "PageDown": "Next",
+    "F5": "F5",
+}
+# With Ctrl: what edits (all of a field marked, undone, cut, copied and put back), and none that
+# closes the browser or opens another (Ctrl+W, Ctrl+Q, Ctrl+N…)
+WITH_CTRL = {*"acvxyz", "Backspace", "Delete", "ArrowLeft", "ArrowRight", "Home", "End"}
+CLICKS = 20  # of a wheel's, at once
+
+
+def key(message: dict) -> tuple[str, bool, bool]:
+    """A key the user pressed (``key``): its name, as KeyboardEvent.key has it, and whether Ctrl
+    and Shift were down. One that isn't known here is refused, and so is one that Ctrl makes
+    another (that closes the browser, say)."""
+    name, ctrl = message.get("key"), message.get("ctrl") is True
+    single = isinstance(name, str) and len(name) == 1 and " " <= name <= "~"
+    if not isinstance(name, str) or not (single or name in KEYS):
+        raise Wrong(f"key isn't one that's pressed here: {str(name)[:20]!r}")
+    if ctrl and name not in WITH_CTRL:  # (a capital is Shift's too: Ctrl+Shift+A opens add-ons)
+        raise Wrong(f"Ctrl+{name} isn't pressed here")
+    return name, ctrl, message.get("shift") is True
+
+
+def clicks(given: object) -> int:
+    """A wheel's turn, in its clicks: down or right, else up or left (as many as ``CLICKS``)."""
+    if isinstance(given, bool) or not isinstance(given, int | float) or given != given:
+        return 0
+    return int(max(-CLICKS, min(CLICKS, given)))
 
 
 def name(message: dict) -> str:
@@ -211,6 +256,25 @@ def box(given: object, screen: tuple[int, int]) -> tuple[int, int, int, int] | N
     x, y = int(x), int(y)
     width, height = min(int(width), screen[0] - x), min(int(height), screen[1] - y)
     return (x, y, width, height) if width > 0 and height > 0 else None
+
+
+def boxes(given: object, window: tuple[int, int, int, int], most: int = 32) -> list[list[int]]:
+    """Where a page's text fields are, as the extension says (on the display: x, y, width and
+    height each), on its window as it's sent (``watch``): no more of them than ``most``, nor of
+    each than there is of the window."""
+    if not isinstance(given, list):
+        return []
+    left, top, width, height = window
+    found = []
+    for one in given[:most]:
+        if not isinstance(one, list) or len(one) != 4:
+            continue
+        x, y, w, h = (int(number(side, 1e5)) for side in one)
+        x0, y0 = max(x - left, 0), max(y - top, 0)
+        x1, y1 = min(x + w - left, width), min(y + h - top, height)
+        if x1 > x0 and y1 > y0:
+            found.append([x0, y0, x1 - x0, y1 - y0])
+    return found
 
 
 def number(given: object, most: float) -> float:

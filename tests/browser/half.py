@@ -98,6 +98,25 @@ class Run:
     def write(self, text: str) -> None:
         self.half.say(do="write", run=self.name, text=text)
 
+    # (taken over: anywhere on its window)
+
+    def mouse(self, x: int, y: int, down: bool) -> None:
+        self.half.say(do="mouse", run=self.name, x=x, y=y, down=down)
+        time.sleep(0.05)
+
+    def click(self, x: int, y: int) -> None:
+        self.mouse(x, y, True)
+        self.mouse(x, y, False)
+
+    def wheel(self, x: int, y: int, down: int) -> None:
+        self.half.say(do="wheel", run=self.name, x=x, y=y, down=down, right=0)
+
+    def key(self, key: str, **held: bool) -> None:
+        self.half.say(do="key", run=self.name, key=key, **held)
+
+    def type(self, text: str) -> None:
+        self.half.say(do="type", run=self.name, text=text)
+
     def end(self) -> None:
         self.half.say(do="end", run=self.name)
 

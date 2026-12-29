@@ -6,6 +6,7 @@ and how its image is picked. The whole of it is in test_image.py and test_leaks.
 from __future__ import annotations
 
 import asyncio
+import base64
 import io
 import itertools
 import json
@@ -435,9 +436,10 @@ class Pointer:
     def __init__(self) -> None:
         self.did: list[object] = []
         self.pressed = False
+        self.at = (0, 0)
 
     def point(self, x: int, y: int, down: bool) -> None:
-        self.pressed = down
+        self.pressed, self.at = down, (x, y)
         self.did.append((x, y, down))
 
     def release(self) -> None:
@@ -447,6 +449,18 @@ class Pointer:
     async def write(self, text: str, over: bool = False) -> None:
         await asyncio.sleep(0.01)
         self.did.append(("over" if over else "in", text))
+
+    async def press(self, x: int, y: int) -> None:
+        self.did.append(("press", x, y))
+
+    async def wheel(self, x: int, y: int, down: int, right: int) -> None:
+        self.did.append(("wheel", x, y, down, right))
+
+    async def key(self, name: str, ctrl: bool = False, shift: bool = False) -> None:
+        self.did.append(("key", name, ctrl, shift))
+
+    def look(self, box: tuple[int, int, int, int]) -> bytes:
+        return bytes(4 * box[2] * box[3])
 
 
 def a_run(**captcha: object) -> tuple[Run, Pointer, list[dict]]:
@@ -510,6 +524,158 @@ def test_each_captcha_has_its_own_time(monkeypatch):
     now = 1500
     one._asked(BOX)
     assert one._answer_by == 1560
+
+
+def held(hold: bool = True) -> tuple[Run, Pointer, list[dict]]:
+    """A run whose recipe gets stuck: held for the user, as dl-ui asks, or not."""
+    said: list[dict] = []
+    order = protocol.order({**ORDER, "recipe": FORMS, "hold": hold})
+    one = Run(order, 1, lambda message: said.append(message) or True)
+    one.browser.screen = pointer = Pointer()
+    return one, pointer, said
+
+
+async def test_a_run_the_recipe_gets_stuck_in_is_held_for_the_users_hand_on_its_window(
+    monkeypatch,
+):
+    """dl-ui's told how it is, as it would be of its failure, and the run waits for them, however
+    long its page says nothing: their hand goes anywhere on its window, never out of it, and of the
+    recipe's nothing's done but what ends it (the file's request). Before, their hand does
+    nothing."""
+    monkeypatch.setattr("dlui_browser.run.SILENCE", 0.05)
+    one, pointer, said = held()
+    left, top, width, _ = one.browser.desktop.window
+    await one.mouse(10, 20, True)  # (not stuck yet)
+    following = asyncio.create_task(one._follow())
+    heard = one.browser.heard.put_nowait
+    heard({"page": {"address": "https://media.test/file/abc", "title": "part1.rar"}})
+    heard({"stuck": "free: something is in its way", "html": "<p>A wall</p>"})
+    for _ in range(500):
+        if said:
+            break
+        await asyncio.sleep(0.01)
+    (stuck,) = said
+    assert stuck["say"] == "stuck" and stuck["run"] == "a1" and "how" not in stuck
+    assert (stuck["why"], stuck["html"]) == ("free: something is in its way", "<p>A wall</p>")
+    assert stuck["page"]["address"] == "https://media.test/file/abc"
+    assert base64.b64decode(stuck["picture"]).startswith(b"\x89PNG")
+    await asyncio.sleep(0.1)  # (past its silence)
+    await one.mouse(10, 20, True)  # (moved there first: a new page takes no press before)
+    await one.mouse(99_999, -5, False)
+    await one.mouse(99_999, -5, True)  # (there already: aside and back)
+    await one.mouse(99_999, -5, False)
+    await one.wheel(5, 6, 3, -1)
+    await one.key("a", True, False)
+    await one.typed("7Kq")
+    right = left + width - 1
+    assert pointer.did == [
+        (left + 10, top + 20, False),
+        (left + 10, top + 20, True),
+        (right, top, False),
+        (right - 1, top, False),
+        (right, top, False),
+        (right, top, True),
+        (right, top, False),
+        ("wheel", left + 5, top + 6, 3, -1),
+        ("key", "a", True, False),
+        ("in", "7Kq"),
+    ]
+    pointer.did.clear()
+    for nothing in ({"press": [100, 100], "step": "free"}, {"captcha": BOX}, {"wait": 60}):
+        heard(nothing)
+    heard({"lost": "NS_ERROR_NET_RESET"})
+    heard({"fields": [[left + 5, top + 5, 300, 30], [left + width + 10, top, 40, 40], "x"]})
+    the_file = {"url": "https://media.test/files/a/part1.rar", "method": "GET"}
+    heard({"link": {**the_file, "headers": [["Host", "media.test"]]}})
+    ended = await following
+    assert (ended["how"], ended["link"]["url"]) == ("link", the_file["url"])
+    told = {"say": "fields", "run": "a1", "boxes": [[5, 5, 300, 30]]}
+    assert pointer.did == [] and said[1:] == [told]
+
+
+async def test_a_run_not_held_has_failed_as_its_recipe_gets_stuck():
+    one, _, said = held(hold=False)
+    one.browser.heard.put_nowait({"stuck": "nothing on this page was a step", "html": "<p>"})
+    ended = await one._follow()
+    assert (ended["how"], ended["html"]) == ("failed", "<p>") and said == []
+    assert ended["why"] == "nothing on this page was a step"
+
+
+def test_what_the_user_does_to_a_run_they_took_over():
+    """Keys that a keyboard has, Ctrl with those that edit alone; a wheel's clicks, as many as
+    there may be at once; and where a page's text fields are, on its window, as much of each as is
+    there."""
+    assert protocol.order({**ORDER, "hold": True}).hold
+    assert not protocol.order(ORDER).hold and not protocol.order({**ORDER, "hold": 1}).hold
+    assert protocol.key({"key": "a"}) == ("a", False, False)
+    assert protocol.key({"key": "Enter", "shift": True, "ctrl": "yes"}) == ("Enter", False, True)
+    assert protocol.key({"key": "v", "ctrl": True}) == ("v", True, False)
+    held_down = {"key": "ArrowLeft", "ctrl": True, "shift": True}
+    assert protocol.key(held_down) == ("ArrowLeft", True, True)
+    for wrong in (
+        {"key": "w", "ctrl": True},
+        {"key": "A", "ctrl": True},
+        {"key": "Tab", "ctrl": True},
+        {"key": "Escape"},
+        {"key": "F4"},
+        {"key": "é"},
+        {"key": "ab"},
+        {"key": 7},
+        {},
+    ):
+        with pytest.raises(protocol.Wrong):
+            protocol.key(wrong)
+    turned = [protocol.clicks(n) for n in (3, -2.7, 99, -99, True, "3", None, float("nan"))]
+    assert turned == [3, -2, 20, -20, 0, 0, 0, 0]
+    window = (100, 50, 800, 600)
+    given = [
+        [110, 60, 300, 30],
+        [50, 40, 100, 20],
+        [880, 640, 50, 50],
+        [2000, 0, 10, 10],
+        [1, 2, 3],
+        "x",
+        [100, 50, "w", 9],
+    ]
+    assert protocol.boxes(given, window) == [[10, 10, 300, 30], [0, 0, 50, 10], [780, 590, 20, 10]]
+    assert len(protocol.boxes([[110, 60, 5, 5]] * 40, window)) == 32
+    assert protocol.boxes({"x": 1}, window) == []
+
+
+async def test_a_wheel_and_keys_as_the_user_has_them(monkeypatch):
+    """Its wheel, where the mouse is taken: so many clicks each way. A named key with Shift and
+    Ctrl as they were held; a letter with its own case, and Ctrl."""
+    events: list[tuple] = []
+
+    def fake_input(_x, kind, detail, **at) -> None:
+        events.append((kind, detail, at))
+
+    async def no_sleep(_seconds: float) -> None:
+        pass
+
+    # (the module's own names, not the stand-in Xlib's: what's patched there stays deleted after)
+    monkeypatch.setattr(screen, "xtest", SimpleNamespace(fake_input=fake_input))
+    keysyms = {"string_to_keysym": lambda name: f"<{name}>"}
+    monkeypatch.setattr(screen, "XK", SimpleNamespace(**keysyms, XK_Shift_L="L", XK_Control_L="C"))
+    monkeypatch.setattr(screen.asyncio, "sleep", no_sleep)
+    s = screen.Screen(":99")
+    s.x.keysym_to_keycodes.side_effect = lambda sym: [(sym, 1 if sym == ord("A") else 0)]
+    s.x.keysym_to_keycode.side_effect = lambda sym: sym
+    await s.wheel(300, 200, 2, -1)
+    assert events[0] == (screen.X.MotionNotify, 0, {"x": 300, "y": 200})
+    press, release = screen.X.ButtonPress, screen.X.ButtonRelease
+    turned = [(kind, detail) for kind, detail, _ in events[1:]]
+    assert turned == [(press, 5), (release, 5), (press, 5), (release, 5), (press, 6), (release, 6)]
+    down, up = screen.X.KeyPress, screen.X.KeyRelease
+    shift, ctrl, enter = "L", "C", "<Return>"
+    for name, held_down, keys in (
+        ("Enter", {"shift": True}, [(down, shift), (down, enter), (up, enter), (up, shift)]),
+        ("a", {"ctrl": True}, [(down, ctrl), (down, ord("a")), (up, ord("a")), (up, ctrl)]),
+        ("A", {"shift": True}, [(down, shift), (down, ord("A")), (up, ord("A")), (up, shift)]),
+    ):
+        events.clear()
+        await s.key(name, **held_down)
+        assert [(kind, detail) for kind, detail, _ in events] == keys
 
 
 def test_what_the_user_types_is_what_a_keyboard_has():
@@ -825,6 +991,8 @@ def test_what_dl_ui_is_told_fits_its_line():
     assert json.loads(line(whole)) == whole
     assert json.loads(line({**whole, "picture": picture_})) == {**whole, "picture": None}
     assert json.loads(line({**said, "html": html * 6})) == {**said, "html": None}
+    stuck = {**whole, "say": "stuck", "picture": picture_}  # (held: as it'd be of its failure)
+    assert json.loads(line(stuck)) == {**stuck, "picture": None}
     assert line({"say": "captcha", "run": "a1", "picture": "A" * (17 << 20)}) is None
     assert json.loads(line({**said, "why": "\ud83d"}))["why"] == "?"  # (half a letter)
     assert protocol.words("New \ud83d") == "New ?"

@@ -3,6 +3,11 @@
 // times a second, and does the first step that applies. It finds what to press and where the
 // captcha is; the pressing is the driver's, by the display's own mouse. It runs in a world of its
 // own, which the page doesn't see, and changes nothing in it.
+//
+// Once the recipe's stuck, the run is the user's to take over (if dl-ui holds it: else it's over),
+// here and on the pages they go to: nothing's pressed then, and of the steps only those that end it
+// apply (`limit`, `gone`, `refused`); what's told is where the page's text fields are, for a phone's
+// keyboard to come up as one's tapped on its picture of the page.
 /* global RUN */
 
 (() => {
@@ -28,6 +33,10 @@
   // Where one is to be, once its own script has come and put it there
   const PLACE = ':is(.cf-turnstile, .g-recaptcha, .h-captcha)[data-sitekey]:not([data-size="invisible"])';
   const FIELDS = 'input:not([type]), input[type="text"], input[type="number"], input[type="tel"]';
+  // What's typed into: where they are is told, once the run's the user's
+  const TYPING = `${FIELDS}, input[type="email"], input[type="password"], input[type="search"],
+    input[type="url"], textarea, [contenteditable]:not([contenteditable="false"])`;
+  const MANY = 32; // text fields told, at most
 
   const say = (what) => browser.runtime.sendMessage(what).catch(() => {});
   const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -42,6 +51,7 @@
   let words = null; // the page's text, as this look at it found it
   let title = null; // what it calls the file, as it was last said
   let over = false;
+  let yours = false; // stuck: the user's, from now on
 
   // --- the page ---------------------------------------------------------------------------------
 
@@ -78,6 +88,27 @@
   /** A place in the window, as the display has it. */
   const spot = (x, y) =>
     [mozInnerScreenX + x, mozInnerScreenY + y].map((at) => Math.round(at * devicePixelRatio));
+
+  /** Where on the display the page's text fields are, those a tap would reach (in view, and not
+   * under something else), as boxes: x, y, width and height. (Where each is, first: most are out of
+   * view, and that's the quickest to know.) */
+  function typing() {
+    const found = [];
+    for (const field of document.querySelectorAll(TYPING)) {
+      if (found.length === MANY) break;
+      const { x, y, width, height } = field.getBoundingClientRect();
+      const [left, top] = [Math.max(0, x), Math.max(0, y)];
+      const [right, bottom] = [Math.min(innerWidth, x + width), Math.min(innerHeight, y + height)];
+      if (right - left < 4 || bottom - top < 4) continue; // (out of view)
+      if (field.matches(":disabled, :read-only")) continue;
+      if (!field.checkVisibility({ opacityProperty: true, visibilityProperty: true })) continue;
+      const hit = document.elementFromPoint((left + right) / 2, (top + bottom) / 2);
+      if (!hit || !(hit === field || field.contains(hit))) continue;
+      const [[x0, y0], [x1, y1]] = [spot(left, top), spot(right, bottom)];
+      found.push([x0, y0, x1 - x0, y1 - y0]);
+    }
+    return found;
+  }
 
   /** The seconds a pattern found: its groups `days`, `hours`, `minutes` and `seconds`, or its first. */
   function seconds(found) {
@@ -257,10 +288,32 @@
     if (Date.now() > Math.max(busy, until) + PATIENCE) stuck("nothing on this page was a step");
   }
 
-  /** Given up on, with the page as it is: a recipe is mended by it. */
+  /** Given up on, with the page as it is: a recipe is mended by it. The user's from then on. */
   function stuck(why) {
-    over = true;
+    yours = true;
     say({ stuck: why, html: excerpt() });
+  }
+
+  /** The user's: the steps that end it, looked for, and where the page's text fields are, told as
+   * they change; nothing else. */
+  async function takenOver() {
+    const ends = steps.filter((step) => ["limit", "gone", "refused"].some((kind) => step[kind]));
+    let told = "[]";
+    while (!over) {
+      words = null;
+      try {
+        for (const step of ends) if (await apply(step, true)) return;
+        const fields = typing();
+        const now = JSON.stringify(fields);
+        if (now !== told) {
+          told = now;
+          say({ fields });
+        }
+      } catch {
+        // (the page's own doing, as it changes under it: the next look's)
+      }
+      await sleep(TICK);
+    }
   }
 
   async function start() {
@@ -271,7 +324,8 @@
         Object.assign({ ...step }, ...RUN.patterns.map((key) => compiled(step, key))),
       );
     }
-    while (!over) {
+    yours = (await browser.runtime.sendMessage({ taken: true }).catch(() => false)) === true;
+    while (!over && !yours) {
       try {
         await look();
       } catch (error) {
@@ -279,6 +333,7 @@
       }
       await sleep(TICK);
     }
+    if (yours) await takenOver();
   }
 
   // Once the page is read, or after a while: what's on it can keep it from ever being

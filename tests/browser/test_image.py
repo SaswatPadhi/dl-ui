@@ -303,6 +303,98 @@ def test_a_page_that_no_step_is_for_is_sent_back(half, hosts):
     assert 2 << 20 < len(json.dumps(ended["html"], ensure_ascii=False).encode()) <= 3 << 20
 
 
+# A wall over its button, which no step is for (held.html): stuck, at the button
+HELD = {**FORMS, "steps": [FORMS["steps"][1], {"name": "free", "press": "#free"}]}
+
+
+def found(hosts, key: str, test=lambda _: True, timeout: float = 30) -> dict:
+    """What a page of the tests' own sends next that has ``key``, as ``test`` has it."""
+    until = time.monotonic() + timeout
+    while True:
+        said = hosts.found.get(timeout=max(0.1, until - time.monotonic()))
+        if key in said and test(said[key]):
+            return said
+
+
+def middle(desktop: dict, at: list, box: list) -> tuple[int, int]:
+    """Where an element's middle is (by where its page found it), on Firefox's window, as sent."""
+    inner_x, inner_y, ratio = at
+    left, top = (desktop["left"], desktop["top"]) if desktop["x11"] else (0, 0)
+    x, y, width, height = box
+    across = round((inner_x + x + width / 2) * ratio) - left
+    return across, round((inner_y + y + height / 2) * ratio) - top
+
+
+def fields(run, where: tuple[int, int]) -> None:
+    """Till where a page's text fields are is told, one of them there."""
+    x, y = where
+    while not any(
+        left <= x < left + width and top <= y < top + height
+        for left, top, width, height in run.next("fields")["boxes"]
+    ):
+        pass
+
+
+def test_a_run_its_recipe_gets_stuck_in_is_held_and_taken_over_to_its_file(half, hosts):
+    """Told to hold it, dl-ui's told how it is, as it would be of its failure, and it waits. The
+    user's hand goes to it anywhere on its window, as a person's; where its text fields are is told
+    as they come; and its file's request ends it, as ever."""
+    with half.run("https://media.test/held", HELD, hosts.port, hold=True) as run:
+        desktop = run.next("opened")["desktop"]
+        places = found(hosts, "at")
+        stuck = run.next("stuck", timeout=60)
+        assert stuck["why"] == "free: something is in its way"
+        page = {"address": "https://media.test/held", "title": "part1.rar", "status": 200}
+        assert stuck["page"] == page and "Accept all" in stuck["html"]
+        assert Image.open(io.BytesIO(base64.b64decode(stuck["picture"]))).size[0] >= 1366
+        run.click(*middle(desktop, places["at"], places["accept"]))
+        found(hosts, "accepted")
+        code = middle(desktop, places["at"], places["code"])
+        fields(run, code)  # (none, while the wall was over it)
+        run.click(*code)
+        found(hosts, "focused")
+        run.key("a")
+        run.type("7Kq")
+        found(hosts, "typed", lambda value: value == "a7Kq")
+        run.key("Backspace")
+        found(hosts, "typed", lambda value: value == "a7K")
+        run.key("a", ctrl=True)
+        run.type("x")
+        found(hosts, "typed", lambda value: value == "x")
+        run.key("Enter")
+        assert found(hosts, "entered")["entered"] == "x"
+        run.wheel(code[0], code[1] + 200, 3)
+        found(hosts, "scrolled", lambda y: y > 0)
+        run.wheel(code[0], code[1] + 200, -20)
+        found(hosts, "scrolled", lambda y: y == 0)
+        run.click(*middle(desktop, places["at"], places["free"]))
+        ended = run.next("ended")
+    assert (ended["how"], ended["link"]["url"]) == ("link", "https://media.test/files/hd/part1.rar")
+    assert "pressed" not in run.heard
+
+
+def test_taken_over_its_recipe_presses_nothing_and_its_hosts_word_ends_it(half, hosts):
+    """On the page the user goes to, as on the one it was stuck at: nothing's pressed there, nor
+    scrolled to, where its text fields are is told; and the host's word that there's no file now
+    ends it."""
+    with half.run("https://media.test/held", HELD, hosts.port, hold=True) as run:
+        desktop = run.next("opened")["desktop"]
+        places = found(hosts, "at")
+        run.next("stuck", timeout=60)
+        run.click(*middle(desktop, places["at"], places["accept"]))
+        found(hosts, "accepted")
+        run.click(*middle(desktop, places["at"], places["mirror"]))
+        mirror = found(hosts, "later")
+        fields(run, middle(desktop, mirror["at"], mirror["name"]))  # (said only once it's theirs)
+        run.click(*middle(desktop, mirror["at"], mirror["later"]))
+        ended = run.next("ended")
+    assert (ended["how"], ended["seconds"]) == ("limit", 120) and "wait 2 minutes" in ended["text"]
+    assert "pressed" not in run.heard
+    while not hosts.found.empty():
+        said = hosts.found.get_nowait()
+        assert "pressed" not in said and "scrolled" not in said, said
+
+
 def test_what_goes_wrong_is_said(half, hosts):
     """A host that can't be reached; a recipe that isn't one; what isn't a link; a browser that
     ends by itself."""

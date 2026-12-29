@@ -14,7 +14,19 @@ from collections.abc import Coroutine
 from pathlib import Path
 
 from dlui_browser import browser, jail, stun
-from dlui_browser.protocol import CONTROL, CURL, MOST, PROTOCOL, SHARED, Wrong, name, order, screen
+from dlui_browser.protocol import (
+    CONTROL,
+    CURL,
+    MOST,
+    PROTOCOL,
+    SHARED,
+    Wrong,
+    clicks,
+    key,
+    name,
+    order,
+    screen,
+)
 from dlui_browser.run import Run
 
 log = logging.getLogger("dlui_browser")
@@ -38,9 +50,10 @@ def room(limits: tuple[str, ...] = LIMITS) -> int:
 
 def line(message: dict) -> bytes | None:
     """A message as it's sent, never longer than dl-ui takes: one that is would end what's said, for
-    every browser. Of a page that's given up on (``ended``), its picture is left out then, or its
-    source too; None, for any other."""
-    for much in ((), ("picture",), ("picture", "html"))[: 3 if message["say"] == "ended" else 1]:
+    every browser. Of a page that's given up on (``ended``, ``stuck``), its picture is left out
+    then, or its source too; None, for any other."""
+    given_up = message["say"] in ("ended", "stuck")
+    for much in ((), ("picture",), ("picture", "html"))[: 3 if given_up else 1]:
         less = {key: None if key in much else value for key, value in message.items()}
         said = json.dumps(less, ensure_ascii=False).encode("utf-8", "replace") + b"\n"
         if len(said) <= MOST:
@@ -124,6 +137,17 @@ class Driver:
                 self._later(run.point(*spot, message.get("down") is True))
             elif do == "write":
                 self._later(run.write(_typed(message.get("text"))))
+            elif do == "mouse":
+                spot = message.get("x"), message.get("y")
+                self._later(run.mouse(*spot, message.get("down") is True))
+            elif do == "wheel":
+                spot = message.get("x"), message.get("y")
+                turned = clicks(message.get("down")), clicks(message.get("right"))
+                self._later(run.wheel(*spot, *turned))
+            elif do == "key":
+                self._later(run.key(*key(message)))
+            elif do == "type":
+                self._later(run.typed(_typed(message.get("text"))))
             elif do == "watch":
                 run.watch(screen(message))
             elif do == "end":

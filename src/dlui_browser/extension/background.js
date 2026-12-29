@@ -15,6 +15,7 @@ let ours = null; // the run's tab
 let files = []; // the addresses of files, as the recipe tells them
 let pages = null; // and of the host's pages
 let status = null; // the page's, as its host sent it
+let taken = false; // the recipe got stuck: the run's the user's from then on (its pages ask)
 const sent = new Map(); // the headers of the pages asked for, by their requests
 const forms = new Map(); // and the fields sent with them, if any
 
@@ -52,8 +53,11 @@ function tell(what) {
 }
 
 browser.runtime.onMessage.addListener((what, sender) => {
-  if (sender.tab?.id !== ours || sender.frameId !== 0) return;
+  if (sender.tab?.id !== ours || sender.frameId !== 0) return undefined;
+  if ("taken" in what) return Promise.resolve(taken); // (a page asks, as it comes)
+  if ("stuck" in what) taken = true;
   tell("page" in what ? { page: { ...what.page, status } } : what);
+  return undefined;
 });
 
 // --- the file ---------------------------------------------------------------------------------
