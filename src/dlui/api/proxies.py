@@ -133,6 +133,14 @@ async def delete_proxy(proxy_id: str, svc: Svc) -> None:
     await publish_proxies(svc)
 
 
+@router.post("/proxies/live")
+async def live(svc: Svc) -> dict[str, Any]:
+    """Whether each profile works now, asked again and again for a while (15 s) from now, each
+    one 5 s after its last answer (``live`` events): the last answers there are, by profile."""
+    svc.manager.live.want()
+    return svc.manager.live.found
+
+
 @router.post("/proxies/{proxy_id}/browser", status_code=204)
 async def open_browser(proxy_id: str, svc: Svc) -> None:
     """A browser through a profile, the user's from a blank page (its screen and their hand on it:

@@ -43,6 +43,7 @@ from dlui.queue.hunches import Hunches
 from dlui.queue.idle import Idle
 from dlui.queue.inside import Insides
 from dlui.queue.listings import Listings
+from dlui.queue.liveness import Liveness
 from dlui.queue.partials import Partials
 from dlui.queue.pictures import Pictures
 from dlui.queue.quotas import Quotas
@@ -113,6 +114,7 @@ class JobManager:
         self.listings = Listings(self)
         self.solving = Solving(self)
         self.browsing = Browsing(self)  # a proxy profile's own browser
+        self.live = Liveness(self)  # whether each profile works now
         self.titles = Titles(self)
         self.partials = Partials(self)
         self.choosing = Choosing(self)
@@ -222,6 +224,7 @@ class JobManager:
             fetch.task.cancel()
         await asyncio.gather(*side, return_exceptions=True)
         await self.idle.stop()
+        await self.live.stop()
         await self.insides.stop()
         await self.copies.stop()
         self.pictures.relay.stop()
