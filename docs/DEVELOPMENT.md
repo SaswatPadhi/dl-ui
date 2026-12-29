@@ -109,7 +109,7 @@ mytool = "my_package:MyTool"
 
 ## Plugins
 
-yt-dlp's, gallery-dl's and cyberdrop-dl's plugins go in `/config`. They run in the tool's jail, never in dl-ui, and are listed in Settings.
+yt-dlp's, gallery-dl's and cyberdrop-dl's plugins go in `/config`. They run in the tool's jail, never in dl-ui. Settings lists those loaded, and each tool's *Plugins* button opens them all in an editor, which saves one only once it compiles.
 
 - **yt-dlp:** `yt-dlp/plugins/<package>/yt_dlp_plugins/extractor/*.py`, or `yt-dlp/plugins/<package>.zip`
 - **gallery-dl:** `gallery-dl/plugins/*.py`
@@ -121,7 +121,7 @@ A plugin that works around a bug can name its issue, on GitHub or Codeberg, in a
 # dl-ui: until https://github.com/<owner>/<repo>/issues/<n>
 ```
 
-It's no longer loaded once the installed tool has the fix, and Settings strikes it through. dl-ui asks about these issues as it starts, then once a day.
+It's no longer loaded once the installed tool has the fix (Settings leaves it out of those loaded; the editor grays it out). dl-ui asks about these issues as it starts, then once a day.
 
 A **file host's** plugin is no code but a recipe, in JSON, for dl-ui's browser: `file-host/plugins/<host>.json` ([how to write one](BROWSER.md#recipes)).
 

@@ -9,6 +9,7 @@ import { setOption, toolDefaults } from "./form.js";
 import { openBrowser } from "./inspect.js";
 import { dot, found, line, why } from "./live.js";
 import { inSettings, valueOf } from "./options.js";
+import { openPlugins } from "./plugins.js";
 import { atOnce, on, proxyBadge, state, toolBadge } from "./state.js";
 import { $, api, byName, clock, copyText, esc, toast } from "./util.js";
 
@@ -130,21 +131,6 @@ function renderPickers(color, icon) {
     <label class="btn btn-outline-secondary" for="icon-${i}" title="${i}"><i class="bi bi-${i}"></i></label>`).join("");
 }
 
-/** A plugin that isn't loaded: struck through, warned of, saying why. */
-const unloaded = (name, why) => `<span title="${esc(why)}"><i class="bi bi-exclamation-triangle-fill text-warning" role="img"
-  aria-label="${esc(why)}"></i> <s>${esc(name)}</s></span>`;
-
-/** A plugin, by name, with the bugs upstream it works around (their issues, linked), if it says; not
- * loaded once the tool installed has them fixed (nor a file host's recipe that isn't one). */
-function plugin(t, name) {
-  if (t.status?.wrong?.[name]) return `${unloaded(name, t.status.wrong[name])} (${esc(t.status.wrong[name])})`;
-  const note = t.plugin_notes?.[name];
-  const issues = (note?.issues || []).map((issue) => ` <a href="${esc(issue.url)}" target="_blank" rel="noopener"
-    class="link-secondary">#${esc(issue.number)}</a>`).join("");
-  if (!note?.fixed_in) return `${esc(name)}${issues}`;
-  return `${unloaded(name, `Fixed in ${t.name} ${note.fixed_in}: not loaded`)}${issues}`;
-}
-
 /** dl-ui's own browser, which file hosts' downloads begin in: its Firefox, or why it can't be used. */
 function browserIs({ set_up: setUp, problem, firefox, stale }) {
   if (problem) return setUp ? `<span class="text-danger">${esc(problem)}</span>` : esc(problem);
@@ -154,12 +140,13 @@ function browserIs({ set_up: setUp, problem, firefox, stale }) {
 
 let defaultsOpen = null; // the tool whose options' defaults are open: one at a time
 
-/** A tool: its chip and version, what it does and its plugins; under them, folded as Auto is, its
- * options' defaults (new downloads', as this device remembers them), its line the fold's. */
+/** A tool: its chip and version (and its plugins' button, if it takes some: how many it has, loaded or not), what it
+ * does and the plugins it loads; under them, folded as Auto is, its options' defaults (new downloads', as this device
+ * remembers them), its line the fold's. */
 function toolRow(t) {
   const version = t.status ? browserIs(t.status) : t.version ? esc(t.version) : t.checked ? '<span class="text-danger">not installed</span>' : "checking…";
-  const plugins = t.plugins?.length
-    ? `<div class="text-body-secondary">Detected plugins: ${t.plugins.map((name) => plugin(t, name)).join(", ")}</div>` : "";
+  const plugins = t.loaded_plugins?.length
+    ? `<div class="text-body-secondary">Loaded plugins: ${t.loaded_plugins.map(esc).join(", ")}</div>` : "";
   const defaults = t.options.some(inSettings) ? toolDefaults(t, "def") : null;
   const open = defaults !== null && defaultsOpen === t.id;
   const line = `<span class="tool-marker" aria-hidden="true"></span><span class="tool-line">${toolBadge(t.id)}
@@ -167,7 +154,10 @@ function toolRow(t) {
   const head = defaults === null ? `<div class="tool-head">${line}</div>`
     : `<button type="button" class="tool-head" data-defaults="${esc(t.id)}" aria-expanded="${open}"
         aria-controls="defaults-${esc(t.id)}" title="Default options">${line}</button>`;
-  return `<div class="list-group-item tool-row">${head}
+  const many = t.plugins?.length ?? 0;
+  const edit = t.plugin_kind ? `<button type="button" class="btn btn-sm btn-outline-secondary tool-plugins" data-plugins="${esc(t.id)}"><i
+      class="bi bi-plugin" aria-hidden="true"></i> ${many} ${many === 1 ? "Plugin" : "Plugins"}</button>` : "";
+  return `<div class="list-group-item tool-row">${head}${edit}
       <div class="tool-about"><div class="text-body-secondary">${esc(t.description)}</div>${plugins}</div>
       ${defaults === null ? "" : `<div id="defaults-${esc(t.id)}" class="tool-options"${open ? "" : " hidden"}>${defaults}</div>`}
     </div>`;
@@ -178,7 +168,8 @@ function toolRow(t) {
 function renderTools() {
   const list = $("#tool-list");
   const at = list.contains(document.activeElement) ? document.activeElement : null;
-  const again = at?.id ? `#${CSS.escape(at.id)}` : at?.dataset.defaults ? `[data-defaults="${CSS.escape(at.dataset.defaults)}"]` : null;
+  const again = at?.id ? `#${CSS.escape(at.id)}` : at?.dataset.defaults ? `[data-defaults="${CSS.escape(at.dataset.defaults)}"]`
+    : at?.dataset.plugins ? `[data-plugins="${CSS.escape(at.dataset.plugins)}"]` : null;
   const caret = at?.type === "text" ? [at.selectionStart, at.selectionEnd] : null;
   list.innerHTML = [...state.tools].sort((a, b) => byName(a.name, b.name)).map(toolRow).join("");
   const el = again && list.querySelector(again);
@@ -190,6 +181,11 @@ function renderTools() {
 }
 
 $("#tool-list").addEventListener("click", (ev) => {
+  const plugins = ev.target.closest("[data-plugins]")?.dataset.plugins;
+  if (plugins) {
+    openPlugins(state.tools.find((t) => t.id === plugins));
+    return;
+  }
   const tool = ev.target.closest("[data-defaults]")?.dataset.defaults;
   if (!tool) return;
   defaultsOpen = defaultsOpen === tool ? null : tool; // (the others' fold)

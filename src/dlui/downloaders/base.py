@@ -24,7 +24,7 @@ from collections.abc import Awaitable, Callable, Iterable, Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import Any, TypeVar
+from typing import Any, Literal, TypeVar
 from urllib.parse import unquote, urlsplit, urlunsplit
 
 from dlui import look, safefs
@@ -322,6 +322,11 @@ class Downloader:
     # Errors (besides HTTP statuses) that retrying can't fix, e.g. removed videos.
     permanent_errors: re.Pattern[str] | None = None
     can_list = False  # implements list_items()
+    # The user's plugins, as Settings' editor has them: their folder in /config, and what's in it
+    # (``api/plugins.py``): Python modules, yt-dlp's packages of them, or recipes. None: it takes
+    # none.
+    plugin_folder: tuple[str, ...] = ()
+    plugin_kind: Literal["modules", "packages", "recipes"] | None = None
     skips = False  # leaves the files of ``RunContext.skip`` out of a run of everything
     # Its runs read their link's pages again, and download by the links found there, not by those
     # its listing found (gallery-dl's)
@@ -741,6 +746,25 @@ class Downloader:
         for a tool that takes none."""
         return {}
 
+    def plugin_problems(self, config_dir: Path) -> dict[str, str]:
+        """Of the user's Python plugins, those the tool can't load as they are (a module, or one of
+        a package's, that doesn't compile): why, by name ("Line 2: invalid syntax")."""
+        problems = {}
+        for name, entry in self.plugin_entries(config_dir).items():
+            modules = [entry] if entry.suffix == ".py" else []
+            if entry.is_dir():  # (a package: its modules; a packed one's are read as it's loaded)
+                modules = sorted(entry.rglob("*.py"))
+            for module in modules:
+                try:
+                    compile(module.read_bytes(), module.name, "exec", dont_inherit=True)
+                except SyntaxError as exc:
+                    problems[name] = f"Line {exc.lineno}: {exc.msg}" if exc.lineno else exc.msg
+                    break
+                except (OSError, ValueError, RecursionError, MemoryError) as exc:
+                    problems[name] = str(exc) or type(exc).__name__
+                    break
+        return problems
+
     def removed(self, url: str, stats: dict[str, Any], download_dir: Path) -> None:
         """The job is gone from the list: tidy up what was only ever its own and holds
         nothing (curl's empty file, which kept its name). Never its downloads."""
@@ -844,6 +868,7 @@ class Downloader:
             "can_list": self.can_list,
             "one_file": self.one_file,
             "folders": self.folders,
+            "plugin_kind": self.plugin_kind,
             "options": [o.to_dict() for o in self.options],
         }
 

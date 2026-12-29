@@ -36,7 +36,7 @@ from dlui.downloaders.options import OptionSpec
 from dlui.downloaders.rates import kept_rate
 from dlui.errors import UserError
 from dlui.filehosts.browser import Browser
-from dlui.filehosts.hosts import KNOWN
+from dlui.filehosts.hosts import KNOWN, PLUGINS
 from dlui.jail.sandbox import Secret
 
 _RUN = Path(__file__).with_name("filehost_run.py")
@@ -49,6 +49,8 @@ class FileHost(OneFile):
     name = "file host"
     homepage = "https://github.com/SaswatPadhi/dl-ui#file-hosts"
     description = "File hosts' free downloads, whose captchas you solve."
+    plugin_folder = PLUGINS.parts
+    plugin_kind = "recipes"
     options = (
         next(option for option in Curl.options if option.key == "filename"),
         OptionSpec(
@@ -102,17 +104,22 @@ class FileHost(OneFile):
         return os.path.basename(path).removesuffix(f".{_tag(url)}.part")
 
     def plugins(self, config_dir: Path) -> list[str]:
-        """The recipes, those that aren't any too (``status`` says why)."""
+        """The recipes, those that aren't any too (``plugin_problems``)."""
         KNOWN.look(config_dir)
         return KNOWN.plugins
+
+    def plugin_problems(self, config_dir: Path) -> dict[str, str]:
+        """Return each invalid recipe with the reason it is rejected (e.g. 'missing "name"')."""
+        KNOWN.look(config_dir)
+        return dict(KNOWN.wrong)
 
     async def version(self) -> str | None:
         """The browser's Firefox, while it's there (``status``)."""
         return None
 
     def status(self) -> dict[str, Any] | None:
-        """What there is of the browser, as it is now; and what's wrong with which recipe."""
-        return self.browser and {**self.browser.public(), "wrong": KNOWN.wrong}
+        """What there is of the browser, as it is now."""
+        return self.browser and self.browser.public()
 
     # --- its link ---------------------------------------------------------------------------------
 

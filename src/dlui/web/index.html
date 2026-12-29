@@ -507,6 +507,38 @@
     </form>
   </dialog>
 
+  <!-- Plugin editor (plugins.js), opened from a tool in Settings: the tool's plugin files on the left (a menu on
+       phones, where the sheet is full screen), the selected file in a syntax-highlighting editor, and a status line
+       below it: why the file is read-only or isn't loaded, or why it couldn't be saved -->
+  <dialog id="plugins-sheet" class="sheet plugins" aria-labelledby="plugins-title">
+    <div class="sheet-head">
+      <h2 class="h6 m-0" id="plugins-title">Plugins</h2>
+      <span id="plugins-tool"></span>
+      <button type="button" class="btn-close" data-close aria-label="Close"></button>
+    </div>
+    <div class="plugins-pick">
+      <select class="form-select form-select-sm font-monospace" id="plugins-menu" aria-label="Plugin"></select>
+      <button type="button" class="btn btn-sm btn-outline-secondary" data-new title="New plugin" aria-label="New plugin"><i
+        class="bi bi-plus-lg" aria-hidden="true"></i></button>
+    </div>
+    <div class="plugins-body">
+      <div class="plugins-list" id="plugins-list"></div>
+      <div class="plugins-edit">
+        <div class="code">
+          <textarea class="code-typed" id="plugins-text" spellcheck="false" autocomplete="off" autocapitalize="off"
+            autocorrect="off" aria-label="The plugin"></textarea>
+          <div class="code-shown" aria-hidden="true"></div>
+        </div>
+        <div class="plugins-said" id="plugins-said" hidden></div>
+      </div>
+    </div>
+    <div class="sheet-foot">
+      <button type="button" class="btn btn-sm btn-outline-danger me-auto" id="plugins-delete"><i class="bi bi-trash"
+        aria-hidden="true"></i> Delete</button>
+      <button type="button" class="btn btn-sm btn-primary" id="plugins-save" disabled>Save</button>
+    </div>
+  </dialog>
+
   <!-- Solving file hosts' captchas, one after another (solve.js): the picture of each, with the time left; what's
        typed goes into the field tapped in it -->
   <dialog id="solve-sheet" class="sheet" aria-labelledby="solve-title">

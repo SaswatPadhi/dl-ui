@@ -3,9 +3,9 @@ by a line of its source, ``# dl-ui: until <issue>``: an issue's link on GitHub o
 for each if there are several. As dl-ui starts and then daily, it asks each issue's state, and the
 date of the commit that the tool's installed release is tagged on, by curl in a jail (Direct):
 an issue closed as completed by then is fixed in that release. A plugin whose issues all are is
-no longer loaded (``given_plugins``: noted in /config/cache/plugins/skipped.json), and Settings
-strikes it through. Whatever can't be told (offline, rate-limited, a release not tagged there)
-leaves it loaded."""
+no longer loaded (``given_plugins``: noted in /config/cache/plugins/skipped.json), nor listed by
+Settings among those loaded. Whatever can't be told (offline, rate-limited, a release not tagged
+there) leaves it loaded."""
 
 from __future__ import annotations
 

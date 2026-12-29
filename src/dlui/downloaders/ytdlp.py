@@ -179,6 +179,8 @@ class YtDlp(Downloader):
     homepage = "https://github.com/yt-dlp/yt-dlp"
     description = "Video and audio from YouTube and ~1800 other sites."
     can_list = True
+    plugin_folder = ("yt-dlp", "plugins")
+    plugin_kind = "packages"
     begins = "Fetching info"
     details_chunk = 10  # videos a lookup asks about, one after another (a few seconds each)
     details_at_once = None  # as many as its profile's lookups (each video mostly waits on its site)
@@ -308,7 +310,7 @@ class YtDlp(Downloader):
         return site_name(url) is not None
 
     def plugin_entries(self, config_dir: Path) -> dict[str, Path]:
-        return plugin_entries(config_dir / "yt-dlp" / "plugins")
+        return plugin_entries(config_dir.joinpath(*self.plugin_folder))
 
     def _shared(self, options: dict[str, Any], ctx: RunContext, quality: bool = True) -> list[str]:
         """Options for listing, downloading and previews (which choose a format of their own)."""

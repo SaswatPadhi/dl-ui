@@ -306,22 +306,26 @@ main *:not(.urls *, .urls-layer *) { scroll-margin-top: calc(var(--banner-height
   white-space: nowrap; pointer-events: none; opacity: 0; transition: opacity .12s;
 }
 .clip-handle.dragging .clip-at, .clip-handle:focus-visible .clip-at { opacity: 1; }
-/* The tools: each one's line, its chip and at the right its version (small); what it does and its
-   plugins under it; under them, its options' defaults, folded (one tool's open at a time), the line
-   the fold's: its marker before the chip (none where there's nothing to
-   fold, the room kept), what's under it in line with the chip. */
-.tool-row { display: grid; grid-template-columns: auto minmax(0, 1fr); }
-.tool-head { grid-column: 1 / -1; display: grid; grid-template-columns: subgrid; align-items: center; width: 100%;
+/* Tools list: one grid row per tool. The first line has the tool's chip, its version (small) and, for a tool that
+   supports plugins, a Plugins button at the right end. The description and loaded plugins follow, then the option
+   defaults, collapsible (one tool expanded at a time) by clicking the first line. The disclosure marker sits before
+   the chip; a tool with nothing to expand keeps the marker's space, so everything stays aligned with the chip. */
+.tool-row { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; }
+.tool-head { grid-column: 1 / 3; display: grid; grid-template-columns: subgrid; align-items: center; width: 100%;
   margin-bottom: .15rem; padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: start; }
 .tool-marker { display: list-item; list-style: disclosure-closed inside; font-size: .8125rem; font-weight: 600;
   color: var(--bs-secondary-color); }
 div.tool-head > .tool-marker { visibility: hidden; }
 .tool-head[aria-expanded="true"] > .tool-marker { list-style-type: disclosure-open; }
-.tool-line { display: flex; align-items: center; justify-content: space-between; gap: .75rem; min-width: 0; }
+.tool-line { display: flex; align-items: center; gap: .5rem; min-width: 0; }
 .tool-line .tool { font-size: .8rem; }
-.tool-version { font-size: .75rem; line-height: 1.25; text-align: end;
+.tool-version { font-size: .75rem; line-height: 1.25;
   text-box: trim-both cap alphabetic; translate: 0 var(--figure-shift-400, 0em); } /* (a 3's middle on its chip's middle line) */
-.tool-about, .tool-options { grid-column: 2; }
+.tool-about, .tool-options { grid-column: 2 / -1; }
+/* Plugins button: small, at the right end of the tool's first line, with the plugin count */
+.tool-plugins { grid-column: 3; grid-row: 1; align-self: center; display: inline-flex; align-items: center; gap: .25rem;
+  height: 1.375rem; margin: 0 0 .15rem .5rem; white-space: nowrap;
+  --bs-btn-padding-y: 0; --bs-btn-padding-x: .375rem; --bs-btn-font-size: .75rem; }
 .tool-options { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; margin-top: .5rem; }
 .tool-options[hidden] { display: none; }
 /* Auto's order: its tools' chips, each a handle to move it by (dragged, or with the arrow keys), a
@@ -1285,6 +1289,68 @@ dialog.sheet > form { display: flex; flex-direction: column; min-height: 0; }
   dialog.sheet { width: 100%; max-width: 100%; max-height: 85dvh; margin: auto 0 0; border-radius: var(--bs-border-radius-lg) var(--bs-border-radius-lg) 0 0; }
 }
 [data-bs-theme="dark"] dialog.sheet { background: var(--bs-tertiary-bg); }
+/* Plugin editor (plugins.js): the file list on the left, the editor on the right and a status line below it.
+   The editor is a textarea with transparent text (.code-typed) under a syntax-highlighted copy (.code-shown). Both
+   use the same font, padding and wrapping, so their lines stay aligned; the copy passes pointer events through to
+   the textarea, except on ticket links. Each line of the copy is a .code-line, numbered in the gutter by a CSS
+   counter (a wrapped line on its first row only) and marked when needed: amber for a ticket line, red for the line
+   an error names. The marks are translucent so the caret and selection stay visible. Plugins that aren't loaded are
+   grayed out in the list. On phones the sheet is full screen, the list becomes a menu and the text is smaller. */
+dialog.sheet.plugins { width: min(60rem, calc(100vw - 2rem));
+  height: min(42rem, calc(100dvh - 2rem - var(--banner-height, 0px))); max-height: none; }
+.plugins-body { display: flex; flex: 1; min-height: 0; }
+.plugins-list { display: flex; flex-direction: column; gap: .125rem; width: 14rem; flex-shrink: 0; padding: .5rem;
+  overflow-y: auto; border-right: var(--bs-border-width) solid var(--bs-border-color); }
+.plugins-list .plugin { display: block; width: 100%; padding: .3rem .5rem; border: 0; border-radius: var(--bs-border-radius);
+  background: none; color: inherit; text-align: start; font-family: var(--bs-font-monospace); font-size: .8125rem;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.plugins-list .plugin:hover { background: var(--bs-tertiary-bg); }
+.plugins-list .plugin[aria-current="true"] { background: var(--bs-secondary-bg); }
+.plugins-list .plugin.unloaded { color: var(--bs-tertiary-color); }
+.plugins-list .plugins-new { margin-top: .375rem; }
+.plugins-name { font-family: var(--bs-font-monospace); font-size: .8125rem; }
+.plugins-pick { display: none; }
+.plugins-edit { display: flex; flex-direction: column; flex: 1; min-width: 0; }
+.code { position: relative; flex: 1; min-height: 0; overflow: hidden; --code-size: .8125rem; --code-pad: .75rem;
+  --digits: 3; --gutter: calc(var(--digits) * 1ch + 1.25rem); --text: calc(var(--gutter) + 1rem);
+  font-family: var(--bs-font-monospace); font-size: var(--code-size);
+  background: linear-gradient(var(--bs-border-color-translucent) 0 0) no-repeat var(--gutter) 0 /
+    var(--bs-border-width) 100%; }
+.code-typed, .code-shown { margin: 0; border: 0; font: inherit; line-height: 1.5; white-space: pre-wrap;
+  overflow-wrap: anywhere; word-break: normal; tab-size: 2; }
+.code-typed { position: absolute; inset: 0; width: 100%; height: 100%;
+  padding: var(--code-pad) 1rem var(--code-pad) var(--text); overflow: hidden auto; scrollbar-gutter: stable;
+  resize: none; outline: 0; border-radius: 0; color: transparent; background: transparent;
+  caret-color: var(--bs-body-color); }
+.code-typed::selection { color: transparent; background: rgba(var(--bs-primary-rgb), .25); }
+.code-typed[readonly] { caret-color: transparent; }
+/* As wide as the textarea minus its scrollbar (--bar), and moved as the textarea scrolls (both set in plugins.js) */
+.code-shown { position: absolute; inset: 0 var(--bar, 0px) auto 0; z-index: 1; padding: var(--code-pad) 0;
+  counter-reset: line; color: var(--bs-body-color); pointer-events: none; will-change: transform; }
+.code-line { position: relative; min-height: 1.5em; padding: 0 1rem 0 var(--text); counter-increment: line; }
+.code-line::before { content: counter(line); position: absolute; left: 0; width: var(--gutter); padding-right: .5rem;
+  color: var(--bs-tertiary-color); text-align: right; }
+.code-line.ticket { background: rgba(var(--bs-warning-rgb), .2); box-shadow: inset 3px 0 var(--bs-warning); }
+.code-line.wrong { background: rgba(var(--bs-danger-rgb), .15); box-shadow: inset 3px 0 var(--bs-danger); }
+.code-shown a { color: var(--bs-link-color); pointer-events: auto; }
+.code-shown a:hover { color: var(--bs-link-hover-color); }
+.plugins-said { padding: .375rem 1rem; font-size: .8rem; color: var(--bs-secondary-color);
+  border-top: var(--bs-border-width) solid var(--bs-border-color); }
+.plugins-said.wrong { color: var(--bs-danger-text-emphasis); }
+.plugins-said[hidden] { display: none; }
+/* Syntax colors for Prism's tokens, from the theme's palette (light and dark) */
+.code .token.comment { color: var(--bs-secondary-color); font-style: italic; }
+.code .token:is(.keyword, .property) { color: var(--bs-primary-text-emphasis); }
+.code .token:is(.string, .triple-quoted-string, .string-interpolation) { color: var(--bs-success-text-emphasis); }
+.code .token:is(.number, .boolean, .null) { color: var(--bs-warning-text-emphasis); }
+.code .token:is(.function, .class-name, .decorator, .builtin) { color: var(--bs-info-text-emphasis); }
+.code .token:is(.operator, .punctuation) { color: var(--bs-secondary-color); }
+@media (max-width: 575.98px) {
+  dialog.sheet.plugins { width: 100%; max-width: 100%; height: 100dvh; max-height: 100dvh; margin: 0; border-radius: 0; }
+  .plugins-list { display: none; }
+  .plugins-pick { display: flex; gap: .5rem; padding: .5rem 1rem; border-bottom: var(--bs-border-width) solid var(--bs-border-color); }
+  .code { --code-size: .75rem; }
+}
 /* A captcha's (solve.js): its host and profile; its picture as big as it is there, or as fits (but where that's
    too small for a finger: scrolled to, beside it), the page not scrolling under a finger on it; the time left
    under it */

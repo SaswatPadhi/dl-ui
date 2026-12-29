@@ -69,6 +69,8 @@ class Cyberdl(ListedFiles):
     binary = "cyberdrop-dl"
     homepage = "https://github.com/Cyberdrop-DL/cyberdrop-dl"
     description = "Files and folders shared on cloud storage and file hosts."
+    plugin_folder = (_CONFIG, "plugins")
+    plugin_kind = "modules"
     runner = Path(__file__).with_name("cyberdl_run.py")
     own_server = False  # (its files are on its sites' servers: none gets its link's credentials)
     tentative = True  # (it's known by its links' hosts alone: it may have nothing for one)
@@ -177,7 +179,7 @@ class Cyberdl(ListedFiles):
         return found["version"]
 
     def plugin_entries(self, config_dir: Path) -> dict[str, Path]:
-        return plugin_modules(config_dir / _CONFIG / "plugins")
+        return plugin_modules(config_dir.joinpath(*self.plugin_folder))
 
     def _run(self, options: dict[str, Any], ctx: RunContext, spec: dict[str, Any]) -> list[str]:
         """Its runner, which lists as it downloads too (``Fetch.again``): with what for."""

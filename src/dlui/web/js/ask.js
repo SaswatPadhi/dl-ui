@@ -9,15 +9,26 @@ let asked = 0; // (ids for the questions' text, which names their dialogs)
 
 /** Ask ``question``: true once ``ok`` is chosen. ``danger``: the answer can't be undone (its button
  * is red, and Cancel has the focus). */
-export function ask(question, { ok = "OK", cancel = "Cancel", danger = false } = {}) {
+export async function ask(question, { ok = "OK", cancel = "Cancel", danger = false } = {}) {
+  return (await asking(question, { ok, cancel, danger })) === "ok";
+}
+
+/** Ask ``question``, with an answer more, ``also`` (Don't save, as changes are about to go): "ok", "also", or ""
+ * for none (Cancel, Esc, a tap beside it, back). */
+export function choose(question, { ok, also, cancel = "Cancel" }) {
+  return asking(question, { ok, also, cancel, danger: false });
+}
+
+function asking(question, { ok, also = "", cancel, danger }) {
   return new Promise((resolve) => {
     const dialog = document.createElement("dialog");
     const id = `ask-${++asked}`;
     dialog.className = "ask";
     dialog.setAttribute("aria-labelledby", id);
+    const more = also ? `<button type="submit" value="also" class="btn btn-outline-secondary me-auto">${esc(also)}</button>` : "";
     dialog.innerHTML = `<form method="dialog">
         <p id="${id}">${esc(question)}</p>
-        <div class="buttons">
+        <div class="buttons">${more}
           <button type="submit" value="" class="btn btn-outline-secondary">${esc(cancel)}</button>
           <button type="submit" value="ok" class="btn ${danger ? "btn-danger" : "btn-primary"}">${esc(ok)}</button>
         </div>
@@ -31,7 +42,7 @@ export function ask(question, { ok = "OK", cancel = "Cancel", danger = false } =
     dialog.addEventListener("keydown", (ev) => ev.stopPropagation()); // (its keys: not a dialog's under it)
     dialog.addEventListener("close", () => {
       dialog.remove();
-      resolve(dialog.returnValue === "ok");
+      resolve(dialog.returnValue);
     }, { once: true });
     document.body.append(dialog);
     // Shown once the event that asked has ended: Esc, which closes a dialog asking first, would

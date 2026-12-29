@@ -149,6 +149,8 @@ class GalleryDl(Downloader):
     homepage = "https://github.com/mikf/gallery-dl"
     description = "Image galleries and collections from X, Instagram, Reddit, Pixiv and more."
     can_list = True
+    plugin_folder = ("gallery-dl", "plugins")
+    plugin_kind = "modules"
     folders = True  # (by where it saves them: a host's folders, a manga's chapters, say)
     skips = True
     reads_again = True
@@ -210,7 +212,7 @@ class GalleryDl(Downloader):
         return {"XDG_CONFIG_HOME": str(home)}
 
     def plugin_entries(self, config_dir: Path) -> dict[str, Path]:
-        return plugin_modules(config_dir / "gallery-dl" / "plugins")
+        return plugin_modules(config_dir.joinpath(*self.plugin_folder))
 
     def _shared(self, options: dict[str, Any], ctx: RunContext) -> list[str]:
         """Options for both listing and downloading."""

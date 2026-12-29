@@ -449,8 +449,8 @@ def test_a_plugin_that_goes_and_comes_back(client, settings, monkeypatch, add):
         client.post(f"/api/jobs/{job['id']}/pause")
         client.post(f"/api/jobs/{job['id']}/resume")
         assert "No plugin" in state(client, job, "off")["solve"]["why"]
-        tools = {tool["id"]: tool for tool in client.get("/api/tools").json()}
-        assert tools["filehost"]["plugins"] == ["stand"] and tools["filehost"]["status"]["wrong"]
+        filehost = {tool["id"]: tool for tool in client.get("/api/tools").json()}["filehost"]
+        assert (filehost["plugins"], filehost["loaded_plugins"]) == (["stand"], [])
         plugin.write_text(text)
         state(client, job, "ready")
 
@@ -814,7 +814,6 @@ def test_settings_say_how_the_browser_is(client, settings):
         "problem": "dl-ui's browser isn't running",
         "firefox": None,
         "stale": False,
-        "wrong": {},
     }
     with StandIn(settings.browser_dir, ends("late"), built="2020-01-01"):
         deadline = time.monotonic() + 10

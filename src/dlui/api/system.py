@@ -40,19 +40,26 @@ class TasksStop(BaseModel):
     task: str | None = None  # one of them
 
 
-def tools_payload(svc: Services) -> list[dict[str, Any]]:
-    """The tools, each with its version, and the user's plugins it loads, as they are now (a
-    look in /config: in a thread): of those that name the bugs upstream that they work around,
-    those bugs (``issues``), and the version that has them all fixed, if that's installed (the
-    plugin isn't loaded: ``fixed_in``)."""
+def tools_payload(
+    svc: Services, found: dict[str, dict[str, list[str]]] | None = None
+) -> list[dict[str, Any]]:
+    """The tools, each with its version, and the user's plugins, as they are now (a look in
+    /config: in a thread): all of them, and those it loads (``loaded_plugins``): not those with
+    the bugs upstream they work around fixed in the release installed, nor those it can't load
+    (Python that doesn't compile, a file host's recipe that isn't one). ``found``: the issues
+    they name, if they're read already (``Upstream.plugins``)."""
     versions, config = svc.registry.versions, svc.settings.config_dir
-    notes = svc.upstream.notes(svc.upstream.plugins())
-    return [
-        {**d.describe(), "version": versions.get(d.id), "checked": d.id in versions}
-        | {"plugins": d.plugins(config), "plugin_notes": notes.get(d.id, {})}
-        | {"status": d.status()}
-        for d in svc.registry.all()
-    ]
+    skipped = svc.upstream.skipped(svc.upstream.plugins() if found is None else found)
+    tools = []
+    for d in svc.registry.all():
+        plugins = d.plugins(config)
+        unloaded = {*skipped.get(d.id, ()), *d.plugin_problems(config)}
+        tools.append(
+            {**d.describe(), "version": versions.get(d.id), "checked": d.id in versions}
+            | {"plugins": plugins, "loaded_plugins": [p for p in plugins if p not in unloaded]}
+            | {"status": d.status()}
+        )
+    return tools
 
 
 async def publish_tools(svc: Services) -> None:
@@ -91,15 +98,10 @@ async def get_tools(svc: Svc) -> list[dict[str, Any]]:
     """The tools (``tools_payload``). Plugins' bugs that weren't looked at yet are, now (as
     Settings opens: a plugin just added, say), and the tools are sent again if that changes them
     (an event)."""
-    tools = await asyncio.to_thread(tools_payload, svc)
-    unasked = [
-        issue["url"]
-        for tool in tools
-        for note in tool["plugin_notes"].values()
-        for issue in note["issues"]
-        if issue["url"] not in svc.upstream.issues
-    ]
-    if unasked:
+    found = await asyncio.to_thread(svc.upstream.plugins)
+    tools = await asyncio.to_thread(tools_payload, svc, found)
+    named = {issue for plugins in found.values() for issues in plugins.values() for issue in issues}
+    if named - svc.upstream.issues.keys():
         svc.upstream.look()
     return tools
 

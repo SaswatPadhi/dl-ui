@@ -168,10 +168,29 @@ def test_the_plugins_given_leave_out_those_skipped(tmp_path):
         assert (config / "cache" / "plugins" in read) == reads
 
 
+def test_the_tools_asked_for_look_at_issues_not_asked_about(client, settings, monkeypatch):
+    """As Settings opens (``GET /api/tools``), the issues that plugins name are looked at if any
+    wasn't asked about yet (a plugin just added, say); not again once they all were."""
+    svc = client.app.state.services
+    looked: list[bool] = []
+    monkeypatch.setattr(svc.upstream, "look", lambda: looked.append(True))
+    client.get("/api/tools")
+    assert looked == []  # (none named)
+    plugins = settings.config_dir / "gallery-dl" / "plugins"
+    plugins.mkdir(parents=True)
+    (plugins / "mine.py").write_text(f"# dl-ui: until {ISSUE}\n")
+    client.get("/api/tools")
+    assert looked == [True]
+    svc.upstream.issues[ISSUE] = {"state": "open", "checked": "2026-12-29T00:00:00+00:00"}
+    client.get("/api/tools")
+    assert looked == [True]
+
+
 def test_a_plugin_fixed_upstream_isnt_loaded(client, settings, file_server, api):
     """A plugin of the user's names its issue: while that's open, yt-dlp loads it; fixed in the
     yt-dlp installed (closed as completed before its release's commit), it doesn't, and Settings
-    says so; reopened, it does again. dl-ui asks GitHub (here, a stand-in) by curl, Direct."""
+    doesn't list it among those loaded; reopened, it does again. dl-ui asks GitHub (here, a
+    stand-in) by curl, Direct."""
     svc = client.app.state.services
     found = settings.config_dir / "yt-dlp" / "plugins" / "mine" / "yt_dlp_plugins" / "extractor"
     found.mkdir(parents=True)
@@ -182,12 +201,12 @@ def test_a_plugin_fixed_upstream_isnt_loaded(client, settings, file_server, api)
         time.sleep(0.1)
     issue = "/repos/yt-dlp/yt-dlp/issues/17631"
     api.routes[issue] = (200, {"state": "open", "state_reason": None, "closed_at": None})
-    tools = {t["id"]: t for t in client.get("/api/tools").json()}  # (asks, as it isn't known)
-    assert tools["ytdlp"]["plugin_notes"]["mine"]["issues"] == [{"url": ISSUE, "number": "17631"}]
+    loaded = {t["id"]: t["loaded_plugins"] for t in client.get("/api/tools").json()}
+    assert loaded["ytdlp"] == ["mine"]  # (asks, as it isn't known)
     client.portal.call(svc.upstream.check)
     assert issue in api.asked
-    notes = {t["id"]: t["plugin_notes"] for t in client.get("/api/tools").json()}
-    assert notes["ytdlp"]["mine"]["fixed_in"] is None
+    loaded = {t["id"]: t["loaded_plugins"] for t in client.get("/api/tools").json()}
+    assert loaded["ytdlp"] == ["mine"]
     job = wait_job(
         client, queue(client, file_server.url("/plugged-video/one"), "ytdlp")["id"], timeout=60
     )
@@ -200,8 +219,8 @@ def test_a_plugin_fixed_upstream_isnt_loaded(client, settings, file_server, api)
     commit = {"commit": {"committer": {"date": "2026-01-02T00:00:00Z"}}}
     api.routes[f"/repos/yt-dlp/yt-dlp/commits/{version}"] = (200, commit)
     client.portal.call(svc.upstream.check, True)
-    notes = {t["id"]: t["plugin_notes"] for t in client.get("/api/tools").json()}
-    assert notes["ytdlp"]["mine"]["fixed_in"] == version
+    tools = {t["id"]: t for t in client.get("/api/tools").json()}
+    assert (tools["ytdlp"]["plugins"], tools["ytdlp"]["loaded_plugins"]) == (["mine"], [])
     assert skipped_plugins(settings.config_dir, "ytdlp") == {"mine"}
     job = wait_job(
         client, queue(client, file_server.url("/plugged-video/two"), "ytdlp")["id"], timeout=60
@@ -215,6 +234,8 @@ def test_a_plugin_fixed_upstream_isnt_loaded(client, settings, file_server, api)
     client.portal.call(svc.upstream.check, True)
     assert api.asked[asked:] == [issue]
     assert skipped_plugins(settings.config_dir, "ytdlp") == frozenset()
+    loaded = {t["id"]: t["loaded_plugins"] for t in client.get("/api/tools").json()}
+    assert loaded["ytdlp"] == ["mine"]
     job = wait_job(
         client, queue(client, file_server.url("/plugged-video/six"), "ytdlp")["id"], timeout=60
     )

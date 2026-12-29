@@ -42,18 +42,24 @@ class Host:
     @classmethod
     def made(cls, id_: str, given: dict[str, Any]) -> Host:
         """One as its file has it. What's the browser's in it, the browser checks."""
+        if "links" not in given:
+            raise NotOne('missing "links"')
+        if not isinstance(given["links"], str):
+            raise NotOne('"links" must be a string')
         try:
             links = re.compile(_GROUP.sub("(?P<", given["links"]), re.I)
-        except (KeyError, TypeError, re.error) as exc:
-            raise NotOne(f"links isn't a pattern ({exc})") from None
+        except re.error as exc:
+            raise NotOne(f'invalid "links" pattern: {exc}') from None
         name, between = given.get("name"), given.get("between", 0)
         alone = given.get("alone", False)
-        if not isinstance(name, str) or not 0 < len(name.strip()) <= 40:
-            raise NotOne("it has no name")
+        if not isinstance(name, str) or not name.strip():
+            raise NotOne('missing "name"')
+        if len(name.strip()) > 40:
+            raise NotOne('"name" must be at most 40 characters')
         if type(between) not in (int, float) or not 0 <= between <= LONGEST:
-            raise NotOne("between isn't a number of seconds, a week's at most")
+            raise NotOne('"between" must be a number of seconds (at most one week)')
         if not isinstance(alone, bool):
-            raise NotOne("alone isn't true or false")
+            raise NotOne('"alone" must be true or false')
         recipe = {key: value for key, value in given.items() if key not in OURS}
         return cls(id_, name.strip(), links, float(between), alone, recipe)
 
@@ -89,10 +95,10 @@ def _read(files: dict[str, tuple[Path, int, int]]) -> tuple[dict[str, Host], dic
     for id_, (path, size, _) in files.items():
         try:
             if size > BIGGEST:
-                raise NotOne("it's too big for one")
+                raise NotOne(f"file exceeds {BIGGEST >> 20} MB")
             given[id_] = json.loads(path.read_text("utf-8"))
             if not isinstance(given[id_], dict):
-                raise NotOne("it isn't an object")
+                raise NotOne("top level must be an object")
         except (OSError, ValueError, RecursionError) as exc:
             given.pop(id_, None)
             wrong[id_] = str(exc)
@@ -100,7 +106,7 @@ def _read(files: dict[str, tuple[Path, int, int]]) -> tuple[dict[str, Host], dic
         like = own.get("like")
         try:
             if like is not None and not (isinstance(like, str) and like in given):
-                raise NotOne(f"there's no {like!r} for it to be like")
+                raise NotOne(f'"like": no recipe named {json.dumps(like, ensure_ascii=False)}')
             made[id_] = Host.made(id_, {**given.get(like, {}), **own} if like else own)
         except NotOne as exc:
             wrong[id_] = str(exc)
