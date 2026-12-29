@@ -6,6 +6,7 @@ import asyncio
 import contextlib
 import io
 import threading
+from dataclasses import replace
 
 import pytest
 
@@ -13,7 +14,7 @@ from dlui.media import thumbs
 from dlui.queue.dupes import copies
 from dlui.queue.dupes import folder as dupes_folder
 from tests.support.servers import scene
-from tests.web.conftest import DESKTOP, NOWHERE, open_page, serve, until
+from tests.web.conftest import DESKTOP, NOWHERE, finished_job, open_page, serve, until
 
 BADGE = """() => { const badge = document.querySelector('#tasks-count');
   return badge.classList.contains('d-none') ? '' : badge.textContent; }"""
@@ -220,6 +221,37 @@ def test_a_sites_tasks_are_together(browser):
             with page.expect_request("**/api/tasks/stop") as asked:
                 page.click(f"{node} > .task-stop >> nth=0")
             assert asked.value.post_data_json == NONE | what
+        page.context.close()
+        assert not page.errors
+
+
+def test_a_site_says_its_downloads_tools(browser):
+    """After a site, its downloads' tools, each once, by their names; not those of downloads whose
+    work is all hidden. The server's own work has none."""
+
+    def job(n: int, at: str, kind: str) -> dict:
+        group = {"kind": kind, "tasks": [{"id": kind, "what": kind, "began": BEGAN}], "waiting": 0}
+        return {"id": f"done0{n}", "site": at, "groups": [group]}
+
+    own = {"id": "downloads", "groups": [{"kind": "hashing", "tasks": [], "waiting": 3}]}
+    jobs = [job(2, "a.b", "sizes"), job(0, "a.b", "download"), job(1, "c.d", "download")]
+    jobs.append(job(3, "a.b", "download"))
+    planned = [{"profile": ":server", "jobs": [own]}, {"profile": "direct", "jobs": jobs}]
+    tools = """() => [...document.querySelectorAll('#tasks-tree .task-host')].map((el) => {
+      const its = el.querySelectorAll(':scope > details > summary .tool');
+      const names = [...its].map((tool) => tool.textContent).join(' ');
+      return `${el.querySelector('.task-name').textContent}: ${names}`;
+    })"""
+    gallery = replace(finished_job(2), requested_tool="gallerydl", tool="gallerydl")
+    with serve(finished=2, jobs=[gallery, finished_job(3)]) as site:
+        page = open_page(browser, site.url, DESKTOP)
+        page.route("**/api/tasks", lambda route: route.fulfill(json=planned))
+        page.click("[data-bs-target='#tasks-modal']")
+        page.wait_for_selector("#tasks-modal.show .task-host .tool")
+        assert page.evaluate(tools) == ["Downloads/: ", "a.b: curl gallery-dl", "c.d: curl"]
+        page.click("#tasks-shown")
+        page.click("#tasks-kinds [data-kind=sizes]")
+        until(page, f"() => ({tools})()[1] === 'a.b: curl'")
         page.context.close()
         assert not page.errors
 

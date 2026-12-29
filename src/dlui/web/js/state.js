@@ -64,9 +64,9 @@ export function atOnce(value, header, any = false, { icon = "arrow-down-circle",
 export const jobTitle = (job) => job.title || job.url.replace(/^https?:\/\/(www\.)?/, "");
 export const UNTITLED = "No title yet";
 
-/** A tool's chip (``titled``: hovered, it says its name, where there may be no room for that). */
-export const toolBadge = (id, titled = false) =>
-  `<span class="badge rounded-pill tool tool-${esc(id)}"${titled ? ` title="${esc(toolName(id))}"` : ""}>${esc(toolName(id))}</span>`;
+/** A tool's chip (``titled``: hovered, it says its name, where there may be no room for that; ``within``: as a site's). */
+export const toolBadge = (id, titled = false, within = String) =>
+  `<span class="badge rounded-pill tool tool-${esc(id)}"${titled ? ` title="${esc(toolName(id))}"` : ""}>${within(esc(toolName(id)))}</span>`;
 
 /** Whether a chip's text is centered as a number's is, on a 3's middle (app.css): no small letter in
  * it, as in an address (127.0.0.1). */

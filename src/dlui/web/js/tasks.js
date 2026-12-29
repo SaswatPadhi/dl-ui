@@ -1,15 +1,15 @@
-// Running tasks: downloads, and what dl-ui does in the background, as a tree: each proxy profile it
-// goes through, each site, each kind of work (its downloads, file lists, file sizes, thumbnails,
-// previews, hashing, titles), then each task (whose it is, and how long it has run, or that it waits
-// its turn), and how many more wait to start. The server's own work comes first, as if through a
+// Running tasks: downloads, and what dl-ui does in the background, as a tree: each proxy profile it goes
+// through, each site (and its downloads' tools), each kind of work (its downloads, file lists, file sizes,
+// thumbnails, previews, hashing, titles), then each task (whose it is, and how long it has run, or that it
+// waits its turn), and how many more wait to start. The server's own work comes first, as if through a
 // profile of its own: the Downloads folder's (its files no job lists), and all files compared with each
-// other. Any of it stops, at any level (a download pauses, keeping what it has), but what can't be:
-// what's stopped is done again when it's needed. Live while open (every second); what's folded, and
-// what has focus, stays so as it changes; all of it folds, or unfolds, at once. An eye for each kind of
-// work hides it, or shows it again (remembered), as the file picker's do its files.
+// other. Any of it stops, at any level (a download pauses, keeping what it has), but what can't be: what's
+// stopped is done again when it's needed. Live while open (every second); what's folded, and what has
+// focus, stays so as it changes; all of it folds, or unfolds, at once. An eye for each kind of work hides
+// it, or shows it again (remembered), as the file picker's do its files.
 
-import { on, profile, proxyBadge, siteBadge, state, UNTITLED } from "./state.js";
-import { $, api, compact, duration, esc, storage, toast } from "./util.js";
+import { on, profile, proxyBadge, siteBadge, state, toolBadge, toolName, UNTITLED } from "./state.js";
+import { $, api, byName, compact, duration, esc, storage, toast } from "./util.js";
 
 const modalEl = $("#tasks-modal");
 const tree = $("#tasks-tree");
@@ -157,7 +157,8 @@ const whose = ({ own, profile, site }) => (own ? { job: own } : { profile, site 
 function makeHost(host) {
   return node("div", "task-host", { key: host.key, ...whose(host) }, `${details()}
       <summary class="task-row"><i class="bi bi-chevron-right chev" aria-hidden="true"></i>
-        <span class="task-name fw-medium">${host.own ? cut(OWN[host.own]) : siteBadge(host.site, cut)}</span>
+        <span class="task-name fw-medium">${host.own ? cut(OWN[host.own]) : siteBadge(host.site, cut)}</span>${
+          host.own ? "" : '<span class="task-tools"></span>'}
         <span class="task-meta"></span></summary>
       <div class="task-groups"></div>
     </details>${stopButton("")}`);
@@ -167,6 +168,8 @@ function updateHost(el, host) {
   const all = host.part ? "all shown" : "all";
   el.classList.toggle("part", host.part);
   label(el, host.own ? `Stop ${all} of “${OWN[host.own]}”` : `Stop ${all} from “${host.site}”`);
+  const tools = el.querySelector(":scope > details > summary > .task-tools");
+  if (tools) draw(tools, host.tools.map((tool) => toolBadge(tool, true, cut)).join(""));
   stoppable(el, host.groups);
   draw(el.querySelector(".task-meta"), line({ jobs: host.jobs, ...counts(host.groups) }));
   reconcile(el.querySelector(".task-groups"), host.groups, (g) => g.kind, (g) => makeGroup(host, g), updateGroup);
@@ -233,7 +236,8 @@ function updateTask(el, task) {
 }
 
 /** The tasks whose eyes are open, as the window has them: by profile, by site (the server's own: by what it's on),
- * then by kind, all of its jobs' together, those under way first (``part``: some of what one has is hidden). */
+ * then by kind, all of its jobs' together, those under way first (``part``: some of what one has is hidden); a site's
+ * with the tools of its jobs that have some shown, by their names. */
 function seen() {
   const order = Object.keys(KINDS);
   const when = (task) => task.began ?? "~"; // (after any time)
@@ -242,11 +246,13 @@ function seen() {
     for (const { id, site, groups } of jobs) {
       const own = OWN[id] ? id : null;
       const key = own ?? site;
-      if (!hosts.has(key)) hosts.set(key, { key, own, profile, site, jobs: 0, part: false, groups: [] });
+      if (!hosts.has(key)) hosts.set(key, { key, own, profile, site, jobs: 0, part: false, tools: new Set(), groups: [] });
       const host = hosts.get(key);
       const some = groups.filter(shows);
       host.part ||= some.length < groups.length;
       host.jobs += !own && some.length > 0;
+      const tool = !own && some.length > 0 && state.jobs.get(id)?.tool;
+      if (tool) host.tools.add(tool);
       for (const { kind, tasks, waiting } of some) {
         let group = host.groups.find((g) => g.kind === kind);
         if (!group) host.groups.push(group = { kind, tasks: [], waiting: 0 });
@@ -255,6 +261,7 @@ function seen() {
       }
     }
     const its = [...hosts.values()];
+    for (const host of its) host.tools = [...host.tools].sort((a, b) => byName(toolName(a), toolName(b)));
     for (const { groups } of its) {
       groups.sort((a, b) => order.indexOf(a.kind) - order.indexOf(b.kind));
       for (const { tasks } of groups) tasks.sort((a, b) => (when(a) < when(b) ? -1 : when(a) > when(b) ? 1 : 0));
