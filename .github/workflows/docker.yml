@@ -161,7 +161,8 @@ jobs:
             echo "Image is up to date (yt-dlp $old_ytdlp, gallery-dl $old_gallerydl, $old_cyberdropdl, Firefox $old_firefox)"
           fi
 
-  # Build and smoke-test both architectures natively in parallel, warming each arch's BuildKit cache.
+  # Build and smoke-test both architectures natively in parallel, warming each arch's BuildKit cache
+  # for the jobs after it.
   smoke:
     needs: prepare
     if: needs.prepare.outputs.skip != 'true'
@@ -195,7 +196,12 @@ jobs:
             GALLERYDL_VERSION=${{ needs.prepare.outputs.gallerydl }}
             CYBERDROP_DL=${{ needs.prepare.outputs.cyberdropdl }}
             FIREFOX_VERSION=${{ needs.prepare.outputs.firefox }}
-          cache-from: type=gha,scope=build-${{ matrix.arch }}
+          # A layer with nothing new in it is the published image's again: an update brings only the
+          # others. What Alpine has is looked up each time (the Dockerfile's lists)
+          no-cache-filters: lists
+          cache-from: |
+            type=registry,ref=${{ env.IMAGE }}:${{ needs.prepare.outputs.version }}
+            type=registry,ref=${{ env.IMAGE }}:testing
           cache-to: type=gha,scope=build-${{ matrix.arch }},mode=max
 
       - name: Smoke test
@@ -477,6 +483,7 @@ jobs:
             FIREFOX_VERSION=${{ needs.prepare.outputs.firefox }}
           outputs: type=image,name=${{ env.IMAGE }},push-by-digest=true,name-canonical=true,push=true,oci-mediatypes=true
           cache-from: type=gha,scope=build-${{ matrix.arch }}
+          cache-to: type=inline
 
       - name: Push ${{ matrix.arch }} to Docker Hub by digest
         id: hub
@@ -496,6 +503,7 @@ jobs:
             FIREFOX_VERSION=${{ needs.prepare.outputs.firefox }}
           outputs: type=image,name=${{ env.DOCKER_HUB_IMAGE }},push-by-digest=true,name-canonical=true,push=true,oci-mediatypes=true
           cache-from: type=gha,scope=build-${{ matrix.arch }}
+          cache-to: type=inline
 
       - name: Export digests
         env:

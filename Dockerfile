@@ -2,6 +2,9 @@
 
 # dl-ui on padhihomelab/alpine-base (tini, su-exec and a modular entrypoint).
 #
+# What changes together is a layer of its own, so that an update brings only what's new: Alpine's
+# packages, Python's, yt-dlp and gallery-dl, each of the other tools, and last, dl-ui itself.
+#
 # CI passes YTDLP_VERSION and GALLERYDL_VERSION (the newest releases on PyPI);
 # when they are empty, the versions pinned in uv.lock are used. And CYBERDROP_DL,
 # as pip takes it: up to 10.18.0 it's called cyberdrop-dl-patched, cyberdrop-dl
@@ -10,42 +13,58 @@
 # Dependabot can update them.
 ARG CYBERDROP_DL=cyberdrop-dl-patched==10.18.0
 
+# deno: the JavaScript runtime yt-dlp needs for YouTube; glib: megatools' (with curl's).
+ARG PACKAGES="ca-certificates curl deno ffmpeg glib python3 tzdata"
+
 FROM ghcr.io/astral-sh/uv:0.14.0 AS uv
 
 
-# ---- Build: dl-ui and its Python dependencies in /opt/dl-ui ----------------------
-FROM padhihomelab/alpine-base:3.25.0_0.19.0_0.3 AS build
+# ---- What's to be installed, by version: a layer below is made anew only as its list changes
+# (CI makes the lists anew each time, for Alpine's updates) ------------------------------
+FROM padhihomelab/alpine-base:3.25.0_0.19.0_0.3 AS lists
 
-RUN apk add --no-cache --update python3
+ARG PACKAGES
+RUN apk add --no-cache --update --simulate $PACKAGES > /alpine.txt
 
 COPY --from=uv /uv /usr/local/bin/uv
+COPY pyproject.toml uv.lock ./
+RUN set -eu; \
+    export="uv export --frozen --no-dev --no-emit-project --no-annotate --no-header"; \
+    $export > /python.txt; \
+    $export --no-emit-package yt-dlp --no-emit-package gallery-dl > /libraries.txt
 
-ENV UV_COMPILE_BYTECODE=1 \
+
+# ---- Build: Alpine's packages, Python's, and yt-dlp and gallery-dl, a layer each --------
+FROM padhihomelab/alpine-base:3.25.0_0.19.0_0.3 AS build
+
+ARG PACKAGES
+RUN --mount=from=lists,source=/alpine.txt,target=/tmp/alpine.txt \
+    apk add --no-cache --update $PACKAGES
+
+# uv's settings (it isn't in the image, nor are they)
+ARG UV_COMPILE_BYTECODE=1 \
     UV_LINK_MODE=copy \
     UV_PYTHON_DOWNLOADS=never \
-    UV_PYTHON=/usr/bin/python3 \
-    UV_PROJECT_ENVIRONMENT=/opt/dl-ui
+    VIRTUAL_ENV=/opt/dl-ui
 
-WORKDIR /src
-
-COPY pyproject.toml uv.lock ./
-RUN --mount=type=cache,target=/root/.cache/uv \
-    uv sync --locked --no-dev --no-install-project
-
-COPY README.md LICENSE ./
-COPY src ./src
-RUN --mount=type=cache,target=/root/.cache/uv \
-    uv sync --locked --no-dev --no-editable
+RUN --mount=from=uv,source=/uv,target=/usr/local/bin/uv \
+    --mount=from=lists,source=/libraries.txt,target=/tmp/libraries.txt \
+    --mount=type=cache,target=/root/.cache/uv \
+    uv venv --python /usr/bin/python3 /opt/dl-ui \
+ && uv pip install -r /tmp/libraries.txt
 
 ARG YTDLP_VERSION=""
 ARG GALLERYDL_VERSION=""
-RUN --mount=type=cache,target=/root/.cache/uv \
+RUN --mount=from=uv,source=/uv,target=/usr/local/bin/uv \
+    --mount=from=lists,source=/python.txt,target=/tmp/python.txt \
+    --mount=type=cache,target=/root/.cache/uv \
     set -eu; \
+    uv pip install -r /tmp/python.txt; \
     if [ -n "$YTDLP_VERSION" ]; then \
-      uv pip install --python /opt/dl-ui/bin/python "yt-dlp[default,curl-cffi]==${YTDLP_VERSION}"; \
+      uv pip install "yt-dlp[default,curl-cffi]==${YTDLP_VERSION}"; \
     fi; \
     if [ -n "$GALLERYDL_VERSION" ]; then \
-      uv pip install --python /opt/dl-ui/bin/python "gallery-dl==${GALLERYDL_VERSION}"; \
+      uv pip install "gallery-dl==${GALLERYDL_VERSION}"; \
     fi; \
     /opt/dl-ui/bin/yt-dlp --version; \
     /opt/dl-ui/bin/gallery-dl --version
@@ -57,7 +76,8 @@ FROM build AS firefox
 RUN apk add --no-cache --update build-base
 
 COPY scripts/firefox/ /tmp/firefox/
-RUN sh /tmp/firefox/build.sh /opt/dl-ui/bin/python /usr/local /out
+COPY src/dlui/look.py /tmp/firefox/dlui/
+RUN PYTHONPATH=/tmp/firefox sh /tmp/firefox/build.sh /opt/dl-ui/bin/python /usr/local /out
 
 
 # ---- cyberdrop-dl, in an environment of its own: it needs other versions than dl-ui -------
@@ -105,32 +125,16 @@ COPY scripts/7zip/ /tmp/7zip/
 RUN sh /tmp/7zip/install.sh /out
 
 
-# ---- Runtime -------------------------------------------------------------------------
-FROM padhihomelab/alpine-base:3.25.0_0.19.0_0.3 AS runtime
+# ---- Runtime: the other tools, and dl-ui, which changes the most, on top of them all -----
+FROM build AS runtime
 
-ARG YTDLP_VERSION=""
-ARG GALLERYDL_VERSION=""
-ARG CYBERDROP_DL
-ARG FIREFOX_VERSION=""
-
-# deno: the JavaScript runtime yt-dlp needs for YouTube; glib: megatools' (with curl's).
-RUN apk add --no-cache --update \
-            ca-certificates \
-            curl \
-            deno \
-            ffmpeg \
-            glib \
-            python3 \
-            tzdata
-
-COPY --from=build /opt/dl-ui /opt/dl-ui
-COPY --from=firefox /out/usr/local /usr/local
-COPY --from=cyberdrop-dl /opt/cyberdrop-dl /opt/cyberdrop-dl
-COPY --from=megatools /out/usr/bin/megatools /usr/local/bin/megatools
-COPY --from=sevenzip /out/usr /usr
-COPY docker/dlui/dl-ui.sh \
+COPY --link --from=firefox /out/usr/local /usr/local
+COPY --link --from=cyberdrop-dl /opt/cyberdrop-dl /opt/cyberdrop-dl
+COPY --link --from=megatools /out/usr/bin/megatools /usr/local/bin/megatools
+COPY --link --from=sevenzip /out/usr /usr
+COPY --link docker/dlui/dl-ui.sh \
      /usr/local/bin/dl-ui
-COPY docker/dlui/entrypoint-scripts \
+COPY --link docker/dlui/entrypoint-scripts \
      /etc/docker-entrypoint.d/99-dl-ui
 
 RUN chmod +x /usr/local/bin/dl-ui \
@@ -139,6 +143,16 @@ RUN chmod +x /usr/local/bin/dl-ui \
  && megatools dl --version \
  && 7zz i | grep -m1 7-Zip \
  && curl-firefox --version | grep -m1 IMPERSONATE
+
+RUN --mount=from=uv,source=/uv,target=/usr/local/bin/uv \
+    --mount=source=pyproject.toml,target=/src/pyproject.toml \
+    --mount=source=README.md,target=/src/README.md \
+    --mount=source=LICENSE,target=/src/LICENSE \
+    --mount=source=src,target=/src/src \
+    uv pip install --no-cache --no-deps /src
+
+ARG CYBERDROP_DL
+ARG FIREFOX_VERSION=""
 
 ENV PATH=/opt/dl-ui/bin:$PATH \
     PYTHONUNBUFFERED=1 \

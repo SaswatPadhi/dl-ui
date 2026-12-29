@@ -1,3 +1,5 @@
+# syntax=docker/dockerfile:1
+
 # dl-ui's browser container (docs/BROWSER.md): Mozilla's Firefox as it comes, with what it
 # needs of Ubuntu 24.04, picked file by file, and the driver that has it do dl-ui's links.
 #
@@ -79,9 +81,14 @@ RUN touch /opt/dl-ui/dlui/__init__.py \
 
 
 # ---- The image -----------------------------------------------------------------------------
+# What changes together is a layer of its own, so that an update brings only what's new: Ubuntu's,
+# the fonts, Firefox, and dl-ui's own.
 FROM scratch
 
-COPY --from=whole /image /
+COPY --link --from=whole --exclude=opt /image /
+COPY --link --from=whole /image/opt/fonts /opt/fonts
+COPY --link --from=whole /image/opt/firefox /opt/firefox
+COPY --link --from=whole /image/opt/dl-ui /opt/dl-ui
 
 ENV PATH=/usr/bin \
     LANG=C.UTF-8 \

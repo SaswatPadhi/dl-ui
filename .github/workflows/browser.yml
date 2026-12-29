@@ -132,6 +132,14 @@ jobs:
           load: true
           tags: dl-ui-browser:test
           build-args: FIREFOX_VERSION=${{ steps.firefox.outputs.version }}
+          # All of it is made anew, with Ubuntu's updates. A layer that comes out as a published
+          # image has it is that one again: an update brings only the others
+          no-cache-filters: firefox,fonts,whole
+          cache-from: |
+            type=registry,ref=${{ env.IMAGE }}:${{ steps.firefox.outputs.name }}
+            type=registry,ref=${{ env.IMAGE }}:testing
+            type=registry,ref=${{ env.IMAGE }}:latest
+          cache-to: type=inline
           labels: |
             org.opencontainers.image.version=${{ steps.firefox.outputs.name }}
             org.opencontainers.image.revision=${{ steps.source.outputs.revision }}
