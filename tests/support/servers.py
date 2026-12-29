@@ -481,7 +481,8 @@ def _feed(host: str, query: dict[str, list[str]]) -> str:
     ``noranges``: their server can't send a part of one; ``notitles``: neither it nor its
     episodes have titles (as some sites' playlists list their videos: by their links);
     ``pages``: its episodes are their pages' links, without their pictures (their pages have);
-    with ``video``, two more that are."""
+    with ``video``, two more that are; ``held``: episodes that stop after their first 15,000
+    bytes (half, at first), till ``held`` is set."""
     slow, size, rate = (query.get(key, [default])[0] for key, default in _FEED)
     kind = "videos" if "video" in query else "files"  # real videos, or bytes
     title = "" if "notitles" in query else "<title>{}</title>".format
@@ -497,6 +498,7 @@ def _feed(host: str, query: dict[str, list[str]]) -> str:
         f"<itunes:duration>{'0:20' if kind == 'videos' else f'{n}:00'}</itunes:duration>"
         f'<enclosure url="http://{host}/{kind}/ep{n}.mp4?size={size}&amp;rate={rate}&amp;delay={slow}'
         f"{'&amp;status=404' if str(n) in query.get('gone', ()) else ''}"
+        f"{'&amp;pause=15000' if str(n) in query.get('held', ()) else ''}"
         f'{"&amp;noranges=1" if "noranges" in query else ""}" type="video/mp4"/></item>'
         for n in (1, 2, 3)
     )

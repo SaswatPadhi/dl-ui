@@ -808,10 +808,16 @@ class Run:
 
     def _done_with(self) -> set[str]:
         """The keys of the files its tool saved, as its record says, and is done with: not the one
-        it's on still, which its own post-processing may be moving away (--exec)."""
+        it's on still, which its own post-processing may be moving away (--exec). That's the one it
+        says it's on; and the last it saved this run, till it says it's on one not saved yet: its
+        record is its own, written as it goes, ahead of what's been read of what it says (by far,
+        on a busy machine)."""
         saved = self.tool.done_keys(self.ctx)
         if self.tool_running:
-            saved.difference_update(self.state.stats.get("downloading") or ())
+            on = set(self.state.stats.get("downloading") or ())
+            if not on or not on.isdisjoint(saved):
+                saved -= self.tool.newest_keys(self.ctx) - self.recorded
+            saved -= on
         return saved
 
     async def _mark(self) -> None:

@@ -38,7 +38,7 @@ from dlui.downloaders.ytdlp import YtDlp
 from dlui.errors import UserError
 from dlui.jail import runner, sandbox
 from dlui.media import previews
-from dlui.queue import progress, writing
+from dlui.queue import progress, runs, writing
 from dlui.queue.dupes import folder as dupes_folder
 from tests.conftest import (
     refresh_listing,
@@ -1275,11 +1275,22 @@ def test_a_downloaded_file_deleted_from_disk_can_be_had_again(client, settings, 
         assert [i["done"] for i in items] == [True, True]
 
 
-def test_files_moved_by_post_processing_stay_downloaded(client, settings, file_server):
+def test_files_moved_by_post_processing_stay_downloaded(client, settings, file_server, monkeypatch):
     """Files a tool's own post-processing moves away (--exec in its config) are downloaded,
     as it said, though not where it said: never downloaded again, nor taken for deleted, however
-    long the move takes (to another drive, say). (Within the downloads: the tools' jail writes
-    nowhere else.)"""
+    long the move takes (to another drive, say), and however late what it says is read (on a busy
+    machine: its record of each file, which it writes itself, comes first). (Within the
+    downloads: the tools' jail writes nowhere else.)"""
+    real = runs.run_process
+
+    async def late(*args, on_line, **kwargs):  # (each line read a while after it's said)
+        async def read(line: str, stream: str) -> None:
+            await asyncio.sleep(0.05)
+            await on_line(line, stream)
+
+        return await real(*args, on_line=read, **kwargs)
+
+    monkeypatch.setattr(runs, "run_process", late)
     elsewhere = settings.download_dir / "library"
     elsewhere.mkdir()
     config = settings.config_dir / "yt-dlp" / "config"
@@ -1308,6 +1319,21 @@ def test_files_moved_by_post_processing_stay_downloaded(client, settings, file_s
     assert done["listing"]["done"] == 3
     log = client.get(f"/api/jobs/{job['id']}/log").text
     assert log.count("[download] Destination:") == 3, log
+
+
+def test_a_file_is_counted_done_as_its_tool_goes_on_to_the_next(client, file_server):
+    """Once it's said to be on the next file, before that one's saved."""
+    body = {"url": file_server.url("/feed.xml?held=2"), "tool": "ytdlp", "paused": True}
+    job = wait_listed(
+        client, client.post("/api/jobs", json={**body, "options": NO_EMBED}).json()[0]["id"]
+    )
+    client.put(f"/api/jobs/{job['id']}/items", json={"selected": [0, 1]})
+    client.post(f"/api/jobs/{job['id']}/resume")
+    wait_until(lambda: client.get(f"/api/jobs/{job['id']}").json()["listing"]["done"] == 1)
+    assert client.get(f"/api/jobs/{job['id']}").json()["status"] == "running"  # (the next, held)
+    file_server.held.set()
+    done = wait_job(client, job["id"], timeout=60)
+    assert (done["status"], done["listing"]["done"]) == ("completed", 2)
 
 
 def test_a_gallery_with_a_removed_picture(client, settings, file_server):

@@ -569,6 +569,10 @@ class YtDlp(Downloader):
     def done_keys(self, ctx: RunContext) -> set[str]:
         return {key for line in _lines(ctx) for key in line[:2]}
 
+    def newest_keys(self, ctx: RunContext) -> set[str]:
+        lines = _lines(ctx)
+        return set(lines[-1][:2]) if lines else set()
+
     def downloaded_items(self, ctx: RunContext) -> list[Item] | None:
         """Those its record has (files.tsv: the last file of each video, if it's there),
         keyed by their ids, as listings mostly have them (else by their links: ``aliases``),

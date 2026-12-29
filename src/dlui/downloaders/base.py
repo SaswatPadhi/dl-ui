@@ -517,6 +517,12 @@ class Downloader:
         """Keys of the items this job has downloaded (or found on disk) so far."""
         return set()
 
+    def newest_keys(self, ctx: RunContext) -> set[str]:
+        """Keys of the item last in its record, where the tool writes that itself as it's done
+        with each (before its own post-processing, which may move it: --exec): the one it may be
+        at still, ahead of what's been read of what it says. None where it keeps no such record."""
+        return set()
+
     def downloaded_items(self, ctx: RunContext) -> list[Item] | None:
         """A job's files as it downloaded them, from its tool's record of them and the disk
         alone, with nothing fetched: those still there, downloaded, each as big as it is and
