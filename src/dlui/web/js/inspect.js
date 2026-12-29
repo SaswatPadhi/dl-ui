@@ -5,15 +5,17 @@
 // that changed, JPEGs, with where its mouse is, drawn here, as the screen's grab has none); a spinner till the
 // first, and the window closes by itself once the browser does (its file's request had: curl's to download
 // now). On a desktop it's as big as fits, from its top (⤢: as big as it is, scrolled); on a phone it fills the
-// height, its mouse in view (⤡: all of it), and a finger moves it sideways. ✕, Esc and back close it.
+// height, its mouse in view (⤡: all of it); a finger moves it, and a pinch makes it bigger, or smaller till all
+// of it's in view. ✕, Esc and back close it.
 //
 // Taken over (Take over, a stuck browser's: its card's hand), the user's hand goes to it (POST
 // /api/jobs/{id}/screen), and a hint says so as it opens. So it does in a proxy profile's own browser (Settings'
-// window button: /api/proxies/{id}/browser, "Browser via Away"), the user's from a blank page; closed, it's gone. On a desktop, their mouse (its own isn't drawn), wheel
-// and keys, Esc aside (it closes the window); on a phone, a tap clicks, with a ring where; a drag moves it, a
-// pinch zooms it, two fingers scroll the page; a tap on one of the page's text fields (where they are comes with
-// its screen) brings up the keyboard, and its button in the bar does for one it can't tell (in another site's
-// frame). Once the browser's closed (its file's request had, say), the window says what the card does, then closes.
+// window button: /api/proxies/{id}/browser, "Browser via Away"), the user's from a blank page; closed, it's gone.
+// On a desktop, their mouse (its own isn't drawn), wheel and keys, Esc aside (it closes the window); on a phone, a
+// tap clicks, with a ring where; two fingers scroll the page; a tap on one of the page's text fields (where they
+// are comes with its screen) brings up the keyboard, and its button in the bar does for one it can't tell (in
+// another site's frame). The keyboard comes over the page: the window's what is left of it, what was tapped in
+// view. Once the browser's closed (its file's request had, say), the window says what the card does, then closes.
 
 import { opened } from "./back.js";
 import { says } from "./card.js";
@@ -42,7 +44,8 @@ const HINT = 4000; // ms the hint's there, taken over
 const FAREWELL = 1500; // ms it says what its card does, closed, before it goes
 const SLOP = 10; // px a finger moves before it's more than a tap
 const TAP = 600; // ms a tap lasts, at most
-const MOST_ZOOM = 4; // times a pinch makes it bigger
+const MOST_ZOOM = 4; // times a pinch makes it bigger than it fills a phone's height
+const NEAR = 40; // px of what's around a place tapped that's in view too, the keyboard up
 const NOTCH = 50; // px of a wheel's turn (two fingers' way, on a phone) for a click of the browser's
 
 let shown = null; // what it shows: a download's browser ({ job }: its id), or a profile's ({ profile })
@@ -55,13 +58,14 @@ let ticking = null;
 let hinting = null; // (a timer: the hint goes)
 let closing = null; // (a timer: the window goes, once it's said what its card does)
 let mouse = null; // [x, y], on its screen
-let big = false; // a phone's, filling its height; a desktop's, as big as it is
-let offset = 0; // px it's moved left by, filling a phone's height (or zoomed in, taken over)
-let lift = 0; // px it's moved up by (zoomed in, taken over)
-let zoom = 1; // times as big as it would be (a phone's pinch, taken over)
-let centered = false; // its middle's been put in view (a phone's, taken over: as it's first drawn)
-let followed = null; // the mouse, as the view last went to it
-let finger = null; // a finger that moves it: its pointer, where it came down, and the offset then
+let big = false; // a phone's, more than all of it in view; a desktop's, as big as it is
+let offset = 0; // px it's moved left by, on a phone
+let lift = 0; // px it's moved up by, on a phone
+let zoom = 1; // times as big as it would be, on a phone (a pinch's)
+let centered = false; // its middle's been put in view (a phone's: as it's first drawn)
+let followed = null; // the mouse, as the view last went to it (a phone's, watched)
+let full = 0; // px the stage is high, with no keyboard over it
+let aim = null; // [x, y], on its screen: what was tapped last
 let typed = []; // where its page's text fields are on its screen, taken over: [x, y, width, height] each
 
 class Ended extends Error {} // (the stream, before what it was saying was said)
@@ -114,7 +118,7 @@ function show(what, take) {
   shown = what;
   taking = take;
   big = narrow.matches;
-  [came, mouse, followed, offset, lift, zoom, typed, centered] = [[], null, null, 0, 0, 1, [], false];
+  [came, mouse, followed, offset, lift, zoom, typed, centered, aim] = [[], null, null, 0, 0, 1, [], false, null];
   canvas.width = canvas.height = 0;
   wait.hidden = false;
   dialog.classList.toggle("taking", take);
@@ -127,6 +131,7 @@ function show(what, take) {
   layout();
   dialog.showModal();
   opened(dialog);
+  fitted();
   if (take) stage.focus({ preventScroll: true }); // (its keys go to the browser)
   ticking = setInterval(() => { tell(); count(); }, 1000); // (a countdown, and frames no longer coming)
   stream();
@@ -286,50 +291,61 @@ function layout() {
   place();
 }
 
-/** Whether a phone's is taken over: its own moves and zooms, none of the browser's (a pinch's, say). */
-const handled = () => taking && narrow.matches;
+/** The window is what's in view of it: a phone's keyboard comes over the page, which only the page's visual
+ * viewport tells (pinched, the browser's own zoom: not that). What's typed into stays in view. */
+function fitted() {
+  if (!dialog.open) return;
+  const view = window.visualViewport, typing = document.activeElement === keys;
+  for (const side of ["--above", "--below"]) dialog.style.removeProperty(side);
+  const tall = stage.getBoundingClientRect().height, { bottom } = dialog.getBoundingClientRect();
+  full = typing ? Math.max(full, tall) : tall; // (or the browser has made the whole page shorter for it)
+  if (view && view.scale < 1.01) {
+    dialog.style.setProperty("--above", `${Math.max(0, view.offsetTop)}px`);
+    dialog.style.setProperty("--below", `${Math.max(0, bottom - view.offsetTop - view.height)}px`);
+  }
+  place();
+  if (!typing || !aim || !narrow.matches) return;
+  const box = stage.getBoundingClientRect(), y = aim[1] * drawn().scale, near = Math.min(NEAR, box.height / 2);
+  lift = Math.min(Math.max(lift, y + near - box.height), y - near);
+  place();
+}
 
-/** Its mouse, where it is on the screen as it's drawn; filling a phone's height, the screen moved to it as it
- * moves (a finger moves it too, till the mouse does again). A phone's that's taken over: as big as it fills its
- * height (or all of it, in view), times its zoom, its middle in view at first, then where a finger moved it; with
- * no mouse (a tap's ring is shown). */
+/** How big a pixel of its screen is on a phone: with all of it in view, and as it fills the height. (The keyboard
+ * up, as it was: the window's shorter then, and its picture isn't smaller.) */
+function sizes(box) {
+  const [across, along] = [box.width / canvas.width, Math.max(box.height, full) / canvas.height];
+  return { whole: Math.min(across, along), filled: Math.max(across, along) };
+}
+
+/** Its mouse, where it is on the screen as it's drawn. On a phone, it's as big as it fills its height (or all of
+ * it, in view), times its zoom, its middle in view at first, then where a finger moved it; or its mouse, as that
+ * moves (watched; taken over, it isn't drawn: a tap's ring is shown). */
 function place() {
   const [width, height] = [canvas.width, canvas.height];
-  const filling = big && narrow.matches;
-  canvas.style.objectPosition = "";
   for (const side of ["position", "left", "top", "width", "height", "objectFit"]) canvas.style[side] = "";
   if (!width || !height) {
     pointer.hidden = true;
     return;
   }
   const box = stage.getBoundingClientRect();
-  if (handled()) {
-    const most = big ? Math.max : Math.min;
-    const scale = most(box.width / width, box.height / height) * zoom;
+  let scale = 1, left = 0, top = 0; // (as big as it is: the stage scrolls, and it with it)
+  if (narrow.matches) {
+    const { whole, filled } = sizes(box);
+    scale = (big ? filled : whole) * zoom;
     const [w, h] = [width * scale, height * scale];
     if (!centered) [offset, lift, centered] = [(w - box.width) / 2, (h - box.height) / 2, true];
+    if (!taking && mouse && !fingers.size && String(mouse) !== String(followed)) {
+      [offset, lift, followed] = [mouse[0] * scale - box.width / 2, mouse[1] * scale - box.height / 2, mouse];
+    }
     offset = Math.min(Math.max(offset, 0), Math.max(0, w - box.width));
     lift = Math.min(Math.max(lift, 0), Math.max(0, h - box.height));
-    const left = w > box.width ? -offset : (box.width - w) / 2, top = h > box.height ? -lift : (box.height - h) / 2;
+    left = w > box.width ? -offset : (box.width - w) / 2;
+    top = h > box.height ? -lift : (box.height - h) / 2;
     Object.assign(canvas.style, { position: "absolute", left: `${left}px`, top: `${top}px`, width: `${w}px`,
       height: `${h}px`, objectFit: "fill" });
-    pointer.hidden = true;
-    return;
-  }
-  let scale = 1, left = 0, top = 0; // (as big as it is: the stage scrolls, and it with it)
-  if (filling) {
-    scale = Math.max(box.width / width, box.height / height);
-    if (mouse && !finger && String(mouse) !== String(followed)) {
-      offset = mouse[0] * scale - box.width / 2;
-      followed = mouse;
-    }
-    offset = Math.min(Math.max(offset, 0), Math.max(0, width * scale - box.width));
-    canvas.style.objectPosition = `${-offset}px 0`;
-    left = -offset;
   } else if (!big) {
     scale = Math.min(box.width / width, box.height / height);
     left = (box.width - width * scale) / 2;
-    top = narrow.matches ? (box.height - height * scale) / 2 : 0; // (a desktop's from its top)
   }
   pointer.hidden = !mouse || taking; // (taken over: the user's own mouse is over it, or a finger's ring)
   if (mouse) pointer.style.translate = `${left + mouse[0] * scale}px ${top + mouse[1] * scale}px`;
@@ -338,14 +354,9 @@ function place() {
 /** Where its picture is drawn, in the window: its top left corner, and how big a pixel of its screen is. */
 function drawn() {
   const at = canvas.getBoundingClientRect(), [width, height] = [canvas.width, canvas.height];
-  if (handled() || (big && !narrow.matches)) return { left: at.left, top: at.top, scale: at.width / width };
-  if (big) {
-    const scale = Math.max(at.width / width, at.height / height);
-    return { left: at.left - offset, top: at.top, scale };
-  }
+  if (big || narrow.matches) return { left: at.left, top: at.top, scale: at.width / width };
   const scale = Math.min(at.width / width, at.height / height);
-  const top = narrow.matches ? (at.height - height * scale) / 2 : 0;
-  return { left: at.left + (at.width - width * scale) / 2, top: at.top + top, scale };
+  return { left: at.left + (at.width - width * scale) / 2, top: at.top, scale };
 }
 
 /** Where a place in the window is on its screen, whole pixels (``inside``: never off it, else null there). */
@@ -427,6 +438,7 @@ function keyOf(ev) {
 function tapped([x, y]) {
   const at = onScreen(x, y);
   if (!at) return;
+  aim = at;
   const box = stage.getBoundingClientRect();
   ring.hidden = false;
   ring.style.translate = `${x - box.left}px ${y - box.top}px`;
@@ -439,7 +451,8 @@ function tapped([x, y]) {
   else keys.blur();
 }
 
-// A phone's fingers on it: where each is (client), and what they're doing together
+// A phone's fingers on it: where each is (client), and what they're doing together. They're dl-ui's, none of them
+// the browser's (touch-action: app.css): one moves it, two pinch it; taken over, one taps, too, and two scroll.
 const fingers = new Map();
 let gesture = null;
 
@@ -448,10 +461,18 @@ const midst = () => {
   return [(ax + bx) / 2, (ay + by) / 2, Math.hypot(ax - bx, ay - by)];
 };
 
+/** Pinched, its button is still for the other of the two: all of it in view, or as it fills the height. */
+function pinched() {
+  const { whole, filled } = sizes(stage.getBoundingClientRect()), scale = (big ? filled : whole) * zoom;
+  const more = scale > whole * 1.01;
+  if (more === big) return;
+  [big, zoom] = [more, scale / (more ? filled : whole)];
+  layout();
+}
+
 stage.addEventListener("pointerdown", (ev) => {
-  if (!taking) return;
   if (ev.pointerType === "mouse") {
-    if (ev.button !== 0) return;
+    if (!taking || ev.button !== 0) return;
     const at = onScreen(ev.clientX, ev.clientY);
     if (!at) return;
     ev.preventDefault(); // (no selection, nor the picture dragged)
@@ -460,7 +481,7 @@ stage.addEventListener("pointerdown", (ev) => {
     moved(at, true, ev);
     return;
   }
-  if (!handled()) return;
+  if (!narrow.matches) return;
   ev.preventDefault();
   stage.setPointerCapture(ev.pointerId);
   fingers.set(ev.pointerId, [ev.clientX, ev.clientY]);
@@ -474,8 +495,8 @@ stage.addEventListener("pointerdown", (ev) => {
 });
 
 stage.addEventListener("pointermove", (ev) => {
-  if (!taking) return;
   if (ev.pointerType === "mouse") {
+    if (!taking) return;
     const at = onScreen(ev.clientX, ev.clientY, down);
     if (at) moved(at, down, ev);
     return;
@@ -497,14 +518,15 @@ stage.addEventListener("pointermove", (ev) => {
       // looks as if they'd parted, more so the further they go at once, as a busy page has them)
       const [spread, slid] = [Math.abs(apart - gesture.apart), Math.hypot(x - gesture.mid[0], y - gesture.mid[1])];
       if (Math.max(spread, slid) > SLOP) {
-        if (gesture.ripe) gesture.kind = spread > slid ? "pinch" : "scroll";
+        if (gesture.ripe) gesture.kind = spread > slid || !taking ? "pinch" : "scroll";
         gesture.ripe = true;
       }
     }
     if (gesture.kind === "pinch") {
-      zoom = Math.min(Math.max(gesture.zoom * apart / gesture.apart, 1), MOST_ZOOM);
+      const { box } = gesture, { whole, filled } = sizes(box), one = big ? filled : whole;
+      zoom = Math.min(Math.max(gesture.zoom * apart / gesture.apart, whole / one), MOST_ZOOM * filled / one);
       place();
-      const { scale } = drawn(), { box } = gesture;
+      const { scale } = drawn();
       const [left, top] = [canvas.offsetLeft, canvas.offsetTop]; // (as place() has it: where it's moved to)
       offset += left - (x - box.left - gesture.under[0] * scale);
       lift += top - (y - box.top - gesture.under[1] * scale);
@@ -519,14 +541,14 @@ stage.addEventListener("pointermove", (ev) => {
 
 for (const type of ["pointerup", "pointercancel", "lostpointercapture"]) {
   stage.addEventListener(type, (ev) => {
-    if (!taking) return;
     if (ev.pointerType === "mouse") {
       if (down) moved(onScreen(ev.clientX, ev.clientY, true) ?? [0, 0], false, ev);
       return;
     }
     if (!fingers.delete(ev.pointerId)) return;
-    const tap = gesture?.kind === "tap" && type === "pointerup" && ev.timeStamp - gesture.when <= TAP;
+    const tap = taking && gesture?.kind === "tap" && type === "pointerup" && ev.timeStamp - gesture.when <= TAP;
     if (tap && !fingers.size) tapped(gesture.at);
+    if (gesture?.kind === "pinch") pinched();
     if (!fingers.size) gesture = null;
     else if (gesture && gesture.kind !== "tap" && gesture.kind !== "pan") gesture = { kind: "done" }; // (till all are up)
   });
@@ -608,21 +630,8 @@ fit.addEventListener("click", () => {
   [followed, zoom, offset, lift, centered] = [null, 1, 0, 0, false];
   layout();
 });
-// A finger moves it sideways, filling a phone's height; two are a pinch, the browser's (touch-action: app.css).
-// (Taken over, its own: above.)
-stage.addEventListener("pointerdown", (ev) => {
-  if (taking || !big || !narrow.matches || ev.pointerType === "mouse") return;
-  finger = finger ? null : { id: ev.pointerId, x: ev.clientX, offset };
-});
-stage.addEventListener("pointermove", (ev) => {
-  if (ev.pointerId !== finger?.id) return;
-  offset = finger.offset - (ev.clientX - finger.x);
-  place();
-});
-for (const type of ["pointerup", "pointercancel"]) {
-  stage.addEventListener(type, (ev) => { if (ev.pointerId === finger?.id) finger = null; });
-}
-addEventListener("resize", () => { if (dialog.open) place(); });
+addEventListener("resize", fitted);
+for (const type of ["resize", "scroll"]) window.visualViewport?.addEventListener(type, fitted);
 narrow.addEventListener("change", () => { if (dialog.open) layout(); });
 dialog.querySelector(".btn-close").addEventListener("click", () => dialog.close());
 dialog.addEventListener("close", () => {
@@ -639,7 +648,7 @@ dialog.addEventListener("close", () => {
   clearTimeout(closing);
   keys.blur();
   fingers.clear();
-  [reading, leaving, ticking, shown, mouse, finger, came, typed] = [null, null, null, null, null, null, [], []];
+  [reading, leaving, ticking, shown, mouse, aim, came, typed] = [null, null, null, null, null, null, [], []];
   [taking, hand, down, gesture, turned] = [false, [], false, null, [0, 0]];
   dialog.classList.remove("taking", "hinting");
   stage.classList.remove("over");

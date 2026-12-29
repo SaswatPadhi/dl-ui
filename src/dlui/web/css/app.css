@@ -664,9 +664,11 @@ dialog.viewer.zoomed .viewer-stage, dialog.viewer.zoomed .viewer-text { touch-ac
 .viewer-go:disabled { visibility: hidden; }
 @media (hover: none) { dialog.viewer:not(:has(.viewer-doc)) .viewer-go { display: none; } }
 /* A file host's browser, watched (inspect.js): the viewer's frame; its screen as big as fits, from its top (a
-   phone's, in its middle), or as big as it is, scrolled (.big); on a phone, .big fills its height, moved sideways
-   to where its mouse is (by inspect.js, and a finger: pinches are the browser's). What its card says, after its
+   phone's, in its middle), or as big as it is, scrolled (.big); on a phone, where inspect.js places it: .big fills
+   its height, a finger moves it and a pinch zooms it (none of them the browser's). The window ends where a phone's
+   keyboard begins (--above, --below: what of it is out of view, by inspect.js). What its card says, after its
    name (a phone's, at its foot); how many frames came in the last second, before ⤢ */
+dialog.inspect { inset: calc(var(--banner-height, 0px) + var(--above, 0px)) 0 var(--below, 0px); }
 dialog.inspect .viewer-name { display: flex; align-items: baseline; gap: .75rem; }
 .inspect-title { flex-shrink: 0; max-width: 60%; overflow: hidden; text-overflow: ellipsis; }
 .inspect-says { min-width: 0; overflow: hidden; text-overflow: ellipsis; color: rgba(255, 255, 255, .6); }
@@ -696,18 +698,16 @@ dialog.inspect.big .inspect-screen { width: auto; height: auto; object-fit: none
   color: #fff; background: rgba(20, 20, 24, .82); box-shadow: 0 .25rem 1rem rgba(0, 0, 0, .4); pointer-events: none; }
 @media (min-width: 576px) { .inspect-pill { display: none; } }
 @media (max-width: 575.98px) {
-  .inspect-screen { object-position: 50% 50%; }
+  dialog.inspect { touch-action: none; }
   .viewer-bar .inspect-says { display: none; }
   .inspect-quality { padding: .25rem; border-color: transparent; font-size: inherit; line-height: 1; }
   .inspect-quality .bi-gear { display: block; }
   .inspect-quality-name, .inspect-quality .bi-chevron-down { display: none; }
-  dialog.inspect.big .inspect-stage { place-items: stretch; overflow: hidden; touch-action: pinch-zoom; }
-  dialog.inspect.big .inspect-screen { width: 100%; height: 100%; object-fit: cover; }
+  .inspect-stage, dialog.inspect.big .inspect-stage { place-items: stretch; overflow: hidden; touch-action: none; }
 }
-/* Taken over (.taking): the user's hand goes to it, its own mouse not drawn; a phone's moves, pinches and scrolls
-   are dl-ui's, none of them the browser's (inspect.js places it). As it opens, a hint at its foot, as the pill is
-   (a phone's pill gives way to it), which fades; a ring where a finger taps; on a phone, a keyboard in the bar.
-   Its browser closed, its picture dims under what its card says, a moment */
+/* Taken over (.taking): the user's hand goes to it, its own mouse not drawn. As it opens, a hint at its foot, as
+   the pill is (a phone's pill gives way to it), which fades; a ring where a finger taps; on a phone, a keyboard in
+   the bar. Its browser closed, its picture dims under what its card says, a moment */
 dialog.inspect.taking .inspect-stage { touch-action: none; }
 .inspect-stage:focus { outline: 0; }
 .inspect-hint { position: absolute; bottom: 1rem; left: 50%; translate: -50% 0; max-width: calc(100% - 1.5rem);
@@ -721,12 +721,12 @@ dialog.inspect.hinting .inspect-pill { visibility: hidden; }
   pointer-events: none; opacity: 0; }
 .inspect-ring.ringing { animation: inspect-ring .6s ease-out; }
 @keyframes inspect-ring { from { opacity: 1; scale: .7; } to { opacity: 0; scale: 1.15; } }
-.inspect-keys { position: absolute; bottom: 0; left: 0; width: 1px; height: 1px; padding: 0; border: 0; opacity: 0;
+/* (at the top, never under the keyboard: the browser scrolls to it as something's typed) */
+.inspect-keys { position: absolute; top: 0; left: 0; width: 1px; height: 1px; padding: 0; border: 0; opacity: 0;
   font-size: 16px; pointer-events: none; }
 .inspect-type { display: none; }
 @media (max-width: 575.98px) {
   dialog.inspect.taking .inspect-type { display: inline-block; }
-  dialog.inspect.taking .inspect-stage { overflow: hidden; }
 }
 .inspect-stage.over .inspect-screen { opacity: .4; transition: opacity .3s; }
 /* A file not downloaded yet, tapped in its picker (about.js): what's known of it, over the picker. Its clips,

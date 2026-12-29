@@ -9,6 +9,8 @@ import queue
 import threading
 from typing import Any
 
+import pytest
+
 from tests.support.browser import Over, Visit
 from tests.support.servers import picture
 from tests.web.conftest import DESKTOP, PHONE, Hand, until
@@ -171,6 +173,73 @@ def test_on_a_phone_a_tap_clicks_and_a_text_field_brings_up_the_keyboard(solving
     width = page.locator("#inspect .inspect-screen").bounding_box()["width"]
     hand.two((x - 40, y), (x + 40, y), (-80, 0), (80, 0))
     assert page.locator("#inspect .inspect-screen").bounding_box()["width"] > width * 1.5
+    stuck.done.set()
+
+
+KEYBOARD = """(high) => { const view = window.visualViewport;
+  Object.defineProperty(view, 'height', { get: () => innerHeight - high, configurable: true });
+  view.dispatchEvent(new Event('resize')); }"""
+
+
+def test_on_a_phone_the_window_ends_where_the_keyboard_begins(solving):  # noqa: F811
+    """It comes over the page, which only what's in view of it tells: the window's as high as that,
+    where the field was tapped in it, and its picture isn't any smaller. Typed into, nothing's
+    scrolled: what takes it is never under the keyboard. It's all there again as that goes."""
+    stuck = Stuck(solving.files, size=(1920, 1080), fields=[[800, 900, 300, 40]])
+    solving.script = stuck.script
+    page = solving.page(PHONE, has_touch=True, is_mobile=True)
+    job = solving.add(page, "/three/a/a.rar")[0]
+    page.tap(TAKE.format(job))
+    until(page, NEAR, [10, 10, RED])
+    hand = Hand(page)
+    screen, window = page.locator("#inspect .inspect-screen"), page.locator("#inspect")
+    at_first = screen.bounding_box()
+    hand.tap_at(*on_window(page, 950, 920, stuck.size))
+    assert stuck.clicked() == (950, 920)
+    hand.waits("document.activeElement.className === 'inspect-keys'")
+    page.evaluate(KEYBOARD, 344)
+    left = window.bounding_box()
+    assert (left["y"], left["height"]) == (0, PHONE["height"] - 344)
+    assert screen.bounding_box()["width"] == at_first["width"]
+    assert 60 < on_window(page, 950, 920, stuck.size)[1] < left["height"] - 20
+    page.evaluate(KEYBOARD, 0)
+    assert screen.bounding_box() == at_first
+    # (as little of it in view, by the browser's own zoom: it scrolls to what's typed into)
+    hand.cdp.send("Emulation.setPageScaleFactor", {"pageScaleFactor": 2})
+    page.keyboard.type("a")
+    assert stuck.next("type")["text"] == "a"
+    page.wait_for_timeout(300)
+    assert page.evaluate("() => [visualViewport.offsetTop, scrollY]") == [0, 0]
+    stuck.done.set()
+
+
+@pytest.mark.parametrize("button", [GLASS, TAKE], ids=["watched", "taken over"])
+def test_on_a_phone_it_is_pinched_down_to_all_of_its_screen(solving, button):  # noqa: F811
+    """Watched or taken over: from as high as the phone's down to as wide, and no further; the
+    button beside it's for the other of the two then."""
+    stuck = Stuck(solving.files, size=(1920, 1080))
+    solving.script = stuck.script
+    page = solving.page(PHONE, has_touch=True, is_mobile=True)
+    job = solving.add(page, "/three/a/a.rar")[0]
+    page.tap(button.format(job))
+    until(page, NEAR, [10, 10, RED])
+    hand, screen, fit = (
+        Hand(page),
+        page.locator("#inspect .inspect-screen"),
+        "#inspect .inspect-fit",
+    )
+    filled = screen.bounding_box()["width"]
+    assert filled > 2 * PHONE["width"] and page.get_attribute(fit, "title") == "Whole screen"
+    (left, right), y = (40, PHONE["width"] - 40), PHONE["height"] / 2
+    hand.two((left, y), (right, y), (60, 0), (-60, 0))
+    assert PHONE["width"] < screen.bounding_box()["width"] < filled
+    for _ in range(2):
+        hand.two((left, y), (right, y), (140, 0), (-140, 0))
+    whole = screen.bounding_box()
+    assert (whole["x"], round(whole["width"])) == (0, PHONE["width"])
+    assert page.get_attribute(fit, "title") == "Fill the screen"
+    page.tap(fit)
+    assert screen.bounding_box()["width"] == filled
     stuck.done.set()
 
 

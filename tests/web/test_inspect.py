@@ -201,9 +201,14 @@ def test_on_a_phone_it_fills_the_height_with_its_mouse_in_view(solving):
       return mouse.width > 0 && mouse.left >= stage.left && mouse.right <= stage.right
         && mouse.top >= stage.top; }"""
     until(page, inside)
-    fitted = "() => getComputedStyle(document.querySelector('.inspect-screen')).objectFit"
-    assert page.evaluate(fitted) == "cover"  # (its height filled, its sides cut)
+    fills = """([side]) => {
+      const [screen, stage] = ['screen', 'stage'].map((part) =>
+        document.querySelector(`.inspect-${part}`).getBoundingClientRect());
+      return Math.abs(screen[side] - stage[side]) < 1; }"""
+    until(page, fills, ["height"])
+    assert not page.evaluate(fills, ["width"])  # (its sides are cut)
     page.tap("#inspect .inspect-fit")
-    until(page, f"() => ({fitted})() === 'contain'")
+    until(page, fills, ["width"])
+    assert not page.evaluate(fills, ["height"])  # (all of it's there)
     until(page, inside)
     screen.done.set()
