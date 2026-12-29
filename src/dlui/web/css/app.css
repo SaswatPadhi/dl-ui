@@ -1043,36 +1043,46 @@ dialog.about::backdrop { background: rgba(0, 0, 0, .5); }
 #settings-modal .set-card { --bs-list-group-item-padding-x: .85rem; --bs-list-group-item-padding-y: .6rem; }
 /* The theme, in Settings' title bar: icons alone, as small as ✕ beside them lets them be */
 #theme-picker .btn { --bs-btn-padding-y: .125rem; --bs-btn-padding-x: .4rem; }
-/* A proxy profile: its star (all in a column), badge and the same tools in every row (so that they
-   line up) on one line, centered on each other, on a phone too; then its URL, its limits and a test's
-   result under the badge. A badge too long for what's left is cut short (the edit form has its name).
-   Wider, its limits are a pane of their own beside the rest, past a line, and a test's result goes
-   under both. */
-.proxy-row { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; grid-template-areas: "star name tools" ". url url" ". quota quota" ". limits limits" ". test test"; align-items: center; column-gap: .5rem; }
-.proxy-row .limits { grid-area: limits; display: grid; grid-template-columns: repeat(3, auto); justify-content: start; align-items: center; gap: .1rem .45rem; margin-top: .4rem; }
-.proxy-row .limits .head { font-size: .72rem; color: var(--bs-secondary-color); white-space: nowrap; }
-.proxy-row .limits .op { color: var(--bs-secondary-color); text-align: center; }
-.proxy-row .limits .btn { min-width: 4.6rem; padding: .05rem .4rem; font-size: .8rem; text-align: start; }
-@media (min-width: 992px) {
-  .proxy-row { grid-template-columns: auto minmax(0, 1fr) auto auto; grid-template-areas: "star name tools limits" ". url url limits" ". quota quota limits" ". test test test"; }
-  .proxy-row .limits { margin: 0 0 0 .75rem; padding-left: .9rem; border-left: 1px solid var(--bs-border-color); }
-}
-.proxy-row .mega-quota { grid-area: quota; font-size: .78rem; }
+/* A proxy profile, in Settings' own rows: its dot, chip and star on one line with its tools (as wide as three
+   buttons, from their left, so that each row's line up), on a phone too; under them its address and what its check
+   found, then its limits, all from where its chip starts. A chip too long for what's left is cut short (the edit
+   form has its name). Edited, its form is in its place; added, in the last row's. */
+.proxy-row { gap: .45rem; padding-block: .7rem; }
+.proxy-row .set-row-top, .proxy-edit .set-row-top { flex-wrap: nowrap; }
+.proxy-name { display: flex; align-items: center; gap: .5rem; min-width: 0; }
+.proxy-name .badge { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.proxy-default { font-size: .78rem; color: var(--bs-secondary-color); white-space: nowrap; }
+.proxy-default .bi { color: var(--bs-warning); margin-right: .15rem; }
+.proxy-star { padding: 0 .1rem; border: 0; color: var(--bs-secondary-color); line-height: 1; }
+.proxy-tools { width: calc(6.3rem + .3rem); gap: .3rem; justify-content: flex-start; }
+.proxy-tools .btn { width: 2.1rem; }
+.proxy-meta, .proxy-row .mega-quota, .proxy-limits { padding-left: 1rem; }
+.proxy-meta { gap: .1rem; }
+.proxy-meta .proxy-url { overflow-wrap: anywhere; }
+.proxy-meta .says { color: var(--bs-secondary-color); }
+.proxy-meta [data-live-line]:empty { display: none; }
+.proxy-limits { justify-content: flex-start; }
+.proxy-row .mega-quota { font-size: .78rem; }
 .proxy-row .mega-quota .btn { font-size: .75rem; line-height: 1; vertical-align: baseline; color: inherit; }
 .proxy-row .mega-quota .spinner-border { --bs-spinner-width: .75rem; --bs-spinner-height: .75rem; --bs-spinner-border-width: .12em; }
-.proxy-row .name { grid-area: name; display: flex; align-items: center; min-width: 0; }
-.proxy-row .name .badge { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-.proxy-row .tools { grid-area: tools; display: grid; grid-template-columns: repeat(3, 2.1rem); gap: .3rem; }
-.proxy-row .tools .btn { width: 100%; }
-.proxy-row .url { grid-area: url; font-size: .78rem; overflow-wrap: anywhere; }
-.proxy-row .proxy-test { grid-area: test; }
-@media (max-width: 991.98px) { .proxy-row .proxy-test { margin-top: .4rem; } } /* (under its limits' buttons) */
-@media (max-width: 575.98px) { /* (more of a badge's name before it's cut short) */
-  .proxy-row { column-gap: .375rem; }
-  .proxy-row .tools { gap: .25rem; }
-}
-.proxy-row .star { grid-area: star; padding: 0; border: 0; color: var(--bs-secondary-color); }
-.proxy-row .star.on { color: var(--bs-warning); }
+.proxy-add { color: var(--bs-primary); font-weight: 500; }
+.proxy-add .bi { margin-right: .35rem; }
+.proxy-edit { padding-block: .7rem; background: var(--bs-tertiary-bg); }
+.proxy-edit .set-row-top { margin-bottom: .55rem; }
+.proxy-actions { display: flex; gap: .3rem; }
+.proxy-actions .btn { white-space: nowrap; }
+.proxy-swatches { display: flex; justify-content: space-between; align-items: center; height: 100%; }
+.proxy-swatches .swatch { width: 1.05rem; height: 1.05rem; }
+.proxy-icons { display: flex; flex-wrap: wrap; }
+.proxy-edit .proxy-test { display: block; margin-top: .4rem; }
+/* Whether a profile works now (live.js): green or red, glowing; gray till it's known */
+.live { display: inline-block; width: .5rem; height: .5rem; border-radius: 50%; flex: none; background: var(--bs-border-color); }
+.live.up { background: #2fb344; box-shadow: 0 0 .35rem .1rem rgba(47, 179, 68, .6); }
+.live.down { background: #e5383b; box-shadow: 0 0 .35rem .1rem rgba(229, 56, 59, .6); }
+.live.none { visibility: hidden; } /* (a round robin's, in the menu: its chip in line with the profiles') */
+.chip-menu .dropdown-item .live { margin-right: .4rem; }
+#proxy-chosen { display: inline-flex; align-items: center; }
+#proxy-chosen .live { margin-right: .35rem; }
 .proxy-test { font-size: .75rem; }
 .proxy-test:empty { display: none; }
 /* Downloads at once: a number that reads like the speed limit's. */
@@ -1132,8 +1142,6 @@ summary { cursor: pointer; }
    navbar's button for them */
 #tasks-count, #dupes-badge, #hidden-count { position: absolute; top: 0; right: 0; transform: translate(40%, -35%); font-size: .625rem; }
 /* Adding a profile: folded under its heading (opened to edit one) */
-#proxy-add > summary { padding: .55rem .75rem; }
-#proxy-add > form { padding: 0 .75rem .75rem; }
 
 /* The server log: a line's time, level, source and message, in columns (on a phone, the message
    under the rest); warnings and errors stand out. */

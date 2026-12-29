@@ -8,7 +8,8 @@
 // height, its mouse in view (⤡: all of it), and a finger moves it sideways. ✕, Esc and back close it.
 //
 // Taken over (Take over, a stuck browser's: its card's hand), the user's hand goes to it (POST
-// /api/jobs/{id}/screen), and a hint says so as it opens. On a desktop, their mouse (its own isn't drawn), wheel
+// /api/jobs/{id}/screen), and a hint says so as it opens. So it does in a proxy profile's own browser (Settings'
+// window button: /api/proxies/{id}/browser, "Browser via Away"), the user's from a blank page; closed, it's gone. On a desktop, their mouse (its own isn't drawn), wheel
 // and keys, Esc aside (it closes the window); on a phone, a tap clicks, with a ring where; a drag moves it, a
 // pinch zooms it, two fingers scroll the page; a tap on one of the page's text fields (where they are comes with
 // its screen) brings up the keyboard, and its button in the bar does for one it can't tell (in another site's
@@ -44,7 +45,7 @@ const TAP = 600; // ms a tap lasts, at most
 const MOST_ZOOM = 4; // times a pinch makes it bigger
 const NOTCH = 50; // px of a wheel's turn (two fingers' way, on a phone) for a click of the browser's
 
-let shown = null; // the download's id
+let shown = null; // what it shows: a download's browser ({ job }: its id), or a profile's ({ profile })
 let taking = false; // the user's hand goes to it (Take over)
 let chosen = "75"; // the picture's quality, as its menu has it
 let reading = null; // its screen's stream, to stop it by (an AbortController)
@@ -95,8 +96,22 @@ class Bytes {
 
 /** Watch a download's browser, while it's open (its card has the glass then); or (``take``) take it over, stuck. */
 export function openInspect(id, take = false) {
+  show({ job: id }, take);
+}
+
+/** A browser through a proxy profile, the user's from a blank page (in place of another profile's: one at a time). */
+export async function openBrowser(profile) {
+  try {
+    await api(`/proxies/${encodeURIComponent(profile.id)}/browser`, { method: "POST" });
+  } catch (e) {
+    return toast(e);
+  }
+  show({ profile }, true);
+}
+
+function show(what, take) {
   if (dialog.open) dialog.close();
-  shown = id;
+  shown = what;
   taking = take;
   big = narrow.matches;
   [came, mouse, followed, offset, lift, zoom, typed, centered] = [[], null, null, 0, 0, 1, [], false];
@@ -155,10 +170,12 @@ function choose(value) {
   quality.setAttribute("aria-label", `Picture quality: ${name}`);
 }
 
-async function watch(id, controller, asked) {
+async function watch(what, controller, asked) {
   const { signal } = controller;
   try {
-    const url = `api/jobs/${encodeURIComponent(id)}/screen?quality=${asked}${taking ? "&fields=true" : ""}`;
+    const query = `quality=${asked}${taking ? "&fields=true" : ""}`;
+    const url = what.job ? `api/jobs/${encodeURIComponent(what.job)}/screen?${query}`
+      : `api/proxies/${encodeURIComponent(what.profile.id)}/browser/screen?${query}`;
     const res = await fetch(url, { signal, cache: "no-store" });
     if (!res.ok) throw new Error(await failure(res));
     const bytes = new Bytes(res.body.getReader());
@@ -180,7 +197,7 @@ async function watch(id, controller, asked) {
     if (signal.aborted || controller === leaving) return;
     if (!(e instanceof Ended)) toast(e.name === "TypeError" ? "Can't reach the dl-ui server" : e);
   }
-  if (controller === reading && dialog.open && shown === id) { // (its browser's closed)
+  if (controller === reading && dialog.open && shown === what) { // (its browser's closed)
     if (taking) farewell();
     else dialog.close();
   }
@@ -192,7 +209,7 @@ function farewell() {
   clearTimeout(hinting);
   stage.classList.add("over");
   tell();
-  const job = state.jobs.get(shown);
+  const job = shown.job && state.jobs.get(shown.job);
   hint.textContent = (job && says(job)[0]) || "Closed";
   hint.classList.remove("gone");
   hint.hidden = false;
@@ -236,9 +253,15 @@ async function frame(bytes, controller) {
   place();
 }
 
-/** What its card says, and its name. */
+/** What its card says, and its name; a profile's: whose it is, and nothing said. */
 function tell() {
-  const job = state.jobs.get(shown);
+  if (shown?.profile) {
+    dialog.querySelector(".inspect-title").textContent = `Browser via ${shown.profile.name}`;
+    for (const el of dialog.querySelectorAll(".inspect-says")) el.textContent = "";
+    pill.hidden = true;
+    return;
+  }
+  const job = shown && state.jobs.get(shown.job);
   if (!job) return;
   dialog.querySelector(".inspect-title").textContent = jobTitle(job);
   const [what] = says(job);
@@ -359,9 +382,10 @@ function push(doing) {
 /** What they do, sent on, one thing after another, for it to arrive in its order. */
 async function sendAll() {
   while (hand.length && shown && taking) {
-    const id = shown, did = hand.splice(0, 200);
+    const did = hand.splice(0, 200);
     try {
-      await api(`/jobs/${encodeURIComponent(id)}/screen`, { method: "POST", body: { did } });
+      if (shown.job) await api(`/jobs/${encodeURIComponent(shown.job)}/screen`, { method: "POST", body: { did } });
+      else await api(`/proxies/${encodeURIComponent(shown.profile.id)}/browser/screen`, { method: "POST", body: { did } });
     } catch (e) {
       hand = [];
       if (e.status !== 409) toast(e); // (409: it's done waiting for them, and its window closes as it does)
@@ -603,6 +627,11 @@ narrow.addEventListener("change", () => { if (dialog.open) layout(); });
 dialog.querySelector(".btn-close").addEventListener("click", () => dialog.close());
 dialog.addEventListener("close", () => {
   bootstrap.Dropdown.getInstance(quality)?.hide(); // (its menu, if it was open)
+  if (shown?.profile) { // (closed, a profile's browser is gone, nothing of it kept)
+    api(`/proxies/${encodeURIComponent(shown.profile.id)}/browser`, { method: "DELETE" }).catch((e) => {
+      if (!e.unreachable) toast(e);
+    });
+  }
   reading?.abort();
   leaving?.abort();
   clearInterval(ticking);
@@ -617,4 +646,4 @@ dialog.addEventListener("close", () => {
   hint.hidden = ring.hidden = true;
   canvas.width = canvas.height = 0; // (its pixels let go of)
 });
-on("job", ({ job }) => { if (job.id === shown) tell(); });
+on("job", ({ job }) => { if (job.id === shown?.job) tell(); });

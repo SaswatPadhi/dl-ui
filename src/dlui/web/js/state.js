@@ -7,6 +7,7 @@ export const state = {
   jobs: new Map(), // id -> job
   queue: { paused: false, reason: null, running: 0, max_active: 2, speed_limit: null, previews: null },
   proxies: { default: "direct", profiles: [], colors: [], icons: [] },
+  live: {}, // whether each profile works now, by its id, while that's wanted here (live.js)
   tools: [],
   cookies: [],
   auto: null, // what Auto goes by: {priority, exceptions} (auto.js)
@@ -18,7 +19,7 @@ export const state = {
 
 const listeners = new Map(); // topic -> Set(fn)
 
-/** Subscribe to "jobs" | "job" | "job_removed" | "order" | "queue" | "proxies" | "tools" | "auth" | "auto" | "trash";
+/** Subscribe to "jobs" | "job" | "job_removed" | "order" | "queue" | "proxies" | "live" | "tools" | "auth" | "auto" | "trash";
  * or "added": downloads just added here, from the form. */
 export function on(topic, fn) {
   if (!listeners.has(topic)) listeners.set(topic, new Set());

@@ -200,7 +200,7 @@ After `docker compose up -d`, Settings has its Firefox beside the *file host* to
 
 ## Proxy profiles, security and privacy
 
-Add profiles in **Settings** (the sliders icon): a name, a proxy URL (`socks5h://`, `http://` or `https://`, with an optional `user:password@`), a color and an icon. The starred one is the default; **Test** shows where a profile exits. A download goes through its profile whatever the tools' own settings say.
+Add profiles in **Settings** (the sliders icon): a name, a proxy URL (`socks5h://`, `http://` or `https://`, with an optional `user:password@`), a color and an icon. The starred one is the default. While Settings or the link box's menu shows them, each profile is checked every 5 seconds: a green or red dot, and in Settings where it exits. Its window button opens a browser through it, to see how sites answer there and what a page can tell of it. A download goes through its profile whatever the tools' own settings say.
 
 - **Kernel-enforced:** each download runs in a jail enforced by Linux. Through a proxy, it can connect to that proxy alone and can't look up names itself, so neither the IP address nor DNS lookups leak. Direct, it reaches the Internet alone: not dl-ui, the LAN or other local services (a pasted link to a LAN server still works). Anything else is blocked, and the download stops, saying why.
 - **Profiles kept apart:** each has its own cookies and site data, and a proxy's password goes to no other download. The tools can't read dl-ui's database or other profiles' cookies, and can write only to the downloads folder and their own, nor get dl-ui to write elsewhere through a symlink.

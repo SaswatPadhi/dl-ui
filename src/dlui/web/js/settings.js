@@ -1,37 +1,33 @@
 // Settings modal: installed tool versions and their options' defaults, proxy profiles (add, edit,
-// delete, default, downloads at once, test), where dl-ui is signed in (and signing out here) and API
-// tokens. (The speed limit and downloads at once, at its top: limits.js. Auto's pick: auto.js. The
+// delete, default, downloads at once, a browser through one; whether each works: live.js), where dl-ui is
+// signed in (and signing out here) and API tokens. (The speed limit and downloads at once, at its top: limits.js. Auto's pick: auto.js. The
 // theme, in its title bar: main.js. The running tasks are the navbar's, and the server log theirs:
 // tasks.js, serverlog.js.)
 
 import { ask } from "./ask.js";
 import { setOption, toolDefaults } from "./form.js";
-import { flag, took } from "./live.js";
+import { openBrowser } from "./inspect.js";
+import { dot, found, line, why } from "./live.js";
 import { inSettings, valueOf } from "./options.js";
 import { atOnce, on, proxyBadge, state, toolBadge } from "./state.js";
 import { $, api, byName, clock, copyText, esc, toast } from "./util.js";
 
 const settingsEl = $("#settings-modal");
 
-let editing = null; // id of the profile being edited, or null when adding
+let editing = null; // id of the profile being edited (its form in its card's place)
+let adding = false; // or one being added (its form in the last row's place)
 let picked = false; // a color or icon picked for the profile being added
-const tested = new Map(); // profile id -> its last test's result, shown again as the list is redrawn
-const testing = new Set(); // profile ids currently running a proxy test
 
 /** A proxy URL that wraps after its scheme and its credentials, where it must wrap. */
 const breakable = (url) => esc(url).replace("://", "://<wbr>").replace("@", "@<wbr>");
 
-function testResult(r) {
-  if (!r.ok) return `<span class="text-danger"><i class="bi bi-x-circle"></i> ${esc(r.error || "Failed")}</span>`;
-  const where = [r.ip && `exit IP ${esc(r.ip)}`,
-    r.place && `${flag(r.country_code)} ${esc(r.place)}`, r.org && esc(r.org), took(r.seconds)];
-  return `<span class="text-success"><i class="bi bi-check-circle"></i> Works · ${where.filter(Boolean).join(" · ")}</span>`;
-}
+/** What the form's Test found: that it works, and what its check says (live.js), or why it doesn't. */
+const testResult = (r) => (r.ok
+  ? `<span class="text-success"><i class="bi bi-check-circle"></i> Works · ${found(r)}</span>`
+  : `<span class="text-danger"><i class="bi bi-x-circle"></i> ${esc(why(r.error))}</span>`);
 
-/** Bootstrap's spinner stands in for the icon while testing, and the result then takes the last
- * one's place (a saved profile's: kept, as the list is redrawn meanwhile or later). */
-async function runTest(btn, out, body, id = null) {
-  if (id) testing.add(id);
+/** The form's Test: Bootstrap's spinner stands in for its icon meanwhile. */
+async function runTest(btn, out, body) {
   const icon = btn.querySelector("i");
   const spinner = Object.assign(document.createElement("span"), { className: "spinner-border spinner-border-sm" });
   spinner.setAttribute("aria-hidden", "true");
@@ -45,32 +41,15 @@ async function runTest(btn, out, body, id = null) {
     result = e.unreachable ? "" : testResult({ ok: false, error: e.message });
     if (e.unreachable) toast(e);
   } finally {
-    if (id) testing.delete(id);
-    if (btn.isConnected) {
-      btn.disabled = false;
-      if (icon && spinner.isConnected) spinner.replaceWith(icon);
-      out.classList.remove("opacity-50");
-    }
-  }
-  if (id) {
-    tested.set(id, result);
-    const row = $(`#proxy-list [data-id="${CSS.escape(id)}"]`);
-    if (row) {
-      const liveBtn = row.querySelector('[data-act="test"]');
-      if (liveBtn) {
-        liveBtn.disabled = false;
-        liveBtn.innerHTML = '<i class="bi bi-activity"></i>';
-      }
-      out = row.querySelector("[data-result]") || out;
-      out.classList.remove("opacity-50");
-    }
+    btn.disabled = false;
+    if (icon && spinner.isConnected) spinner.replaceWith(icon);
+    out.classList.remove("opacity-50");
   }
   out.innerHTML = result;
 }
 
-const tool = (act, icon, title, tone = "secondary", busy = false) => `<button type="button" class="btn btn-sm btn-outline-${tone}"
-  data-act="${act}" title="${title}" aria-label="${title}"${busy ? " disabled" : ""}>${
-  busy ? '<span class="spinner-border spinner-border-sm" aria-hidden="true"></span>' : `<i class="bi bi-${icon}"></i>`}</button>`;
+const tool = (act, icon, title, tone = "secondary") => `<button type="button" class="btn btn-sm btn-outline-${tone}"
+  data-act="${act}" title="${title}" aria-label="${title}"><i class="bi bi-${icon}"></i></button>`;
 
 /** The focus, lost with what had it (a list drawn again: a token revoked, a profile made the
  * default): back on Settings, so that keys work there still (Esc, Tab). */
@@ -83,13 +62,13 @@ function refocus() {
 let quotaShown = ""; // the profiles' MEGA quotas as drawn
 let quotaEnds = null; // (a timer: drawn again as the first ends)
 
-/** Each profile: a star, the default's filled (tap another to make it the default), its badge, then
- * the same tools in every row: test, edit, delete. Under it, its URL; and while MEGA's transfer quota
- * is used up on it, until when, which ↻ asks MEGA again (through it): until when now, or gone, its
- * MEGA downloads and previews, which waited for it, going on. Beside them (under them, on a phone),
- * its limits, each named over its menu, to read as "2 downloads + 4 lookups × 10 per yt-dlp job":
- * downloads at once, lookups at once (of sizes, and pictures and clips ahead of time), and the
- * videos a yt-dlp lookup extracts in a run. */
+/** Each profile, in Settings' own rows: its dot (whether it works now: live.js), its chip, and ★ Default, or a star
+ * that makes it the default; at the right, its browser, then edit and delete (Direct has neither), as wide as all
+ * three, so that they line up. Under them its address and what its check found (or why it doesn't work); while
+ * MEGA's transfer quota is used up on it, until when, which ↻ asks MEGA again (through it): until when now, or gone,
+ * its MEGA downloads and previews, which waited for it, going on; then its limits: downloads at once, and lookups at
+ * once (of sizes, and pictures and clips ahead of time). A profile being edited has its form in its place; one being
+ * added, in the last row's (Add a profile). */
 function renderProxies() {
   const held = Object.fromEntries(Object.entries(state.queue.mega_quota || {})
     .filter(([, until]) => new Date(until) > Date.now()));
@@ -97,30 +76,45 @@ function renderProxies() {
   clearTimeout(quotaEnds);
   const first = Math.min(...Object.values(held).map((until) => new Date(until) - Date.now()));
   if (Number.isFinite(first)) quotaEnds = setTimeout(renderProxies, first + 1000);
+  const form = $("#proxy-form");
+  $("#proxy-park").append(form); // (kept as it is, typed in, while the list's drawn anew)
   $("#proxy-list").innerHTML = state.proxies.profiles.map((p) => {
-    const star = p.id === state.proxies.default;
-    const busy = testing.has(p.id);
+    const direct = p.id === "direct";
+    const star = p.id === state.proxies.default
+      ? '<span class="proxy-default"><i class="bi bi-star-fill"></i>Default</span>'
+      : '<button type="button" class="btn btn-link proxy-star" data-act="default" title="Make it the default" aria-label="Make it the default"><i class="bi bi-star"></i></button>';
     const quota = held[p.id] ? `<div class="mega-quota text-host-emphasis">MEGA quota used up until ${esc(clock(held[p.id], true))}
       <button type="button" class="btn btn-link p-0" data-act="mega" title="Check again" aria-label="Check again"><i class="bi bi-arrow-clockwise"></i></button></div>` : "";
-    return `<div class="list-group-item proxy-row" data-id="${esc(p.id)}">
-      <button type="button" class="btn btn-link star${star ? " on" : ""}" data-act="default"
-        title="${star ? "The default" : "Make it the default"}" aria-label="${star ? "The default" : "Make it the default"}"
-        aria-pressed="${star}"><i class="bi bi-star${star ? "-fill" : ""}"></i></button>
-      <div class="name">${proxyBadge(p)}</div>
-      <div class="tools">
-        ${tool("test", "activity", "Test: exit IP and location", "secondary", busy)}
-        ${p.id === "direct" ? "" : tool("edit", "pencil", "Edit") + tool("delete", "trash3", "Delete", "danger")}
+    return `<div class="list-group-item set-row-stack proxy-row" data-id="${esc(p.id)}">
+      <div class="set-row-top">
+        <div class="proxy-name">${dot(p.id)}${proxyBadge(p)}${star}</div>
+        <div class="set-ctrl proxy-tools">${tool("browse", "window", "Open a browser through it")}${
+          direct ? "" : `<div class="btn-group">${tool("edit", "pencil", "Edit")}${tool("delete", "trash3", "Delete", "danger")}</div>`}</div>
       </div>
-      <div class="url text-body-secondary">${p.id === "direct" ? "No proxy" : `<span class="font-monospace">${breakable(p.url)}</span>`}</div>
-      ${quota}<div class="limits">
-        <span class="head">Downloads</span><span></span><span class="head">Lookups</span>
-        <div class="dropdown" data-limit="downloads">${atOnce(p.max_active, `Downloads at once via ${p.name}`, true)}</div>
-        <span class="op" aria-hidden="true">+</span>
-        <div class="dropdown" data-limit="lookups">${atOnce(p.lookups, `Lookups at once via ${p.name}: sizes, and previews ahead of time`, false, { icon: "search" })}</div>
-      </div><div class="proxy-test${busy ? " opacity-50" : ""}" data-result>${tested.get(p.id) || ""}</div>
+      <div class="set-meta proxy-meta">
+        <span class="set-desc${direct ? "" : " font-monospace proxy-url"}">${direct ? "No proxy" : breakable(p.url)}</span>
+        <span class="set-desc" data-live-line="${esc(p.id)}">${line(p.id)}</span>
+      </div>${quota}
+      <div class="set-ctrl set-pair proxy-limits">
+        <span class="set-pair-item"><span class="set-unit">Downloads</span>
+          <div class="dropdown" data-limit="downloads">${atOnce(p.max_active, `Downloads at once via ${p.name}`, true)}</div></span>
+        <span class="set-pair-item"><span class="set-unit">Lookups</span>
+          <div class="dropdown" data-limit="lookups">${atOnce(p.lookups, `Lookups at once via ${p.name}: sizes, and previews ahead of time`, false, { icon: "search" })}</div></span>
+      </div>
     </div>`;
-  }).join("");
+  }).join("") + `<button type="button" class="list-group-item list-group-item-action proxy-add" data-act="add">
+    <i class="bi bi-plus-lg"></i>Add a profile</button>`;
+  const place = adding ? $("#proxy-list .proxy-add") : editing && $(`#proxy-list [data-id="${CSS.escape(editing)}"]`);
+  if (place) place.replaceWith(form);
+  else if (editing) resetForm(); // (it's gone meanwhile)
   refocus();
+}
+
+/** The chip a profile in the form will have, as it's typed in and picked; none, till it has a name. */
+function previewed() {
+  const name = $("#proxy-name").value.trim();
+  const color = $("[name=proxy-color]:checked")?.value, icon = $("[name=proxy-icon]:checked")?.value;
+  $("#proxy-form-chip").innerHTML = name && color && icon ? proxyBadge({ name, color, icon }) : "";
 }
 
 /** Color and icon choices in the profile form; new profiles start with an unused color. */
@@ -208,17 +202,29 @@ $("#tool-list").addEventListener("input", (ev) => {
   if (type !== "text") renderTools(); // may change which options show
 });
 
-/** Adding a profile again, rather than editing one; folded away with ``fold``. */
-function resetForm(fold = false) {
-  editing = null;
-  picked = false;
-  if (fold) $("#proxy-add").open = false;
+/** No profile in the form: none edited or added, and what was typed or picked gone. */
+function resetForm() {
+  [editing, adding, picked] = [null, false, false];
   $("#proxy-form").reset();
-  $("#proxy-form-title").textContent = "Add a profile";
-  $("#proxy-save").textContent = "Save";
-  $("#proxy-cancel-edit").classList.add("d-none");
   $("#proxy-form-result").innerHTML = "";
   renderPickers();
+  previewed();
+  renderProxies();
+}
+
+/** The form, with a profile to edit (or a new one: ``null``), in its place: the name's to type in. */
+function opened(id) {
+  const profile = id && state.proxies.profiles.find((p) => p.id === id);
+  if (editing !== id || adding === !id) $("#proxy-form-result").innerHTML = "";
+  [editing, adding] = [profile ? id : null, !profile];
+  if (profile) {
+    $("#proxy-name").value = profile.name;
+    $("#proxy-url").value = profile.url;
+    renderPickers(profile.color, profile.icon);
+  }
+  previewed();
+  renderProxies();
+  $("#proxy-name").focus();
 }
 
 async function saveSettings(body) {
@@ -230,7 +236,8 @@ async function saveSettings(body) {
 }
 
 $("#proxy-list").addEventListener("click", async (ev) => {
-  const row = ev.target.closest("[data-id]");
+  if (ev.target.closest("[data-act='add']")) return opened(null);
+  const row = ev.target.closest(".proxy-row");
   const choice = ev.target.closest("[data-count]"); // a limit: downloads at once, say
   const btn = ev.target.closest("[data-act]");
   if (!row || !(choice || btn)) return;
@@ -242,19 +249,10 @@ $("#proxy-list").addEventListener("click", async (ev) => {
     await saveSettings({ [key[limit]]: { [id]: Number(choice.dataset.count) || null } });
   } else if (btn.dataset.act === "default") {
     if (id !== state.proxies.default) await saveSettings({ default_proxy: id });
-  } else if (btn.dataset.act === "test") {
-    await runTest(btn, row.querySelector("[data-result]"), { id }, id);
+  } else if (btn.dataset.act === "browse") {
+    openBrowser(profile);
   } else if (btn.dataset.act === "edit") {
-    editing = id;
-    $("#proxy-name").value = profile.name;
-    $("#proxy-url").value = profile.url;
-    renderPickers(profile.color, profile.icon);
-    $("#proxy-form-title").textContent = `Edit “${profile.name}”`;
-    $("#proxy-save").textContent = "Save changes";
-    $("#proxy-cancel-edit").classList.remove("d-none");
-    $("#proxy-form-result").innerHTML = "";
-    $("#proxy-add").open = true;
-    $("#proxy-name").focus();
+    opened(id);
   } else if (btn.dataset.act === "mega") { // (the line, drawn anew as MEGA answers)
     const spinner = Object.assign(document.createElement("span"), { className: "spinner-border spinner-border-sm" });
     spinner.setAttribute("aria-hidden", "true");
@@ -271,7 +269,7 @@ $("#proxy-list").addEventListener("click", async (ev) => {
     if (!await ask(`Delete the proxy profile “${profile.name}”?`, { ok: "Delete", danger: true })) return;
     try {
       await api(`/proxies/${id}`, { method: "DELETE" });
-      if (editing === id) resetForm(true);
+      if (editing === id) resetForm();
     } catch (e) {
       toast(e);
     }
@@ -300,11 +298,9 @@ $("#proxy-form").addEventListener("submit", async (ev) => {
   }
   saveBtn.disabled = true;
   try {
-    if (editing) {
-      await api(`/proxies/${editing}`, { method: "PUT", body });
-      tested.delete(editing); // (a test of what it was)
-    } else await api("/proxies", { method: "POST", body });
-    resetForm(true);
+    if (editing) await api(`/proxies/${editing}`, { method: "PUT", body });
+    else await api("/proxies", { method: "POST", body });
+    resetForm();
   } catch (e) {
     if (e.unreachable) toast(e);
     else $("#proxy-form-result").innerHTML = `<span class="text-danger">${esc(e.message)}</span>`;
@@ -323,14 +319,16 @@ $("#proxy-form-test").addEventListener("click", async () => {
   await runTest($("#proxy-form-test"), out, { url, id: editing });
 });
 
-$("#proxy-cancel-edit").addEventListener("click", () => resetForm(true));
+$("#proxy-cancel-edit").addEventListener("click", () => resetForm());
 // A color or icon picked for a profile being added: kept, as its name and link are, as Settings
 // closes and comes back.
-for (const id of ["#proxy-colors", "#proxy-icons"]) $(id).addEventListener("change", () => { picked = true; });
-// Folded while editing a profile: that's cancelled too.
-$("#proxy-add").addEventListener("toggle", () => {
-  if (!$("#proxy-add").open && editing) resetForm();
-});
+for (const id of ["#proxy-colors", "#proxy-icons"]) {
+  $(id).addEventListener("change", () => {
+    picked = true;
+    previewed();
+  });
+}
+$("#proxy-name").addEventListener("input", previewed);
 
 // --- API tokens ------------------------------------------------------------------
 
@@ -510,8 +508,8 @@ settingsEl.addEventListener("show.bs.modal", async () => {
   if (!account && accountTab.classList.contains("active")) {
     bootstrap.Tab.getOrCreateInstance($("#tab-btn-downloads")).show();
   }
-  renderProxies();
   if (!editing && !picked) renderPickers(); // (a profile's next color; not one being added's, as picked)
+  renderProxies();
   renderTools();
   $("#token-created").classList.add("d-none"); // (a new token is shown once)
   allSessions = false; // (folded again)
@@ -524,7 +522,7 @@ settingsEl.addEventListener("show.bs.modal", async () => {
 });
 
 settingsEl.addEventListener("hidden.bs.modal", () => {
-  if (editing) resetForm(true);
+  if (editing) resetForm();
 });
 
 

@@ -9,6 +9,7 @@ import "./form.js";
 import { closeOptions } from "./jobsheet.js";
 import { closeLink } from "./linksheet.js";
 import "./limits.js";
+import { heard } from "./live.js";
 import "./prefetch.js";
 import "./queue.js";
 import "./serverlog.js";
@@ -137,6 +138,7 @@ const HANDLERS = {
     state.proxies = proxies;
     emit("proxies");
   },
+  live: heard, // (whether a profile works now, while it's wanted here: live.js)
   auto(auto) {
     state.auto = auto;
     emit("auto");

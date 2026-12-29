@@ -745,12 +745,11 @@ def show_inspect(page: Page, phone: bool, dlui: Running) -> None:
 
 
 def show_proxies(page: Page, phone: bool, dlui: Running) -> None:
-    """Settings' profiles, the first tested."""
+    """Settings' profiles, the first one's check come."""
     page.click("[data-bs-target='#settings-modal']")
     page.wait_for_selector("#settings-modal.show")
     page.click("#tab-btn-proxies")
-    page.click("[data-id='home-ssh'] [data-act='test']")
-    page.wait_for_selector("[data-id='home-ssh'] [data-result] .text-success")
+    page.wait_for_selector("[data-live='home-ssh'].up")
 
 
 def show_settings(page: Page, phone: bool, dlui: Running) -> None:

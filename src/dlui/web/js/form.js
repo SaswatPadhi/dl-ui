@@ -12,6 +12,7 @@
 
 import { linkBox } from "./linkbox.js";
 import { hasLink, LINK, SCHEMES, withScheme } from "./links.js";
+import { dot } from "./live.js";
 import { openLink, settle } from "./linksheet.js";
 import { inSettings, optionControls } from "./options.js";
 import { ACTIVE, emit, on, profile, proxyBadge, state, toolBadge, toolName } from "./state.js";
@@ -197,19 +198,22 @@ const chip = (id) => TURNS[id]
   ? `<span class="badge proxy turns"><i class="bi bi-${TURNS[id].icon}"></i> ${esc(TURNS[id].name)}</span>`
   : proxyBadge(profile(id));
 
-/** Direct, then the saved profiles (the default starred), then the ways of taking turns, each as
- * its chip; the one chosen, checked, and in the button. */
+/** Proxy round robin, then the saved profiles, then Round robin and Direct, at the bottom (the default starred),
+ * each as its chip, a profile's with its dot (whether it works now: live.js); the one chosen, checked, and in the
+ * button, with its dot too. */
 function renderProxyPicker() {
   const { profiles, default: fallback } = state.proxies;
-  const turns = [profiles.length > 1 && "round-robin", profiles.length > 2 && "round-robin-proxied"].filter(Boolean);
-  proxyShown = profiles.some((p) => p.id === proxyChosen) || turns.includes(proxyChosen) ? proxyChosen : fallback;
   const [direct, ...others] = profiles.map((p) => p.id);
+  const proxied = profiles.length > 2 ? ["round-robin-proxied"] : [];
+  const all = profiles.length > 1 ? ["round-robin", direct] : [direct];
+  proxyShown = profiles.some((p) => p.id === proxyChosen) || [...proxied, ...all].includes(proxyChosen) ? proxyChosen : fallback;
+  const marked = (id) => (TURNS[id] ? '<span class="live none" aria-hidden="true"></span>' : dot(id)) + chip(id);
   const item = (id) => `<li role="none"><button type="button" class="dropdown-item" role="menuitemradio"
-      aria-checked="${id === proxyShown}" data-proxy="${esc(id)}"><i class="bi bi-check2 check" aria-hidden="true"></i>${chip(id)}${
+      aria-checked="${id === proxyShown}" data-proxy="${esc(id)}"><i class="bi bi-check2 check" aria-hidden="true"></i>${marked(id)}${
       id === fallback ? '<i class="bi bi-star-fill star" title="The default"></i><span class="visually-hidden"> (default)</span>' : ""}</button></li>`;
-  $("#proxy-menu").innerHTML = [[direct], others, turns].filter((group) => group.length && group[0])
+  $("#proxy-menu").innerHTML = [proxied, others, all].filter((group) => group.length)
     .map((group) => group.map(item).join("")).join('<li role="none"><hr class="dropdown-divider"></li>');
-  $("#proxy-chosen").innerHTML = chip(proxyShown);
+  $("#proxy-chosen").innerHTML = TURNS[proxyShown] ? chip(proxyShown) : marked(proxyShown);
 }
 
 function renderCookies() {
