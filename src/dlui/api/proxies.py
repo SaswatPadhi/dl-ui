@@ -60,7 +60,6 @@ def limits(svc: Services, profile_id: str) -> dict[str, Any]:
     return {
         "max_active": manager.dispatcher.profile_max_active.get(profile_id),
         "lookups": manager.lookup_turns.at_once(profile_id),
-        "lookup_videos": manager.lookup_turns.videos_of(profile_id),
     }
 
 
@@ -123,7 +122,7 @@ async def delete_proxy(proxy_id: str, svc: Svc) -> None:
         raise HTTPException(409, f"{jobs} this profile: cancel or remove {them} first")
     await svc.store.delete_proxy(proxy_id)
     await svc.manager.dispatcher.set_profile_max_active({proxy_id: None})
-    await svc.manager.lookup_turns.set({proxy_id: None}, {proxy_id: None})
+    await svc.manager.lookup_turns.set({proxy_id: None})
     await svc.manager.quotas.clear(proxy_id)
     await svc.manager.solving.forget_profile(proxy_id)
     svc.manager.forget_cache(profile)

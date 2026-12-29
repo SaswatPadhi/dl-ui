@@ -141,9 +141,7 @@ class Lookup:
             self.listings.looking_up[job_id] = self
             self.manager.publish(await self.manager.get_job(job_id))
             turns = self.manager.lookup_turns
-            # (yt-dlp's: as many videos as its profile has)
-            chunk = turns.videos_of(job.proxy_id) if self.downloader.lookup_videos else None
-            self._size = max(1, chunk or self.downloader.details_chunk)
+            self._size = self.downloader.details_chunk
             for at in range(0, len(self._items), self._size):
                 files = self._items[at : at + self._size]
                 self._parts.append(_Part(f"{at + 1}–{at + len(files)}", files))

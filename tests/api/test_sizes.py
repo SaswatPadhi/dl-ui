@@ -6,6 +6,7 @@ import logging
 import re
 import time
 
+from dlui.downloaders.ytdlp import YtDlp
 from dlui.queue import listings, lookups
 from tests.api.common import add, add_paused, held_last
 from tests.conftest import wait_job, wait_listed, wait_until
@@ -196,29 +197,25 @@ def test_sizes_are_looked_up_a_part_at_a_time(client, monkeypatch):
 
 
 def test_each_profile_has_its_own_lookups(client, monkeypatch):
-    """Through each profile, lookups of sizes at once (4) and the videos a yt-dlp lookup
-    extracts in a run (10), as Settings has them: a yt-dlp lookup's parts are as many videos, as
-    many at once as its profile has (changed, at once); deleting the profile forgets them."""
+    """Through each profile, lookups of sizes at once (4), as Settings has them: a lookup's
+    parts, its tool's (yt-dlp's 10 videos), as many at once as its profile has (changed, at
+    once); deleting the profile forgets them."""
     manager = client.app.state.services.manager
     client.post("/api/proxies", json={"name": "A", "url": "http://p.lan:3128"})
 
-    def limits() -> list[tuple[int, int]]:
-        profiles = client.get("/api/proxies").json()["profiles"]
-        return [(p["lookups"], p["lookup_videos"]) for p in profiles]
+    def limits() -> list[int]:
+        return [p["lookups"] for p in client.get("/api/proxies").json()["profiles"]]
 
-    assert limits() == [(4, 10), (4, 10)]
+    assert limits() == [4, 4]
     for bad in ({"a": 0}, {"a": 33}, {"b": 2}):
         assert client.put("/api/settings", json={"profile_lookups": bad}).status_code == 422
-    assert (
-        client.put("/api/settings", json={"profile_lookup_videos": {"a": 101}}).status_code == 422
-    )
-    body = {"profile_lookups": {"direct": 1}, "profile_lookup_videos": {"direct": 2}}
-    res = client.put("/api/settings", json=body).json()
-    assert (res["profile_lookups"], res["profile_lookup_videos"]) == ({"direct": 1}, {"direct": 2})
-    assert limits() == [(1, 2), (4, 10)]
+    body = {"profile_lookups": {"direct": 1}, "profile_lookup_videos": {"direct": 2}}  # (gone)
+    assert client.put("/api/settings", json=body).json()["profile_lookups"] == {"direct": 1}
+    assert limits() == [1, 4]
+    assert YtDlp.details_chunk == 10
 
-    # A lookup whose parts are videos (yt-dlp's), through Direct: runs of 2, one at a time
-    monkeypatch.setattr(Dummy, "lookup_videos", True)
+    # A lookup whose parts are 2 files each, through Direct: runs of 2, one at a time
+    monkeypatch.setattr(Dummy, "details_chunk", 2)
     monkeypatch.setattr(Dummy, "details_at_once", None)
     options = {"files": "a,b,c,d,e", "look_up": True, "look_delay": "0.05"}
     body = {"url": "https://a.b/l", "tool": "dummy", "paused": True, "options": options}
@@ -229,11 +226,7 @@ def test_each_profile_has_its_own_lookups(client, monkeypatch):
     assert manager.lookup_turns.of("direct").limit == 3
 
     # null: as by default; a profile deleted, its own forgotten
-    body = {"profile_lookups": {"direct": None}, "profile_lookup_videos": {"a": 50}}
-    client.put("/api/settings", json=body)
-    assert (manager.lookup_turns.lookups, manager.lookup_turns.videos) == (
-        {},
-        {"direct": 2, "a": 50},
-    )
+    client.put("/api/settings", json={"profile_lookups": {"direct": None, "a": 6}})
+    assert manager.lookup_turns.lookups == {"a": 6}
     assert client.delete("/api/proxies/a").status_code == 204
-    assert manager.lookup_turns.videos == {"direct": 2}
+    assert manager.lookup_turns.lookups == {}

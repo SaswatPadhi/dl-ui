@@ -19,7 +19,6 @@ from dlui.services import Services
 router = APIRouter(route_class=Route)
 
 AtOnce = Annotated[int, Field(ge=1, le=32)]  # downloads at once (and lookups)
-LookupVideos = Annotated[int, Field(ge=1, le=100)]  # videos a yt-dlp lookup extracts in a run
 
 
 class AutoIn(BaseModel):
@@ -90,10 +89,9 @@ class SettingsIn(BaseModel):
     max_active: AtOnce | None = None  # downloads at once
     # And per proxy profile, e.g. {"direct": 1}; null: as many as overall.
     profile_max_active: dict[str, AtOnce | None] | None = None
-    # Per proxy profile: lookups at once (of sizes, and pictures and clips ahead of time), and
-    # the videos a yt-dlp lookup extracts in a run, e.g. {"direct": 8}; null: as by default (4, 10)
+    # Per proxy profile: lookups at once (of sizes, and pictures and clips ahead of time), e.g.
+    # {"direct": 8}; null: as by default (4)
     profile_lookups: dict[str, AtOnce | None] | None = None
-    profile_lookup_videos: dict[str, LookupVideos | None] | None = None
     auto: AutoIn | None = None
     previews: PreviewsIn | None = None
     duplicates: DuplicatesIn | None = None
@@ -155,12 +153,11 @@ async def update_settings(body: SettingsIn, svc: Svc) -> dict[str, Any]:
         for proxy_id in body.profile_max_active:
             await resolve_proxy_id(svc, proxy_id)  # an unknown profile: 422
         await manager.dispatcher.set_profile_max_active(body.profile_max_active)
-    lookups, videos = body.profile_lookups or {}, body.profile_lookup_videos or {}
-    if lookups or videos:
-        for proxy_id in {*lookups, *videos}:
+    if lookups := body.profile_lookups or {}:
+        for proxy_id in lookups:
             await resolve_proxy_id(svc, proxy_id)
-        await manager.lookup_turns.set(lookups, videos)
-    if body.default_proxy is not None or body.profile_max_active or lookups or videos:
+        await manager.lookup_turns.set(lookups)
+    if body.default_proxy is not None or body.profile_max_active or lookups:
         await publish_proxies(svc)
     if body.auto is not None:
         await set_auto(svc, body.auto)
@@ -170,7 +167,6 @@ async def update_settings(body: SettingsIn, svc: Svc) -> dict[str, Any]:
         "max_active": manager.dispatcher.max_active,
         "profile_max_active": manager.dispatcher.profile_max_active,
         "profile_lookups": manager.lookup_turns.lookups,  # (where set)
-        "profile_lookup_videos": manager.lookup_turns.videos,
         "auto": svc.registry.preference.public(),
         "previews": previews.chosen.public(),
         "duplicates": manager.copies.rules.public(),

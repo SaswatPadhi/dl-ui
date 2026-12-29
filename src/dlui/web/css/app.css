@@ -1049,7 +1049,7 @@ dialog.about::backdrop { background: rgba(0, 0, 0, .5); }
    Wider, its limits are a pane of their own beside the rest, past a line, and a test's result goes
    under both. */
 .proxy-row { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; grid-template-areas: "star name tools" ". url url" ". quota quota" ". limits limits" ". test test"; align-items: center; column-gap: .5rem; }
-.proxy-row .limits { grid-area: limits; display: grid; grid-template-columns: repeat(5, auto); justify-content: start; align-items: center; gap: .1rem .45rem; margin-top: .4rem; }
+.proxy-row .limits { grid-area: limits; display: grid; grid-template-columns: repeat(3, auto); justify-content: start; align-items: center; gap: .1rem .45rem; margin-top: .4rem; }
 .proxy-row .limits .head { font-size: .72rem; color: var(--bs-secondary-color); white-space: nowrap; }
 .proxy-row .limits .op { color: var(--bs-secondary-color); text-align: center; }
 .proxy-row .limits .btn { min-width: 4.6rem; padding: .05rem .4rem; font-size: .8rem; text-align: start; }

@@ -7,7 +7,7 @@
 import { ask } from "./ask.js";
 import { setOption, toolDefaults } from "./form.js";
 import { inSettings, valueOf } from "./options.js";
-import { atOnce, LOOKUP_VIDEOS, on, proxyBadge, state, toolBadge } from "./state.js";
+import { atOnce, on, proxyBadge, state, toolBadge } from "./state.js";
 import { $, api, byName, clock, copyText, esc, toast } from "./util.js";
 
 const settingsEl = $("#settings-modal");
@@ -119,12 +119,10 @@ function renderProxies() {
       </div>
       <div class="url text-body-secondary">${p.id === "direct" ? "No proxy" : `<span class="font-monospace">${breakable(p.url)}</span>`}</div>
       ${quota}<div class="limits">
-        <span class="head">Downloads</span><span></span><span class="head">Lookups</span><span></span><span class="head">Per yt-dlp job</span>
+        <span class="head">Downloads</span><span></span><span class="head">Lookups</span>
         <div class="dropdown" data-limit="downloads">${atOnce(p.max_active, `Downloads at once via ${p.name}`, true)}</div>
         <span class="op" aria-hidden="true">+</span>
         <div class="dropdown" data-limit="lookups">${atOnce(p.lookups, `Lookups at once via ${p.name}: sizes, and previews ahead of time`, false, { icon: "search" })}</div>
-        <span class="op" aria-hidden="true">×</span>
-        <div class="dropdown" data-limit="videos">${atOnce(p.lookup_videos, `Videos a yt-dlp lookup via ${p.name} extracts in a run`, false, { icon: "film", counts: LOOKUP_VIDEOS })}</div>
       </div><div class="proxy-test${busy ? " opacity-50" : ""}" data-result>${tested.get(p.id) || ""}</div>
     </div>`;
   }).join("");
@@ -245,7 +243,7 @@ $("#proxy-list").addEventListener("click", async (ev) => {
   const id = row.dataset.id;
   const profile = state.proxies.profiles.find((p) => p.id === id);
   if (choice) {
-    const key = { downloads: "profile_max_active", lookups: "profile_lookups", videos: "profile_lookup_videos" };
+    const key = { downloads: "profile_max_active", lookups: "profile_lookups" };
     const limit = choice.closest("[data-limit]").dataset.limit;
     await saveSettings({ [key[limit]]: { [id]: Number(choice.dataset.count) || null } });
   } else if (btn.dataset.act === "default") {

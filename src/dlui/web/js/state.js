@@ -41,8 +41,6 @@ export const proxyBadge = (p, within = String) =>
 // How many downloads (or lookups) may run at once: one by one up to 10, then in bigger steps up to the
 // most (32).
 const AT_ONCE = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 12, 16, 20, 24, 32];
-// How many videos a yt-dlp lookup extracts in a run
-export const LOOKUP_VIDEOS = [1, 2, 5, 10, 20, 50, 100];
 
 /** How many downloads run at once ("Any": as many as overall), or such a count (``icon``, ``counts``,
  * each said as ``said`` says): a button with the count, and a menu of counts under `header`, ``any``

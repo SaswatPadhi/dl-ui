@@ -46,7 +46,6 @@ def test_proxy_profiles_crud(client):
         "icon": "shield-lock",
         "max_active": None,
         "lookups": 4,  # (as by default)
-        "lookup_videos": 10,
     }
     assert "secret" not in client.get("/api/proxies").text
     second = {"name": "VPS", "url": "http://p.lan:3128", "icon": "cloud"}
@@ -214,7 +213,6 @@ def test_settings_default_proxy(client):
         "max_active": 2,
         "profile_max_active": {},
         "profile_lookups": {},
-        "profile_lookup_videos": {},
         "auto": Preference().public(),
         "previews": previews.Choice().public(),
         "duplicates": alike.Rules().public(),

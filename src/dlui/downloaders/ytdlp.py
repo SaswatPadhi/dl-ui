@@ -180,7 +180,7 @@ class YtDlp(Downloader):
     description = "Video and audio from YouTube and ~1800 other sites."
     can_list = True
     begins = "Fetching info"
-    lookup_videos = True  # a lookup's videos (a few seconds each): as Settings has them
+    details_chunk = 10  # videos a lookup asks about, one after another (a few seconds each)
     details_at_once = None  # as many as its profile's lookups (each video mostly waits on its site)
     permanent_errors = re.compile(
         r"Unsupported URL|not a valid URL|video unavailable|video is (?:private|unavailable)"
