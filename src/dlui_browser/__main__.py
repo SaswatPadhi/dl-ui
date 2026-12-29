@@ -208,6 +208,7 @@ async def main() -> None:
     driver.hears = await stun.serve(driver.seen)
     hello = {"say": "hello", "protocol": PROTOCOL, **browser.version()}
     hello |= {"curl": CURL, "room": driver.room, "problem": problem, "watch": True}
+    hello |= {"browse": True}  # (a profile's browser)
     log.info("Firefox %s, for %d at once", hello["firefox"], driver.room)
     serving = asyncio.create_task(driver.serve(hello))
     for told in (signal.SIGTERM, signal.SIGINT):

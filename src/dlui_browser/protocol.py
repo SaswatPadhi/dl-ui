@@ -37,21 +37,23 @@ class Order:
     """A run dl-ui asks for."""
 
     run: str
-    link: str
+    link: str | None  # None: a blank page (``browse``)
     relay: str  # its way out, a socket of dl-ui's
     recipe: dict
     address: str | None = None  # its exit's, IPv4 (None: not known, or IPv6 alone)
     trip: float = 0.1  # seconds there and back
     timezone: str = "UTC"
     hold: bool = False  # stuck, it waits for the user (Take over), till dl-ui ends it
+    browse: bool = False  # no link, no recipe: the user's from the start (a profile's browser)
 
 
 def order(message: dict, shared: Path = SHARED) -> Order:
     relay = message.get("relay")
     if not isinstance(relay, str) or not _NAME.fullmatch(relay) or relay == CONTROL:
         raise Wrong(f"relay isn't a run's socket: {relay!r}")
-    link = message.get("link")
-    if not isinstance(link, str) or not _LINK.fullmatch(link):
+    browse = message.get("browse") is True
+    link = None if browse else message.get("link")
+    if not browse and not (isinstance(link, str) and _LINK.fullmatch(link)):
         raise Wrong("link isn't one a browser opens (http or https, in ASCII)")
     exit_ = message.get("exit") or {}
     if not isinstance(exit_, dict):
@@ -66,11 +68,12 @@ def order(message: dict, shared: Path = SHARED) -> Order:
         run=name(message),
         link=link,
         relay=str(shared / relay),
-        recipe=recipe(message.get("recipe")),
+        recipe=BROWSE if browse else recipe(message.get("recipe")),
         address=address,
         trip=trip,
         timezone=_zone(exit_.get("timezone")),
         hold=message.get("hold") is True,
+        browse=browse,
     )
 
 
@@ -145,6 +148,16 @@ def _zone(given: object) -> str:
 
 DEEDS = ("press", "limit", "gone", "refused")
 PATTERNS = ("on", "says", "wait", "limit", "gone", "refused")  # (the others name elements: CSS)
+
+
+# A profile's browser's (``browse``): every page is its own, and nothing's done on any
+BROWSE = {
+    "pages": "",
+    "file": [],
+    "title": None,
+    "captcha": {"box": None, "within": None, "typing": False},
+    "steps": [],
+}
 
 
 def recipe(given: object) -> dict:
@@ -275,6 +288,15 @@ def boxes(given: object, window: tuple[int, int, int, int], most: int = 32) -> l
         if x1 > x0 and y1 > y0:
             found.append([x0, y0, x1 - x0, y1 - y0])
     return found
+
+
+def within(given: list[int], window: tuple[int, int, int, int]) -> list[int] | None:
+    """A part of its window (x, y, width and height, on it), no more than there is of the window
+    (None: nothing of it)."""
+    x, y, width, height = given
+    x0, y0 = max(x, 0), max(y, 0)
+    x1, y1 = min(x + width, window[2]), min(y + height, window[3])
+    return [x0, y0, x1 - x0, y1 - y0] if x1 > x0 and y1 > y0 else None
 
 
 def number(given: object, most: float) -> float:

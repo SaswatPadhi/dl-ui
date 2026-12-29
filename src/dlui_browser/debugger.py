@@ -1,6 +1,7 @@
 """Putting the extension in: through Firefox's debugging socket, as a developer would, since
 Mozilla's build takes no unsigned one from a folder. A page can't tell that the socket is there
-(``navigator.webdriver`` stays false), and nothing in the run's jail can connect to it.
+(``navigator.webdriver`` stays false), and nothing in the run's jail can connect to it. In a
+profile's browser, where its address bar is is read through it too, as its toolbox would.
 """
 
 from __future__ import annotations
@@ -28,6 +29,45 @@ class Debugger:
             answer = await self.heard()
             if answer.get("from") == actor and "type" not in answer:  # (else: news of its own)
                 return answer
+
+
+# Where its address bar is, on its window (whose top left its own window's is): x, y, width, height
+BAR = """(() => {
+  const window = Services.wm.getMostRecentWindow("navigator:browser");
+  const box = window.document.getElementById("urlbar").getBoundingClientRect();
+  const sides = [box.x, box.y, box.width, box.height];
+  return JSON.stringify(sides.map((side) => Math.round(side * window.devicePixelRatio)));
+})()"""
+
+
+async def bar(socket: str) -> list[int]:
+    """Where Firefox's address bar is, on its window: x, y, width and height."""
+    sides = await evaluated(socket, BAR)
+    if not (isinstance(sides, list) and len(sides) == 4 and all(type(s) is int for s in sides)):
+        raise RuntimeError(f"Firefox's address bar isn't anywhere: {str(sides)[:100]}")
+    return sides
+
+
+async def evaluated(socket: str, script: str) -> object:
+    """What a script comes to in Firefox's main process, where its own windows are (JSON, as the
+    script gives it), once Firefox listens on that socket."""
+    reader, writer = await asyncio.open_unix_connection(socket)
+    try:
+        firefox = Debugger(reader, writer)
+        await firefox.heard()  # (its greeting)
+        main = await firefox.ask("root", "getProcess", id=0)
+        if "error" in main:
+            raise RuntimeError(f"Firefox didn't open its main process: {str(main)[:300]}")
+        target = await firefox.ask(main["processDescriptor"]["actor"], "getTarget")
+        console = target["process"]["consoleActor"]
+        asked = await firefox.ask(console, "evaluateJSAsync", text=script)
+        while (said := await firefox.heard()).get("resultID") != asked["resultID"]:
+            pass  # (news of its own)
+        if said.get("exception") or not isinstance(said.get("result"), str):
+            raise RuntimeError(f"Firefox's own window couldn't be read: {str(said)[:300]}")
+        return json.loads(said["result"])
+    finally:
+        writer.close()
 
 
 async def install(socket: str, extension: Path, wait: float) -> None:

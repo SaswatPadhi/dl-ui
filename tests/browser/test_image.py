@@ -395,6 +395,40 @@ def test_taken_over_its_recipe_presses_nothing_and_its_hosts_word_ends_it(half, 
         assert "pressed" not in said and "scrolled" not in said, said
 
 
+def test_a_profiles_browser_is_the_users_from_a_blank_page_its_address_bar_a_field(half, hosts):
+    """No link, no recipe: Firefox's address bar is the first of its text fields from the start, and
+    what's typed there is gone to. A file's request is stopped there, as ever, and ends nothing; a
+    page's text fields come after the bar. It's over once dl-ui ends it."""
+    with half.run(None, None, hosts.port, browse=True) as run:
+        desktop = run.next("opened")["desktop"]
+        boxes = run.next("fields")["boxes"]
+        assert len(boxes) == 1  # (its page is blank)
+        x, y, width, height = bar = boxes[0]
+        run.click(x + width // 2, y + height // 2)
+        run.type("https://ads.test/cdn/part9.rar\n")
+        until = time.monotonic() + 30
+        while not any(asked.path == "/cdn/part9.rar" for asked in hosts.asked):
+            assert time.monotonic() < until, "the file was never asked for"
+            time.sleep(0.05)
+        run.click(x + width // 2, y + height // 2)
+        run.type("https://media.test/held\n")
+        places = found(hosts, "at")
+        run.click(*middle(desktop, places["at"], places["accept"]))
+        found(hosts, "accepted")
+        code = middle(desktop, places["at"], places["code"])
+        while True:  # (till the page's field is told, after the bar: as it comes, not 45 s on)
+            boxes = run.next("fields", timeout=30)["boxes"]
+            if any(
+                left <= code[0] < left + width and top <= code[1] < top + height
+                for left, top, width, height in boxes[1:]
+            ):
+                break
+        assert boxes[0] == bar
+        run.end()
+        assert run.next("ended")["how"] == "stopped"
+    assert "link" not in run.heard and "pressed" not in run.heard
+
+
 def test_what_goes_wrong_is_said(half, hosts):
     """A host that can't be reached; a recipe that isn't one; what isn't a link; a browser that
     ends by itself."""

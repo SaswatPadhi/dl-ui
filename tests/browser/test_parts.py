@@ -77,6 +77,21 @@ def test_an_order():
     assert second == {"name": "press", "press": "a", "says": "^Go", "alone": False}
 
 
+def test_a_profiles_browser_has_no_link_nor_recipe():
+    """None that dl-ui sends, either: a blank page, every page its own, nothing done on any."""
+    order = protocol.order({**ORDER, "browse": True})
+    assert (order.browse, order.link) == (True, None)
+    assert order.recipe == {
+        "pages": "",
+        "file": [],
+        "title": None,
+        "captcha": {"box": None, "within": None, "typing": False},
+        "steps": [],
+    }
+    assert protocol.order({"run": "a1", "relay": "a1.sock", "browse": True}).link is None
+    assert not protocol.order(ORDER).browse
+
+
 @pytest.mark.parametrize(
     ("changed", "why"),
     [
@@ -593,6 +608,33 @@ async def test_a_run_the_recipe_gets_stuck_in_is_held_for_the_users_hand_on_its_
     assert pointer.did == [] and said[1:] == [told]
 
 
+async def test_a_profiles_browser_is_the_users_and_its_address_bar_the_first_of_its_fields():
+    """It's theirs from the start (``_browse``): a file's request ends nothing, nor does a host's
+    word; where its page's text fields are is told with its address bar first, 32 in all."""
+    said: list[dict] = []
+    one = Run(protocol.order({**ORDER, "browse": True}), 1, lambda m: said.append(m) or True)
+    one.browser.screen = pointer = Pointer()
+    left, top, _, _ = one.browser.desktop.window
+    one.browser.bar = [260, 48, 1400, 32]
+    one._stuck = {"how": "browse"}
+    following = asyncio.create_task(one._follow())
+    heard = one.browser.heard.put_nowait
+    the_file = {"url": "https://media.test/files/a/part1.rar", "method": "GET", "headers": []}
+    heard({"link": the_file})
+    heard({"ended": "limit", "text": "Wait 2 minutes", "seconds": 120})
+    heard({"fields": [[left + 5, top + 5 + i, 300, 30] for i in range(40)]})
+    for _ in range(500):
+        if said:
+            break
+        await asyncio.sleep(0.01)
+    (fields,) = said
+    assert fields["boxes"][:2] == [[260, 48, 1400, 32], [5, 5, 300, 30]]
+    assert len(fields["boxes"]) == 32 and not following.done()
+    await one.mouse(10, 20, True)
+    assert pointer.did[-1] == (left + 10, top + 20, True)
+    following.cancel()
+
+
 async def test_a_run_not_held_has_failed_as_its_recipe_gets_stuck():
     one, _, said = held(hold=False)
     one.browser.heard.put_nowait({"stuck": "nothing on this page was a step", "html": "<p>"})
@@ -1025,7 +1067,10 @@ def test_a_runs_extension_has_its_recipe_and_its_sockets(tmp_path):
     text = (tmp_path / "x/run.js").read_text()
     given = json.loads(text[text.index("{") : text.rindex("}") + 1])
     assert given["relay"] == "file:///run/a.sock" and given["driver"] == "file:///runs/1/driver"
-    assert given["recipe"] == recipe
+    assert given["recipe"] == recipe and given["taken"] is False
+    extension.write(tmp_path / "y", relay="/run/a.sock", driver="/d", recipe=recipe, taken=True)
+    text = (tmp_path / "y/run.js").read_text()
+    assert json.loads(text[text.index("{") : text.rindex("}") + 1])["taken"] is True
     manifest = json.loads((tmp_path / "x/manifest.json").read_text())
     named = {*manifest["background"]["scripts"], *manifest["content_scripts"][0]["js"]}
     assert named <= {path.name for path in (tmp_path / "x").iterdir()}

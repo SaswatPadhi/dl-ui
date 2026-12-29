@@ -56,14 +56,14 @@ dl-ui listens on `control.sock` in the folder they share, and the browser's cont
 
 | | |
 |---|---|
-| `hello` | First of all: `protocol` (1), `firefox` (162.0.2) and the day it was `built`; `curl`, how `curl_cffi` says hello as that Firefox does; `room`, how many browsers at once there's memory for; `problem`, why nothing works here (`null`: it does); `watch` (`true`), that it sends a run's screen as dl-ui asks (below: an image from before says nothing of it) |
+| `hello` | First of all: `protocol` (1), `firefox` (162.0.2) and the day it was `built`; `curl`, how `curl_cffi` says hello as that Firefox does; `room`, how many browsers at once there's memory for; `problem`, why nothing works here (`null`: it does); `watch` (`true`), that it sends a run's screen as dl-ui asks (below: an image from before says nothing of it); `browse` (`true`), that it opens a profile's browser (`run`, below) |
 | `opened` | The link is being opened, on this `desktop` |
 | `title` | What the page calls the file: `text` |
 | `pressed` | A `step` of the recipe is done: its name |
 | `wait` | The host's countdown began: `seconds`; `alone`: the user isn't needed after it either |
 | `captcha` | Its `picture` (PNG, base64), each time it changes, `width` by `height`; `typing`: it has a text field; `seconds` left to answer it, if the recipe has a limit. No `picture`: it's answered, or gone |
 | `stuck` | The recipe's stuck, and the run held for the user (`hold`): `why`, `page`, `picture` and `html`, as `failed` has them. Its browser waits for them till dl-ui ends it, on the pages they go to too; nothing of the recipe's is done from then on but what ends it: the file's request, or the host's `limit`, `gone` or `refused` |
-| `fields` | While it's held: where the page's text fields are on its window, as it's sent (below), each time that changes: `boxes`, each its x, y, width and height (32 at most). Those a tap reaches alone: in view, and not under anything else |
+| `fields` | While it's held: where the page's text fields are on its window, as it's sent (below), each time that changes: `boxes`, each its x, y, width and height (32 at most). Those a tap reaches alone: in view, and not under anything else. In a profile's browser (`browse`), Firefox's address bar first, from the start |
 | `ended` | `how`, below. Nothing's left of that browser by then |
 
 | `how` | |
@@ -79,7 +79,7 @@ dl-ui listens on `control.sock` in the folder they share, and the browser's cont
 
 | | |
 |---|---|
-| `run` | A new one: its name (`run`); `relay`, the name of its socket in the shared folder (SOCKS5, host names and all); `link`; `exit`, what's known of its profile's: `address`, `timezone`, and `trip`, the seconds there and back; the host's `recipe`; and with `hold` (`true`), stuck, it waits for the user (`stuck`) rather than failing |
+| `run` | A new one: its name (`run`); `relay`, the name of its socket in the shared folder (SOCKS5, host names and all); `link`; `exit`, what's known of its profile's: `address`, `timezone`, and `trip`, the seconds there and back; the host's `recipe`; and with `hold` (`true`), stuck, it waits for the user (`stuck`) rather than failing. With `browse` (`true`), a profile's browser, with neither `link` nor `recipe`: a blank page, the user's from the start (`mouse`, `wheel`, `key`, `type`) till dl-ui ends it; it says `opened`, then `fields` as they change; a file's request is stopped, as ever, and ends nothing |
 | `point` | The user's finger on the captcha's picture: `x`, `y`, and whether it's `down`. A tap is one that is, and one that isn't |
 | `write` | `text` they typed, into the field they tapped, in place of what's in it: 400 keys at most, ASCII's letters and Enter (`\n`) |
 | `mouse` | While it's held: the user's mouse, or finger, moved to `x`, `y` on its window, as it's sent (below), and whether its button's `down` |

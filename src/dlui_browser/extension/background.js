@@ -15,7 +15,7 @@ let ours = null; // the run's tab
 let files = []; // the addresses of files, as the recipe tells them
 let pages = null; // and of the host's pages
 let status = null; // the page's, as its host sent it
-let taken = false; // the recipe got stuck: the run's the user's from then on (its pages ask)
+let taken = RUN.taken; // the recipe got stuck, or there's none: the run's the user's (its pages ask)
 const sent = new Map(); // the headers of the pages asked for, by their requests
 const forms = new Map(); // and the fields sent with them, if any
 

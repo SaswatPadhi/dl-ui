@@ -63,6 +63,7 @@ class Browser:
         self.heard: asyncio.Queue[dict] = asyncio.Queue(1000)  # what its extension says
         self.jail: jail.Jail | None = None  # Firefox's
         self.screen: Screen | None = None
+        self.bar: list[int] | None = None  # where its address bar is, on its window (``browse``)
         self._processes: dict[str, asyncio.subprocess.Process] = {}
         self._extension: asyncio.Server | None = None
 
@@ -131,6 +132,9 @@ class Browser:
         )
         await self.screen.window(desktop, START)
         await debugger.install(str(debugging), folder / "extension", START)
+        if self.order.browse:  # (where a link is typed, for a phone's keyboard)
+            found = await asyncio.wait_for(debugger.bar(str(debugging)), START)
+            self.bar = protocol.within(found, desktop.window)
         debugging.unlink(missing_ok=True)  # (nobody finds it any more)
         said = await asyncio.wait_for(self.heard.get(), START)  # (its first word)
         if "broken" in said:
@@ -168,7 +172,7 @@ class Browser:
         told = self.desktop.settings(version()["firefox"])
         (folder / "home/profile/user.js").write_text(settings.user_js(told))
         sockets = {"relay": order.relay, "driver": f"{folder}/driver"}
-        extension.write(folder / "extension", recipe=order.recipe, **sockets)
+        extension.write(folder / "extension", recipe=order.recipe, taken=order.browse, **sockets)
 
     def _jail(
         self,

@@ -11,6 +11,10 @@ user's to take over: dl-ui is told how it is, as it would be of its failure, and
 till dl-ui ends it, for the user's hand, anywhere on its window (``mouse``, ``wheel``, ``key``,
 ``type``). Nothing of the recipe's is done from then on but what ends it: the file's request, or
 the host's word that there's none.
+
+A profile's browser (``browse``) is the user's from the start, at a blank page, till dl-ui ends
+it: no recipe, no file, nothing but where they go and what they type, Firefox's address bar
+among its text fields.
 """
 
 from __future__ import annotations
@@ -95,8 +99,12 @@ class Run:
         """How it ended, as dl-ui is told (docs/BROWSER.md)."""
         await self.browser.start()
         self._shown.set()
-        await self.browser.screen.open(self.order.link)
+        if self.order.link:
+            await self.browser.screen.open(self.order.link)
         self.say("opened", desktop=dataclasses.asdict(self.browser.desktop))
+        if self.order.browse:
+            self._stuck = {"how": "browse"}  # (the user's, from the start)
+            self._fields([])
         # (the last two end only by going wrong)
         parts = (self._follow(), self._show(), self.browser.broken())
         tasks = [asyncio.create_task(part) for part in parts]
@@ -161,17 +169,26 @@ class Run:
         """What the extension says while the run's held for the user, as they take it over: where
         the page's text fields are, and what ends it (how it ended, then)."""
         if "fields" in said:
-            boxes = protocol.boxes(said["fields"], self.browser.desktop.window)
-            self.say("fields", boxes=boxes)
+            self._fields(said["fields"])
         elif "page" in said:
             self._at(said["page"])
         elif "title" in said:
             self.say("title", text=protocol.words(said["title"], 300))
+        elif self.order.browse:  # (a file it'd save is stopped, as ever, but ends nothing)
+            return None
         elif "link" in said:
             return {"how": "link", "link": protocol.link(said["link"])}
         elif said.get("ended") in ("limit", "gone", "refused"):
             return self._told(said)
         return None
+
+    def _fields(self, given: object) -> None:
+        """Where the page's text fields are, on its window, as dl-ui's told: in a profile's
+        browser, its address bar first."""
+        boxes = protocol.boxes(given, self.browser.desktop.window)
+        if bar := self.browser.bar:
+            boxes = [bar, *boxes][:32]
+        self.say("fields", boxes=boxes)
 
     def _at(self, page: object) -> None:
         """At another page: nothing of the last one's is there any more."""
