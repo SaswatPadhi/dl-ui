@@ -1,5 +1,5 @@
 """Settings, in a browser: its duplicates (when files are copies), Auto's, Retries and File ends,
-each change saved at once."""
+each change saved at once; a right or middle click, which switches nothing."""
 
 from __future__ import annotations
 
@@ -291,6 +291,17 @@ def test_a_retries_menu_open_as_the_other_is_saved_stays_open(page):
     until(page, f'() => JSON.stringify(({shown})()) === \'["No limit","5 min"]\'')
     page.click('#retry-every [data-count="600"]')
     until(page, f'() => JSON.stringify(({shown})()) === \'["No limit","10 min"]\'')
+
+
+def test_a_right_or_middle_click_switches_nothing(page):
+    """A right click on a setting's switch, or on its label, is for the browser's menu alone, and a
+    middle one isn't a click either: the setting stays as it was (WebKit took them for clicks)."""
+    page.click('[data-bs-target="#settings-modal"]')
+    for button in ("right", "middle"):
+        page.click("label[for='pv-full']", button=button)
+        assert not page.is_checked("#pv-full"), button
+        page.click("#pv-full", button=button)
+        assert not page.is_checked("#pv-full"), button
 
 
 def test_an_image_with_no_smaller_picture_has_one_if_settings_says_so(browser):

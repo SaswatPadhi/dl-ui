@@ -1,7 +1,8 @@
 """The download folder's window, in a browser: what an empty folder shows, and one on its way; a
 folder listed again as it was; a row drawn again as it's held down, or after its box was ticked;
-the trash, its folders, and what goes back from it or for good; what Delete takes; the way back; a
-job's Undo elsewhere; answers that come once another window is shown."""
+a right or middle click, which ticks no box; the trash, its folders, and what goes back from it
+or for good; what Delete takes; the way back; a job's Undo elsewhere; answers that come once
+another window is shown."""
 
 from __future__ import annotations
 
@@ -480,6 +481,25 @@ def test_a_row_held_down_keeps_its_place_till_its_click(page, site):
     until(page, "() => document.querySelector('#viewer-name').textContent === 'b.txt'")
     page.keyboard.press("Escape")
     until(page, f"() => ({NAMES})().join() === 'a.txt,b.txt'")
+
+
+def test_a_right_or_middle_click_ticks_no_box(page, site):
+    """A right click on a file's row, or on its box, is for the browser's menu alone, and a middle
+    one isn't a click either: nothing's chosen (WebKit took them for clicks), and a click after
+    opens the file."""
+    (site.downloads / "a.txt").write_text("a")
+    (site.downloads / "b.txt").write_text("b")
+    page.click("#open-downloads")
+    until(page, f"() => ({NAMES})().join() === 'a.txt,b.txt'")
+    ticked = "() => document.querySelectorAll('#files-list input:checked').length"
+    for button in ("right", "middle"):
+        page.click("#files-list [title='a.txt']", button=button)
+        row = page.locator("#files-list .file-row", has=page.locator("[title='b.txt']"))
+        row.hover()
+        row.locator("input").click(button=button)
+        assert page.evaluate(ticked) == 0, button
+    page.click("#files-list [title='a.txt']")
+    until(page, "() => document.querySelector('#viewer-name').textContent === 'a.txt'")
 
 
 def test_a_box_ticked_by_hand_goes_with_the_choice(page, site):

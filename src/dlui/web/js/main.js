@@ -106,6 +106,13 @@ document.addEventListener("keydown", (ev) => {
 document.addEventListener("focusin", (ev) => {
   if (ev.target.closest?.("dialog")) ev.stopPropagation();
 }, true);
+// A right click is for the browser's menu alone, and a middle one isn't a click either. WebKit takes them for clicks
+// too, on a box or a switch or its label (a file's box ticked, a setting switched); the other browsers don't. (A link
+// or a field in a label is spared: a middle click opens the one, and pastes into the other.)
+document.addEventListener("auxclick", (ev) => {
+  const on = ev.target.closest?.("a, input, textarea, select, label"); // (the nearest)
+  if (ev.button <= 2 && on?.matches("label, input[type=checkbox], input[type=radio]")) ev.preventDefault();
+});
 
 const HANDLERS = {
   state(s) {
