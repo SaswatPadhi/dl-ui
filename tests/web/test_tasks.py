@@ -7,6 +7,7 @@ import contextlib
 import io
 import threading
 from dataclasses import replace
+from typing import Any
 
 import pytest
 
@@ -14,7 +15,7 @@ from dlui.media import thumbs
 from dlui.queue.dupes import copies
 from dlui.queue.dupes import folder as dupes_folder
 from tests.support.servers import scene
-from tests.web.conftest import DESKTOP, NOWHERE, finished_job, open_page, serve, until
+from tests.web.conftest import DESKTOP, NOWHERE, Hand, finished_job, open_page, serve, until
 
 BADGE = """() => { const badge = document.querySelector('#tasks-count');
   return badge.classList.contains('d-none') ? '' : badge.textContent; }"""
@@ -104,6 +105,12 @@ COUNTS = """() => [...document.querySelectorAll('#tasks-tree summary .task-meta'
   .filter((el) => el.checkVisibility())
   .map((el) => el.textContent.trim().replace(/\\s+/g, ' '))"""
 BEGAN = "2026-12-26T10:00:00+00:00"
+# The tasks shown, in their order, by their ids
+ORDER = """() => [...document.querySelectorAll('#tasks-tree .task-item')]
+  .map((el) => el.dataset.task)"""
+# The window in its place (as it opens, it slides down)
+SLID = """() => getComputedStyle(document.querySelector('#tasks-modal .modal-dialog'))
+  .transform === 'none'"""
 # What's asked to be stopped, but for what is
 NONE = dict.fromkeys(("profile", "site", "job", "kind", "task"))
 
@@ -381,6 +388,75 @@ def test_an_eye_for_each_kind_of_task(browser, width):
             assert stopped.pop() == asked and not stopped
         page.click("#tasks-show-all")
         assert page.evaluate(said) == "All 11 tasks" and not page.query_selector(".part")
+        page.context.close()
+        assert not page.errors
+
+
+@pytest.mark.parametrize("by", ["mouse", "finger"])
+def test_a_task_held_down_keeps_its_place_till_its_click(browser, by):
+    """As another's work turns out to have begun before it: the one held down (by a mouse, by a
+    finger) stays where it is till it's let go, and is stopped; then they're in their order."""
+    a = "a"
+    first = {"id": a, "what": "a.jpg", "began": BEGAN}
+    then = {"id": "b", "what": "b.jpg", "began": None}
+    looks = []
+
+    def answer(route: Any) -> None:
+        looks.append(1)
+        group = {"kind": "pictures", "tasks": [first, then], "waiting": 0}
+        route.fulfill(json=[{"profile": "direct", "jobs": [{"id": "done00", "groups": [group]}]}])
+
+    with serve(finished=1) as site:
+        page = open_page(browser, site.url, DESKTOP, has_touch=by == "finger")
+        hand = Hand(page) if by == "finger" else None
+        page.route("**/api/tasks", answer)
+        page.route("**/api/tasks/stop", lambda route: route.fulfill(json=[]))
+        page.click("[data-bs-target='#tasks-modal']")
+        until(page, f"() => ({ORDER})().join() === 'a,b'")
+        stop = ".task-item[data-task=a] > .task-stop"
+        page.locator(stop).wait_for()
+        until(page, SLID)
+        if hand:
+            hand.down(stop)
+        else:
+            box = page.locator(stop).bounding_box()
+            page.mouse.move(box["x"] + box["width"] / 2, box["y"] + box["height"] / 2)
+            page.mouse.down()
+        then["began"] = "2026-12-26T09:00:00+00:00"  # (before the other's)
+        till = len(looks) + 2
+        while len(looks) < till:
+            page.wait_for_timeout(50)
+        page.wait_for_timeout(100)  # (drawn, were it to be)
+        assert page.evaluate(ORDER) == ["a", "b"]
+        with page.expect_request("**/api/tasks/stop") as asked:
+            if hand:
+                hand.up()
+            else:
+                page.mouse.up()
+        assert asked.value.post_data_json == NONE | {"job": "done00", "kind": "pictures", "task": a}
+        until(page, f"() => ({ORDER})().join() === 'b,a'")
+        page.context.close()
+        assert not page.errors
+
+
+def test_a_right_click_holds_no_task_where_it_is(browser):
+    """(It's for the browser's menu, not a click.)"""
+    first = {"id": "a", "what": "a.jpg", "began": BEGAN}
+    then = {"id": "b", "what": "b.jpg", "began": None}
+
+    def answer(route: Any) -> None:
+        group = {"kind": "pictures", "tasks": [first, then], "waiting": 0}
+        route.fulfill(json=[{"profile": "direct", "jobs": [{"id": "done00", "groups": [group]}]}])
+
+    with serve(finished=1) as site:
+        page = open_page(browser, site.url, DESKTOP)
+        page.route("**/api/tasks", answer)
+        page.click("[data-bs-target='#tasks-modal']")
+        until(page, f"() => ({ORDER})().join() === 'a,b'")
+        until(page, SLID)
+        page.click(".task-item[data-task=a] .task-name", button="right")
+        then["began"] = "2026-12-26T09:00:00+00:00"  # (before the other's)
+        until(page, f"() => ({ORDER})().join() === 'b,a'")
         page.context.close()
         assert not page.errors
 

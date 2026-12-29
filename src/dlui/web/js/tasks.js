@@ -9,10 +9,11 @@
 // it, or shows it again (remembered), as the file picker's do its files.
 
 import { on, profile, proxyBadge, siteBadge, state, toolBadge, toolName, UNTITLED } from "./state.js";
-import { $, api, byName, compact, duration, esc, storage, toast } from "./util.js";
+import { $, api, byName, compact, duration, esc, hold, storage, toast } from "./util.js";
 
 const modalEl = $("#tasks-modal");
 const tree = $("#tasks-tree");
+const holding = hold(tree);
 const folds = $("#tasks-folds");
 // Each kind of work, in their order: its name and its icon; and whether its tasks are each a file's (they say
 // which), rather than a download's
@@ -336,7 +337,7 @@ async function look() {
     const now = await api("/tasks");
     if (!open || mine !== looks) return;
     last = now;
-    render();
+    holding.later(render); // (what's pressed stays where it is till it's had its click)
     failing = false;
   } catch (e) {
     if (!open || mine !== looks) return;

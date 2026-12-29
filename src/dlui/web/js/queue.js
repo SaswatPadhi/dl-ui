@@ -18,10 +18,11 @@ import {
   ACTIVE, came, emit, on, profile, proxyBadge, sortedJobs, state, toolName, UNTITLED,
 } from "./state.js";
 import {
-  $, api, bytes, compact, copyText, esc, storage, toast,
+  $, api, bytes, compact, copyText, esc, hold, storage, toast,
 } from "./util.js";
 
 const list = $("#jobs");
+const holding = hold(list); // (a card pressed stays where it is till it's had its click)
 let showHidden = storage.get("dlui.queue.showHidden", false); // hidden jobs shown too (the eye above, open)
 /** Whether a job is in the queue: in its profile's tab. */
 const inQueue = (job) => showHidden || !job.hidden;
@@ -321,7 +322,7 @@ function soon(what) {
 function catchUp() {
   const what = due;
   due = 0;
-  if (what & ORDER) reorder(); // (the header too)
+  if (what & ORDER) holding.later(reorder); // (the header too)
   else if (what & HEADER) renderHeader(); // (the totals too)
   else if (what & TOTALS) renderTotals();
 }

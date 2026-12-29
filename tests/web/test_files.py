@@ -459,6 +459,29 @@ def test_a_folder_held_down_as_its_row_is_drawn_again_opens(browser):
         until(page, f"(name) => ({HERE})() === name", "g")
 
 
+def test_a_row_held_down_keeps_its_place_till_its_click(page, site):
+    """By size, as another grows past it: the one held down stays where it is till it's let go, and
+    opens; then they're in their order."""
+    (site.downloads / "a.txt").write_text("a")
+    (site.downloads / "b.txt").write_text("bbbbb")
+    page.click("#open-downloads")
+    page.click("#files-sort [data-sort=size]")
+    until(page, f"() => ({NAMES})().join() === 'b.txt,a.txt'")  # (the largest first)
+    box = page.locator("#files-list [title='b.txt']").bounding_box()
+    page.mouse.move(box["x"] + box["width"] / 2, box["y"] + box["height"] / 2)
+    page.mouse.down()
+    (site.downloads / "a.txt").write_text("a" * 9)
+    for _ in range(2):  # (listed again since: the second asked for after it grew)
+        with page.expect_response(lambda answer: "/api/files?" in answer.url):
+            pass
+    page.wait_for_timeout(100)  # (drawn, were it to be)
+    assert page.evaluate(NAMES) == ["b.txt", "a.txt"]
+    page.mouse.up()
+    until(page, "() => document.querySelector('#viewer-name').textContent === 'b.txt'")
+    page.keyboard.press("Escape")
+    until(page, f"() => ({NAMES})().join() === 'a.txt,b.txt'")
+
+
 def test_a_box_ticked_by_hand_goes_with_the_choice(page, site):
     """Ticked, then nothing chosen by Esc: unticked, its row drawn again in its place."""
     for name in ("a.txt", "b.txt"):

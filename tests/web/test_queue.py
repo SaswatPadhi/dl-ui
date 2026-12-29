@@ -205,6 +205,24 @@ def test_the_filter_stays_under_the_finger(browser):
         assert not page.errors
 
 
+def test_a_card_held_down_keeps_its_place_till_its_click(page):
+    """A download added on top as a card's button is held down: that card stays where it is till
+    the button's let go, and does what it does; then the new one's on top."""
+    first = paused(page, 0, "direct")
+    resume = f".job[data-id='{first}'] [data-action=resume]"
+    box = page.locator(resume).bounding_box()
+    page.mouse.move(box["x"] + box["width"] / 2, box["y"] + box["height"] / 2)
+    page.mouse.down()
+    body = {"url": NOWHERE.format(1), "tool": "curl", "proxy": "direct", "paused": True}
+    then = page.evaluate(SEND, ["POST", "jobs", body])[0]["id"]
+    until(page, DRAWN, then)  # (were it to be)
+    assert page.locator(resume).bounding_box() == box
+    page.mouse.up()
+    status = "async (id) => (await (await fetch(`api/jobs/${id}`)).json()).status"
+    until(page, f"async () => await ({status})('{first}') !== 'paused'")
+    until(page, f"() => ({CARDS})()[0] === '{then}'")
+
+
 def test_the_tabs_go_by_the_arrows_and_scroll(browser, base):
     """From keys, the arrows open the next tab, around the ends, and Home and End the first and the
     last; where there are more than fit (a phone's screen), the open one's scrolled to."""

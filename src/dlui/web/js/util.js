@@ -301,3 +301,21 @@ export function debounce(fn, ms) {
   let timer;
   return (...args) => { clearTimeout(timer); timer = setTimeout(() => fn(...args), ms); };
 }
+
+/** A press (a mouse button, a finger) on ``el``, till the click it makes has come, or it's taken for a scroll:
+ * meanwhile ``later(draw)`` waits, and the last of what waited is drawn after that click's own handlers (theirs, at
+ * once). So what's pressed isn't moved from under it (a list sorted anew as more is known, say). */
+export function hold(el) {
+  let held = false, due = null;
+  const free = () => {
+    if (!held) return;
+    held = false;
+    const draw = due;
+    due = null;
+    if (draw) setTimeout(draw);
+  };
+  el.addEventListener("pointerdown", (ev) => { held ||= ev.button === 0; }, true); // (not a right click's menu)
+  addEventListener("click", free, true);
+  addEventListener("pointercancel", free, true);
+  return { later(draw) { if (held) due = draw; else draw(); }, get held() { return held; } };
+}

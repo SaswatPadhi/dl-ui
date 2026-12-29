@@ -1,11 +1,12 @@
 """The page under a finger, as a browser takes one: a file held, a swipe (across videos, or in the
-viewer), a scroll begun on either; and the browser's own Back, with a choice not saved."""
+viewer), a scroll begun on either, and the list sorted anew under it; and the browser's own Back,
+with a choice not saved."""
 
 from __future__ import annotations
 
 from dlui.downloaders import Item
 from tests.support.servers import picture
-from tests.web.conftest import NAMES, PHONE, Hand, gallery, open_page, serve, until
+from tests.web.conftest import DESKTOP, NAMES, PHONE, Hand, gallery, open_page, serve, until
 from tests.web.test_job_files import CARD, SAVE, row, with_clips
 
 # (no fading in or out: a window that's on its way takes no Back, nor ✕)
@@ -36,6 +37,26 @@ def test_a_file_held_is_chosen(browser):
         assert page.evaluate(SCROLLED) > 100
         assert page.evaluate(CHOSEN) == ["a", "02.txt", "04.txt"]
         assert "a" in page.evaluate(NAMES) and not page.query_selector("dialog[open]")
+        page.context.close()
+        assert not page.errors
+
+
+def test_a_list_scrolled_by_a_finger_is_sorted_anew_under_it(browser):
+    """A finger that scrolls the list holds none of it where it is (as a finger that taps does,
+    till its tap): a file grown past the others meanwhile is sorted first, the finger still down."""
+    with serve() as site:
+        for n in range(40):
+            (site.downloads / f"{n:02d}.txt").write_text("x" * (n + 1))
+        page = open_page(browser, site.url, DESKTOP, **TOUCH)
+        hand = Hand(page)
+        page.tap("#open-downloads")
+        page.tap("#files-sort [data-sort=size]")
+        until(page, f"() => ({NAMES})()[0] === '39.txt'")  # (the largest first)
+        hand.down(f"{row('30.txt')} .name-clamp")
+        hand.move(0, -250)
+        (site.downloads / "00.txt").write_text("x" * 99)
+        until(page, f"() => ({NAMES})()[0] === '00.txt'")
+        hand.up()
         page.context.close()
         assert not page.errors
 

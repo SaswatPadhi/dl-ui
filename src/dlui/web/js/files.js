@@ -23,12 +23,13 @@ import { clipPlayer, dotsOf } from "./clips.js";
 import { dupesButton } from "./layers.js";
 import { state } from "./state.js";
 import { tileList } from "./tiles.js";
-import { $, byName, bytes, day, deletes, duration, esc, storage } from "./util.js";
+import { $, byName, bytes, day, deletes, duration, esc, hold, storage } from "./util.js";
 import { closeViewer, openViewer } from "./viewer.js";
 
 export const modalEl = $("#files-modal");
 export const modal = new bootstrap.Modal(modalEl);
 export const list = $("#files-list");
+const holding = hold(list); // (its rows keep their places till what's pressed has had its click)
 const orderEls = [...modalEl.querySelectorAll(".files-order")]; // their buttons, one for each key (each kind's own)
 const narrow = matchMedia("(max-width: 575.98px)").matches;
 // A key chosen anew starts the way most wanted: names A to Z, the largest, newest, longest first, and
@@ -275,6 +276,7 @@ export class Files {
    * folder). */
   render(top = false) {
     if (!this.shown) return;
+    if (holding.held) return this.owe(top);
     if (!clips.tile() || list.contains(clips.tile())) clips.stop(); // (a file's own window's play on)
     this.drawn = this.wanted();
     this.extra = this.gather();
@@ -286,6 +288,16 @@ export class Files {
     this.showOrder();
     this.filter();
     this.summarize();
+  }
+
+  /** Drawn anew once a press on the list is over (``hold``): from the ``top``, if that was asked for meanwhile. */
+  owe(top) {
+    this.owedTop ||= top;
+    holding.later(() => {
+      const from = this.owedTop;
+      this.owedTop = false;
+      this.render(from);
+    });
   }
 
   /** Redraw the files (and folders) that changed, where they are (those numbered ``only``, if given). */
