@@ -1,7 +1,7 @@
 """The download folder's window, in a browser: what an empty folder shows, and one on its way; a
-folder listed again as it was; the trash, its folders, and what goes back from it or for good; what
-Delete takes; the way back; a job's Undo elsewhere; answers that come once another window is
-shown."""
+folder listed again as it was; a row drawn again as it's held down, or after its box was ticked;
+the trash, its folders, and what goes back from it or for good; what Delete takes; the way back; a
+job's Undo elsewhere; answers that come once another window is shown."""
 
 from __future__ import annotations
 
@@ -429,6 +429,47 @@ def test_what_is_chosen_in_the_trash_goes_back_or_for_good(browser):
         assert [p.name for p in site.downloads.rglob("*.txt")] == ["a.txt"]
         page.context.close()
         assert not page.errors
+
+
+def test_a_folder_held_down_as_its_row_is_drawn_again_opens(browser):
+    """Pressed, then drawn again before it's let go of (its size has come): it opens, as ever.
+    (Its row was drawn anew, and the click went nowhere.)"""
+    with serve(files=["g/a.txt"]) as site:
+        page = open_page(browser, site.url, DESKTOP)
+        later = []
+
+        def first_alone(route):  # (the folder's size isn't known yet: those after it, held)
+            later.append(route)
+            if len(later) == 1:
+                route.continue_()
+
+        page.route("**/api/files?*", first_alone)
+        page.click("#open-downloads")
+        meta = "document.querySelector('#files-list [data-open] .meta')?.textContent"
+        until(page, FADED_IN)
+        until(page, f"() => {meta} !== undefined")
+        box = page.locator("#files-list [data-open] .name-clamp").bounding_box()
+        page.mouse.move(box["x"] + box["width"] / 2, box["y"] + box["height"] / 2)
+        page.mouse.down()
+        page.unroute("**/api/files?*")
+        for route in later[1:]:
+            route.continue_()
+        until(page, f"() => {meta}.startsWith('1 file')")
+        page.mouse.up()
+        until(page, f"(name) => ({HERE})() === name", "g")
+
+
+def test_a_box_ticked_by_hand_goes_with_the_choice(page, site):
+    """Ticked, then nothing chosen by Esc: unticked, its row drawn again in its place."""
+    for name in ("a.txt", "b.txt"):
+        (site.downloads / name).write_text(name)
+    page.click("#open-downloads")
+    until(page, f"() => ({NAMES})().length === 2")
+    box = "#files-list [data-idx]:has([title='a.txt']) input"
+    page.check(box)
+    page.keyboard.press("Escape")
+    until(page, f"() => !document.querySelector({box!r}).checked")
+    assert page.is_visible("#files-modal")
 
 
 def test_back_and_backspace_go_the_way_there_again(browser):

@@ -26,6 +26,26 @@ const SAFARI = navigator.vendor.startsWith("Apple");
 const SETTLING = 500; // ms: a file come back to is held where it was for so long, and so many frames
 const SETTLED = 12; // (a slow phone's), at least (show)
 
+/** Whether two nodes are of one shape: the same elements and text, in the same places. */
+function alike(a, b) {
+  if (a.nodeName !== b.nodeName || a.childNodes.length !== b.childNodes.length) return false;
+  for (let n = 0; n < a.childNodes.length; n++) if (!alike(a.childNodes[n], b.childNodes[n])) return false;
+  return true;
+}
+
+/** ``a`` made as ``b`` is (of its shape), its elements kept: its text, its attributes, and a box's state as
+ * drawn (not as it was ticked by hand). */
+function become(a, b) {
+  if (a.nodeType !== Node.ELEMENT_NODE) {
+    if (a.nodeValue !== b.nodeValue) a.nodeValue = b.nodeValue;
+    return;
+  }
+  for (const { name } of [...a.attributes]) if (!b.hasAttribute(name)) a.removeAttribute(name);
+  for (const { name, value } of b.attributes) if (a.getAttribute(name) !== value) a.setAttribute(name, value);
+  if (a.tagName === "INPUT") Object.assign(a, { checked: b.checked, indeterminate: false });
+  for (let n = 0; n < a.childNodes.length; n++) become(a.childNodes[n], b.childNodes[n]);
+}
+
 /** Shows files in ``list``. ``files``, what it shows, says: ``entry(idx)``, a file by its number;
  * ``draw(it)``, its markup; ``picture(it)``, its picture's address, if it has one; ``ahead()``, how many
  * files' pictures load ahead; ``hides(it)``, whether it's hidden: [by an eye, or by that or for having no
@@ -353,12 +373,17 @@ export function tileList(list, files) {
       const box = document.createElement("template");
       box.innerHTML = html;
       const fresh = box.content.firstElementChild;
+      looked = null; // (its picture, if it's still to load)
+      if (alike(el, fresh)) { // (as its size comes, say: its elements kept, so that a click held on it isn't lost)
+        become(el, fresh);
+        some(el);
+        continue;
+      }
       const focusedInput = el.querySelector("input") === document.activeElement;
       const focusedRow = !focusedInput && el.contains(document.activeElement);
       el.replaceWith(fresh);
       some(fresh);
       tiles.set(idx, fresh);
-      looked = null; // (its picture, if it's still to load)
       if (focusedInput) document.getElementById(`file-${idx}`)?.focus({ preventScroll: true });
       else if (focusedRow) fresh.focus({ preventScroll: true });
     }
