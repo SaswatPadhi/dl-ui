@@ -6,6 +6,7 @@
 
 import { ask } from "./ask.js";
 import { setOption, toolDefaults } from "./form.js";
+import { flag, took } from "./live.js";
 import { inSettings, valueOf } from "./options.js";
 import { atOnce, on, proxyBadge, state, toolBadge } from "./state.js";
 import { $, api, byName, clock, copyText, esc, toast } from "./util.js";
@@ -17,15 +18,8 @@ let picked = false; // a color or icon picked for the profile being added
 const tested = new Map(); // profile id -> its last test's result, shown again as the list is redrawn
 const testing = new Set(); // profile ids currently running a proxy test
 
-/** Emoji flag for a two-letter country code, e.g. "DE". */
-const flag = (code) => (/^[A-Z]{2}$/i.test(code || "")
-  ? String.fromCodePoint(...[...code.toUpperCase()].map((c) => 0x1f1a5 + c.charCodeAt(0))) : "");
-
 /** A proxy URL that wraps after its scheme and its credentials, where it must wrap. */
 const breakable = (url) => esc(url).replace("://", "://<wbr>").replace("@", "@<wbr>");
-
-/** "320 ms", or "1.4 s". */
-const took = (s) => (s < 1 ? `${Math.max(1, Math.round(s * 1000))} ms` : `${s.toFixed(1)} s`);
 
 function testResult(r) {
   if (!r.ok) return `<span class="text-danger"><i class="bi bi-x-circle"></i> ${esc(r.error || "Failed")}</span>`;
