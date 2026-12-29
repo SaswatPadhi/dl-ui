@@ -4,6 +4,8 @@ nothing's kept, nor asked, once no page wants to know."""
 
 from __future__ import annotations
 
+import socket
+
 from dlui.queue import liveness
 from tests.conftest import wait_until
 from tests.support.servers import FAKE_HOST, GEO
@@ -53,3 +55,21 @@ def test_each_profile_is_asked_while_a_page_wants_to_know(
     clock.now += liveness.WANTED + 1
     wait_until(task.done)
     assert client.app.state.services.manager.live.found == {}
+
+
+def test_one_that_goes_to_another_proxy_is_asked_there_at_once(
+    client, file_server, socks_proxy, settings, monkeypatch
+):
+    """Not a while after the old one has answered, whose answer isn't its."""
+    monkeypatch.setattr(liveness, "time", Clock())
+    monkeypatch.setattr(liveness, "LOOK", 0.01)
+    settings.proxy_test_url = file_server.url("/ip", host=FAKE_HOST)
+    with socket.create_server(("127.0.0.1", 0)) as silent:  # (it never answers)
+        silent.settimeout(10)
+        body = {"name": "Away", "url": f"socks5h://127.0.0.1:{silent.getsockname()[1]}"}
+        assert client.post("/api/proxies", json=body).status_code == 201
+        client.post("/api/proxies/live")
+        with silent.accept()[0]:
+            body["url"] = socks_proxy.url("socks5h")
+            assert client.put("/api/proxies/away", json=body).status_code == 200
+            wait_until(lambda: client.post("/api/proxies/live").json().get("away", {}).get("ok"))

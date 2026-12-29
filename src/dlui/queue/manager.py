@@ -782,12 +782,14 @@ class JobManager:
         for run in self.active.values():
             if run.job.proxy_id == old.id:
                 run.restart()
-        for job_id in {*self.listings.under_way, *self.titles.under_way, *self.pictures.jobs()}:
+        doing = {*self.listings.under_way, *self.titles.under_way}
+        for job_id in doing | self.pictures.jobs() | self.insides.jobs():
             job = await self.store.get_job(job_id)
             if job and job.proxy_id == old.id:
                 listing, naming = job_id in self.listings.under_way, job_id in self.titles.under_way
                 self.listings.stop(job_id)
                 self.titles.stop(job_id)
+                self.insides.anew(job_id)
                 if listing:
                     self.listings.start(job)
                 if naming:

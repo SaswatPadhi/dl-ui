@@ -171,12 +171,7 @@ class Pictures:
         tool = self.registry.find(job.tool)
         if not item or not (item.thumb or item.done or (tool and tool.previews(item))):
             raise JobError("No picture of this file", 404)
-        while True:
-            gen = self._profile_gen.get(job.proxy_id, 0)
-            _, ctx = await self.commands.context(job)
-            if self._profile_gen.get(job.proxy_id, 0) == gen:
-                break
-            job = await self.manager.get_job(job_id)
+        job, ctx = await self._context(job)
         turn = self._turns_of(job_id, PICTURES)(lambda: rank)  # (before those prefetched)
         if not (path := await self._picture(job, tool, ctx, item, turn)):
             raise JobError("Couldn't get a picture of this file", 404)
@@ -396,7 +391,7 @@ class Pictures:
         tool = self.registry.find(job.tool)
         if not (tool and (about.picture(item.name) or tool.previews(item))):
             return {}
-        _, ctx = await self.commands.context(job)
+        job, ctx = await self._context(job)
         return await self._learn(job, tool, ctx, item, first=True) or {}
 
     def _known_path(self, job: Job, item: Item) -> Path:
@@ -602,12 +597,7 @@ class Pictures:
         if not (item and tool and tool.previews(item)) or previews.spared(tool.quota, item.done):
             raise JobError("No preview of this file", 404)
         self._shown = job_id, idx
-        while True:
-            gen = self._profile_gen.get(job.proxy_id, 0)
-            _, ctx = await self.commands.context(job)
-            if self._profile_gen.get(job.proxy_id, 0) == gen:
-                break
-            job = await self.manager.get_job(job_id)
+        job, ctx = await self._context(job)
         try:
             with self.viewing(job.proxy_id):  # (ahead of time: after it)
                 path = await self._clip(job, tool, ctx, item, n, shown=True)
@@ -986,15 +976,24 @@ class Pictures:
 
     def moved(self, profile: str) -> None:
         """A profile goes to another proxy now: what's asked for as a job's context is made
-        (thumbnail, preview) gets one of the new."""
+        (``_context``) gets one of the new."""
         self._profile_gen[profile] = self._profile_gen.get(profile, 0) + 1
 
+    async def _context(self, job: Job) -> tuple[Job, RunContext]:
+        """A job and its context, for what its window asks for: by its profile's proxy as that is
+        once it's made."""
+        while True:
+            gen = self._profile_gen.get(job.proxy_id, 0)
+            _, ctx = await self.commands.context(job)
+            if self._profile_gen.get(job.proxy_id, 0) == gen:
+                return job, ctx
+            job = await self.manager.get_job(job.id)
+
     def jobs(self) -> set[str]:
-        """The jobs with pictures or clips on their way, or videos found."""
+        """The jobs with pictures or clips on their way (or looked at), or videos found."""
         return {
             *(path.parent.parent.name for path in fetching()),
-            *(key[0] for key in self._clips),
-            *(key[0] for key in self._sources),
+            *(key[0] for key in (*self._clips, *self._learning, *self._sources)),
         }
 
     def cutting(self) -> list[asyncio.Task]:

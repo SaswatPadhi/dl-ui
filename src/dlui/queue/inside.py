@@ -154,11 +154,22 @@ class Insides:
                 self._found.popitem(last=False)
         self._found.move_to_end((job_id, idx))
         key = (job_id, found.key)
-        if kept := self._open.get(key):
-            self._open.move_to_end(key)
-            return kept
+        while not (opened := self._open.get(key)):
+            try:  # (fetched on, for another asking, if this one goes)
+                self._open[key] = await asyncio.shield(self._opening_of(key, found))
+            except asyncio.CancelledError:
+                if (me := asyncio.current_task()) and me.cancelling():
+                    raise
+                await self.manager.get_job(job_id)  # (gone, or fetched anew: ``anew``)
+        self._open.move_to_end(key)
+        while len(self._open) > _KEPT:
+            self._open.popitem(last=False)
+        return opened
+
+    def _opening_of(self, key: tuple[str, str], found: _Set) -> asyncio.Task[Opened]:
+        """An archive's list on its way: begun now, if it isn't."""
         if not (task := self._opening.get(key)):
-            task = self._opening[key] = asyncio.create_task(self._looked(job_id, found))
+            task = self._opening[key] = asyncio.create_task(self._looked(key[0], found))
 
             def done(task: asyncio.Task[Opened]) -> None:
                 self._opening.pop(key, None)
@@ -166,12 +177,17 @@ class Insides:
                     task.exception()  # (said to whoever asked; or, gone meanwhile, to no one)
 
             task.add_done_callback(done)
-        opened = await asyncio.shield(task)  # (fetched on, for another asking, if this one goes)
-        self._open[key] = opened
-        self._open.move_to_end(key)
-        while len(self._open) > _KEPT:
-            self._open.popitem(last=False)
-        return opened
+        return task
+
+    def jobs(self) -> set[str]:
+        """The jobs with an archive's list on its way."""
+        return {job_id for job_id, _ in self._opening}
+
+    def anew(self, job_id: str) -> None:
+        """A job's profile goes to another proxy now: what's on its way starts over that way, for
+        whoever waits for it."""
+        for key in [key for key in self._opening if key[0] == job_id]:
+            self._opening[key].cancel()
 
     def forget(self, job_id: str) -> None:
         """A job is gone: what was kept of its archives in memory too, and what was on its way."""
@@ -179,8 +195,7 @@ class Insides:
             del self._open[key]
         for file in [file for file in self._found if file[0] == job_id]:
             del self._found[file]
-        for key in [key for key in self._opening if key[0] == job_id]:
-            self._opening[key].cancel()
+        self.anew(job_id)
 
     async def stop(self) -> None:
         tasks = list(self._opening.values())

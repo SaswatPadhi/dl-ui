@@ -11,6 +11,7 @@ import random
 import shutil
 import struct
 import tarfile
+import threading
 import zipfile
 from pathlib import Path
 
@@ -21,7 +22,10 @@ from dlui.media import ends, lists, unpack
 from dlui.media.unpack import Files
 from dlui.queue.inside import HEAD
 from dlui.store import Job
+from tests.conftest import wait_until
 from tests.support.archives import _Rar5, pack, rar, spanned
+from tests.support.servers import FAKE_HOST, Socks5Proxy
+from tests.test_about import SAID, exif, saved
 
 SEVEN = pytest.mark.skipif(not shutil.which("7zz"), reason="7-Zip isn't installed")
 RANDOM = random.Random(7)
@@ -232,10 +236,11 @@ def test_a_broken_list_says_so_and_reads_nothing_past_it(tmp_path, seed):
 # --- fetched, through the API -------------------------------------------------------------------
 
 
-def seeded(client, *items: Item, tool: str = "opendir", job_id: str = "inside0") -> str:
+def seeded(client, *items: Item, tool: str = "opendir", job_id: str = "inside0", **more) -> str:
     """A paused download (an open directory's), its files listed (``items``), none downloaded."""
     store = client.app.state.services.manager.store
-    job = Job(job_id, "http://127.0.0.1/given/", tool, tool, status="paused", title="given")
+    more |= {"status": "paused", "title": "given"}
+    job = Job(job_id, "http://127.0.0.1/given/", tool, tool, **more)
     job.listing = {"state": "ready", "looked_up": True}
     client.portal.call(store.add_job, job)
     client.portal.call(store.save_items, job.id, list(items))
@@ -336,6 +341,41 @@ def test_any_volume_tapped_is_the_same_archive(client, file_server, tmp_path, ki
     assert answers[0]["archive"] == {"name": first}
     if kind == "zip volumes":  # (its list in its last alone)
         assert all(not asked(file_server, part.name) for part in parts[:-1])
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("what", ["inside", "about"])
+def test_what_comes_as_its_profile_goes_to_another_proxy(client, file_server, what):
+    """An archive's list, or what a picture says of itself: no more of it comes the old way. The
+    list is fetched anew, for who asked for it; the picture's looked at as it's asked for again."""
+    zipped = io.BytesIO()
+    with zipfile.ZipFile(zipped, "w") as made:
+        made.writestr("a.txt", b"hello")
+    data = zipped.getvalue() if what == "inside" else saved("JPEG", exif=exif())
+    file_server.given["/given/x"] = data
+    url = file_server.url("/given/x?hold=1", host=FAKE_HOST)
+    item = Item("x", "x.zip" if what == "inside" else "x.jpg", size=len(data), url=url)
+    with Socks5Proxy() as old, Socks5Proxy() as new:
+        body = {"name": "Away", "url": old.url()}
+        away = client.post("/api/proxies", json=body).json()["id"]
+        job = seeded(client, item, tool="gallerydl", proxy_id=away)
+        got = []
+
+        def ask() -> None:
+            got.append(client.get(f"/api/jobs/{job}/items/0/{what}"))
+
+        asking = threading.Thread(target=ask)
+        asking.start()
+        wait_until(lambda: old.connections)
+        moved = client.put(f"/api/proxies/{away}", json=body | {"url": new.url()})
+        assert moved.status_code == 200, moved.text
+        file_server.held.set()
+        asking.join(30)
+        if what == "about":
+            ask()
+        assert got[-1].status_code == 200 and new.connections
+        said = got[-1].json()
+        assert names(said) == ["a.txt"] if what == "inside" else said == SAID
 
 
 @pytest.mark.integration

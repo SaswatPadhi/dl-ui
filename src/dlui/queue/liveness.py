@@ -40,21 +40,23 @@ class Liveness:
 
     async def _keep(self) -> None:
         """Each profile asked, again and again, while a page wants to know."""
-        asking: dict[str, asyncio.Task[None]] = {}
-        due: dict[str, float] = {}
+        asking: dict[tuple[str, str | None], asyncio.Task[None]] = {}  # (each, at its proxy)
+        due: dict[tuple[str, str | None], float] = {}
         try:
             while time.monotonic() < self._until:
-                urls = {DIRECT_ID: None}
+                urls: dict[str, str | None] = {DIRECT_ID: None}
                 urls |= {p.id: p.url for p in await self.manager.store.list_proxies()}
                 for gone in self.found.keys() - urls.keys():
                     del self.found[gone]
-                for profile_id, task in list(asking.items()):
+                for one, task in list(asking.items()):
                     if task.done():
-                        del asking[profile_id]
-                        due[profile_id] = time.monotonic() + AGAIN
-                for profile_id, url in urls.items():
-                    if profile_id not in asking and due.get(profile_id, 0) <= time.monotonic():
-                        asking[profile_id] = asyncio.create_task(self._ask(profile_id, url))
+                        due[one] = time.monotonic() + AGAIN
+                    if task.done() or one not in urls.items():  # (it's elsewhere now, or gone)
+                        task.cancel()
+                        del asking[one]
+                for one in urls.items():
+                    if one not in asking and due.get(one, 0) <= time.monotonic():
+                        asking[one] = asyncio.create_task(self._ask(*one))
                 await asyncio.sleep(LOOK)
         finally:
             for task in asking.values():
