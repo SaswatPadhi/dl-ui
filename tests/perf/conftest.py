@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import itertools
 import json
 import os
 import random
@@ -18,11 +19,13 @@ import socket
 import subprocess
 import sys
 import time
+import zipfile
 from collections.abc import Callable, Iterator
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, NamedTuple
+from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
 import pytest
@@ -32,15 +35,19 @@ from dlui.config import Settings
 from dlui.db import Database
 from dlui.disk.peeks import key_of
 from dlui.downloaders import Item
+from dlui.proxies import DIRECT_ID, ProxyProfile
 from dlui.store import Job, Store, now
 from tests.web.conftest import browser  # noqa: F401  (its fixture)
 
 SETS = 3000  # of two to four pictures alike, some of the same bytes
 SAME = 2000  # files that are all one picture (a site's, for those it removed)
 NOTES = 5000  # files in one folder
+INSIDE = 20_000  # files in a zip
 GALLERIES = 200  # paused, each with the same names: 01.jpg to 40.jpg
 BIG = 10_000  # files of one more
-FINISHED = 300  # downloads
+FINISHED = 799  # downloads: with those two, a thousand
+PROFILES = [DIRECT_ID, "far1", "far2", "far3", "far4"]  # each with as many of them, in its tab
+PER_TAB = (GALLERIES + 1 + FINISHED) // len(PROFILES)
 BIG_ID = "big0000000"
 TRIES = 3
 
@@ -134,9 +141,16 @@ def library(tmp_path_factory: Any) -> Library:
     (made.downloads / "notes").mkdir()
     for n in range(NOTES):
         (made.downloads / "notes" / f"note {n:05d}.txt").write_text("x")
+    (made.downloads / "archives").mkdir()
+    with zipfile.ZipFile(made.downloads / "archives" / "big.zip", "w") as packed:
+        for n in range(INSIDE):
+            packed.writestr(f"file {n:05d}.txt", "x")
+
+    through = itertools.cycle(PROFILES)  # (the big one first: through Direct, opened first)
 
     def job(id: str, title: str, tool: str = "gallerydl", **more: Any) -> Job:
-        return Job(id, f"http://127.0.0.1:9/{id}", tool, tool, title=title, **more)
+        url = f"http://127.0.0.1:9/{id}"
+        return Job(id, url, tool, tool, title=title, proxy_id=next(through), **more)
 
     def listed(id: str, title: str) -> Job:
         listing = {"state": "ready", "looked_up": True}
@@ -146,10 +160,8 @@ def library(tmp_path_factory: Any) -> Library:
         db = Database(settings.db_path)
         await db.connect()
         store = Store(db)
-        for n in range(FINISHED):
-            await store.add_job(
-                job(f"done{n:06d}", f"{n}.zip", "curl", status="completed", finished_at=now())
-            )
+        for id in PROFILES[1:]:  # (nothing's there: none of their downloads runs)
+            await store.add_proxy(ProxyProfile(id, id.title(), "socks5h://127.0.0.1:9"))
         names = [f"{n:05d} {chance.getrandbits(40):x}.jpg" for n in range(BIG)]
         galleries = {
             f"gallery{n:03d}": [f"{k:02d}.jpg" for k in range(1, 41)] for n in range(GALLERIES)
@@ -158,6 +170,10 @@ def library(tmp_path_factory: Any) -> Library:
             await store.add_job(listed(id, f"Gallery {id[-3:]}"))
             await store.save_items(
                 id, [Item(name, name, size=1000 + n) for n, name in enumerate(files)]
+            )
+        for n in range(FINISHED):
+            await store.add_job(
+                job(f"done{n:06d}", f"{n}.zip", "curl", status="completed", finished_at=now())
             )
         await db.close()
 
@@ -191,12 +207,18 @@ class DlUi:
             time.sleep(0.05)
 
     def ask(self, path: str, body: Any = None, method: str | None = None) -> tuple[Any, float]:
-        """What it answers (told ``body``), and how long that took."""
+        """What it answers (told ``body``), and how long that took. An error says what was asked,
+        and why it was refused."""
         data = None if body is None else json.dumps(body).encode()
         headers = {"Content-Type": "application/json"}
+        asked = Request(self.url + path, data, headers, method=method)
         began = time.monotonic()
-        with urlopen(Request(self.url + path, data, headers, method=method), timeout=120) as answer:
-            said = answer.read()
+        try:
+            with urlopen(asked, timeout=120) as answer:
+                said = answer.read()
+        except HTTPError as e:
+            why = e.read().decode(errors="replace")
+            raise AssertionError(f"{asked.get_method()} {path}: {e.code} {why}") from e
         return json.loads(said or "null"), time.monotonic() - began
 
     def compared(self) -> tuple[float, float, float]:

@@ -1,12 +1,19 @@
-"""What dl-ui itself takes: to start, to answer, and as a download of thousands of files goes on."""
+"""What dl-ui itself takes: to start, to answer, to trash files and put them back, and at rest."""
 
 from __future__ import annotations
 
+import os
 import shutil
 import time
 from pathlib import Path
+from typing import Any
 
-from tests.perf.conftest import BIG_ID, Cost, Costs, DlUi, Library
+import pytest
+
+from tests.perf.conftest import BIG_ID, PER_TAB, Cost, Costs, DlUi, Library
+from tests.web.conftest import DESKTOP, until
+
+QUIET = 30  # s at rest, measured
 
 
 def test_it_starts(library: Library, costs: Costs, tmp_path: Path) -> None:
@@ -56,6 +63,18 @@ def test_it_answers(dlui: DlUi, costs: Costs) -> None:
     costs.check(answers)
 
 
+@pytest.mark.skipif(not shutil.which("7zz"), reason="7-Zip isn't installed")
+def test_it_lists_a_zip(dlui: DlUi, library: Library, costs: Costs) -> None:
+    """A zip of twenty thousand files, opened as a folder: its list, read anew from it."""
+    path = "files?path=archives/big.zip"
+
+    def lists() -> list[Cost]:
+        os.utime(library.downloads / "archives" / "big.zip")  # (not the list kept of it)
+        return [Cost(f"GET /api/{path}", dlui.ask(f"/api/{path}")[1], 4, "s")]
+
+    costs.check(lists)
+
+
 def test_it_trashes(dlui: DlUi, costs: Costs) -> None:
     """Duplicates, five hundred of one picture, as the page has them go: to the trash, and back."""
     stays, *copies = [{"path": f"removed/{n:05d}.jpg"} for n in range(501)]
@@ -75,3 +94,35 @@ def test_it_trashes(dlui: DlUi, costs: Costs) -> None:
         ]
 
     costs.check(goes)
+
+
+def test_it_rests(browser: Any, library: Library, costs: Costs, tmp_path: Path) -> None:
+    """With nothing to do, all files compared: what it takes of a core meanwhile (its own work done
+    by itself, every so often), with no page open, then with one showing the queue."""
+    config = tmp_path / "config"
+    shutil.copytree(library.config, config)
+    dlui = DlUi(library._replace(config=config))
+    dlui.compared()
+    context = browser.new_context(viewport=DESKTOP)
+    page = context.new_page()
+
+    def rests() -> list[Cost]:
+        before = dlui.cpu()
+        time.sleep(QUIET)
+        alone = dlui.cpu() - before
+        page.goto(dlui.url)
+        until(page, f"() => document.querySelectorAll('#jobs .job').length >= {PER_TAB}")
+        before = dlui.cpu()
+        page.wait_for_timeout(QUIET * 1000)
+        shown = dlui.cpu() - before
+        page.goto("about:blank")
+        return [
+            Cost(f"At rest, {QUIET} s: no page open", alone, 3, "s of a core"),
+            Cost(f"At rest, {QUIET} s: the queue shown", shown, 3, "s of a core"),
+        ]
+
+    try:
+        costs.check(rests)
+    finally:
+        context.close()
+        dlui.stop()
