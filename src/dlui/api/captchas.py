@@ -16,6 +16,7 @@ from pydantic import BaseModel, Field, StringConstraints, model_validator
 
 from dlui import safefs
 from dlui.api.common import Route, Svc
+from dlui.filehosts.browser import Session
 from dlui.filehosts.screen import QUALITY
 from dlui.queue.solving import MOST_POINTS, PAGE
 
@@ -117,7 +118,11 @@ async def screen(
     JPEGs of that ``quality``; ``E`` once the browser's closed. With ``fields``: ``T``, where its
     page's text fields are, while it's stuck (docs/API.md has the bytes)."""
     await svc.manager.get_job(job_id)
-    session = svc.manager.solving.screen(job_id)
+    return streamed(svc.manager.solving.screen(job_id), quality, fields)
+
+
+def streamed(session: Session, quality: int, fields: bool) -> StreamingResponse:
+    """A browser's screen, as it changes, for as long as the page reads it (``screen``)."""
 
     async def said() -> AsyncIterator[bytes]:
         async with session.watched(quality, fields) as watcher:

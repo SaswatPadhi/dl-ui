@@ -22,7 +22,7 @@ import logging
 import os
 import re
 import time
-from collections.abc import Collection, Iterator, Sequence
+from collections.abc import Callable, Collection, Iterator, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import TYPE_CHECKING, Any, TextIO
@@ -491,10 +491,8 @@ class Solving:
                 going.session.write(text)
 
     async def hand(self, job_id: str, did: Sequence[tuple[Any, ...]]) -> None:
-        """The user's hand on a stuck browser's screen (Take over), as it came: their mouse, as a
-        finger's way is for a captcha (``("mouse", x, y, down, ms)``), its wheel (``("wheel", x,
-        y, down, right)``), a key (``("key", name, ctrl, shift)``) and what they typed (``("text",
-        text)``). Its wait for them starts over."""
+        """The user's hand on a stuck browser's screen (Take over), as it came (``played``). Its
+        wait for them starts over."""
         going = self._going.get(job_id)
         if not going or not going.session or not going.held():
             raise JobError("Its browser isn't waiting for you", 409)
@@ -506,19 +504,7 @@ class Solving:
             going.told = going.until or 0
             self.manager.publish(job.job)
         async with going.hand:
-            for kind, *what in did[:MOST_POINTS]:
-                if (session := going.session) is None:  # (it's gone meanwhile)
-                    return
-                if kind == "mouse":
-                    x, y, down, ms = what
-                    await asyncio.sleep(min(max(ms / 1000, 0), PAUSE))
-                    session.mouse(x, y, bool(down))
-                elif kind == "wheel":
-                    session.wheel(*what)
-                elif kind == "key":
-                    session.key(*what)
-                elif kind == "text":
-                    session.typed_in(*what)
+            await played(did, lambda: going.session)
 
     # --- a run's browser --------------------------------------------------------------------------
 
@@ -804,3 +790,23 @@ class Solving:
             if (data := base64.b64decode(picture)).startswith(b"\x89PNG"):
                 safefs.write(folder / PAGE["picture"], folder, data)
         return True
+
+
+async def played(did: Sequence[tuple[Any, ...]], browser: Callable[[], Session | None]) -> None:
+    """The user's hand on a browser's screen, as it came: their mouse, as a finger's way is for a
+    captcha (``("mouse", x, y, down, ms)``), its wheel (``("wheel", x, y, down, right)``), a key
+    (``("key", name, ctrl, shift)``) and what they typed (``("text", text)``), each to the browser
+    there is then (``browser``: none, once it's gone)."""
+    for kind, *what in did[:MOST_POINTS]:
+        if (session := browser()) is None:  # (it's gone meanwhile)
+            return
+        if kind == "mouse":
+            x, y, down, ms = what
+            await asyncio.sleep(min(max(ms / 1000, 0), PAUSE))
+            session.mouse(x, y, bool(down))
+        elif kind == "wheel":
+            session.wheel(*what)
+        elif kind == "key":
+            session.key(*what)
+        elif kind == "text":
+            session.typed_in(*what)
