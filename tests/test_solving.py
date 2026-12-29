@@ -152,6 +152,7 @@ def test_a_captcha_is_solved_and_its_file_comes(client, settings, file_server, a
         browser.seen[0].told.put({"do": "go on"})
 
         until(client, job, lambda now: now["solve"].get("picture") == 1)
+        assert "captcha to solve" in log(client, job)  # (as it goes)
         white = client.get(f"/api/jobs/{job['id']}/captcha")
         assert (white.headers["content-type"], white.content[:4]) == ("image/png", b"\x89PNG")
         assert client.post(f"/api/jobs/{job['id']}/captcha", json={"text": "x"}).status_code == 409

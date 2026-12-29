@@ -567,7 +567,8 @@ class Solving:
         """What a job's browser does, in its log, as a run of a tool is."""
         assert run.ctx
         via = run.ctx.proxy.name if run.ctx.proxy else "Direct"
-        with (self.settings.logs_dir / f"{run.job.id}.log").open("a", encoding="utf-8") as out:
+        log_path = self.settings.logs_dir / f"{run.job.id}.log"
+        with log_path.open("a", encoding="utf-8", buffering=1) as out:  # (each line as it comes)
             what = "its host's pages, by itself" if alone else "solving its captcha"
             out.write(f"\n=== {what} · {now()} · {host.name} · via {via}\n")
             going = self._going[run.job.id] = Going(host, out, alone=alone, solved=alone)
