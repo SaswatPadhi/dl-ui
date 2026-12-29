@@ -27,8 +27,7 @@ RELEASES = {
     "noble": """
         fontconfig-config fonts-dejavu-core fonts-dejavu-mono fonts-droid-fallback
         fonts-liberation fonts-liberation-sans-narrow fonts-noto-cjk fonts-noto-color-emoji
-        fonts-noto-core fonts-noto-mono fonts-opensymbol fonts-ubuntu fonts-ubuntu-classic
-        fonts-urw-base35
+        fonts-noto-core fonts-noto-mono fonts-opensymbol fonts-ubuntu fonts-urw-base35
     """.split(),
     "jammy": """
         fontconfig-config fonts-beng fonts-beng-extra fonts-dejavu-core fonts-deva
