@@ -100,8 +100,8 @@ main *:not(.urls *, .urls-layer *) { scroll-margin-top: calc(var(--banner-height
 .route { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: .375rem; font-size: .75rem; }
 .route .form-select { font-size: inherit; padding: .25rem 1.6em .25rem .5em; background-position: right .45em center;
   background-size: 10px 8px; text-overflow: ellipsis; } /* (a name cut short: … where the browser does it) */
-/* Its chip in a button that looks like the browser's own list, and a menu of chips (a list can't
-   show them). A name too long is cut short with "…". */
+/* Its profile in a button that looks like the browser's own list, and a menu of profiles (a list can't
+   show their colors); Auto's tool picker, of chips, is one too. A name too long is cut short with "…". */
 .chip-picker { min-width: 0; }
 .chip-picker > .form-select { display: flex; align-items: center; white-space: nowrap; overflow: hidden; text-align: start;
   min-height: calc(1.5em + .5rem + 2px); } /* (as tall as a list of its size, whose line is taller than a chip) */
@@ -141,7 +141,7 @@ main *:not(.urls *, .urls-layer *) { scroll-margin-top: calc(var(--banner-height
    browser trims their line to the x-height (the figures' height: cap height), padded to be as tall
    as before (the line of 1em Bootstrap gives them, and its padding over and under it); --chip-hyphen
    (--chip-3) moves it from there, as far as the font's hyphen (3) is at the chip's weight (main.js:
-   Bootstrap's 700; tools', proxies' and sites' 500). An icon: its box's middle (where icons are drawn
+   Bootstrap's 700; tools' and sites' 500; profiles' 600). An icon: its box's middle (where icons are drawn
    round) on the same line. A chip in a line of text: its middle line on the text's, by the text's
    hyphen too (--line-middle: worked out in the text's own font, where it's set), not its own text on
    the line's baseline. Where the browser can't trim, as Bootstrap has them: their line centered, an
@@ -152,7 +152,7 @@ main *:not(.urls *, .urls-layer *) { scroll-margin-top: calc(var(--banner-height
     --chip-pad: calc(var(--bs-badge-padding-y) + .5em - .5ex); --chip-shift: var(--chip-hyphen);
     --chip-middle: calc(.5ex + var(--chip-shift)); vertical-align: calc(var(--line-middle) - var(--chip-middle));
     text-box: trim-both ex alphabetic; padding-block: calc(var(--chip-pad) + var(--chip-shift)) calc(var(--chip-pad) - var(--chip-shift)); }
-  .badge:is(.tool, .proxy, .site) { --chip-hyphen: var(--hyphen-shift-500, 0em); --chip-3: var(--figure-shift-500, 0em); }
+  .badge:is(.tool, .site) { --chip-hyphen: var(--hyphen-shift-500, 0em); --chip-3: var(--figure-shift-500, 0em); }
   .badge.number { --chip-pad: calc(var(--bs-badge-padding-y) + .5em - .5cap); --chip-shift: var(--chip-3);
     --chip-middle: calc(.5cap + var(--chip-shift)); text-box-edge: cap alphabetic; }
   .badge > .bi, .badge > .cut .bi { font-style: normal; vertical-align: var(--chip-shift); } /* (its middle: its x-height's, then) */
@@ -168,9 +168,11 @@ main *:not(.urls *, .urls-layer *) { scroll-margin-top: calc(var(--banner-height
 }
 @property --line-middle { syntax: "<length>"; inherits: true; initial-value: 0px; }
 
-/* Tools are white on deep colors, as their chips are buttons (for a tool's options), and none of the status hues
-   (blue, green, amber, red and purple: a card's frame, bar and icons). A tool's chip with no color of its own (a
-   link's tool not yet known) is black on gray. Proxy profiles: white on vivid colors. */
+/* Color schemes: blue, green, amber, red and purple are statuses (a card's frame, bar and icons; gray too, for one
+   queued or cancelled). Tools and proxy profiles have none of those hues, and are told apart by their form: a tool
+   is a solid chip, a profile a fade and a colored icon (below). Tools are white on deep colors, as their chips are
+   buttons (for a tool's options). A tool's chip with no color of its own (a link's tool not yet known) is black on
+   gray. */
 .tool { background: var(--tool, #e2e3e5); color: var(--tool-ink, #000); font-weight: 500; }
 .tool-ytdlp { --tool: #be185d; --tool-ink: #fff; }
 .tool-gallerydl { --tool: #0f766e; --tool-ink: #fff; }
@@ -180,24 +182,63 @@ main *:not(.urls *, .urls-layer *) { scroll-margin-top: calc(var(--banner-height
 .tool-filehost { --tool: #475569; --tool-ink: #fff; }
 .tool-cyberdl { --tool: #4d7c0f; --tool-ink: #fff; }
 
-.proxy { background: var(--proxy); color: #fff; font-weight: 500; border-color: var(--proxy); }
-.proxy-blue { --proxy: #2563eb; }
-.proxy-violet { --proxy: #7c3aed; }
-.proxy-fuchsia { --proxy: #c026d3; }
-.proxy-pink { --proxy: #db2777; }
-.proxy-orange { --proxy: #c2410c; }
-.proxy-green { --proxy: #15803d; }
-.proxy-teal { --proxy: #0f766e; }
-.proxy-slate { --proxy: #475569; }
-.proxy-gray { --proxy: #6c757d; }
-.proxy-red { --proxy: #dc2626; } /* Direct's alone: no proxy, your own address */
-/* A way of taking turns, in the proxy picker: in outline, as it's no profile (each link gets one) */
-.proxy.turns { background: transparent; color: var(--bs-body-color); border: 1px solid var(--bs-border-color); }
-.swatch { width: 1.5rem; height: 1.5rem; border-radius: 50%; background: var(--proxy); cursor: pointer; }
+/* Proxy profiles are shown as color, not as chips. Inline, a profile is its icon in its color and its name in
+   the text's color. A queue tab, a Settings row and a Tasks heading have the profile's color along their top
+   edge, fading down; the link box's menu and button have it along their left edge, fading out to the right after
+   the names (form.js measures where). --pc is the color and --pc-ink its icon's (darker in the light theme,
+   lighter in the dark one). Each of those containers takes --pc from the profile in it. Direct and a profile
+   that no longer exists are gray, and so is the server in Tasks; round robins have no color. */
+.badge.proxy { --chip-hyphen: var(--hyphen-shift-600, 0em); padding-inline: 0; background: none; color: var(--bs-body-color);
+  font-weight: 600; } /* (its box as a chip's, so that its words sit where a chip's would) */
+.badge.proxy .bi { margin-right: .1em; color: var(--pc-ink, var(--bs-secondary-color)); }
+/* In a card's Retry menu, a profile reads as the tools listed above it do: in the menu's own words */
+.job .dropdown-item > .badge.proxy { --chip-hyphen: var(--hyphen-shift-400, 0em); font-size: inherit; font-weight: inherit; }
+.proxy-cyan, :is(.queue-tab, .proxy-row, .task-profile > details > summary, #proxy-menu .dropdown-item, #proxy-toggle):has(.proxy-cyan),
+#proxy-form:has(#color-cyan:checked) { --pc: #06b6d4; --pc-ink: #155e75; }
+.proxy-brown, :is(.queue-tab, .proxy-row, .task-profile > details > summary, #proxy-menu .dropdown-item, #proxy-toggle):has(.proxy-brown),
+#proxy-form:has(#color-brown:checked) { --pc: #a47148; --pc-ink: #5c3d22; }
+.proxy-fuchsia, :is(.queue-tab, .proxy-row, .task-profile > details > summary, #proxy-menu .dropdown-item, #proxy-toggle):has(.proxy-fuchsia),
+#proxy-form:has(#color-fuchsia:checked) { --pc: #d946ef; --pc-ink: #86198f; }
+.proxy-pink, :is(.queue-tab, .proxy-row, .task-profile > details > summary, #proxy-menu .dropdown-item, #proxy-toggle):has(.proxy-pink),
+#proxy-form:has(#color-pink:checked) { --pc: #ec4899; --pc-ink: #9d174d; }
+.proxy-orange, :is(.queue-tab, .proxy-row, .task-profile > details > summary, #proxy-menu .dropdown-item, #proxy-toggle):has(.proxy-orange),
+#proxy-form:has(#color-orange:checked) { --pc: #f97316; --pc-ink: #9a3412; }
+.proxy-olive, :is(.queue-tab, .proxy-row, .task-profile > details > summary, #proxy-menu .dropdown-item, #proxy-toggle):has(.proxy-olive),
+#proxy-form:has(#color-olive:checked) { --pc: #84cc16; --pc-ink: #3f6212; }
+.proxy-teal, :is(.queue-tab, .proxy-row, .task-profile > details > summary, #proxy-menu .dropdown-item, #proxy-toggle):has(.proxy-teal),
+#proxy-form:has(#color-teal:checked) { --pc: #14b8a6; --pc-ink: #115e59; }
+.proxy-slate, :is(.queue-tab, .proxy-row, .task-profile > details > summary, #proxy-menu .dropdown-item, #proxy-toggle):has(.proxy-slate),
+#proxy-form:has(#color-slate:checked) { --pc: #64748b; --pc-ink: #334155; }
+.proxy-gray, :is(.queue-tab, .proxy-row, .task-profile > details > summary, #proxy-menu .dropdown-item, #proxy-toggle):has(.proxy-gray)
+  { --pc: #adb5bd; --pc-ink: #495057; }
+.proxy.server, .task-profile > details > summary:has(.proxy.server) { --pc: #adb5bd; --pc-ink: var(--bs-secondary-color); }
+[data-bs-theme="dark"] .proxy-cyan { --pc-ink: #67e8f9; }
+[data-bs-theme="dark"] .proxy-brown { --pc-ink: #e7cfb4; }
+[data-bs-theme="dark"] .proxy-fuchsia { --pc-ink: #f0abfc; }
+[data-bs-theme="dark"] .proxy-pink { --pc-ink: #f9a8d4; }
+[data-bs-theme="dark"] .proxy-orange { --pc-ink: #fdba74; }
+[data-bs-theme="dark"] .proxy-olive { --pc-ink: #bef264; }
+[data-bs-theme="dark"] .proxy-teal { --pc-ink: #5eead4; }
+[data-bs-theme="dark"] .proxy-slate { --pc-ink: #cbd5e1; }
+[data-bs-theme="dark"] .proxy-gray { --pc-ink: #ced4da; }
+/* The link box's menu: a profile's color behind its name, fading out after the longest profile name (the chosen
+   profile's stronger, still while it's pressed); and its button, after the chosen profile's own name, faded out
+   before the arrow. */
+#proxy-menu .dropdown-item:has(.proxy:not(.turns)) { box-shadow: inset 3px 0 0 var(--pc, transparent);
+  background-image: linear-gradient(to right, color-mix(in srgb, var(--pc, transparent) 24%, transparent) var(--fade-at, 50%), transparent); }
+#proxy-menu .dropdown-item[aria-checked="true"]:has(.proxy:not(.turns)) {
+  background-image: linear-gradient(to right, color-mix(in srgb, var(--pc, transparent) 44%, transparent) var(--fade-at, 50%), transparent); }
+#proxy-menu .dropdown-item[aria-checked="true"]:not(:active):has(.proxy:not(.turns)) { background-color: transparent; }
+#proxy-toggle:has(.proxy:not(.turns)) { box-shadow: inset 3px 0 0 var(--pc, transparent);
+  background-image: var(--bs-form-select-bg-img), linear-gradient(to right, color-mix(in srgb, var(--pc, transparent) 30%, transparent)
+    var(--fade-at, 40%), transparent calc(100% - 2.25rem));
+  background-position: right .45em center, 0 0; background-size: 10px 8px, 100% 100%; }
+#proxy-toggle:focus:has(.proxy:not(.turns)) { box-shadow: inset 3px 0 0 var(--pc, transparent), 0 0 0 .25rem rgba(var(--bs-primary-rgb), .25); }
+.swatch { width: 1.5rem; height: 1.5rem; border-radius: 50%; background: var(--pc); cursor: pointer; }
 .btn-check:checked + .swatch { outline: 2px solid var(--bs-body-color); outline-offset: 2px; }
 .btn-check:focus-visible + .swatch { box-shadow: 0 0 0 .25rem rgba(var(--bs-primary-rgb), .5); }
 
-/* Sites: a neutral chip, quieter than the tool and profile badges. */
+/* Sites: a neutral chip, quieter than the tools' chips. */
 .site { color: var(--bs-secondary-color); background: var(--bs-tertiary-bg); border: 1px solid var(--bs-border-color); font-weight: 500; }
 
 .conn-dot { width: .5rem; height: .5rem; border-radius: 50%; background: var(--bs-secondary); display: inline-block; }
@@ -408,9 +449,10 @@ div.tool-head > .tool-marker { visibility: hidden; }
   .queue-info > .counts:not(.short) .count + .count::before { content: "· "; color: var(--bs-secondary-color); }
 }
 
-/* The queue's tabs: one for each profile with downloads, its chip and under it its speed; the open one
-   of a piece with its panel (over the panel's top border: its own side). Their height is in whole
-   pixels, and so is where the panel's rows are. More than fit scroll, faded out where there are more. */
+/* The queue's tabs: one for each profile with downloads, the profile and under it its speed, in the profile's
+   color along the top edge, fading down; the open one of a piece with its panel (over the panel's top border: its
+   own side), its color stronger. Their height is in whole pixels, and so is where the panel's rows are. More than
+   fit scroll, faded out where there are more. A tab dimmed by the filter has its color dimmed as much as its words. */
 .queue-tabs { position: relative; z-index: 1; display: flex; gap: .25rem; margin-bottom: calc(-1 * var(--bs-border-width)); padding-inline: .5rem;
   overflow-x: auto; scrollbar-width: none; }
 .queue-tabs:is(.before, .after) { --before: 0rem; --after: 0rem;
@@ -418,15 +460,18 @@ div.tool-head > .tool-marker { visibility: hidden; }
 .queue-tabs.before { --before: 2.25rem; }
 .queue-tabs.after { --after: 2.25rem; }
 .queue-tabs::-webkit-scrollbar { display: none; }
-.queue-tab { flex: none; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: .3rem; min-width: 6.75rem;
-  height: 3.375rem; padding: 0 .75rem; border: var(--bs-border-width) solid transparent; border-bottom: 0;
-  border-radius: .5rem .5rem 0 0; background: none; color: var(--bs-secondary-color); }
-.queue-tab .proxy { font-size: .78rem; --bs-badge-padding-y: .25em; --bs-badge-padding-x: .5em; }
+.queue-tab { --tint: var(--pc, transparent); flex: none; display: flex; flex-direction: column; align-items: center; justify-content: center;
+  gap: .3rem; min-width: 6.75rem; height: 3.375rem; padding: 0 .75rem; border: var(--bs-border-width) solid transparent; border-bottom: 0;
+  border-radius: .5rem .5rem 0 0; box-shadow: inset 0 3px 0 var(--tint);
+  background: linear-gradient(to bottom, color-mix(in srgb, var(--tint) 22%, transparent), transparent 85%); color: var(--bs-secondary-color); }
+.queue-tab .proxy { font-size: .78rem; --bs-badge-padding-y: .25em; }
 .queue-tab .pace { font-size: .72rem; line-height: 1rem; white-space: nowrap; font-variant-numeric: tabular-nums; }
-.queue-tab[aria-selected="true"] { background: var(--bs-tertiary-bg); border-color: var(--bs-border-color); color: var(--bs-body-color); }
+.queue-tab[aria-selected="true"] { border-color: var(--bs-border-color); color: var(--bs-body-color);
+  background: linear-gradient(to bottom, color-mix(in srgb, var(--tint) 40%, transparent), transparent 95%), var(--bs-tertiary-bg); }
 @media (hover: hover) { .queue-tab:hover { color: var(--bs-body-color); } }
+.queue-tab.unfound { --tint: color-mix(in srgb, var(--pc, transparent) 40%, transparent); }
 .queue-tab.unfound > * { opacity: .4; } /* (none of its downloads is what's filtered for) */
-.queue-tab:focus-visible { outline: 0; box-shadow: inset 0 0 0 .2rem rgba(var(--bs-secondary-rgb), .5); }
+.queue-tab:focus-visible { outline: 0; box-shadow: inset 0 3px 0 var(--tint), inset 0 0 0 .2rem rgba(var(--bs-secondary-rgb), .5); }
 .queue-panel { padding: .625rem; background: var(--bs-tertiary-bg); border: var(--bs-border-width) solid var(--bs-border-color); border-radius: .5rem; }
 /* No downloads to show (or none known yet): no tabs, nor a panel */
 .queue-col.bare :is(.queue-tabs, .queue-bar, #jobs) { display: none; }
@@ -599,15 +644,14 @@ div.tool-head > .tool-marker { visibility: hidden; }
 .job-checked { display: inline-flex; align-items: center; gap: .5rem; }
 #job-refresh .spinner-border, #job-refresh:disabled .bi { display: none; }
 #job-refresh:disabled .spinner-border { display: inline-block; }
-/* Under the title, a tag line, as a card's: with which tool, from which site, on which profile (chips,
-   as in the queue, gray words between them) */
+/* Under the title, a tag line, as a card's: with which tool, from which site (chips, as in the queue), on which
+   profile (its icon in its color), gray words between them */
 /* The title takes what's left of the first line, beside the buttons, cut short there: sized by its
    whole text instead, a long one went to a line of its own, and ✕ to another. */
 #files-title { flex: 1 1 0; display: flex; align-items: baseline; gap: .5rem; }
 .files-tagline { flex: 1 0 100%; display: flex; flex-wrap: wrap; align-items: baseline; gap: .25rem .3rem;
   margin-top: .25rem; font-size: .78rem; color: var(--bs-secondary-color); }
 .files-tagline .badge { font-size: .7rem; }
-.files-tagline .proxy { border: 1px solid var(--proxy); }
 .files-cut { flex: 1 0 100%; margin-top: .15rem; font-size: .78rem; color: var(--bs-warning-text-emphasis); }
 /* The title, the way to the folder shown (files.js): its first, the root's icon (centered on the
    line) or a job's title, then each folder on the way. The first folder (a host's) and the one
@@ -1080,11 +1124,14 @@ dialog.about::backdrop { background: rgba(0, 0, 0, .5); }
 #settings-modal .set-card { --bs-list-group-item-padding-x: .85rem; --bs-list-group-item-padding-y: .6rem; }
 /* The theme, in Settings' title bar: icons alone, as small as ✕ beside them lets them be */
 #theme-picker .btn { --bs-btn-padding-y: .125rem; --bs-btn-padding-x: .4rem; }
-/* A proxy profile, in Settings' own rows: its dot, chip and star on one line with its tools (as wide as three
+/* A proxy profile, in Settings' own rows: its dot, name and star on one line with its tools (as wide as three
    buttons, from their left, so that each row's line up), on a phone too; under them its address and what its check
-   found, then its limits, all from where its chip starts. A chip too long for what's left is cut short (the edit
-   form has its name). Edited, its form is in its place; added, in the last row's. */
+   found, then its limits, all from where its name starts. A name too long for what's left is cut short (the edit
+   form has its name). Edited, its form is in its place; added, in the last row's. A row, and the form, have the
+   profile's color along the top edge, fading down (the form's, the color picked in it), as its queue tab does. */
 .proxy-row { gap: .45rem; padding-block: .7rem; }
+#proxy-list .proxy-row, #proxy-form { box-shadow: inset 0 3px 0 var(--pc, transparent);
+  background-image: linear-gradient(to bottom, color-mix(in srgb, var(--pc, transparent) 18%, transparent), transparent 5rem); }
 .proxy-row .set-row-top, .proxy-edit .set-row-top { flex-wrap: nowrap; }
 .proxy-name { display: flex; align-items: center; gap: .5rem; min-width: 0; }
 .proxy-name .badge { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
@@ -1116,7 +1163,7 @@ dialog.about::backdrop { background: rgba(0, 0, 0, .5); }
 .live { display: inline-block; width: .5rem; height: .5rem; border-radius: 50%; flex: none; background: var(--bs-border-color); }
 .live.up { background: #2fb344; box-shadow: 0 0 .35rem .1rem rgba(47, 179, 68, .6); }
 .live.down { background: #e5383b; box-shadow: 0 0 .35rem .1rem rgba(229, 56, 59, .6); }
-.live.none { visibility: hidden; } /* (a round robin's, in the menu: its chip in line with the profiles') */
+.live.none { visibility: hidden; } /* (a round robin's, in the menu: its name in line with the profiles') */
 .chip-menu .dropdown-item .live { margin-right: .4rem; }
 #proxy-chosen { display: inline-flex; align-items: center; }
 #proxy-chosen .live { margin-right: .35rem; }
@@ -1275,7 +1322,10 @@ summary { cursor: pointer; }
 .task-item { --row: 1.75rem; }
 @media (pointer: coarse) { .task-node { --row: 2.25rem; } .task-item { --row: 2rem; } }
 .task-profile > details > summary .badge { font-size: .8125rem; }
-.proxy.server { --proxy: var(--bs-secondary-color); color: var(--bs-body-bg); } /* (the server's own: none of a profile's colors) */
+/* A profile's heading (or the server's) has its color along the top edge, fading down, as its queue tab does
+   (hovered, over the hover's background) */
+.task-profile > details > summary.task-row { border-radius: .5rem .5rem 0 0; box-shadow: inset 0 3px 0 var(--pc, transparent);
+  background-image: linear-gradient(to bottom, color-mix(in srgb, var(--pc, transparent) 26%, transparent), transparent 110%); }
 @keyframes task-in { from { opacity: 0; transform: translateY(-.25rem); } }
 @media (prefers-reduced-motion: reduce) { .task-node { animation: none; } }
 .task-host { border: var(--bs-border-width) solid var(--bs-border-color); border-radius: var(--bs-border-radius-lg); background: var(--bs-body-bg); }

@@ -375,6 +375,12 @@ MIGRATIONS: list[str] = [
         PRIMARY KEY (tool, link)
     ) WITHOUT ROWID;
     """,
+    """
+    -- Profile colors renamed to match how they are drawn (4.0; proxies.RENAMED).
+    UPDATE proxies SET color = CASE color
+        WHEN 'blue' THEN 'cyan' WHEN 'violet' THEN 'brown' WHEN 'green' THEN 'olive' END
+     WHERE color IN ('blue', 'violet', 'green');
+    """,
 ]
 
 

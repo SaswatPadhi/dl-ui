@@ -80,6 +80,25 @@ def test_socks5_profiles_become_socks5h(settings, registry, caplog):
     assert "'Old' changed to socks5h://" in caplog.text
 
 
+def test_profiles_colors_saved_by_their_old_names_are_renamed(settings, registry):
+    """Colors renamed in 4.0 (blue, violet and green) are saved under their new names once dl-ui
+    starts; the others stay as they were."""
+    old = {"A": "blue", "B": "violet", "C": "green", "D": "teal"}
+    with TestClient(create_app(settings, registry)) as c:
+        for n, name in enumerate(old):
+            body = {"name": name, "url": f"http://10.0.0.{n + 2}:3128", "color": "slate"}
+            assert c.post("/api/proxies", json=body).is_success
+    db = sqlite3.connect(settings.db_path)
+    db.executemany("UPDATE proxies SET color = ? WHERE name = ?", [(c, n) for n, c in old.items()])
+    db.commit()
+    rewind(db, before("WHEN 'blue' THEN 'cyan'"))
+    db.close()
+    with TestClient(create_app(settings, registry)) as c:
+        profiles = c.get("/api/proxies").json()["profiles"]
+    colors = {p["name"]: p["color"] for p in profiles if p["id"] != "direct"}
+    assert colors == {"A": "cyan", "B": "brown", "C": "olive", "D": "teal"}
+
+
 def test_sites_named_by_yt_dlp_are_named_again(settings, registry):
     """Before 2.1, yt-dlp's sites were named after its extractors ("Rumblechannel"): by their
     domains now."""

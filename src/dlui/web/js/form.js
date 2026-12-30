@@ -192,14 +192,14 @@ function follow() {
 
 // --- rendering ------------------------------------------------------------------
 
-/** A choice's chip: a profile's, as it's shown everywhere; a way of taking turns, in outline
+/** A choice, as it's shown: a profile as it's shown everywhere; a way of taking turns in no color
  * (it's no profile: each link gets one). */
 const chip = (id) => TURNS[id]
   ? `<span class="badge proxy turns"><i class="bi bi-${TURNS[id].icon}"></i> ${esc(TURNS[id].name)}</span>`
   : proxyBadge(profile(id));
 
 /** Proxy round robin, then the saved profiles, then Round robin and Direct, at the bottom (the default starred),
- * each as its chip, a profile's with its dot (whether it works now: live.js); the one chosen, checked, and in the
+ * each as it's shown, a profile with its dot (whether it works now: live.js); the one chosen, checked, and in the
  * button, with its dot too. */
 function renderProxyPicker() {
   const { profiles, default: fallback } = state.proxies;
@@ -214,7 +214,35 @@ function renderProxyPicker() {
   $("#proxy-menu").innerHTML = [proxied, others, all].filter((group) => group.length)
     .map((group) => group.map(item).join("")).join('<li role="none"><hr class="dropdown-divider"></li>');
   $("#proxy-chosen").innerHTML = TURNS[proxyShown] ? chip(proxyShown) : marked(proxyShown);
+  fadeMenu();
+  fadeButton();
 }
+
+const FADE_GAP = 12; // px from the end of a profile's name to where its color starts to fade (app.css)
+
+/** How far from `box`'s left edge `name` ends, in px. */
+const nameEnd = (box, name) => name.getBoundingClientRect().right - box.getBoundingClientRect().left;
+
+/** Set where the profiles' color starts to fade in the link box's menu: past the longest profile name (round
+ * robins have no color). Only a shown menu is laid out, so this runs as the menu opens, and when it is drawn
+ * while open. */
+function fadeMenu() {
+  const menu = $("#proxy-menu");
+  if (!menu.classList.contains("show")) return;
+  const ends = [...menu.querySelectorAll(".dropdown-item")].flatMap((item) => {
+    const name = item.querySelector(".proxy:not(.turns)");
+    return name ? [nameEnd(item, name)] : [];
+  });
+  if (ends.length) menu.style.setProperty("--fade-at", `${Math.max(...ends) + FADE_GAP}px`);
+}
+
+/** Set where the chosen profile's color starts to fade in the link box's button: past its name. Also run as the
+ * name's width changes after it's drawn (the icons' font loaded, or the name cut short in a narrower button). */
+function fadeButton() {
+  const toggle = $("#proxy-toggle"), name = toggle.querySelector(".proxy:not(.turns)");
+  if (name && toggle.offsetWidth) toggle.style.setProperty("--fade-at", `${nameEnd(toggle, name) + FADE_GAP}px`);
+}
+new ResizeObserver(fadeButton).observe($("#proxy-chosen"));
 
 function renderCookies() {
   $("#cookies-wrap").classList.toggle("d-none", state.cookies.length === 0);
@@ -466,6 +494,7 @@ box.addEventListener("keydown", (ev) => {
   }
 });
 
+$("#proxy-toggle").addEventListener("shown.bs.dropdown", fadeMenu);
 $("#proxy-menu").addEventListener("click", (ev) => {
   const choice = ev.target.closest("[data-proxy]");
   if (!choice) return;

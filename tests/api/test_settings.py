@@ -63,14 +63,14 @@ def test_proxy_profiles_crud(client):
         "id": "home-ssh",
         "name": "Home SSH",
         "url": "socks5h://me:••••@host:1080",
-        "color": "blue",  # the first color not in use
+        "color": "cyan",  # the first color not in use
         "icon": "shield-lock",
         "max_active": None,
         "lookups": 4,  # (as by default)
     }
     assert "secret" not in client.get("/api/proxies").text
     second = {"name": "VPS", "url": "http://p.lan:3128", "icon": "cloud"}
-    assert client.post("/api/proxies", json=second).json()["color"] == "violet"
+    assert client.post("/api/proxies", json=second).json()["color"] == "brown"
 
     assert (
         client.post("/api/proxies", json={"name": "home ssh", "url": "socks5h://h:1"}).status_code
@@ -84,11 +84,15 @@ def test_proxy_profiles_crud(client):
         client.post("/api/proxies", json={**second, "name": "Y", "color": "beige"}).status_code
         == 422
     )
+    # an old color name (from before 4.0) is accepted and saved under its new name
+    renamed = client.post("/api/proxies", json={**second, "name": "Z", "color": "green"})
+    assert (renamed.status_code, renamed.json()["color"]) == (201, "olive")
+    assert client.delete(f"/api/proxies/{renamed.json()['id']}").is_success
     blank = client.post("/api/proxies", json={"name": "   ", "url": "socks5h://h:1"})
     assert blank.status_code == 422  # spaces alone are no name
     padded = client.post("/api/proxies", json={"name": "  Padded ", "url": "socks5h://h:2"})
     assert padded.json()["name"] == "Padded"
-    # 8 characters at most, that its chip fits on a card: one named longer before is kept, but
+    # 8 characters at most, that it fits a queue tab: one named longer before is kept, but
     # it's saved again only with a name as short
     long = client.post("/api/proxies", json={"name": "Frankfurt", "url": "socks5h://h:3"})
     assert long.status_code == 422 and "8 characters" in long.text

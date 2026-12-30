@@ -119,7 +119,7 @@ Downloading from the web to a home server, from a phone as easily as from a desk
 - **Never through the tools' links.** dl-ui opens what the tools could swap beneath a folder (`openat2`), never through a link.
 - **Pages rebuilt.** A downloaded page or SVG is never served as one; the viewer rebuilds it with nothing that fetches or runs.
 - **Forwarded headers** are trusted from this machine alone by default; sign-ins are throttled per client and overall.
-- **Colors.** Profiles white on vivid colors (Direct red); tools white on deep colors (a chip is a button), and the navbar's icons each in a color of its own, none of them a status's hue.
+- **Colors.** Blue, green, amber, red and purple are a download's status (its card's frame, bar and icons); its tool and its profile have none of them, and are told apart by form. Its tool is white on a deep color (a chip is a button); its profile is color rather than a chip: its queue tab, Settings row and Tasks heading fade down from it, and its icon is in it (Direct gray). The navbar's icons have colors of their own, none of a status's.
 
 **Files**
 - **One `/downloads` tree.** gallery-dl's layout; yt-dlp's `<site>/<uploader>/<title> [<id>]`; curl's, cyberdrop-dl's and open-dir's under the host; MEGA's under `mega/`.

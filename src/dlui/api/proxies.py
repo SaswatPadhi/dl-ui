@@ -7,25 +7,39 @@ from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, HTTPException, Query
 from fastapi.responses import StreamingResponse
-from pydantic import BaseModel, Field, StringConstraints
+from pydantic import BaseModel, Field, StringConstraints, field_validator
 
 from dlui.api.captchas import Hand, streamed
 from dlui.api.common import Route, Svc
 from dlui.filehosts.screen import QUALITY
-from dlui.proxies import COLORS, DIRECT, DIRECT_ID, ICONS, ProxyProfile, check_proxy, submitted_url
+from dlui.proxies import (
+    COLORS,
+    DIRECT,
+    DIRECT_ID,
+    ICONS,
+    RENAMED,
+    ProxyProfile,
+    check_proxy,
+    submitted_url,
+)
 from dlui.services import Services
 
 router = APIRouter(route_class=Route)
 
 
 class ProxyIn(BaseModel):
-    # (spaces alone are no name: one shown as an empty badge; and a short one, that its chip fits
-    # beside the rest on a download's card, on a phone too)
+    # A name of spaces alone is no name; a name is short, so that it fits a queue tab on a phone.
     name: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=8)]
     url: str = Field(min_length=1, max_length=500)
     color: Literal[COLORS] | None = None  # None: the first color not in use
     icon: Literal[ICONS] = ICONS[0]
     make_default: bool = False
+
+    @field_validator("color", mode="before")
+    @classmethod
+    def _renamed(cls, color: object) -> object:
+        """Accept a color by its name from before 4.0 (proxies.RENAMED)."""
+        return RENAMED.get(color, color) if isinstance(color, str) else color
 
 
 class ProxyTestRequest(BaseModel):

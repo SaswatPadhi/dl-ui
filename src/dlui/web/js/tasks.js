@@ -36,7 +36,7 @@ const SERVER = ":server";
 const OWN = { downloads: "Downloads/", duplicates: "Duplicates" };
 /** Words (as markup) that end in a small "…" where their line has no room for them all. */
 const cut = (html) => `<span class="cut"><span>${html}</span></span>`;
-/** A profile's chip, or the server's. */
+/** A profile, as it's shown, or the server. */
 const chipOf = (id) => (id === SERVER
   ? '<span class="badge proxy server"><i class="bi bi-hdd-rack" aria-hidden="true"></i> Server</span>' : proxyBadge(profile(id), cut));
 const EVERY = 1000; // ms between looks

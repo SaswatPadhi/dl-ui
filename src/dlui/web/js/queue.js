@@ -160,7 +160,7 @@ function settle() {
   if (!ids.includes(open)) open = [storage.get("dlui.queue.tab", null), state.proxies.default, ids[0]].find((id) => ids.includes(id)) ?? null;
 }
 
-/** What a profile's tab says: its chip, and under it how fast its downloads (``jobs``) come, "Idle" while none
+/** What a profile's tab says: the profile, and under it how fast its downloads (``jobs``) come, "Idle" while none
  * runs; and that one needs the user, for its captcha, or to take its browser over. */
 function tabHtml(id, jobs) {
   const speed = jobs.some((job) => job.status === "running")

@@ -63,7 +63,7 @@ function refocus() {
 let quotaShown = ""; // the profiles' MEGA quotas as drawn
 let quotaEnds = null; // (a timer: drawn again as the first ends)
 
-/** Each profile, in Settings' own rows: its dot (whether it works now: live.js), its chip, and ★ Default, or a star
+/** Each profile, in Settings' own rows: its dot (whether it works now: live.js), its name, and ★ Default, or a star
  * that makes it the default; at the right, its browser, then edit and delete (Direct has neither), as wide as all
  * three, so that they line up. Under them its address and what its check found (or why it doesn't work); while
  * MEGA's transfer quota is used up on it, until when, which ↻ asks MEGA again (through it): until when now, or gone,
@@ -111,7 +111,7 @@ function renderProxies() {
   refocus();
 }
 
-/** The chip a profile in the form will have, as it's typed in and picked; none, till it has a name. */
+/** How a profile in the form will be shown, as it's typed in and picked; nothing, till it has a name. */
 function previewed() {
   const name = $("#proxy-name").value.trim();
   const color = $("[name=proxy-color]:checked")?.value, icon = $("[name=proxy-icon]:checked")?.value;
@@ -272,7 +272,7 @@ $("#proxy-list").addEventListener("click", async (ev) => {
   }
 });
 
-const NAME_MAX = 8; // a profile's name's characters, so that its chip fits beside the rest (as the API has it)
+const NAME_MAX = 8; // the most characters in a profile's name, so that it fits a queue tab (as in the API)
 $("#proxy-form").addEventListener("submit", async (ev) => {
   ev.preventDefault();
   const saveBtn = $("#proxy-save");

@@ -214,7 +214,7 @@ What's deleted stays in the trash for 30 days, then it's purged (every hour, dl-
 | Endpoint | What it does |
 |---|---|
 | `GET /api/proxies` | the profiles (Direct first, passwords masked), each with its limits (`max_active`: downloads at once, `null` for as many as overall; `lookups`: lookups at once, of sizes and of pictures and clips ahead of time), the default one, and the colors and icons to choose from |
-| `POST /api/proxies` | add one: `{"name": "Home SSH", "url": "socks5h://host:1080", "color": "teal", "icon": "house-door", "make_default": false}`; its name has 8 characters at most (a card's chip, on a phone too) |
+| `POST /api/proxies` | add one: `{"name": "Home SSH", "url": "socks5h://host:1080", "color": "teal", "icon": "house-door", "make_default": false}`; its name has 8 characters at most (a queue tab's, on a phone too); a color named as before 4.0 (`blue`, `violet`, `green`) is taken as the one it is now (`cyan`, `brown`, `olive`) |
 | `PUT /api/proxies/{id}` | change one; a masked password stands for the saved one, for the same host, port and user (a name longer than 8 characters, from before 3.4, is to be shortened) |
 | `DELETE /api/proxies/{id}` | delete one: not the default, nor one that unfinished jobs (waiting, running or paused) use |
 | `POST /api/proxies/test` | `{"id": "home-ssh"}`, or `{"url": "socks5h://…"}` before saving: status, latency, exit IP and location |

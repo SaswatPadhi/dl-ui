@@ -35,7 +35,7 @@ export const toolName = (id) => state.tools.find((t) => t.id === id)?.name || id
 export const profile = (id) =>
   state.proxies.profiles.find((p) => p.id === id) || { id, name: id, color: "gray", icon: "question-circle" };
 
-/** A proxy profile's badge: its icon and name, white on its color (``within`` what they're put in, as markup). */
+/** A proxy profile, as it's shown: its icon in its color and its name (``within`` what they're put in, as markup). */
 export const proxyBadge = (p, within = String) =>
   `<span class="badge proxy proxy-${esc(p.color)}" title="Proxy profile">${within(`<i class="bi bi-${esc(p.icon)}"></i> ${esc(p.name)}`)}</span>`;
 

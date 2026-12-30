@@ -26,8 +26,11 @@ ROUND_ROBIN = ("round-robin", "round-robin-proxied")
 RESERVED_IDS = frozenset({DIRECT_ID, *ROUND_ROBIN})  # never a profile's id
 SCHEMES = ("socks5h", "http", "https")  # never socks5://, which looks up names here
 MASK = "••••"
-# Badge colors (defined in app.css) and Bootstrap Icons that a profile can use.
-COLORS = ("blue", "violet", "fuchsia", "pink", "orange", "green", "teal", "slate")
+# Colors (defined in app.css) and Bootstrap Icons that a profile can use.
+COLORS = ("cyan", "brown", "fuchsia", "pink", "orange", "olive", "teal", "slate")
+# Colors renamed in 4.0, by their old names. A migration renames saved profiles' colors (db.py),
+# and the API still accepts the old names.
+RENAMED = {"blue": "cyan", "violet": "brown", "green": "olive"}
 ICONS = (
     "shield-lock",
     "house-door",
@@ -38,8 +41,8 @@ ICONS = (
     "geo-alt",
     "airplane",
 )
-# Direct's chip is red, a color no profile can have: no proxy, your own address.
-DIRECT = {"id": DIRECT_ID, "name": "Direct", "url": None, "color": "red", "icon": "globe2"}
+# Direct is gray, a color no profile can have: no proxy, your own address.
+DIRECT = {"id": DIRECT_ID, "name": "Direct", "url": None, "color": "gray", "icon": "globe2"}
 # Looked up through a proxy for its exit IP and location (no API key needed).
 GEO_URL = "https://get.geojs.io/v1/ip/geo.json"
 
