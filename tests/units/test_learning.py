@@ -1,0 +1,406 @@
+"""Recipes learned from downloads that the user did by hand (filehosts/recording.py, learning.py and
+proposals.py), on what a browser tells of them."""
+
+from __future__ import annotations
+
+import base64
+import json
+import re
+from typing import Any
+
+import pytest
+
+from dlui.filehosts import recording
+from dlui.filehosts.hosts import Host, python_pattern
+from dlui.filehosts.learning import Learned, learn, meaning, seconds
+from dlui.filehosts.proposals import extended, new
+from dlui.filehosts.recording import Recording
+
+LINK = "https://vault.example/f/9k2m7x4t1q/Night.Sky.mkv.html"
+FILE = "https://fs12.vault.example/x/Night.Sky.mkv"
+
+
+class Told:
+    """What a browser tells, a second after another."""
+
+    def __init__(self, link: str = LINK) -> None:
+        self.recording = Recording(link)
+        self.t, self.asked, self.url, self.doc, self.tab = 0, 0, "", "", 1
+        self.there: dict[int, dict[str, Any]] = {}
+
+    def say(self, k: str, after: int = 1000, **more: Any) -> None:
+        self.t += after
+        more = {"doc": self.doc} | more if k not in ("ask", "tab", "ad") else more
+        assert self.recording.add({"k": k, "t": self.t, **more}) is not None, (k, more)
+
+    def ask(self, url: str, type_: str = "main_frame", tab: int | None = None) -> None:
+        self.asked += 1
+        origin = {"from": self.url} if self.url else {}
+        about = {"id": f"{self.asked}", "tab": tab or self.tab, "type": type_, "method": "GET"}
+        self.say("ask", 10, **about, url=url, **origin)
+
+    def page(self, url: str, tab: int | None = None, **buttons: str) -> None:
+        """A page comes, asked for by the one there was; with these buttons, by their ids."""
+        self.ask(url, tab=tab)
+        self.url, self.tab, self.doc, self.there = url, tab or self.tab, f"d{self.asked}", {}
+        self.say("page", 100, url=url, tab=self.tab)
+        self.shows(**buttons)
+
+    def shows(self, after: int = 100, **buttons: str) -> None:
+        """More buttons are there now."""
+        fresh = {}
+        for name, says in buttons.items():
+            fresh[n := len(self.there) + 1] = {"tag": "button", "says": says, "names": [f"#{name}"]}
+            self.there[n] = fresh[n]
+        self.say("look", after, on=[*self.there], fresh=fresh)
+
+    def press(self, name: str, leads: str | None = None, **more: Any) -> None:
+        n, el = next((n, el) for n, el in self.there.items() if el["names"] == [f"#{name}"])
+        up = [{"n": n, "size": [90, 30], "over": False}, *more.pop("within", ())]
+        press = {"button": True, "picture": False, "by": [{"press": f"#{name}"}], "up": up}
+        self.say("press", n=n, el=el | ({"leads": leads} if leads else {}), **press | more)
+
+    def gone(self, *numbers: int) -> None:
+        self.say("after", 700, n=self.recording.events[-1].n, gone=[*numbers])
+
+    def learned(self, file: str = FILE) -> Learned:
+        self.ask(file)
+        return learn(self.recording, file)
+
+
+def steps(learned: Learned) -> list[dict[str, Any]]:
+    return [{k: v for k, v in step.does.items() if k != "name"} for step in learned.steps]
+
+
+def test_what_led_to_the_file_is_told_from_what_did_nothing():
+    """A wrong turn, an ad on a button and a layer with one, a press that did nothing: none of them
+    is in it. A button that came later goes before the one it came of; the countdown between two is
+    in it; a notice over the page is closed first."""
+    told = Told()
+    told.page(LINK, premium="Fast download", free="Free download", ok="Accept all", ad="Get it now")
+    notice = {"n": 90, "size": [500, 300], "over": True}
+    told.press("ok", within=[notice])
+    told.gone(3, 90)
+    told.press("ad", leads="https://ads.example/win")
+    told.say("ad", 100, url="https://ads.example/pop")
+    told.press("premium")
+    told.page("https://vault.example/premium", pay="Pay")
+    told.press("pay")
+    told.page(LINK, premium="Fast download", free="Free download")
+    told.press("free")
+    told.say("count", 500, line="Please wait 30 seconds", at=told.t + 100, **{"from": 30})
+    told.shows(30_000, get="Get link")
+    told.press("get")
+    told.page("https://vault.example/ready", file="Download file", ad="You won")
+    told.press("file")
+    told.press("ad", leads="https://ads.example/win")
+    told.say("ad", 100, url="https://ads.example/pop")
+    learned = told.learned()
+    assert steps(learned) == [
+        {"close": "#ok"},
+        {"wait": r"Please wait (?<seconds>\d+) seconds?"},
+        {"press": "#file"},
+        {"press": "#get"},
+        {"press": "#free"},
+    ]
+    assert [step.why for step in learned.steps if step.about == "pressed"] == [
+        "3. You pressed “Download file”",
+        "2. You pressed “Get link”",
+        "1. You pressed “Free download”",
+    ]
+    assert (learned.ads, learned.nowhere, learned.captcha) == (2, 2, None)
+
+
+def test_a_captcha_of_the_hosts_own_is_shown_by_whats_around_it():
+    """Pictures pressed, or letters typed, near a button since the last that was pressed: its box is
+    the smallest part of the page that has them all, or of a big one, the parts in it. None of those
+    presses is a step; a countdown after it needs nobody."""
+    for wide, box in ((300, "#tiles"), (900, "#tiles img, #tiles canvas, #tiles button")):
+        told = Told()
+        told.page(LINK, free="Free download")
+        told.press("free")
+        told.shows(500, first="", second="", send="Verify")
+        within = [{"n": 90, "size": [wide, 200], "over": False, "by": "#tiles"}]
+        for name in ("first", "second"):
+            told.press(
+                name, picture=True, within=[{"n": 80, "size": [9, 9], "over": False}, *within]
+            )
+        told.press("send", within=within)
+        told.say("count", 500, line="01:00", at=told.t + 100, **{"from": 60})
+        told.shows(60_000, get="Get link")
+        told.press("get")
+        learned = told.learned()
+        assert learned.captcha == "2 pictures, then “Verify”"
+        assert json.loads(new(learned).text)["captcha"] == {"box": box}
+        assert steps(learned) == [
+            {"wait": r"(?<minutes>\d+):(?<seconds>\d+)", "alone": True},
+            {"press": "#get"},
+            {"press": "#free"},
+        ]
+    told = Told()
+    told.page(LINK, send="Go")
+    form = [{"n": 90, "size": [300, 200], "over": False, "by": "#ask"}]
+    told.say("typed", n=70, name="code", type="text", by="#code", up=[*form, *form])
+    told.press("send", within=form)
+    learned = told.learned()
+    assert (learned.captcha, learned.box) == ("letters typed, then “Go”", "#ask")
+
+
+def test_a_captcha_thats_known_by_its_frame_needs_no_box():
+    told = Told()
+    told.page(LINK, free="Free download")
+    told.press("free")
+    told.say("captcha", 2000, kind="Turnstile")
+    told.say("captcha", 9000, kind="Turnstile", answered=True)
+    told.say("count", 100, line="Wait 5 sec", at=told.t + 100, **{"from": 5})
+    told.t += 5000
+    learned = told.learned()
+    made = json.loads(new(learned).text)
+    assert "captcha" not in made and "alone" not in made
+    assert steps(learned) == [
+        {"wait": r"Wait (?<seconds>\d+) secs?", "alone": True},
+        {"press": "#free"},
+    ]
+
+
+def test_a_step_that_the_recipe_has_isnt_learned_again():
+    told = Told()
+    told.page(LINK, wall="Accept all", free="Free download")
+    told.press("free", known="free")
+    learned = told.learned()
+    assert learned.steps == [] and learned.nowhere == 0
+
+
+@pytest.mark.parametrize(
+    ("link", "others", "strangers"),
+    [
+        (
+            "https://www.vault.example/f/9k2m7x4t1q/Night.Sky.mkv.html",
+            ["http://vault.example/f/ab12cd34ef", "https://eu.vault.example/f/0000000000/a.zip"],
+            [
+                "https://vault.example/faq",
+                "https://other.example/f/9k2m7x4t1q",
+                "https://x.example",
+            ],
+        ),
+        (
+            "https://vault.example/9k2m7x4t1q.html",
+            ["https://vault.example/ab12cd34ef.html", "https://vault.example/00000000ef/"],
+            ["https://vault.example/login", "https://vault.example/f/9k2m7x4t1q"],
+        ),
+        (
+            "https://vault.example/file/KdRtPqWs",
+            ["https://vault.example/file/XxYyZzAa"],
+            ["https://vault.example/file/", "https://vault.example/help/KdRtPqWs"],
+        ),
+        (
+            "https://vault.example/d.php?f=9k2m7x4t&lang=en",
+            ["https://vault.example/d.php?lang=de&f=00000000"],
+            ["https://vault.example/d.php?lang=german12", "https://vault.example/e?f=9k2m7x4t"],
+        ),
+    ],
+)
+def test_the_links_of_a_host_are_told_by_one(link, others, strangers):
+    """By what tells its file from the others: so two links to one file are the same, too."""
+    told = Told(link)
+    told.page(link, free="Free download")
+    told.press("free")
+    host = Host.made("vault", json.loads(new(told.learned()).text))
+    ids = {(host.of(url) or {}).get("id") for url in (link, *others)}
+    assert len(ids) == len(others) + 1 and None not in ids
+    assert [url for url in strangers if host.of(url)] == []
+
+
+@pytest.mark.parametrize(
+    ("file", "pattern"),
+    [
+        ("https://fs12.vault.example/x/a.zip", r"^https?://fs\d+\.vault\.example/"),
+        ("https://a1.cdn.example/9f/a.zip", r"^https?://([\w-]+\.)*cdn\.example/"),
+        ("https://vault.example/get/9f/a.zip", r"^https?://[^/]+/get/"),
+        ("https://vault.example/f/get?token=1f", r"[?&]token="),
+        ("https://vault.example/f/9k2m7x4t1q/a.zip", None),
+    ],
+)
+def test_a_files_address_is_told_from_the_pages(file, pattern):
+    told = Told()
+    told.page(LINK, free="Free download")
+    told.ask("https://cdn.example.org/ad?get=1", "sub_frame")
+    told.press("free")
+    learned = told.learned(file)
+    assert learned.file_pattern == pattern
+    assert json.loads(new(learned).text).get("file") == ([pattern] if pattern else None)
+
+
+@pytest.mark.parametrize(
+    ("sentence", "wait", "others"),
+    [
+        ("Wait 90 seconds", 90, {"wait 1 second": 1}),
+        ("Delay must be not less than 120 min.", 7200, {"Delay must be not less than 1 min.": 60}),
+        (
+            "You have to wait 1 hour, 23 minutes, 45 seconds till next download",
+            5025,
+            {"You have to wait 5 minutes, 1 second till next download": 301},
+        ),
+        ("Next one in 01:30:00 (your IP: 203.0.113.9)", 5400, {
+            "Next one in 00:10 (your IP: 198.51.100.200)": 10,
+        }),
+        ("Come back in 2h 5m", 7500, {"Come back in 2h ": 7200}),
+        ("Try again tomorrow", None, {}),
+    ],
+)  # fmt: skip
+def test_a_limits_sentence_says_how_long_the_next_time_too(sentence, wait, others):
+    step = meaning("limit", sentence)
+    pattern = step.does["limit"]
+    assert seconds(pattern, sentence) == wait
+    assert {text: seconds(pattern, text) for text in others} == others
+    assert re.search(python_pattern(pattern), sentence, re.I)
+
+
+def test_what_else_a_page_can_mean():
+    gone = meaning("gone", "File 12 was removed (404)")
+    assert gone.does == {"name": "file removed", "gone": r"File \d+ was removed \(\d+\)"}
+    assert meaning("refused", "Premium only").does["refused"] == "Premium only"
+
+
+RECIPE = """{
+  "name": "Vault",
+  "links": "^https?://vault\\\\.example/",
+  "pages": "^https?://vault\\\\.example/",
+  "file": ["^https?://fs\\\\d+\\\\.vault\\\\.example/"],
+  "steps": [
+    {"gone": "File not found"},
+    {"name": "free", "press": "#free"}
+  ],
+  "notes": "Mine: \\"steps\\" are from May"
+}
+"""
+
+
+def stuck(file: str = FILE) -> Learned:
+    """What was done on a page that the recipe got stuck on, up to the file."""
+    told = Told()
+    told.page(LINK, ok="Accept all", free="Free download", slow="Slow download")
+    told.press("ok", within=[{"n": 90, "size": [500, 300], "over": True}])
+    told.gone(1, 90)
+    told.press("slow", within=[{"n": 91, "size": [300, 200], "over": False, "by": "#ask"}])
+    told.recording.events.insert(-1, told.recording.add({
+        "k": "typed", "t": told.t - 200, "doc": told.doc, "n": 70, "type": "text", "by": "#code",
+        "up": [{"n": n, "size": [9, 9], "over": False} for n in (70, 91)],
+    }))  # fmt: skip
+    told.page("https://mirror.example/get", get="Get it")
+    told.press("get")
+    return told.learned(file)
+
+
+def test_a_recipe_that_got_stuck_gets_what_it_lacked_and_loses_nothing():
+    """Each line that was there is there still, as it was written; what closes something goes before
+    its steps, and so does what the user said that a page means; the rest after them."""
+    learned = stuck("https://cdn.example/a/Night.Sky.mkv")
+    said = [meaning("limit", "Wait 5 min")]
+    made = extended(RECIPE, learned, said)
+    assert made is not None
+    given, now = json.loads(RECIPE), json.loads(made.text)
+    assert [step.get("name") for step in now["steps"]] == [
+        *("download limit", "accept all", None, "free", "get it")
+    ]
+    assert re.search(now["pages"], "https://mirror.example/get") and re.search(now["pages"], LINK)
+    assert now["file"] == [*given["file"], r"^https?://([\w-]+\.)*cdn\.example/"]
+    assert now["captcha"] == {"box": "#ask"}
+    assert (now["notes"], now["links"]) == (given["notes"], given["links"])
+    before = [line.rstrip(",") for line in RECIPE.split("\n")]
+    after = [line.rstrip(",") for line in made.text.split("\n")]
+    changed = [line for line in before if line not in after]
+    assert [line.split('"')[1] for line in changed] == ["pages", "file"]  # (longer now)
+    assert [line for line in after if line in before] == [li for li in before if li not in changed]
+    new_ones = [after[n - 1].split('"')[1] for n in made.added]
+    assert new_ones == ["pages", "file", "captcha", *["name"] * 3]
+    abouts = ["file", "captcha", "said", "closed", "pressed"]
+    assert [(note["line"], note["about"]) for note in made.notes] == [
+        *zip(made.added[1:], abouts, strict=True)
+    ]
+    assert extended(made.text, learned, said) is None  # (it lacks nothing now)
+
+
+def test_a_recipe_on_one_line_is_added_to_too():
+    text = json.dumps(json.loads(RECIPE))
+    made = extended(text, stuck())
+    assert made is not None and made.text.count("\n") == 0
+    assert [step.get("name") for step in json.loads(made.text)["steps"]] == [
+        *("accept all", None, "free", "get it")
+    ]
+    for empty in ('{"steps": []}', '{"steps":[ ]}'):
+        made = extended(empty, None, [meaning("gone", "Not here")])
+        assert made is not None
+        assert json.loads(made.text)["steps"] == [{"name": "file removed", "gone": "Not here"}]
+
+
+def test_a_file_that_isnt_a_recipe_isnt_added_to():
+    for text in ("", "[]", "{}", '{"steps": 1}', '{"steps": [}'):
+        assert extended(text, stuck()) is None
+
+
+# --- the recording --------------------------------------------------------------------------------
+
+
+def test_what_isnt_as_it_should_be_isnt_recorded(monkeypatch):
+    one = Recording(LINK)
+    page = {"k": "page", "t": 1, "doc": "d", "tab": 1, "url": LINK}
+    for wrong in (
+        None,
+        [],
+        "page",
+        {**page, "k": "else"},
+        {**page, "tab": None},
+        {**page, "url": "x" * 30_000},
+        {key: value for key, value in page.items() if key != "t"},
+        {"k": "look", "t": 1, "doc": "d", "on": list(range(500)), "fresh": {}},
+        {"k": "body", "t": 1, "id": "1", "body": "not base64!"},
+    ):
+        assert one.add(wrong) is None, wrong
+    assert one.add(page) is not None and len(one.events) == 1
+    monkeypatch.setattr(recording, "WORDS", 2 * len(json.dumps(page)))
+    few = Recording(LINK)
+    assert [few.add(page) is not None for _ in range(4)] == [True, True, False, False]
+
+
+def test_a_har_of_it_has_nothing_of_the_users(monkeypatch):
+    """Their cookies' values, their address and what they typed aren't in it, however it's written;
+    nor are more bodies than there's room for."""
+    monkeypatch.setattr(recording, "BODIES", 400)
+    one = Recording(LINK, {"address": LINK, "status": 503}, "<p>Hello 203.0.113.9</p>")
+    one.typed += ["me@mail.example", "7Kq"]
+    about, then = {"t": 1000, "id": "1"}, {"t": 1000, "id": "2"}
+    first = {"tab": 1, "type": "main_frame"}
+    form = {"mail": ["me@mail.example"], "op": ["go"], "code": ["7Kq"]}
+    url = "https://vault.example/in?mail=me%40mail.example&ip=203.0.113.9"
+    field = {"n": 1, "type": "text", "by": "input", "up": [], "doc": "d"}
+    page = b"<h1>me@mail.example</h1>caf\xc3\xa9 at 203.0.113.9"
+    for said in (
+        {"k": "page", "t": 1, "doc": "d", "tab": 1, "url": LINK},
+        {"k": "typed", "t": 2, "name": "code", **field},
+        {"k": "ask", **about, **first, "method": "POST", "url": url, "form": form},
+        {"k": "sent", **about, "headers": [["Cookie", "sid=abc; lang=en"], ["X-A", "203.0.113.9"]]},
+        {"k": "answer", **about, "t": 1500, "status": 200, "headers": [
+            ["Content-Type", "text/html"], ["Set-Cookie", "sid=def; Path=/; HttpOnly\nb=ghi"],
+        ]},
+        {"k": "body", **about, "body": base64.b64encode(page).decode()},
+        {"k": "done", **about, "t": 1800},
+        {"k": "ask", **then, "tab": 1, "type": "image", "method": "GET", "url": LINK},
+        {"k": "answer", **then, "status": 200, "headers": [["Content-Type", "image/png"]]},
+        {"k": "body", **then, "body": base64.b64encode(b"\x89PNG" * 90).decode()},
+    ):  # fmt: skip
+        assert one.add(said) is not None, said
+    har = one.har("4.0", "162.0.2", "203.0.113.9")
+    text = json.dumps(har, ensure_ascii=False)
+    for secret in ("203.0.113.9", "me@mail", "me%40mail", "abc", "def", "ghi", "7Kq"):
+        assert secret not in text, secret
+    before, asked, picture = har["log"]["entries"]
+    assert (before["request"]["url"], before["response"]["status"]) == (LINK, 503)
+    assert before["response"]["content"]["text"] == "<p>Hello ***</p>"
+    assert asked["request"]["url"] == "https://vault.example/in?mail=***&ip=***"
+    assert asked["request"]["postData"]["text"] == "mail=%2A%2A%2A&op=go&code=%2A%2A%2A"
+    assert asked["request"]["headers"][0]["value"] == "sid=***; lang=***"
+    assert asked["response"]["headers"][1]["value"] == "sid=***; Path=/; HttpOnly\nb=***"
+    assert asked["response"]["content"]["text"] == "<h1>***</h1>café at ***"
+    assert (asked["time"], asked["timings"]) == (800, {"send": 0, "wait": 500, "receive": 300})
+    assert "text" not in picture["response"]["content"]  # (no room for it)

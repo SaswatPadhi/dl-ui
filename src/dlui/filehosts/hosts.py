@@ -24,11 +24,15 @@ PLUGINS = Path("file-host", "plugins")  # in /config
 OURS = ("name", "links", "between", "alone", "no_resume", "like", "notes")
 LONGEST = 7 * 86400  # seconds between two downloads
 BIGGEST = 1 << 20  # bytes of a recipe
-_GROUP = re.compile(r"\(\?<(?=[A-Za-z_])")  # a named group, as JavaScript writes it
 
 
 class NotOne(ValueError):
     """A recipe that isn't one: what's wrong with it."""
+
+
+def python_pattern(pattern: str) -> str:
+    """A recipe's pattern, for Python: its named groups are written as JavaScript writes them."""
+    return re.sub(r"\(\?<(?=[A-Za-z_])", "(?P<", pattern)
 
 
 @dataclass(frozen=True)
@@ -49,7 +53,7 @@ class Host:
         if not isinstance(given["links"], str):
             raise NotOne('"links" must be a string')
         try:
-            links = re.compile(_GROUP.sub("(?P<", given["links"]), re.I)
+            links = re.compile(python_pattern(given["links"]), re.I)
         except re.error as exc:
             raise NotOne(f'invalid "links" pattern: {exc}') from None
         name, between = given.get("name"), given.get("between", 0)

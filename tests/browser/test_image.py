@@ -13,6 +13,10 @@ from urllib.parse import parse_qsl
 
 from PIL import Image
 
+from dlui.filehosts.hosts import OURS
+from dlui.filehosts.learning import learn
+from dlui.filehosts.proposals import new
+from dlui.filehosts.recording import Recording
 from tests.browser.hosts import AUTHORITY, FILE, Hosts
 from tests.browser.recipes import FORMS, SCRIPTED
 
@@ -471,6 +475,54 @@ def test_a_profiles_browser_leaves_its_users_tabs_alone(half, hosts):
         told(name)  # (the album's)
         run.end()
         assert run.next("ended")["how"] == "stopped"
+
+
+def test_a_download_done_by_hand_is_recorded_and_its_recipe_does_it_again(half, hosts):
+    """No recipe: the user's from the start. A pop-up is closed before it's asked for, and opened
+    after all as they want it; the sentence they point at is read. What's recorded of what they do,
+    up to the file's request, makes a recipe that gets there by itself."""
+    link = "https://media.test/taken"
+    recording = Recording(link)
+    with half.run(link, None, hosts.port) as run:
+        desktop = run.next("opened")["desktop"]
+        places = found(hosts, "#free")
+        x, y = middle(desktop, places["at"], places["#sorry"])
+        sentence = "You have to wait 1 hour, 30 minutes till the next download"
+        assert run.read(x - 200, y + 8) == sentence
+        assert run.read(x + 500, y) is None  # (none there)
+        run.click(*middle(desktop, places["at"], places[".close-offer"]))
+        ad = run.seen("ad")
+        found(hosts, "closed")
+        assert ad["url"] == "https://ads.test/brief"
+        assert not [asked for asked in hosts.asked if asked.host == "ads.test"]
+        run.open(ad["url"])
+        assert run.seen("page")["url"] == ad["url"]  # (it closes itself then)
+        while run.read(x - 200, y + 8) != sentence:
+            time.sleep(0.5)
+        run.click(*middle(desktop, places["at"], places["#free"]))
+        places |= found(hosts, ".get-link")
+        time.sleep(0.5)  # (nobody presses what's only just there)
+        run.click(*middle(desktop, places["at"], places[".get-link"]))
+        ended = run.next("ended")
+        for said in run.recorded:
+            assert recording.add(said) is not None, said
+    assert (ended["how"], ended["link"]["url"]) == ("link", "https://media.test/files/tk/part1.rar")
+    page = next(one for one in recording.requests if one.asked.url == link)
+    assert page.answered.status == 200 and b"Free users" in page.body
+    learned = learn(recording, ended["link"]["url"])
+    text = new(learned).text
+    made = json.loads(text)
+    assert [step["name"] for step in made["steps"]] == [
+        *("close offer", "countdown", "get link", "free download")
+    ], text
+    assert made["steps"][2] == {"name": "get link", "press": "button.get-link", "says": "^Get link"}
+    assert made["title"] == "h1.file-name" and made["alone"] is True
+    with half.run(link, {k: v for k, v in made.items() if k not in OURS}, hosts.port) as run:
+        assert run.next("pressed")["step"] == "close offer"  # (an icon: its words aren't on it)
+        assert run.next("pressed")["step"] == "free download"
+        assert run.next("wait")["seconds"] == 3
+        ended = run.next("ended")
+    assert (ended["how"], ended["link"]["asked"]) == ("link", False)
 
 
 def test_what_goes_wrong_is_said(half, hosts):
