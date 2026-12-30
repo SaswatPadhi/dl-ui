@@ -172,6 +172,7 @@ class JobManager:
         self.anonymous_volumes = await asyncio.to_thread(storage.anonymous_volumes, self.settings)
         await self.pictures.relay.start()
         await self.solving.start()
+        await self._set_owners()
         await self.dispatcher.start()
         self._refresher = asyncio.create_task(self.listings.refresh_due())
         self._purger = asyncio.create_task(self.partials.purge_hourly())
@@ -184,6 +185,16 @@ class JobManager:
                 self.titles.start(job)  # (unless it has its title)
             if job.status in (QUEUED, PAUSED) and job.listing and job.listing["state"] != "error":
                 self.listings.start(job)
+
+    async def _set_owners(self) -> None:
+        """Record which jobs own the files of their links, for those that started before 4.0. (Not
+        before the file hosts' recipes are loaded: ``same_key`` goes by them.)"""
+        jobs = await self.store.list_jobs()
+        for job in sorted(jobs, key=lambda job: (job.status == CANCELLED, job.added_at)):
+            if job.status != COMPLETED and (job.files or job.stats.get("partial")):
+                link = await asyncio.to_thread(same_key, job.url)
+                if not await self.store.owner(job.tool, link):
+                    await self.store.set_owner(job.tool, link, job.id)
 
     async def _upgrade(self, job: Job) -> None:
         """A job's options (and its next tool's, Auto's) as its tool has them now: those it no
@@ -547,6 +558,20 @@ class JobManager:
         )
         if clash:
             raise JobError("This link is already in the queue with the same tool")
+
+    async def taken(self, job: Job) -> bool:
+        """Return whether the files of a job belong to another job of the same link and tool: one
+        that is running or has written any of them, until it completes, is cancelled or is removed.
+        A job never writes to another job's files, so this one must not start."""
+        link = await asyncio.to_thread(same_key, job.url)
+        other = await self.store.owner(job.tool, link)
+        if other is None or other.id == job.id or other.status in (COMPLETED, CANCELLED):
+            return False
+        if other.id in self.active or other.files:
+            return True
+        undone, tool = await self.partials.undone(other.id), self.registry.get(job.tool)
+        ctx = self.commands.on_disk(other)
+        return bool(await asyncio.to_thread(tool.leftovers, ctx, undone, other.stats))
 
     @contextlib.asynccontextmanager
     async def as_it_is(self, job_id: str) -> AsyncIterator[Run | None]:

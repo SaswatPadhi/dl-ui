@@ -68,6 +68,7 @@ RETRY_WAITS = (60, 120, 300, 600, 900, 1800, 3600, 7200, 21600)  # what it offer
 KEPT_STATS = ("ranges", "partial", "output", "files_failed", "cursor")
 # A listed file chosen that a completed job's tool passed by, saying nothing of it: failed too
 NOT_DOWNLOADED = "Not downloaded"
+LINK_TAKEN = "Another download in the queue has this link: remove that one first"
 
 
 def kept_stats(stats: dict[str, Any]) -> dict[str, Any]:
@@ -286,6 +287,9 @@ class Run:
             self.tool, self.ctx = await self.commands.context(self.job)
             if outcome := await self._saved_before():
                 return outcome, None
+            if await self.manager.taken(self.job):
+                return Outcome(ok=False, error=LINK_TAKEN, permanent=True), None
+            await partials.take_over(self.job, self.tool, self.state)
             back = await partials.put_back(self.job, self.tool, self.state)
             try:
                 return await self._download()

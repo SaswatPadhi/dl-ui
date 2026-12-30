@@ -21,6 +21,7 @@ _ROWS = (
     ),
     ("Browser out of date", r"^dl-ui's browser is too old"),
     ("dl-ui out of date", r"^dl-ui is too old"),
+    ("Another download has this link", r"^another download in the queue has this link"),
     ("Web page, not a file", r"^a web page\b"),
     ("Not an open directory", r"^not an open directory"),
     (

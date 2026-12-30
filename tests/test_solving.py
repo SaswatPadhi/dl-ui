@@ -25,6 +25,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from dlui.app import create_app
+from dlui.downloaders.matchers import same_key
 from dlui.filehosts import browser as the_browser
 from dlui.filehosts.hosts import KNOWN, PLUGINS
 from dlui.queue import runs
@@ -882,6 +883,8 @@ def test_dl_ui_started_again_carries_on_with_its_link(settings, registry, file_s
         tap(client, job)
         until(client, job, lambda now: now["stats"].get("bytes_done") == 5_000_000)
     file_server.held.set()
+    KNOWN.look(settings.config_dir / "none")  # (as in a new process: no recipe is loaded yet)
+    same_key.cache_clear()
     with (
         TestClient(create_app(settings, registry)) as client,
         StandIn(settings.browser_dir, script) as browser,
@@ -891,6 +894,66 @@ def test_dl_ui_started_again_carries_on_with_its_link(settings, registry, file_s
     asked = [h.get("Range") for _, path, h in file_server.requests if path.startswith("/files/a.")]
     assert asked == [None, f"bytes={5_000_000 - (1 << 20)}-"]
     assert saved(settings, "a.rar").read_bytes() == make_payload("a.rar", 6000000)
+
+
+def test_a_links_file_belongs_to_one_download(client, settings, file_server, add, monkeypatch):
+    """A second download of a link fails at once, for good, while the first one has a partial file:
+    no captcha, no request, nothing written. Once the first is removed, a retry carries on from the
+    partial file. Once a download is complete, the link is free again."""
+
+    def asked() -> list[str | None]:
+        return [h.get("Range") for _, path, h in file_server.requests if "/files/" in path]
+
+    monkeypatch.setattr(runs, "RETRIES", (0, 1))
+    file = file_server.url("/files/a.rar?size=6000000&drop=5000000")
+    with StandIn(settings.browser_dir, solved(lambda visit: file)) as browser:
+        solve(client, first := add("a"))
+        tap(client, first)
+        assert wait_job(client, first["id"])["status"] == "failed", log(client, first)
+        [part] = settings.download_dir.rglob("*.part")
+        was = part.read_bytes()
+        monkeypatch.setattr(runs, "RETRIES", (3, 1))
+        second = wait_job(client, add("a")["id"])
+        assert (second["status"], second["attempts"]) == ("failed", 1), log(client, second)
+        assert second["why"] == "Another download has this link"
+        assert len(browser.seen) == 1 and asked() == [None] and part.read_bytes() == was
+        client.delete(f"/api/jobs/{first['id']}")
+        client.post(f"/api/jobs/{second['id']}/retry")
+        solve(client, second)
+        tap(client, second)
+        assert wait_job(client, second["id"])["status"] == "completed", log(client, second)
+        file = saved(settings, "a.rar")
+        assert file.read_bytes() == make_payload("a.rar", 6000000)
+        file.unlink()  # (else a third download would have it at once)
+        state(client, add("a"), "ready")
+    assert asked() == [None, f"bytes={len(was) - (1 << 20)}-"]
+
+
+def test_a_cancelled_downloads_file_goes_to_the_next(client, settings, file_server, add):
+    """The next download of its link, however that is written, carries on from its partial file,
+    and keeps it when the cancelled one is removed."""
+    file = file_server.url("/files/a.rar?size=6000000&pause=2000000")
+    with StandIn(settings.browser_dir, solved(lambda visit: file)):
+        solve(client, first := add("a"))
+        tap(client, first)
+        until(client, first, lambda now: now["stats"].get("bytes_done") == 2_000_000)
+        client.post(f"/api/jobs/{first['id']}/cancel")
+        until(client, first, lambda now: now["status"] == "cancelled")
+        [part] = settings.download_dir.rglob("*.part")
+        url = first["url"] + "?again=1"
+        solve(client, second := client.post("/api/jobs", json={"url": url}).json()[0])
+        tap(client, second)
+        until(client, second, lambda now: (now["stats"].get("bytes_done") or 0) > 2_500_000)
+        client.post(f"/api/jobs/{second['id']}/pause")
+        until(client, second, lambda now: now["status"] == "paused")
+        assert client.delete(f"/api/jobs/{first['id']}").status_code == 204
+        assert list(settings.download_dir.rglob("*.part")) == [part]
+        file_server.held.set()
+        client.post(f"/api/jobs/{second['id']}/resume")
+        assert wait_job(client, second["id"])["status"] == "completed", log(client, second)
+    assert saved(settings, "a.rar").read_bytes() == make_payload("a.rar", 6000000)
+    asked = [h.get("Range") for _, path, h in file_server.requests if "/files/" in path]
+    assert asked[0] is None and len(asked) == 3 and all(asked[1:])
 
 
 def test_its_file_is_listed_and_played_as_it_comes(client, settings, file_server):

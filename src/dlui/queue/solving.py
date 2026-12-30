@@ -142,7 +142,7 @@ class Solving:
         self._until: dict[Line, str] = {}  # when a host has the next one wait till
         # What's said of each job that waits (None: it waits as any other does)
         self._shown: dict[str, dict[str, Any] | None] = {}
-        self._there: set[str] = set()  # jobs whose file was saved before
+        self._there: set[str] = set()  # jobs with nothing to solve (``_look_for_files``)
         self._solved: set[str] = set()  # those, and jobs with their link: they go on by themselves
         self._alone: set[str] = set()  # those that may start by themselves, their hosts' way
         self._again: list[str] = []  # when others of those are to be tried again
@@ -201,10 +201,12 @@ class Solving:
 
     async def _look_for_files(self, jobs: Collection[Job]) -> None:
         """Those whose link's file was saved before: a run finds whether it's there still, and
-        there's nothing to solve then (``Run._saved_before``)."""
+        there's nothing to solve then (``Run._saved_before``). Nor is there for those whose link
+        another job has (``JobManager.taken``): their runs fail at once."""
         for job in jobs:
             key = await asyncio.to_thread(same_key, job.url)
-            if not job.files and await self.store.saved(job.tool, key):
+            saved = not job.files and await self.store.saved(job.tool, key)
+            if saved or await self.manager.taken(job):
                 self._there.add(job.id)
 
     def takes(self, job: Job) -> bool:

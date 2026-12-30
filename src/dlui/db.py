@@ -365,6 +365,16 @@ MIGRATIONS: list[str] = [
     ALTER TABLE items ADD COLUMN width INTEGER;
     ALTER TABLE items ADD COLUMN height INTEGER;
     """,
+    """
+    -- The job that the files of a link belong to, for each tool: the last one allowed to start
+    -- downloading it (4.0; ``JobManager.taken``).
+    CREATE TABLE owners (
+        tool TEXT NOT NULL,
+        link TEXT NOT NULL,
+        job_id TEXT NOT NULL REFERENCES jobs (id) ON DELETE CASCADE,
+        PRIMARY KEY (tool, link)
+    ) WITHOUT ROWID;
+    """,
 ]
 
 

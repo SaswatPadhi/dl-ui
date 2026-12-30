@@ -1147,6 +1147,22 @@ class Store:
     async def forget_saved(self, tool: str, link: str) -> None:
         await self.db.execute("DELETE FROM saved WHERE tool = ? AND link = ?", (tool, link))
 
+    async def set_owner(self, tool: str, link: str, job_id: str) -> None:
+        """Record the job that the files of ``link`` belong to, as ``tool`` saves them."""
+        await self.db.execute(
+            "INSERT OR REPLACE INTO owners (tool, link, job_id) VALUES (?, ?, ?)",
+            (tool, link, job_id),
+        )
+
+    async def owner(self, tool: str, link: str) -> Job | None:
+        """Return the job that ``set_owner`` recorded, unless it was removed since."""
+        row = await self.db.fetchone(
+            "SELECT jobs.* FROM owners JOIN jobs ON jobs.id = owners.job_id"
+            " WHERE owners.tool = ? AND owners.link = ?",
+            (tool, link),
+        )
+        return Job.from_row(row) if row else None
+
     # --- proxy profiles -----------------------------------------------------
 
     async def list_proxies(self) -> list[ProxyProfile]:

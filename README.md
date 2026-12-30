@@ -143,7 +143,7 @@ cyberdrop-dl lists what's behind a link to a shared file or folder, subfolders i
 - **Auto:** a link to a folder (ending with `/`) that no site's tool claims goes to open-dir; if the page isn't a listing, yt-dlp takes it. Other unclaimed links go to curl, which asks the server first: a folder goes to open-dir.
 - **Listings:** *Index of /* pages (Apache, nginx, lighttpd, LiteSpeed, Python, Node, rclone, Tomcat, Jetty, IIS), Caddy and miniserve, similar pages of their own, and S3 buckets (MinIO, R2, B2, Google Cloud Storage; `?prefix=` for a folder), subfolders included. A link's credentials (`user:password@`) go to its host alone, never on a command line.
 - **FTP and FTPS:** folders (ending with `/`) go to open-dir (`MLSD`, or `LIST`), files by name to curl; other links are checked when added. `ftp://` uses TLS when the server offers it, and the *FTP TLS* option can require it; `ftps://` uses it from the start. Video previews come in parts (`REST`), before the download. Passive mode only; HTTP proxies are tunneled (`CONNECT`). No SFTP.
-- **Files:** one at a time, as `<name>.<tag>.part` until complete (the same link added again resumes it). A file already there counts as downloaded, unless its size differs: then the new one is numbered.
+- **Files:** one at a time, as `<name>.<tag>.part` until complete (cancelled or removed, then added again, the same link resumes it). A file already there counts as downloaded, unless its size differs: then the new one is numbered.
 
 ## File hosts
 

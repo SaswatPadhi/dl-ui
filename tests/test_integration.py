@@ -38,7 +38,7 @@ from dlui.downloaders.ytdlp import YtDlp
 from dlui.errors import UserError
 from dlui.jail import runner, sandbox
 from dlui.media import previews
-from dlui.queue import progress, runs, writing
+from dlui.queue import manager, partials, progress, runs, writing
 from dlui.queue.dupes import folder as dupes_folder
 from tests.conftest import (
     refresh_listing,
@@ -410,6 +410,124 @@ def test_a_removed_downloads_partial_file_is_carried_on_by_its_link(
     assert [p for p in settings.download_dir.rglob("*") if p.is_file()] == [saved]
     ranges = [h.get("Range") for _, p, h in file_server.requests if name in p]
     assert any(r and r != "bytes=0-" for r in ranges), ranges
+
+
+@pytest.mark.parametrize("tool", ["curl", "ytdlp", "gallerydl"])
+def test_a_links_files_belong_to_one_download(client, settings, file_server, tool, monkeypatch):
+    """A second download of a link fails at once, for good, while a failed one has a partial file:
+    its tool never runs, and the file stays as it was. Once the first is removed, a retry carries
+    on from it."""
+    name = {"curl": "mine.bin", "ytdlp": "mine.mp4", "gallerydl": "mine.jpg"}[tool]
+    url = file_server.url(f"/files/{name}?size=3000000&pause=600000&drop=900000")
+    monkeypatch.setattr(runs, "RETRIES", (0, 1))
+    first = queue(client, url, tool)
+    received(client, settings, first["id"])
+    file_server.refused[f"/files/{name}"] = 404
+    file_server.held.set()  # (it breaks off a little further on)
+    assert wait_job(client, first["id"], timeout=60)["status"] == "failed"
+    file_server.refused.clear()
+    monkeypatch.setattr(runs, "RETRIES", (3, 1))
+    left = files(settings)
+    second = wait_job(client, queue(client, url, tool)["id"])
+    assert (second["status"], second["attempts"]) == ("failed", 1)
+    assert second["why"] == "Another download has this link"
+    assert "=== Attempt" not in client.get(f"/api/jobs/{second['id']}/log").text
+    assert files(settings) == left
+    assert client.delete(f"/api/jobs/{first['id']}").status_code == 204
+    client.post(f"/api/jobs/{second['id']}/retry")
+    done = wait_job(client, second["id"], timeout=60)
+    assert done["status"] == "completed", client.get(f"/api/jobs/{second['id']}/log").text
+    [saved] = files(settings)
+    assert saved.read_bytes() == make_payload(name, 3_000_000)
+    ranges = [h.get("Range") for _, p, h in file_server.requests if name in p]
+    assert any(r and r != "bytes=0-" for r in ranges), ranges
+
+
+@pytest.mark.parametrize("tool", ["curl", "ytdlp", "gallerydl"])
+def test_a_cancelled_downloads_files_go_to_the_next(client, settings, file_server, tool):
+    """A second download of its link carries on from its partial file, which is the second one's
+    from then on: the cancelled one cannot be retried meanwhile, and removing it later leaves the
+    file alone."""
+    name = {"curl": "next.bin", "ytdlp": "next.mp4", "gallerydl": "next.jpg"}[tool]
+    url = file_server.url(f"/files/{name}?size=3000000&pause=600000")
+    first = queue(client, url, tool)
+    received(client, settings, first["id"])
+    client.post(f"/api/jobs/{first['id']}/cancel")
+    assert wait_job(client, first["id"])["status"] == "cancelled"
+    [(part, left)] = files(settings).items()
+    second = queue(client, url, tool)
+    received(client, settings, second["id"], left + 150_000)
+    assert list(files(settings)) == [part]
+    refused = client.post(f"/api/jobs/{first['id']}/retry")
+    assert refused.status_code == 409 and "already in the queue" in refused.text
+    file_server.held.set()
+    done = wait_job(client, second["id"], timeout=60)
+    assert done["status"] == "completed", client.get(f"/api/jobs/{second['id']}/log").text
+    for job in (second, first):
+        assert client.delete(f"/api/jobs/{job['id']}").status_code == 204
+    saved = settings.download_dir / done["files"][0]
+    assert list(files(settings)) == [saved]
+    assert saved.read_bytes() == make_payload(name, 3_000_000)
+
+
+def received(client, settings, job_id: str, size: int = 150_000) -> None:
+    """Wait until a running download knows which file it's on, and that has ``size`` bytes on the
+    disk. (What yt-dlp says of it can be far behind: it says so twice a second, at most.)"""
+
+    def there() -> bool:
+        on = client.get(f"/api/jobs/{job_id}").json()["stats"].get("downloading")
+        return bool(on) and max(files(settings).values(), default=0) > size
+
+    wait_until(there, timeout=30)
+
+
+def files(settings) -> dict[Path, int]:
+    """Return the files in the download folder, with their sizes, but not dl-ui's own."""
+    found = (p for p in settings.download_dir.rglob("*") if ".dl-ui" not in p.parts)
+    return {p: p.stat().st_size for p in found if p.is_file()}
+
+
+def test_two_downloads_of_a_link_never_run_at_once(client, file_server, monkeypatch):
+    """Both were added before dl-ui knew that their links are the same, as a file host's plugin can
+    tell it: the second one to start fails, though the first has written nothing yet."""
+    url = file_server.url("/files/both.bin?size=40000&hold=1")
+    first, second = (queue(client, f"{url}&n={n}", "curl", paused=True) for n in (1, 2))
+    monkeypatch.setattr(manager, "same_key", lambda url: "the same")
+    monkeypatch.setattr(partials, "same_key", lambda url: "the same")
+    client.post(f"/api/jobs/{first['id']}/resume")
+    wait_until(lambda: any("n=1" in path for _, path, _ in file_server.requests))
+    client.post(f"/api/jobs/{second['id']}/resume")
+    done = wait_job(client, second["id"])
+    assert (done["status"], done["why"]) == ("failed", "Another download has this link")
+    file_server.held.set()
+    assert wait_job(client, first["id"])["status"] == "completed"
+
+
+def test_a_download_with_no_files_does_not_keep_its_link(client, file_server):
+    """The first one failed before it wrote anything: a second one runs."""
+    url = file_server.url("/files/late.bin?size=40000")
+    file_server.refused["/files/late.bin"] = 404
+    assert wait_job(client, queue(client, url, "curl")["id"])["status"] == "failed"
+    del file_server.refused["/files/late.bin"]
+    assert wait_job(client, queue(client, url, "curl")["id"])["status"] == "completed"
+
+
+def test_a_download_started_before_the_upgrade_keeps_its_link(
+    settings, registry, file_server, monkeypatch
+):
+    """Its files are its own too, from when dl-ui first starts with the rule (4.0) on."""
+    monkeypatch.setattr(runs, "RETRIES", (0, 1))
+    url = file_server.url("/files/old.bin?size=3000000&pause=600000&drop=900000")
+    with TestClient(create_app(settings, registry)) as client:
+        first = queue(client, url, "curl")
+        received(client, settings, first["id"])
+        file_server.held.set()  # (it breaks off a little further on)
+        assert wait_job(client, first["id"])["status"] == "failed"
+    with contextlib.closing(sqlite3.connect(settings.db_path)) as db, db:
+        assert db.execute("DELETE FROM owners").rowcount == 1
+    with TestClient(create_app(settings, registry)) as client:
+        second = wait_job(client, queue(client, url, "curl")["id"])
+        assert (second["status"], second["why"]) == ("failed", "Another download has this link")
 
 
 def test_curl_has_its_links_file_saved_before(client, settings, file_server):
@@ -1033,6 +1151,8 @@ def test_a_gallerys_posts_that_it_isnt_let_see_fail_it(client, monkeypatch, post
             assert (done["status"], done["error"], done["retry_at"]) == ("failed", None, None), done
             left_out = [{"what": "post", "count": 1, "why": "Access denied"}]
             assert done["stats"]["left_out"] == left_out
+            if not paused:  # (its link is free for the next one then)
+                client.delete(f"/api/jobs/{job['id']}")
     client.post(f"/api/jobs/{job['id']}/list")
     listing = wait_listed(client, job["id"])["listing"]
     assert (listing["done"], listing["left_out"]) == (3, left_out)

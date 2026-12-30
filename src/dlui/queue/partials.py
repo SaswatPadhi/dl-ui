@@ -14,8 +14,9 @@ from typing import TYPE_CHECKING
 
 from dlui import safefs
 from dlui.downloaders import Downloader, Item, JobState
+from dlui.downloaders.base import host_folder
 from dlui.downloaders.matchers import same_key
-from dlui.store import COMPLETED, Job, now
+from dlui.store import CANCELLED, COMPLETED, Job, now
 
 if TYPE_CHECKING:
     from dlui.queue import JobManager
@@ -115,8 +116,10 @@ class Partials:
         kept for them and holds nothing (curl's empty file) deleted, and the partial files they
         left (``Downloader.leftovers``) held, an unfinished one's, for a download of the same
         link to carry on from (``_hold``), a finished one's deleted; but not those that another
-        download may use yet: one of the same link with the same tool (it resumes them), or one
-        with that file listed and not downloaded, or downloading it now."""
+        download may use yet: one of the same link with the same tool, which has taken them over
+        (``take_over``) or will find them by their names (a job that recorded which file is its own,
+        ``partial``: held for that one); or one with that file listed and not downloaded, or
+        downloading it now."""
         others = await self.manager.list_jobs()  # (those left)
         links = await asyncio.to_thread(lambda: {(j.tool, same_key(j.url)) for j in others})
         doomed: list[tuple[str, str, str]] = []  # (path, tool, link)
@@ -128,7 +131,8 @@ class Partials:
                     tool.removed, job.url, job.stats, self.settings.download_dir
                 )
                 link = await asyncio.to_thread(same_key, job.url)
-                if (job.tool, link) in links:
+                found = (job.tool, link) in links and not job.stats.get("partial")
+                if found or await self.store.owner(job.tool, link):
                     continue
                 left = await asyncio.to_thread(
                     tool.leftovers, self.commands.on_disk(job), undone, job.stats
@@ -180,6 +184,26 @@ class Partials:
             await self.store.hold(held)
         if held:
             log.info("Removed downloads: set aside %d partial file(s)", len(held))
+
+    async def take_over(self, job: Job, downloader: Downloader, state: JobState) -> None:
+        """Make a job the owner of its link's files (``JobManager.taken``). If a cancelled job owned
+        them, it hands over its partial file. That is only needed for curl, whose jobs record which
+        file is their own: the other tools find a link's partial files by their names."""
+        link = await asyncio.to_thread(same_key, job.url)
+        other = await self.store.owner(job.tool, link)
+        await self.store.set_owner(job.tool, link, job.id)
+        if other is None or other.id == job.id or other.status != CANCELLED:
+            return
+        path, own = other.stats.get("partial"), other.stats.get("output")
+        if own and not path:  # (cancelled before its first progress line)
+            path = str(self.settings.download_dir / host_folder(other.url) / own)
+        known = path and downloader.adopt(job.url, job.options, [path], dict(state.stats))
+        if known:
+            state.update(**known)
+            other.stats = {key: value for key, value in other.stats.items() if key not in known}
+            other.listing = None  # (that file)
+            await self.store.save_items(other.id, [])
+            await self.manager.save(other)
 
     async def put_back(
         self, job: Job, downloader: Downloader, state: JobState
