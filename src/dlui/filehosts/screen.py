@@ -305,6 +305,8 @@ class Watcher:
             if self.fields and screen.typed != self._typed:
                 self._typed = typed = screen.typed
                 yield b"T" + _COUNT.pack(len(typed)) + b"".join(_PART.pack(*box) for box in typed)
+            if screen.size != self._size:  # (another came as that was sent: it's told first)
+                continue
             if screen.size and (self.dirty or screen.mouse != self._mouse):
                 found, self.dirty = self.dirty, set()
                 width, pixels = screen.size[0], screen.pixels

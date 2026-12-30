@@ -450,6 +450,34 @@ def test_a_page_thats_slow_gets_fewer_frames_never_older_ones():
     assert near(shown.getpixel((32, 32)), BLUE)
 
 
+def test_a_page_knows_the_screens_size_before_any_frame_of_it():
+    """Also of a screen whose first frame, or first of another size, comes as the page is being
+    sent something else (where its text fields are, say)."""
+
+    async def watched() -> list[bytes]:
+        screen = Screen(Path("/nowhere"), "r", lambda **message: True)
+        watcher = screen.join(fields=True)
+
+        def comes(size: tuple[int, int]) -> None:
+            watcher.dirty |= screen.take(framed(size, [((0, 0, *size), RED)]))
+            watcher.wake.set()
+
+        screen.type_at([(1, 2, 3, 4)])
+        said = watcher.said()
+        out = [await anext(said)]
+        comes((64, 64))
+        out.append(await anext(said))
+        comes((64, 128))
+        out += [await anext(said), await anext(said)]
+        screen.leave(watcher)  # (its JPEGs' encoder stopped)
+        return out
+
+    typed, small, tall, frame = asyncio.run(watched())
+    assert typed[:1] == b"T"
+    assert small == b"S" + struct.pack("<HH", 64, 64) and tall == b"S" + struct.pack("<HH", 64, 128)
+    assert frame[:1] == b"F" and struct.unpack_from("<HHHH", frame, 8) == (0, 0, 64, 128)
+
+
 @pytest.mark.parametrize(
     "body",
     [
