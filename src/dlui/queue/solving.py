@@ -87,7 +87,8 @@ class Going:
     hand: asyncio.Lock = field(default_factory=asyncio.Lock)  # one touch after another
     steps: list[str] = field(default_factory=list)  # of its recipe, done
     stuck: dict[str, Any] | None = None  # its browser's word of it: how it failed, but for the user
-    holds: float = 0.0  # seconds it waits for them then, from each thing they do in it
+    holds: float = 0.0  # seconds it waits for them then, from when they've left it
+    takers: int = 0  # windows that have it taken over: it doesn't close while one does
     told: float = 0.0  # when that wait ends, as its card was told last
     recording: Recording | None = None  # what's done in it, once it's theirs
     popups: dict[str, tuple[str, int]] = field(default_factory=dict)  # those closed, by their
@@ -99,7 +100,11 @@ class Going:
         """Seconds it waits for the user still, while it's stuck (0: no longer); else None."""
         if self.stuck is None:
             return None
-        return max(0.0, (self.until or 0) - time.time())
+        return self.holds if self.takers else max(0.0, (self.until or 0) - time.time())
+
+    def wait(self) -> None:
+        """Stuck, its wait for the user starts over, from when no window has it taken over."""
+        self.at("stuck", None if self.takers else self.holds)
 
     def at(self, phase: str, seconds: float | None = None) -> None:
         self.phase, self.lasts = phase, seconds and round(seconds, 1)
@@ -551,13 +556,36 @@ class Solving:
             going.recording.hand(did)
         alone = going.alone
         going.take()
-        going.at("stuck", going.holds)
+        going.wait()
         moved = (going.until or 0) - going.told >= 1  # (its card's time: once a second, at most)
-        if (alone or moved) and (job := self.manager.active.get(job_id)):
-            going.told = going.until or 0
-            self.manager.publish(job.job)
+        if alone or moved:
+            self._told_wait(job_id, going)
         async with going.hand:
             await played(did, lambda: going.session)
+
+    @contextlib.contextmanager
+    def taken(self, job_id: str) -> Iterator[None]:
+        """While a window has a job's browser taken over: it waits for as long as that's open, even
+        with nothing done in it (during a host's countdown, say); then its wait starts over."""
+        if not (going := self._going.get(job_id)):
+            yield
+            return
+        going.takers += 1
+        try:
+            if going.stuck is not None:
+                going.wait()
+                self._told_wait(job_id, going)
+            yield
+        finally:
+            going.takers -= 1
+            if going.stuck is not None:
+                going.wait()
+                self._told_wait(job_id, going)
+
+    def _told_wait(self, job_id: str, going: Going) -> None:
+        going.told = going.until or 0
+        if job := self.manager.active.get(job_id):
+            self.manager.publish(job.job)
 
     def _theirs(self, job_id: str) -> Going:
         """A job's browser that waits for the user to take it over; a JobError if it doesn't."""
@@ -801,7 +829,7 @@ class Solving:
         going.stay()
         waits = f"; waiting {going.holds / 60:.0f} min for you to take over" if going.holds else ""
         going.say(f"{why}{waits}")
-        self._show(run, going, "stuck", going.holds)
+        self._show(run, going, "stuck", None if going.takers else going.holds)
 
     @staticmethod
     def _show(run: Run, going: Going, phase: str, seconds: float | None = None) -> None:

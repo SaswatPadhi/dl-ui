@@ -478,6 +478,24 @@ def test_a_page_knows_the_screens_size_before_any_frame_of_it():
     assert frame[:1] == b"F" and struct.unpack_from("<HHHH", frame, 8) == (0, 0, 64, 128)
 
 
+def test_a_page_is_sent_something_now_and_then_though_nothing_changes(monkeypatch):
+    """So that one that has gone without a word (its phone locked, say) is noticed."""
+    monkeypatch.setattr("dlui.filehosts.screen.STILL", 0.01)
+
+    async def watched() -> list[bytes]:
+        screen = Screen(Path("/nowhere"), "r", lambda **message: True)
+        watcher = screen.join()
+        watcher.dirty |= screen.take(framed((64, 64), [((0, 0, 64, 64), RED)]))
+        watcher.wake.set()
+        said = watcher.said()
+        out = [await asyncio.wait_for(anext(said), 10) for _ in range(4)]
+        screen.leave(watcher)  # (its JPEGs' encoder stopped)
+        return out
+
+    size, frame, *more = asyncio.run(watched())
+    assert frame[:1] == b"F" and more == [size, size]
+
+
 @pytest.mark.parametrize(
     "body",
     [

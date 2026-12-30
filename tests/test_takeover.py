@@ -16,7 +16,7 @@ from dlui.downloaders.filehost import FileHost
 from dlui.filehosts.browser import boxes
 from tests.support.browser import Over, StandIn, Visit
 from tests.support.servers import picture
-from tests.test_inspect import Page, add, http, settings, until  # noqa: F401
+from tests.test_inspect import Page, add, http, settings, until, watchable  # noqa: F401
 
 PICTURE = base64.b64encode(picture("white", (64, 32))).decode()
 WHY = "free: another element covers it"
@@ -61,6 +61,9 @@ def test_a_stuck_browser_waits_for_the_user_whose_hand_goes_to_it(http, settings
         assert container.seen[0].order["hold"] is True
         assert (now["solve"]["of"], now["status"]) == (300, "running")
         assert 295 <= now["solve"]["left"] <= 300
+        with Page(http, job, fields=True):  # (while it's taken over, it doesn't close)
+            until(http, job, lambda now: now["solve"]["left"] is None)
+        until(http, job, lambda now: now["solve"]["left"])
         with Page(http, job, fields=True) as page, Page(http, job) as other:
             hand = [
                 {"mouse": [10, 20, True, 0]},
@@ -112,6 +115,41 @@ def test_a_stuck_browser_closes_once_it_has_waited_as_it_would_have_failed(
         f"stuck: {WHY}; waiting 0 min for you to take over" in log
         and "nobody took over in time" in log
     )
+
+
+def test_a_stuck_browser_never_closes_while_its_taken_over(
+    http,  # noqa: F811
+    settings,  # noqa: F811
+    file_server,
+    monkeypatch,
+):
+    """Though nothing's done in it for longer than it waits, as during a host's countdown. The wait
+    starts as the last window that has it goes; one that only watches it isn't one."""
+    monkeypatch.setattr(FileHost, "waits", staticmethod(lambda options: 1))
+
+    screens = []
+
+    def script(visit: Visit) -> None:
+        screens.append(visit.screen())  # (taken over by then)
+        held(visit)
+
+    def taken(now: dict) -> bool:
+        return phase(now) == "stuck" and now["solve"]["left"] is now["solve"]["of"] is None
+
+    with StandIn(settings.browser_dir, script):
+        until(http, job := add(http, file_server), watchable)
+        taker = Page(http, job, fields=True)
+        until(http, job, taken)
+        with Page(http, job):
+            with Page(http, job, fields=True):
+                pass
+            time.sleep(2)  # (twice its wait)
+            touch = {"did": [{"mouse": [1, 1, False, 0]}]}
+            assert http.post(f"/api/jobs/{job['id']}/screen", json=touch).status_code == 204
+            assert taken(http.get(f"/api/jobs/{job['id']}").json())
+            taker.__exit__()
+            done = until(http, job, lambda now: now["status"] == "failed", timeout=15)
+    assert done["error"] == f"Host page: {WHY}"
 
 
 def test_off_a_stuck_browser_isnt_waited_for(http, settings, file_server):  # noqa: F811

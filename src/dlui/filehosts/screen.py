@@ -27,6 +27,7 @@ QUALITY = 75  # of the JPEGs, if a page doesn't say (1 to 95: Pillow's)
 SIDE = 8192  # px, the most a screen's side may be
 LONGEST = SIDE * SIDE * 4 + (1 << 20)  # bytes a frame may be
 FIRST = 15  # seconds the container has to begin sending, told to
+STILL = 30  # seconds without anything new to send, till a page is sent something all the same
 NOWHERE = 0xFFFF  # where the mouse is, if that isn't known
 GOT = b"\x01"
 
@@ -297,7 +298,12 @@ class Watcher:
         browser's closed."""
         screen = self.screen
         while True:
-            await self.wake.wait()
+            try:
+                await asyncio.wait_for(self.wake.wait(), STILL)
+            except TimeoutError:  # (said again, for one that has gone without a word to be noticed)
+                if self._size:
+                    yield b"S" + _SIZE.pack(*self._size)
+                continue
             self.wake.clear()
             if screen.size and screen.size != self._size:
                 self._size = screen.size

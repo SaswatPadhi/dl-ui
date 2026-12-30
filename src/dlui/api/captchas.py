@@ -5,9 +5,11 @@ none); and the page a browser gave up on."""
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import io
 import zipfile
 from collections.abc import AsyncGenerator
+from contextlib import AbstractContextManager
 from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, HTTPException, Query, Response
@@ -131,7 +133,9 @@ async def screen(
     JPEGs of that ``quality``; ``E`` once the browser's closed. With ``fields``: ``T``, where its
     page's text fields are, while it's stuck (docs/API.md has the bytes)."""
     await svc.manager.get_job(job_id)
-    return streamed(svc.manager.solving.screen(job_id), quality, fields)
+    solving = svc.manager.solving
+    taken = solving.taken(job_id) if fields else None  # (it doesn't close meanwhile)
+    return streamed(solving.screen(job_id), quality, fields, taken)
 
 
 class _Closing(StreamingResponse):
@@ -151,14 +155,18 @@ class _Closing(StreamingResponse):
             await self._body.aclose()
 
 
-def streamed(session: Session, quality: int, fields: bool) -> StreamingResponse:
-    """A browser's screen, as it changes, for as long as the page reads it (``screen``). When the
-    page stops reading, dl-ui stops watching at once, and the browser stops sending."""
+def streamed(
+    session: Session, quality: int, fields: bool, taken: AbstractContextManager[None] | None = None
+) -> StreamingResponse:
+    """A browser's screen, as it changes, for as long as the page reads it (``screen``; ``taken``:
+    what holds meanwhile). When the page stops reading, dl-ui stops watching at once, and the
+    browser stops sending."""
 
     async def said() -> AsyncGenerator[bytes]:
-        async with session.watched(quality, fields) as watcher:
-            async for message in watcher.said():
-                yield message
+        with taken or contextlib.nullcontext():
+            async with session.watched(quality, fields) as watcher:
+                async for message in watcher.said():
+                    yield message
 
     headers = {"Cache-Control": "no-store", "X-Accel-Buffering": "no"}
     return _Closing(said(), media_type="application/octet-stream", headers=headers)

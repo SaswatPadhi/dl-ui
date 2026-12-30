@@ -94,10 +94,15 @@ def on_window(page: Any, x: int, y: int, size: tuple[int, int]) -> tuple[float, 
     return left + (x + 0.5) * scale, top + (y + 0.5) * scale
 
 
+CLOSES = """([id, closes]) => document.querySelector(`.job[data-id="${id}"] .foot .aside`)
+  ?.textContent.startsWith("Closes in") === closes"""
+
+
 def test_a_stuck_browser_is_taken_over_from_its_card(solving):  # noqa: F811
     """Its hand opens Inspect's window with the user's hand going to it: a click, where it is on
     its screen; keys; a wheel's turn there. Esc closes the window, none of it the browser's. Opened
-    by the glass, nothing's sent of what's done in it."""
+    by the glass, nothing's sent of what's done in it. Its card says when it closes, but for while
+    it's taken over, as it doesn't then."""
     stuck = Stuck(solving.files)
     solving.script = stuck.script
     page = solving.page(DESKTOP)
@@ -110,8 +115,10 @@ def test_a_stuck_browser_is_taken_over_from_its_card(solving):  # noqa: F811
     until(page, f"() => !({OPEN})()")
     assert stuck.let_go.wait(20)
     stuck.let_go.clear()
+    until(page, CLOSES, [job, True])
     page.click(TAKE.format(job))
     until(page, NEAR, [10, 10, RED])
+    until(page, CLOSES, [job, False])
     page.mouse.click(*on_window(page, 100, 50, stuck.size))
     assert stuck.clicked() == (100, 50)  # (not where the glass's window was clicked)
     page.keyboard.press("a")
@@ -129,6 +136,7 @@ def test_a_stuck_browser_is_taken_over_from_its_card(solving):  # noqa: F811
     assert stuck.let_go.wait(20)
     now = page.evaluate(f"async () => (await fetch('api/jobs/{job}')).json()")
     assert now["solve"]["phase"] == "stuck" and stuck.did.empty()  # (it waits still)
+    until(page, CLOSES, [job, True])
     stuck.done.set()
 
 

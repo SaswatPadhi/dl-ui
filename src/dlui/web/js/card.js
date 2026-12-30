@@ -197,16 +197,16 @@ function lacking(job) {
 
 /** What a file host's download says of its host, at its bar's left and right: that its captcha needs the user;
  * that its recipe failed, or that there's none, and how long its browser waits for the user (a countdown, however
- * long); that it waits
- * for its host's other download (one at a time through a profile), its place in line at the right; that its
- * host's limit is reached, when it's tried again at the right; how its browser gets on; or that there's none to
- * use. ``aside``: what's at the right otherwise. */
+ * long; none while a window has it taken over, as it waits on then); that it waits for its host's other download
+ * (one at a time through a profile), its place in line at the right; that its host's limit is reached, when it's
+ * tried again at the right; how its browser gets on; or that there's none to use. ``aside``: what's at the right
+ * otherwise. */
 function captchaSays(job, aside) {
   const { state: at, place, until, why, phase, picture, by_hand: byHand } = job.solve;
   if (takeOver(job)) {
-    if (phase !== "stuck") return ["No recipe", why || aside];
-    const left = ends(job, Date.now() + (secondsLeft(job) || 0) * 1000, " in ", " at ", Infinity);
-    return [byHand ? "No recipe" : "Recipe failed", `Closes${left || " in 0:00"}`];
+    const what = byHand ? "No recipe" : "Recipe failed", left = secondsLeft(job);
+    if (left == null) return [what, why || aside];
+    return [what, `Closes${ends(job, Date.now() + left * 1000, " in ", " at ", Infinity) || " in 0:00"}`];
   }
   if (at === "wait") return ["Bandwidth limit reached", `Retry${ends(job, here(until)) || " soon"}`];
   if (at === "off") return [why, aside];
