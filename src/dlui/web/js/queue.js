@@ -15,6 +15,7 @@ import { openInspect } from "./inspect.js";
 import { openFiles } from "./jobfiles.js";
 import { openOptions } from "./jobsheet.js";
 import { openLog } from "./log.js";
+import { openReview } from "./review.js";
 import { needsYou, openSolve } from "./solve.js";
 import { swipes } from "./swipe.js";
 import {
@@ -382,6 +383,7 @@ async function act(btn, keyed) {
     if (action === "solve") await openSolve(id);
     else if (action === "inspect") openInspect(id);
     else if (action === "take") openInspect(id, true);
+    else if (action === "review") await openReview(id);
     else if (action === "copy") await copyText(btn, state.jobs.get(id)?.url);
     else if (action === "hide") await hide(state.jobs.get(id), keyed);
     else if (action === "retry") {

@@ -403,6 +403,12 @@
       </div>
       <button type="button" class="viewer-open inspect-type" title="Keyboard" aria-label="Keyboard"><i
         class="bi bi-keyboard" aria-hidden="true"></i></button>
+      <!-- Taken over: what its page can mean, and the pop-ups it closed (drawn as it opens) -->
+      <div class="dropdown inspect-more-at" hidden>
+        <button type="button" class="viewer-open inspect-more" data-bs-toggle="dropdown" aria-expanded="false" title="More"
+          aria-label="More"><i class="bi bi-three-dots-vertical" aria-hidden="true"></i></button>
+        <ul class="dropdown-menu dropdown-menu-end inspect-menu"></ul>
+      </div>
       <button type="button" class="viewer-open inspect-fit" autofocus><i class="bi" aria-hidden="true"></i></button>
       <button type="button" class="btn-close" aria-label="Close"></button>
     </div>
@@ -536,6 +542,29 @@
       <button type="button" class="btn btn-sm btn-outline-danger me-auto" id="plugins-delete"><i class="bi bi-trash"
         aria-hidden="true"></i> Delete</button>
       <button type="button" class="btn btn-sm btn-primary" id="plugins-save" disabled>Save</button>
+    </div>
+  </dialog>
+
+  <!-- A recipe learned from a download done by hand, to be looked through before it's used (review.js) -->
+  <dialog id="review-sheet" class="sheet plugins review" aria-labelledby="review-title">
+    <div class="sheet-head">
+      <h2 class="h6 m-0" id="review-title">Review recipe</h2>
+      <span class="font-monospace small text-body-secondary text-truncate" id="review-plugin"></span>
+      <span class="badge rounded-pill text-bg-success" id="review-new">New</span>
+      <button type="button" class="btn-close" data-close aria-label="Close"></button>
+    </div>
+    <div class="plugins-body">
+      <div class="plugins-edit">
+        <div class="code" tabindex="0"><div class="code-shown" id="review-code"></div></div>
+        <div class="plugins-said" id="review-left" hidden></div>
+      </div>
+    </div>
+    <div class="sheet-foot">
+      <a class="btn btn-sm btn-outline-secondary me-auto" id="review-recording" download><i class="bi bi-download"
+        aria-hidden="true"></i> Recording</a>
+      <button type="button" class="btn btn-sm btn-outline-danger" id="review-ignore">Ignore</button>
+      <button type="button" class="btn btn-sm btn-outline-secondary" id="review-edit">Edit</button>
+      <button type="button" class="btn btn-sm btn-primary" id="review-merge">Merge</button>
     </div>
   </dialog>
 

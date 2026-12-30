@@ -20,9 +20,9 @@ let times = 0; // that the sheet has been opened
 export const closeSolve = () => sheet.open && sheet.close();
 
 /** Whether a download needs the user: its captcha is there to be solved, or will be (not once it's
- * answered, unless it's back; nor once its browser's stuck: that's taken over, card.js). */
+ * answered, unless it's back; nor once its browser's stuck, or if its host has no recipe: that's taken over, card.js). */
 export const needsYou = ({ solve }) => ["ready", "told", "going"].includes(solve?.state) && solve.phase !== "stuck"
-  && !(solve.solved && solve.picture == null);
+  && !solve.by_hand && !(solve.solved && solve.picture == null);
 /** Whether its captcha is there, now. */
 const asks = (id) => state.jobs.get(id)?.solve?.picture != null;
 

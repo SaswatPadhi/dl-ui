@@ -8,8 +8,9 @@
 // height, its mouse in view (⤡: all of it); a finger moves it, and a pinch makes it bigger, or smaller till all
 // of it's in view. ✕, Esc and back close it.
 //
-// Taken over (Take over, a stuck browser's: its card's hand), the user's hand goes to it (POST
-// /api/jobs/{id}/screen), and a hint says so as it opens. So it does in a proxy profile's own browser (Settings'
+// Taken over (Take over, its card's hand: its recipe got stuck; or there's none, and it's opened only then), the
+// user's hand goes to it (POST /api/jobs/{id}/screen), and a hint says so as it opens. Its menu (⋮) opens a pop-up
+// that it closed, and says what its page means: the sentence that says so is tapped then. The hand goes in a proxy profile's own browser (Settings'
 // window button: /api/proxies/{id}/browser, "Browser via Away"), the user's from a blank page; closed, it's gone.
 // On a desktop, their mouse (its own isn't drawn), wheel and keys, Esc aside (it closes the window); on a phone, a
 // tap clicks, with a ring where; two fingers scroll the page; a tap on one of the page's text fields (where they
@@ -20,7 +21,7 @@
 import { opened } from "./back.js";
 import { says } from "./card.js";
 import { jobTitle, on, state } from "./state.js";
-import { $, api, storage, toast } from "./util.js";
+import { $, api, esc, storage, toast } from "./util.js";
 
 const dialog = $("#inspect");
 const stage = dialog.querySelector(".inspect-stage");
@@ -34,6 +35,8 @@ const fit = dialog.querySelector(".inspect-fit");
 const fps = dialog.querySelector(".inspect-fps");
 const quality = dialog.querySelector(".inspect-quality"); // its menu's button
 const qualities = dialog.querySelector(".inspect-qualities");
+const more = dialog.querySelector(".inspect-more"); // its other menu's button
+const menu = dialog.querySelector(".inspect-menu");
 const wait = dialog.querySelector(".inspect-wait");
 const draw = canvas.getContext("2d");
 const narrow = matchMedia("(max-width: 575.98px)"); // (a phone's: Bootstrap's sm)
@@ -47,9 +50,17 @@ const TAP = 600; // ms a tap lasts, at most
 const MOST_ZOOM = 4; // times a pinch makes it bigger than it fills a phone's height
 const NEAR = 40; // px of what's around a place tapped that's in view too, the keyboard up
 const NOTCH = 50; // px of a wheel's turn (two fingers' way, on a phone) for a click of the browser's
+const MEANS = [ // what a page can mean, as the menu says it
+  ["limit", "bi-hourglass-split", "Download limit"],
+  ["gone", "bi-file-earmark-x", "File removed"],
+  ["refused", "bi-gem", "Premium only"],
+];
 
 let shown = null; // what it shows: a download's browser ({ job }: its id), or a profile's ({ profile })
 let taking = false; // the user's hand goes to it (Take over)
+let awaited = false; // it isn't open yet: its screen's streamed once it is
+let begun = false; // (and it's being opened, by now)
+let pointing = null; // what its page means (one of MEANS): the sentence that says so is tapped next
 let chosen = "75"; // the picture's quality, as its menu has it
 let reading = null; // its screen's stream, to stop it by (an AbortController)
 let leaving = null; // the one before, of another quality: stopped once this one has drawn a frame
@@ -98,9 +109,15 @@ class Bytes {
   }
 }
 
-/** Watch a download's browser, while it's open (its card has the glass then); or (``take``) take it over, stuck. */
+/** Watch a download's browser, while it's open (its card has the glass then); or (``take``) take it over: it's
+ * stuck, or its host has no recipe, and it's opened for that. */
 export function openInspect(id, take = false) {
   show({ job: id }, take);
+  if (!awaited || state.jobs.get(id)?.solve?.state !== "take") return;
+  api("/jobs/solve", { method: "POST", body: { ids: [id] } }).catch((e) => {
+    toast(e);
+    if (shown?.job === id) dialog.close();
+  });
 }
 
 /** A browser through a proxy profile, the user's from a blank page (in place of another profile's: one at a time). */
@@ -123,6 +140,8 @@ function show(what, take) {
   wait.hidden = false;
   dialog.classList.toggle("taking", take);
   stage.classList.remove("over");
+  more.parentElement.hidden = !(take && what.job);
+  [awaited, begun] = [take && Boolean(what.job) && !state.jobs.get(what.job)?.solve?.watch, false];
   const kept = String(storage.get(QUALITY, ""));
   choose(qualities.querySelector(`[data-quality="${CSS.escape(kept)}"]`) ? kept : "75");
   hinted(take);
@@ -134,7 +153,22 @@ function show(what, take) {
   fitted();
   if (take) stage.focus({ preventScroll: true }); // (its keys go to the browser)
   ticking = setInterval(() => { tell(); count(); }, 1000); // (a countdown, and frames no longer coming)
-  stream();
+  if (!awaited) stream();
+}
+
+/** What its download is at, by now: once its browser's open, its screen comes; if it won't be, the window goes. */
+function follow(job) {
+  tell();
+  if (!awaited) return;
+  const { state: at, watch, why } = job.solve ?? {};
+  if (watch) {
+    awaited = false;
+    stream();
+  } else if (at === "told" || at === "going") begun = true;
+  else if (begun || at !== "take") {
+    if (why) toast(why);
+    dialog.close();
+  }
 }
 
 /** What's done in it, said at its foot as it's taken over, for a while: what a desktop's hand does, or a phone's. */
@@ -220,6 +254,29 @@ function farewell() {
   hint.hidden = false;
   dialog.classList.add("hinting");
   closing = setTimeout(() => dialog.open && dialog.close(), FAREWELL);
+}
+
+/** What its page means is to be pointed at (``means``: one of MEANS), or (null) no longer. */
+function point(means) {
+  pointing = means;
+  clearTimeout(hinting);
+  stage.classList.toggle("pointing", Boolean(means));
+  dialog.classList.toggle("hinting", Boolean(means));
+  hint.textContent = "Tap the sentence that says so";
+  hint.classList.remove("gone");
+  hint.hidden = !means;
+}
+
+/** The place on its screen tapped then: its browser closes, by what the sentence there says. */
+async function pointed([x, y]) {
+  const [means, { job }] = [pointing, shown];
+  point(null);
+  try {
+    await api(`/jobs/${encodeURIComponent(job)}/screen/meaning`, { method: "POST", body: { means, x, y } });
+  } catch (e) {
+    toast(e);
+    if (e.status === 422 && shown?.job === job) point(means); // (none there: another tap)
+  }
 }
 
 async function failure(res) {
@@ -445,6 +502,7 @@ function tapped([x, y]) {
   ring.classList.remove("ringing");
   void ring.offsetWidth; // (its animation again)
   ring.classList.add("ringing");
+  if (pointing) return void pointed(at);
   push({ mouse: [...at, true, 0] });
   push({ mouse: [...at, false, 80] });
   if (typedAt(...at)) keys.focus({ preventScroll: true });
@@ -477,6 +535,7 @@ stage.addEventListener("pointerdown", (ev) => {
     if (!at) return;
     ev.preventDefault(); // (no selection, nor the picture dragged)
     stage.focus({ preventScroll: true });
+    if (pointing) return void pointed(at);
     stage.setPointerCapture(ev.pointerId);
     moved(at, true, ev);
     return;
@@ -620,10 +679,39 @@ qualities.addEventListener("click", (ev) => {
   storage.set(QUALITY, chosen);
   stream();
 });
-// Esc on its button, its menu closed, closes the window, as anywhere in it: Bootstrap's menus, which take keys as
-// they come through the document (captured), would keep it
+more.addEventListener("show.bs.dropdown", () => {
+  const item = (what, value, icon, text) => `<li><button type="button" class="dropdown-item" data-${what}="${esc(value)}"><i
+    class="bi ${icon}" aria-hidden="true"></i>${text}</button></li>`;
+  const times = (n) => (n > 1 ? ` <span class="text-body-secondary">×${n.toLocaleString()}</span>` : "");
+  const popups = (state.jobs.get(shown?.job)?.solve?.popups ?? [])
+    .map(([site, n]) => item("popup", site, "bi-window-x", esc(site) + times(n)));
+  menu.innerHTML = [
+    '<li><h6 class="dropdown-header">This page means</h6></li>', ...MEANS.map((means) => item("means", ...means)),
+    ...(popups.length ? ['<li><hr class="dropdown-divider"></li><li><h6 class="dropdown-header">Closed pop-ups</h6></li>'] : []),
+    ...popups,
+  ].join("");
+});
+menu.addEventListener("click", async (ev) => {
+  const { means, popup: site } = ev.target.closest("[data-means], [data-popup]")?.dataset ?? {};
+  if (!means && !site) return;
+  stage.focus({ preventScroll: true }); // (its item's gone with its menu)
+  if (means) return point(means);
+  try {
+    await api(`/jobs/${encodeURIComponent(shown.job)}/screen/popup`, { method: "POST", body: { site } });
+  } catch (e) {
+    toast(e);
+  }
+});
+dialog.addEventListener("cancel", (ev) => { // (Esc)
+  if (!pointing) return;
+  ev.preventDefault();
+  point(null);
+});
+// Esc on a menu's button, its menu closed, closes the window, as anywhere in it: Bootstrap's menus, which take keys
+// as they come through the document (captured), would keep it
 addEventListener("keydown", (ev) => {
-  if (ev.key === "Escape" && ev.target === quality && !qualities.classList.contains("show")) ev.stopPropagation();
+  const closed = [quality, more].includes(ev.target) && !ev.target.nextElementSibling.classList.contains("show");
+  if (ev.key === "Escape" && closed) ev.stopPropagation();
 }, true);
 fit.addEventListener("click", () => {
   big = !big;
@@ -635,7 +723,8 @@ for (const type of ["resize", "scroll"]) window.visualViewport?.addEventListener
 narrow.addEventListener("change", () => { if (dialog.open) layout(); });
 dialog.querySelector(".btn-close").addEventListener("click", () => dialog.close());
 dialog.addEventListener("close", () => {
-  bootstrap.Dropdown.getInstance(quality)?.hide(); // (its menu, if it was open)
+  for (const button of [quality, more]) bootstrap.Dropdown.getInstance(button)?.hide(); // (its menu, if it was open)
+  point(null);
   if (shown?.profile) { // (closed, a profile's browser is gone, nothing of it kept)
     api(`/proxies/${encodeURIComponent(shown.profile.id)}/browser`, { method: "DELETE" }).catch((e) => {
       if (!e.unreachable) toast(e);
@@ -649,10 +738,10 @@ dialog.addEventListener("close", () => {
   keys.blur();
   fingers.clear();
   [reading, leaving, ticking, shown, mouse, aim, came, typed] = [null, null, null, null, null, null, [], []];
-  [taking, hand, down, gesture, turned] = [false, [], false, null, [0, 0]];
+  [taking, awaited, hand, down, gesture, turned] = [false, false, [], false, null, [0, 0]];
   dialog.classList.remove("taking", "hinting");
   stage.classList.remove("over");
   hint.hidden = ring.hidden = true;
   canvas.width = canvas.height = 0; // (its pixels let go of)
 });
-on("job", ({ job }) => { if (job.id === shown?.job) tell(); });
+on("job", ({ job }) => { if (job.id === shown?.job) follow(job); });

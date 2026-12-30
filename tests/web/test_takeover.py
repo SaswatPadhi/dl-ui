@@ -22,9 +22,9 @@ PICTURE = base64.b64encode(picture("white", (8, 8))).decode()
 
 
 class Stuck:
-    """A stand-in browser that its recipe got stuck in: it says so, and where its page's text
-    fields are; its screen (red) is sent to each page that watches it; and what the user does to it
-    is kept (``did``), till dl-ui ends it, or it leads to its file (``leads``)."""
+    """A stand-in browser that its recipe got stuck in (or that has none): it says so, and where its
+    page's text fields are; its screen (red) is sent to each page that watches it; and what the user
+    does to it is kept (``did``), till dl-ui ends it, or it leads to its file (``leads``)."""
 
     def __init__(self, files: Any, size: tuple[int, int] = (320, 200), fields: list | None = None):
         self.files, self.size, self.fields = files, size, fields or []
@@ -36,7 +36,8 @@ class Stuck:
     def script(self, visit: Visit) -> None:
         page = {"address": visit.order["link"], "title": "a.rar", "status": 200}
         why = "free: another element covers it"
-        visit.say("stuck", why=why, page=page, picture=PICTURE, html="<p>")
+        if visit.order["recipe"]:
+            visit.say("stuck", why=why, page=page, picture=PICTURE, html="<p>")
         if self.fields:
             visit.say("fields", boxes=self.fields)
         threading.Thread(target=self._shown, args=(visit,), daemon=True).start()

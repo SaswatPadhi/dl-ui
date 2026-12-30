@@ -46,10 +46,12 @@ let saved = null;
 let wrong = "";
 let flagged = null; // The line an error names and the text it refers to; marked only while that text is unchanged
 let digits = 3; // Width of the line-number gutter in digits (--digits), at least 3
+let given = null; // What the editor was opened with, to be changed and saved: its path, its text, and what's called then
 let prism = null; // Promise for Prism, once loading has started
 
-/** Open the editor for tool t (as in the state), with its first plugin selected. */
-export async function openPlugins(t) {
+/** Open the editor for tool t (as in the state), with its first plugin selected; or with text for the plugin at path,
+ * not saved yet (review.js): saved() is called once it is. */
+export async function openPlugins(t, unsaved = null) {
   tool = t;
   folder = null;
   path = null;
@@ -60,13 +62,21 @@ export async function openPlugins(t) {
     toast(e);
     return;
   }
+  if (unsaved && !folder.files.some((file) => file.path === unsaved.path)) {
+    folder.files.push({ path: unsaved.path, editable: true, why: null, fresh: true, text: unsaved.text });
+  }
   sheet.showModal();
   opened(sheet);
   loadPrism().then(paint, () => {}); // Without Prism, the text stays plain.
-  await show(folder.files[0]?.path ?? null);
+  await show(unsaved?.path ?? folder.files[0]?.path ?? null);
+  if (!unsaved) return;
+  given = unsaved;
+  typed.value = unsaved.text;
+  paint();
+  draw();
 }
 
-function loadPrism() {
+export function loadPrism() {
   prism ??= new Promise((resolve, reject) => {
     window.Prism = { manual: true }; // Keep Prism from highlighting the page by itself.
     const script = Object.assign(document.createElement("script"), { src: "vendor/prism/prism.min.js" });
@@ -134,7 +144,7 @@ function paint() {
 
 /** Split Prism's HTML into one string per line. A token that spans lines (a multi-line string, say) is closed at the
  * end of each line and reopened at the start of the next. Prism's output is only spans and escaped text. */
-function rowsOf(html) {
+export function rowsOf(html) {
   const rows = [];
   const open = [];
   let row = "";
@@ -226,6 +236,10 @@ async function save() {
   flagged = null;
   paint();
   draw();
+  if (given?.path === at.path) {
+    given.saved();
+    given = null;
+  }
   return true;
 }
 
@@ -324,6 +338,7 @@ sheet.addEventListener("cancel", (ev) => {
 sheet.addEventListener("close", () => {
   path = null;
   saved = null;
+  given = null;
   typed.value = "";
 });
 

@@ -812,6 +812,11 @@ dialog.inspect.hinting .inspect-pill { visibility: hidden; }
   dialog.inspect.taking .inspect-type { display: inline-block; }
 }
 .inspect-stage.over .inspect-screen { opacity: .4; transition: opacity .3s; }
+/* Its menu (what its page can mean, its closed pop-ups); a sentence on it to be tapped (.pointing) */
+.inspect-more-at { flex-shrink: 0; }
+.inspect-menu { --bs-dropdown-min-width: 15rem; --bs-dropdown-font-size: .875rem; }
+.inspect-menu .bi { margin-right: .4rem; }
+.inspect-stage.pointing { cursor: crosshair; }
 /* A file not downloaded yet, tapped in its picker (about.js): what's known of it, over the picker. Its clips,
    picture or icon as big as a 16:9 box lets them be, whole (a phone's: all the room what's known of it leaves,
    at least 40% of its height), what's known under them; its title and buttons stay as it scrolls */
@@ -1478,6 +1483,19 @@ dialog.sheet.plugins { width: min(60rem, calc(100vw - 2rem));
   .plugins-pick { display: flex; gap: .5rem; padding: .5rem 1rem; border-bottom: var(--bs-border-width) solid var(--bs-border-color); }
   .code { --code-size: .75rem; }
 }
+/* A learned recipe (review.js): the editor's highlighted copy, scrolled by itself, its lines numbered as they are in
+   the file (some may be folded); over a line, where it's from; those added to a plugin, on green */
+.review .code { overflow: auto; outline: 0; }
+.review .code-shown { position: static; pointer-events: auto; }
+.review .code-line::before { content: attr(data-n); }
+.review .note { display: flex; gap: .4rem; align-items: baseline; padding: .45rem 1rem .1rem var(--text);
+  font: .75rem/1.35 var(--bs-body-font-family); color: var(--bs-secondary-color); }
+.review .note .bi { color: var(--bs-purple); }
+[data-bs-theme="dark"] .review .note .bi { color: #a98eda; }
+.review .added { background: rgba(var(--bs-success-rgb), .16); box-shadow: inset 3px 0 var(--bs-success); }
+.review .fold { display: block; width: 100%; padding: .3rem 1rem .3rem var(--text); border: 0; text-align: start;
+  font: .75rem/1.4 var(--bs-body-font-family); color: var(--bs-secondary-color); background: var(--bs-tertiary-bg); }
+.review .fold:hover { background: var(--bs-secondary-bg); }
 /* A captcha's (solve.js): its host and profile; its picture as big as it is there, or as fits (but where that's
    too small for a finger: scrolled to, beside it), the page not scrolling under a finger on it; the time left
    under it */
