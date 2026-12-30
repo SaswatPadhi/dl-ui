@@ -21,7 +21,7 @@ How dl-ui is built, and the rules its code keeps. Why it's so is in [GOALS.md](G
 - **One subprocess per run** (a download, a listing, a lookup, a picture's fetch, a clip), in its own process group and its own jail. A tool that hangs or crashes can't take dl-ui down; cancelling stops its whole group; the tools' command lines are the contract, so they update on their own.
 - **Live updates** go out as Server-Sent Events, at most twice a second per job; the page changes in place, only where something changed. The running tasks' count (the navbar's) goes out as it changes: what it's made of is looked at every second while a page is open, and counted again only once that changed. So does how many sets of copies there are (the navbar's too), as they're listed anew.
 
-Modules, in `src/dlui/`: `app.py` (the app, request guard), `config.py`, `store.py` and `db.py`, `auth.py`, `events.py`, `proxies.py`, `look.py`, `safefs.py`; and packages, each importing only from those after it, and from these (`tests/units/test_layers.py` has the whole order):
+Modules, in `src/dlui/`: `app.py` (the app, request guard), `config.py`, `store.py` and `db.py`, `auth.py`, `events.py`, `proxies.py`, `domains.py`, `look.py`, `safefs.py`; and packages, each importing only from those after it, and from these (`tests/units/test_layers.py` has the whole order):
 - `api/`: a module for each part of the API.
 - `queue/`: the jobs (`JobManager`), and all that's done for them.
 - `disk/`: the download folder looked through and watched, its archives opened, the trash, whether there's room and what's mounted.

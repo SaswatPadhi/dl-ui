@@ -12,6 +12,7 @@ from functools import lru_cache
 from typing import Any
 from urllib.parse import parse_qsl, urlencode, urlsplit
 
+from dlui.domains import domain_of
 from dlui.downloaders.megatools_run import link_id
 from dlui.filehosts.hosts import KNOWN
 
@@ -39,8 +40,6 @@ _SITE_NAMES = {
 }
 # Sites the tools have no name for (megatools isn't asked), by their domains.
 _DOMAIN_NAMES = {"mega.nz": "MEGA", "mega.co.nz": "MEGA", "mega.app": "MEGA"}  # (as MEGA writes it)
-# Second levels that country codes register sites under, as in "bbc.co.uk".
-_SECOND_LEVELS = frozenset({"ac", "co", "com", "edu", "go", "gob", "gov", "ne", "net", "or", "org"})
 # A name that's a host's, as a tool may name a site ("cloud.mail.ru", "Archive.org")
 _HOST_NAME = re.compile(r"[\w-]+(\.[\w-]+)+")
 
@@ -180,7 +179,7 @@ def site_label(url: str) -> str:
     name for it, else its domain's (``_ytdlp_site``); the domain itself for sites the tools
     don't know, such as direct links (but MEGA), and where its name says no more ("vid.ly")."""
     host = urlsplit(url).hostname or ""
-    domain = _domain(host) or url
+    domain = domain_of(host) or url
     name = gallerydl_category(url) or _ytdlp_site(url, host, domain)
     if not name or "." in name:  # unknown, or named by its host
         return _DOMAIN_NAMES.get(domain, domain)
@@ -206,17 +205,7 @@ def site_shown(name: str) -> str:
     """A site as a tool names it, shown: by its domain where that's its host's ("mail.ru" of
     "cloud.mail.ru", "archive.org" of "Archive.org"), as a site the tools have no name for is;
     else as it's named."""
-    return _domain(name.lower()) if _HOST_NAME.fullmatch(name) else name
-
-
-def _domain(host: str) -> str:
-    """The domain a host is part of, for display: "debian.org" of "cdimage.debian.org",
-    "bbc.co.uk" of "www.bbc.co.uk". IP addresses stay as they are."""
-    labels = host.split(".")
-    if labels[-1].isdigit() or ":" in host:
-        return host
-    under_country = len(labels) > 2 and len(labels[-1]) == 2 and labels[-2] in _SECOND_LEVELS
-    return ".".join(labels[-3:] if under_country else labels[-2:])
+    return domain_of(name.lower()) if _HOST_NAME.fullmatch(name) else name
 
 
 def host(url: str) -> str:
