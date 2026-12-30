@@ -76,7 +76,7 @@ main *:not(.urls *, .urls-layer *) { scroll-margin-top: calc(var(--banner-height
 .link-opts.own > i::after { content: ""; position: absolute; top: -3px; right: -5px; width: 6px; height: 6px; border-radius: 50%;
   background: var(--bs-primary); box-shadow: 0 0 0 1.5px var(--tool, #e2e3e5); }
 /* One whose link is left out: in the queue already, or the same as one above it */
-.link-opts.twice { --tool: var(--bs-warning); }
+.link-opts.twice { --tool: var(--bs-warning); --tool-ink: #000; }
 @media (forced-colors: active) { .link-opts { border: 1px solid ButtonText; } .link-opts.own > i::after { background: Highlight; } }
 #detected:empty, #tool-counts:empty { display: none; }
 /* Which tools take the links: each its chip and how many ("yt-dlp ×&thinsp;2"), on a line, in 12px
@@ -168,15 +168,17 @@ main *:not(.urls *, .urls-layer *) { scroll-margin-top: calc(var(--banner-height
 }
 @property --line-middle { syntax: "<length>"; inherits: true; initial-value: 0px; }
 
-/* Tools: black on pastel. Proxy profiles stand out more: white on vivid colors. */
-.tool { background: var(--tool, #e2e3e5); color: #000; font-weight: 500; }
-.tool-ytdlp { --tool: #ffd2d2; }
-.tool-gallerydl { --tool: #c8f0d2; }
-.tool-curl { --tool: #cde6ff; }
-.tool-megatools { --tool: #e6dcff; }
-.tool-opendir { --tool: #ffe4b3; }
-.tool-filehost { --tool: #bfeeee; }
-.tool-cyberdl { --tool: #e6efa0; }
+/* Tools are white on deep colors, as their chips are buttons (for a tool's options), and none of the status hues
+   (blue, green, amber, red and purple: a card's frame, bar and icons). A tool's chip with no color of its own (a
+   link's tool not yet known) is black on gray. Proxy profiles: white on vivid colors. */
+.tool { background: var(--tool, #e2e3e5); color: var(--tool-ink, #000); font-weight: 500; }
+.tool-ytdlp { --tool: #be185d; --tool-ink: #fff; }
+.tool-gallerydl { --tool: #0f766e; --tool-ink: #fff; }
+.tool-curl { --tool: #0e7490; --tool-ink: #fff; }
+.tool-megatools { --tool: #a21caf; --tool-ink: #fff; }
+.tool-opendir { --tool: #c2410c; --tool-ink: #fff; }
+.tool-filehost { --tool: #475569; --tool-ink: #fff; }
+.tool-cyberdl { --tool: #4d7c0f; --tool-ink: #fff; }
 
 .proxy { background: var(--proxy); color: #fff; font-weight: 500; border-color: var(--proxy); }
 .proxy-blue { --proxy: #2563eb; }
@@ -498,9 +500,9 @@ div.tool-head > .tool-marker { visibility: hidden; }
 .job .top :is(.job-tool, .job-inspect):focus-visible { outline: 0; box-shadow: 0 0 0 .25rem rgba(var(--bs-secondary-rgb), .5); }
 @media (hover: hover) { .job .top :is(.job-tool, .job-inspect):hover { filter: brightness(.94); } }
 @media (forced-colors: active) { .job .top :is(.job-tool, .job-inspect) { border: 1px solid ButtonText; } }
-/* Inspect: pastel purple (a file host's browser is purple on its card) with dark text, in both themes, as
-   the tools' chips are */
+/* Inspect: the purple status's tint (a file host's browser is purple on its card), as on its card's status bar */
 .job .top .job-inspect { background: #e2d9f3; color: #2c1a4d; font-weight: 500; }
+[data-bs-theme="dark"] .job .top .job-inspect { background: #160d27; color: #a98eda; }
 /* A download that pausing starts over, as it can't resume: a warning, after its tool */
 .job .top .restarts { font-size: .8125rem; }
 /* Its eye, a bare icon, tappable well beyond it */
@@ -1133,10 +1135,10 @@ summary { cursor: pointer; }
 .token-value { font-size: .8rem; }
 .token-example { white-space: pre-wrap; overflow-wrap: anywhere; } /* the token: wrapped, on a phone too */
 
-/* The navbar's buttons, each its own color: its icon's, in a gray border; and a tint of it while it's hovered or
-   pressed (the eye: while it's on) */
-.navbar { --eye: #7048c6; --copies: #b45f06; --folder: #0d6efd; --work: #198754; --tune: #0b7285; }
-[data-bs-theme="dark"] .navbar { --eye: #bfa0f5; --copies: #f0b35a; --folder: #7db1ff; --work: #74c99b; --tune: #66c7d8; }
+/* The navbar's buttons, each its own color (none of the status hues): its icon's, in a gray border; and a tint
+   of it while it's hovered or pressed (the eye: while it's on) */
+.navbar { --eye: #db2777; --copies: #c2410c; --folder: #0e7490; --work: #0f766e; --tune: #475569; }
+[data-bs-theme="dark"] .navbar { --eye: #f9a8d4; --copies: #fdba74; --folder: #67e8f9; --work: #5eead4; --tune: #cbd5e1; }
 #hidden-btn { --hue: var(--eye); }
 #open-dupes { --hue: var(--copies); }
 #open-downloads { --hue: var(--folder); }
