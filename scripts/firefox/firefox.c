@@ -4,7 +4,8 @@
  * (LD_PRELOAD, for curl as for Python), these functions stand in for libcurl's and its nghttp2's,
  * and call them.
  *
- * Only requests that say they're Firefox's (their User-Agent) are changed.
+ * Only requests that say they're Firefox's (their User-Agent) are changed; or all of them, where the
+ * environment says which Firefox a tool is (tools()).
  */
 #define _GNU_SOURCE
 #include <dlfcn.h>
@@ -21,8 +22,10 @@ enum { /* curl/curl.h's, and curl-impersonate's */
 	HTTP_VERSION = 84, URL = 10002, HTTPHEADER = 10023, ACCEPT_ENCODING = 10102,
 	SSL_EC_CURVES = 10298, PREREQDATA = 10313, ECH = 10325, HTTPHEADER_ORDER = 11030,
 	PREREQFUNCTION = 20312, HTTP_2_OVER_TLS = 4,
-	EFFECTIVE_URL = 0x100001, REDIRECT_COUNT = 0x200014 /* (curl_easy_getinfo's) */
+	EFFECTIVE_URL = 0x100001, EFFECTIVE_METHOD = 0x10003a, RESPONSE_CODE = 0x200002,
+	REDIRECT_COUNT = 0x200014 /* (these four: curl_easy_getinfo's) */
 };
+struct header { char *name, *value; size_t amount, index; unsigned int origin; void *anchor; };
 
 static int is_curl_cffi(struct dl_phdr_info *loaded, size_t size, void *path)
 {
@@ -50,6 +53,9 @@ static void *next(const char *name)
 static const char PAGE[] = "Host,User-Agent,Accept,Accept-Language,Accept-Encoding,*,"
 	"Sec-Fetch-Storage-Access,Connection,Referer,Range,Content-Type,Content-Length,Origin,Cookie,"
 	"Upgrade-Insecure-Requests,Sec-Fetch-Dest,Sec-Fetch-Mode,Sec-Fetch-Site,Sec-Fetch-User,Priority";
+static const char FORM[] = "Host,User-Agent,Accept,Accept-Language,Accept-Encoding,*,"
+	"Content-Type,Content-Length,Origin,Connection,Referer,Cookie,"
+	"Upgrade-Insecure-Requests,Sec-Fetch-Dest,Sec-Fetch-Mode,Sec-Fetch-Site,Sec-Fetch-User,Priority";
 static const char SCRIPT[] = "Host,User-Agent,Accept,Accept-Language,Accept-Encoding,*,"
 	"Sec-Fetch-Storage-Access,Referer,Range,Content-Type,Content-Length,Origin,Connection,Cookie,"
 	"Sec-Fetch-Dest,Sec-Fetch-Mode,Sec-Fetch-Site,Priority";
@@ -63,6 +69,9 @@ static const struct kind { const char *takes, *dest, *mode, *order; } KINDS[] = 
 	{ "video/", "video", "no-cors", MEDIA }, { "audio/", "audio", "no-cors", MEDIA },
 	{ "", "empty", "cors", SCRIPT }
 };
+
+/* What a tool says of itself (and "Sec-..."), which is Firefox's to say. */
+static const char OF_ITSELF[] = "User-Agent,Upgrade-Insecure-Requests,Priority,Connection,TE,DNT";
 
 /* Files that are compressed themselves: a server that says so of one (Content-Encoding: gzip, for
  * a .tar.gz) doesn't mean it's to be undone. */
@@ -92,27 +101,58 @@ static int place(const char *order, const char *header)
 	return -1;
 }
 
+/* What a header says ("": nothing, and it isn't sent). */
+static const char *says(const char *header)
+{
+	header += strcspn(header, ":");
+	return header + strspn(header, ": ");
+}
+
 static const char *value(const struct slist *headers, const char *name)
 {
 	for (size_t len = strlen(name); headers; headers = headers->next)
 		if (!strncasecmp(headers->data, name, len) && headers->data[len] == ':')
-			return headers->data + len + 1 + strspn(headers->data + len + 1, " ");
+			return says(headers->data);
 	return "";
+}
+
+/* The Firefox that a tool asks as (yt-dlp, say), by its User-Agent (CURL_FIREFOX_AGENT); its TLS is
+ * CURL_FIREFOX_TARGET's, with CURL_FIREFOX_CURVES. Only what's of the request itself is the tool's to
+ * say then (its cookies, its page, what it takes): the rest is what Firefox says with one like it. */
+static const char *tools(void)
+{
+	return getenv("CURL_FIREFOX_AGENT");
+}
+
+/* Whether a tool's request is one that only a page's script makes: it sends what's no form's, or has a
+ * header that no link opened has (X-Requested-With, say; an Origin, which a form has too). */
+static int is_scripts(const struct slist *headers)
+{
+	const char *sends = value(headers, "Content-Type");
+	for (const struct slist *h = headers; h; h = h->next)
+		if (*says(h->data) && place(PAGE, h->data) < 0 && place(OF_ITSELF, h->data) < 0
+		    && strncasecmp(h->data, "Sec-", 4))
+			return 1;
+	return *sends ? !strstr(sends, "form") : *value(headers, "Origin") != 0;
 }
 
 static const struct kind *kind_of(const struct slist *headers)
 {
 	const char *takes = value(headers, "Accept");
 	const struct kind *kind = KINDS;
+	if (!*takes && tools())
+		takes = is_scripts(headers) ? "*/*" : "text/html";
 	while (strncmp(takes, kind->takes, strlen(kind->takes)))
 		kind++;
 	return kind;
 }
 
-/* The order of a request's headers: their kind's, any others in their place. */
-static void write_order(char *order, size_t room, const struct slist *headers)
+/* The order of a request's headers: their kind's (it sends something: a form's), any others in their
+ * place. */
+static void write_order(char *order, size_t room, const struct slist *headers, int sends)
 {
 	const char *kind = *value(headers, "X-Requested-With") ? PAGE : kind_of(headers)->order;
+	kind = kind == PAGE && sends ? FORM : kind;
 	size_t len = strchr(kind, '*') - kind;
 	memcpy(order, kind, len);
 	for (const struct slist *h = headers; h; h = h->next) {
@@ -183,11 +223,12 @@ static int away(const char *page, const char *link)
 }
 
 /* A transfer whose headers are Firefox's: as it was given them, and as they are where it's asked for
- * now; and how far from its page that is, or was on the way there. */
+ * now; its page; and how far from that it is, or was on the way there. */
 struct transfer {
 	void *curl;
 	const struct slist *given;
 	struct slist *now;
+	const char *page;
 	int away;
 	struct transfer *next;
 };
@@ -211,36 +252,110 @@ static int (*setopt)(void *, int, ...), (*getinfo)(void *, int, ...);
 static struct slist *(*append)(struct slist *, const char *);
 static void (*free_all)(struct slist *);
 
+/* What stands in for libcurl's calls it: found once. */
+static void find_real(void)
+{
+	if (setopt)
+		return;
+	getinfo = (__typeof__(getinfo))next("curl_easy_getinfo");
+	append = (__typeof__(append))next("curl_slist_append");
+	free_all = (__typeof__(free_all))next("curl_slist_free_all");
+	setopt = (__typeof__(setopt))next("curl_easy_setopt");
+}
+
+/* A tool asks how a site answered: one that turned it down is told of here, with the address, as few
+ * tools say which it was. ("a check": it looks at who's there first, by its own word.) */
+int curl_easy_getinfo(void *curl, int what, ...)
+{
+	static int (*get)(void *, const char *, size_t, unsigned int, int, struct header **);
+	struct header *said;
+	const char *link = "";
+	va_list args;
+	va_start(args, what);
+	void *to = va_arg(args, void *);
+	va_end(args);
+	find_real();
+	int result = getinfo(curl, what, to);
+	if (result || what != RESPONSE_CODE || !tools())
+		return result;
+	long status = *(long *)to;
+	if (!get)
+		get = (__typeof__(get))next("curl_easy_header");
+	int check = get && !get(curl, "cf-mitigated", 0, 1, -1, &said) && !strcasecmp(said->value, "challenge");
+	check |= get && !get(curl, "x-amzn-waf-action", 0, 1, -1, &said);
+	check |= status == 403 && get && !get(curl, "server", 0, 1, -1, &said) && strcasestr(said->value, "ddos-guard");
+	if ((check || status == 403 || status == 429 || status == 503) && !getinfo(curl, EFFECTIVE_URL, &link))
+		fprintf(stderr, "[dl-ui] turned down (%ld%s): %s\n", status, check ? ", a check" : "", link);
+	return result;
+}
+
+/* The page that a request comes from ("": none; it's a link opened): its Referer. A tool may leave
+ * it out of what only a page asks for (its script, or a form): by its Origin then, or else its tool's
+ * link's (CURL_FIREFOX_PAGE). */
+static const char *page_of(const struct slist *headers, int only_a_pages)
+{
+	const char *page = value(headers, "Referer"), *tools_link = getenv("CURL_FIREFOX_PAGE");
+	if (!*page && only_a_pages && !*(page = value(headers, "Origin")) && tools_link)
+		page = tools_link;
+	return page;
+}
+
 /* Before a request goes: the first says what it was given. Where a site sends it on, it says what
  * Firefox does there: how far that is from its page, of which another site isn't told more than its
- * own; and what's for https alone, or none of it (that it's from a page of https, too). */
+ * own; and what's for https alone, or none of it (that it's from a page of https, too). Its Origin
+ * goes with whatever sends something, and with what a script asks of another host: with no other. */
 static int before(void *of, char *to, char *from, int port, int own_port)
 {
 	struct transfer *t = of;
 	const struct kind *kind = kind_of(t->given);
-	const char *page = value(t->given, "Referer"), *link = "";
-	char header[1024];
+	const char *link = "", *method = "GET", *agent = tools();
+	char header[1024], order[4096];
 	long sent_on = 0;
 	(void)to, (void)from, (void)port, (void)own_port;
 	getinfo(t->curl, EFFECTIVE_URL, &link);
+	getinfo(t->curl, EFFECTIVE_METHOD, &method);
 	getinfo(t->curl, REDIRECT_COUNT, &sent_on);
+	int script = kind->order == SCRIPT, sends = strcmp(method, "GET") && strcmp(method, "HEAD");
+	if (!sent_on)
+		t->page = page_of(t->given, agent && (script || sends));
+	const char *page = t->page;
 	int secure = !strncasecmp(link, "https:", 6), far = away(page, link);
+	int anew = sent_on || agent;
+	int opened = agent && kind == KINDS && !*value(t->given, "Range"); /* (a page) */
 	t->away = sent_on && t->away > far ? t->away : far;
+	int has_origin = sends || (script && t->away);
 	free_all(t->now);
 	t->now = NULL;
 #define SAY(...) (snprintf(header, sizeof header, __VA_ARGS__), t->now = append(t->now, header))
 	for (const struct slist *h = t->given; h; h = h->next) {
-		if (sent_on && !strncasecmp(h->data, "Accept-Encoding: g", 18))
+		if (anew && !strncasecmp(h->data, opened ? "Accept-Encoding:" : "Accept-Encoding: g", opened ? 16 : 18))
 			SAY("Accept-Encoding: gzip, deflate%s", secure ? ", br, zstd" : "");
-		else if (sent_on && far && !strncasecmp(h->data, "Referer:", 8)) {
+		else if (anew && far && !strncasecmp(h->data, "Referer:", 8)) {
 			if (secure || strncasecmp(page, "https:", 6))
 				SAY("Referer: %.*s/", origin(page), page);
-		} else if (!sent_on || strncasecmp(h->data, "Sec-Fetch-", 10))
+		} else if (agent && !has_origin && !strncasecmp(h->data, "Origin:", 7))
+			continue;
+		else if (!anew || (agent ? strncasecmp(h->data, "Sec-", 4) && place(OF_ITSELF, h->data) < 0
+					   : strncasecmp(h->data, "Sec-Fetch-", 10)))
 			t->now = append(t->now, h->data);
 	}
-	if (sent_on && *page && t->away && kind->order == SCRIPT && !*value(t->given, "Origin"))
-		SAY("Origin: %.*s", origin(page), page);
-	if (sent_on && secure) {
+	if (anew && *page && !*value(t->given, "Origin")) {
+		if (has_origin)
+			SAY("Origin: %.*s", origin(page), page);
+		if (!*value(t->given, "Referer") && (secure || strncasecmp(page, "https:", 6)))
+			SAY("Referer: %.*s/", origin(page), page);
+	}
+	if (agent) {
+		SAY("User-Agent: %s", agent);
+		if (!*value(t->given, "Accept"))
+			SAY("Accept: %s", script ? "*/*" : "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8");
+		if (!*value(t->given, "Accept-Language"))
+			SAY("Accept-Language: en-US,en;q=0.9");
+		SAY("Connection: keep-alive");
+		if (!script)
+			SAY("Upgrade-Insecure-Requests: 1");
+	}
+	if (anew && secure) {
 		SAY("Sec-Fetch-Dest: %s", kind->dest);
 		SAY("Sec-Fetch-Mode: %s", kind->mode);
 		SAY("Sec-Fetch-Site: %s", *page || kind != KINDS ? AWAY[t->away] : "none");
@@ -249,19 +364,22 @@ static int before(void *of, char *to, char *from, int port, int own_port)
 		if (far == CROSS_SITE && (*kind->dest == 'i' || *kind->dest == 'v'))
 			SAY("Sec-Fetch-Storage-Access: none");
 	}
+	if (agent && !script)
+		SAY("Priority: u=0, i"); /* (last: join_priority) */
 	join_priority(t->now);
+	write_order(order, sizeof order, t->given, sends);
 	setopt(t->curl, HTTPHEADER, t->now);
+	setopt(t->curl, HTTPHEADER_ORDER, order);
 	return 0;
 }
 
-/* The last request of this thread's whose headers are Firefox's, and their order. */
-static _Thread_local struct { void *curl; char order[4096]; } last;
+/* The last request of this thread's whose headers are Firefox's. */
+static _Thread_local void *last;
 
-/* What goes with them: their order, HTTP/2 over TLS alone, and no key of the site's to say hello
- * with (ECH), as through a proxy: each connection would wait for what DNS says of one. */
+/* What goes with them: HTTP/2 over TLS alone, and no key of the site's to say hello with (ECH), as
+ * through a proxy: each connection would wait for what DNS says of one. */
 static void set_ways(void *curl)
 {
-	setopt(curl, HTTPHEADER_ORDER, last.order);
 	setopt(curl, HTTP_VERSION, HTTP_2_OVER_TLS);
 	setopt(curl, ECH, "grease");
 }
@@ -272,22 +390,18 @@ int curl_easy_setopt(void *curl, int option, ...)
 	va_start(args, option);
 	void *to = va_arg(args, void *);
 	va_end(args);
-	if (!setopt) {
-		getinfo = (__typeof__(getinfo))next("curl_easy_getinfo");
-		append = (__typeof__(append))next("curl_slist_append");
-		free_all = (__typeof__(free_all))next("curl_slist_free_all");
-		setopt = (__typeof__(setopt))next("curl_easy_setopt");
-	}
+	find_real();
 	if (option == URL)
 		packed = is_packed(to);
 	else if (option == ACCEPT_ENCODING && packed)
 		to = NULL;
+	else if (option == ACCEPT_ENCODING && tools() && to && !strncmp(to, "gzip", 4))
+		to = "gzip, deflate, br, zstd"; /* (curl_cffi's own leave one out) */
 	else if (option == HTTPHEADER) {
-		struct transfer *t = strstr(value(to, "User-Agent"), "Firefox/") ? transfer(curl) : NULL;
-		last.curl = t ? curl : NULL;
+		struct transfer *t = tools() || strstr(value(to, "User-Agent"), "Firefox/") ? transfer(curl) : NULL;
+		last = t ? curl : NULL;
 		if (t) {
 			t->given = to;
-			write_order(last.order, sizeof last.order, to);
 			set_ways(curl);
 			setopt(curl, PREREQDATA, t);
 		}
@@ -301,9 +415,13 @@ int curl_easy_impersonate(void *curl, const char *target, int default_headers)
 {
 	static int (*real)(void *, const char *, int);
 	REAL("curl_easy_impersonate");
-	int result = real(curl, target, default_headers);
-	if (last.curl == curl)
+	const char *its = getenv("CURL_FIREFOX_TARGET"), *curves = getenv("CURL_FIREFOX_CURVES");
+	int result = real(curl, tools() && its ? its : target, default_headers && !tools());
+	if (last == curl) {
 		set_ways(curl);
+		if (curves)
+			setopt(curl, SSL_EC_CURVES, curves);
+	}
 	return result;
 }
 

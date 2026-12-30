@@ -84,7 +84,7 @@ class ListedFiles(Downloader):
         (``opendir_run.Curl``)."""
         argv = [find_binary("curl"), "-q"]  # (-q first: no ~/.curlrc)
         if not as_itself(ctx):
-            argv = [look.CURL or argv[0], "-q", "--user-agent", look.AGENT]
+            argv = [look.CURL or argv[0], "-q", "--user-agent", ctx.agent]
         argv += [*user_config(ctx), "--location", "--max-redirs", "10", "--connect-timeout", "30"]
         argv += [*protocols(ctx.url, options), *limit_rate(options.get("rate_limit") or "")]
         if ctx.cookies:

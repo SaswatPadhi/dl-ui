@@ -157,6 +157,9 @@ class RunContext:
     tool: str = ""  # its tool's id, whose config files its jail can read
     installed: tuple[Path, ...] = ()  # where that is, if the jails don't know (installed_in)
     lookups: int = 4  # its lookups that run at once (its profile's): a listing's own too
+    # The Firefox that its site is asked as, where that turned its tool down as itself (None: it
+    # hasn't)
+    firefox: look.Firefox | None = None
     # The run's own, which nothing a site sends can have: a mark of the lines a tool's run says
     # itself, among those it passes on from a site (curl's result, among a server's headers)
     token: str = field(default_factory=lambda: secrets.token_hex(8))
@@ -178,6 +181,11 @@ class RunContext:
         said += tuple(e for line in lines if (e := entry(line)) is not None)
         self._records[name] = (file, end), said
         return said
+
+    @property
+    def agent(self) -> str:
+        """The name that dl-ui's own requests go by."""
+        return self.firefox.agent if self.firefox else look.AGENT
 
     @property
     def via(self) -> str | None:
@@ -359,6 +367,8 @@ class Downloader:
     # Its downloads begin with a browser, and the user, who solves a captcha there (a file host's):
     # none starts by itself but one that has its link already (``queue.solving``)
     needs_solving = False
+    # It can ask as Firefox does (``RunContext.firefox``), where its site turns it down as itself
+    as_firefox = False
     # Files a lookup (details_command) gets at once: other jobs' take turns between them.
     details_chunk = 50
     # Such parts of a job's files looked up at the same time (as there are turns to spare);
@@ -968,9 +978,10 @@ def firefox(
     own: Mapping[str, str] | None = None,
     part: bool = False,
     name: str = "",
+    agent: str | None = None,
 ) -> list[str]:
     """curl's start to ask for ``links`` as Firefox does (``look.curl``)."""
-    argv, headers = look.curl(kind, *links, page=page, own=own, part=part, name=name)
+    argv, headers = look.curl(kind, *links, page=page, own=own, part=part, name=name, agent=agent)
     return [*argv, *header_args(headers)]
 
 
@@ -988,7 +999,7 @@ def fetch_args(
     if any(link.lower().startswith(("ftp:", "ftps:")) for link in links):
         return [find_binary("curl"), "-q", *side_args(ctx)]
     own, page = look.asked_from({**ctx.headers, **(own or {})}, ctx.url)
-    argv = firefox(kind, *links, page=page, own=own, part=part)
+    argv = firefox(kind, *links, page=page, own=own, part=part, agent=ctx.agent)
     return [*argv, *side_args(ctx)]
 
 

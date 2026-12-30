@@ -36,7 +36,9 @@ cat > "$out/bin/curl-firefox" <<END
 #!/bin/sh
 # curl, as Firefox to a site: on curl_cffi's libcurl (dl-ui's scripts/firefox)
 export LD_PRELOAD="$prefix/lib/firefox.so $preloads"
-export CURL_IMPERSONATE=$target CURL_IMPERSONATE_HEADERS=no CURL_FIREFOX_CURVES=$curves
+export CURL_IMPERSONATE=\${CURL_FIREFOX_TARGET:-$target} CURL_IMPERSONATE_HEADERS=no
+export CURL_FIREFOX_CURVES=\${CURL_FIREFOX_CURVES:-$curves}
+unset CURL_FIREFOX_AGENT # (a tool's: curl is given all that it's to say)
 exec curl "\$@"
 END
 chmod 755 "$out/bin/curl-firefox"

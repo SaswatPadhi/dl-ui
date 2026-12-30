@@ -144,6 +144,8 @@ class Lister:
         }
         if self.spec.get("cookies"):
             ours["cookies"] = self.spec["cookies"]
+        if self.spec.get("firefox"):  # (its site turned it down as itself)
+            ours["network"]["impersonate"] = "firefox"
         return ours
 
     def prepare(self) -> list[str]:

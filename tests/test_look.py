@@ -18,6 +18,7 @@ from tests.support.asked import FIREFOX, Asked, Site
 from tests.support.servers import Socks5Proxy
 
 ASKED = {ask["name"]: ask for ask in FIREFOX["asked"]}
+HOSTS = ("site.test", "api.site.test", "cdn.test")
 # Said by libcurl, for what it does: its host, a part, how long what it sends is, HTTP/2's own
 ITS_OWN = {"host", "range", "content-length", "te", "cookie"}
 
@@ -157,7 +158,7 @@ def test_curl_cffi_asks_as_firefox_does(over):
         requests.append({"method": ask["method"], "url": link, "headers": headers, "data": data})
     with Site(over) as site:
         ports = {80: site.port, 443: site.port}
-        with Socks5Proxy(hosts=("site.test", "cdn.test"), ports=ports) as proxy:
+        with Socks5Proxy(hosts=HOSTS, ports=ports) as proxy:
             argv = [sys.executable, "-c", PYTHON, proxy.url(), json.dumps(requests)]
             argv += [look.TARGET, look.CURVES]
             env = {**os.environ, "LD_PRELOAD": str(look.LIBRARY)}
@@ -165,6 +166,66 @@ def test_curl_cffi_asks_as_firefox_does(over):
         assert done.returncode == 0, done.stderr
         for ask in ASKED.values():
             is_firefoxs(site.asked.get(timeout=5), ask, over)
+
+
+TOOLS = """
+import json, sys
+import curl_cffi
+for asked in json.loads(sys.argv[2]):
+    curl_cffi.request(**asked, proxy=sys.argv[1], verify=False, impersonate="chrome", timeout=20)
+"""
+
+
+@pytest.mark.parametrize("over", ["h2", "h1"])
+def test_a_tool_turned_down_as_itself_asks_as_firefox_does(over):
+    """Whatever it says of itself, or poses as: what's of its request alone is its own to say
+    (``look.Firefox``). What only a page asks for (an API, by its script; a form) is from its job's
+    link's site where it doesn't say, and has an Origin where Firefox says one, and nowhere else."""
+    built()
+    link, api, cdn = (f"https://{host}/there" for host in HOSTS)
+    page, site = "https://site.test/yard.html", {"Origin": "https://site.test"}
+    said_of_itself = {
+        "User-Agent": "tool/1.0",
+        "Sec-Fetch-Mode": "cors",
+        "Priority": "u=9",
+        "DNT": "1",
+    }
+    json_, xhr = {"Accept": "application/json"}, {"X-Requested-With": "XMLHttpRequest"}
+    from_it = site | {"Referer": "https://site.test/"}
+    its_own = [
+        line.replace("Host: site.test", "Host: cdn.test")
+        for line in ASKED["a script's, for JSON"][over]
+        if not line.lower().startswith("referer:")
+    ]
+    asks = [
+        ("GET", link, {}, "a link typed in"),
+        ("GET", link, {"headers": said_of_itself}, "a link typed in"),
+        (
+            "POST",
+            link,
+            {"json": {}, "headers": {"Referer": page, "Cookie": "a=1"}},
+            "a script's POST",
+        ),
+        ("GET", link, {"headers": json_}, "a script's, for JSON"),
+        ("GET", link, {"headers": json_ | from_it}, "a script's, for JSON"),
+        ("GET", api, {"headers": json_}, "a script's, of another host of its site"),
+        ("GET", api, {"headers": json_ | from_it}, "a script's, of another host of its site"),
+        ("POST", api, {"json": {}}, "a script's POST to another host of its site"),
+        ("GET", cdn, {"headers": from_it}, "a script's, of another site"),
+        ("GET", cdn, {"headers": json_ | {"Origin": "https://cdn.test"}}, its_own),
+        ("POST", link, {"data": {"a": ""}}, "a form sent"),
+        ("POST", link, {"data": {"a": ""}, "headers": xhr}, "an XMLHttpRequest's POST"),
+    ]
+    with Site(over) as there, Socks5Proxy(hosts=HOSTS, ports={443: there.port}) as proxy:
+        asked = json.dumps([{"method": how, "url": at, **what} for how, at, what, _ in asks])
+        argv = [sys.executable, "-c", TOOLS, proxy.url(), asked]
+        as_it = look.Firefox(version=FIREFOX["version"])
+        env = os.environ | as_it.environment("https://me:secret@site.test/yard.html")
+        done = subprocess.run(argv, capture_output=True, text=True, env=env, timeout=90)
+        assert done.returncode == 0, done.stderr
+        for *_, like in asks:
+            ask = ASKED[like] if isinstance(like, str) else {over: like, "weight": 22}
+            is_firefoxs(there.asked.get(timeout=5), ask, over)
 
 
 # Each tool as it's run by itself, and the config file that has it take any certificate too

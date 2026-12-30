@@ -184,6 +184,7 @@ class YtDlp(Downloader):
     begins = "Fetching info"
     details_chunk = 10  # videos a lookup asks about, one after another (a few seconds each)
     details_at_once = None  # as many as its profile's lookups (each video mostly waits on its site)
+    as_firefox = True
     permanent_errors = re.compile(
         r"Unsupported URL|not a valid URL|video unavailable|video is (?:private|unavailable)"
         r"|private video|has been removed|members[- ]only|copyright|terminated"
@@ -348,6 +349,8 @@ class YtDlp(Downloader):
                 argv += ["-S", ",".join(sort)]
         if ctx.cookies:
             argv += ["--cookies", str(ctx.cookies)]
+        if ctx.firefox:  # (after the user's config file: over what that says of it)
+            argv += ["--impersonate", "firefox"]
         if ctx.cache_dir:
             argv += ["--cache-dir", str(ctx.cache_dir / "yt-dlp")]
         if ctx.ffmpeg:

@@ -314,7 +314,7 @@ def _start(
     page = options.get("referer")
     if not as_itself(ctx):
         own = {"Referer": page} if page else None
-        argv = firefox("page", ctx.url, own=own, part=part, name=name)
+        argv = firefox("page", ctx.url, own=own, part=part, name=name, agent=ctx.agent)
         return [*argv, *user_config(ctx)]
     argv = [find_binary("curl"), "-q", *user_config(ctx)]  # (-q first: no ~/.curlrc)
     return [*argv, *(["--referer", page] if page else [])]

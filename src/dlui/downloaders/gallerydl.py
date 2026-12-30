@@ -63,6 +63,7 @@ _FAILED_KEY = "[dlui-failed] "
 _GONE = re.compile(r"'((?:404|410) [^']*)' for |(Invalid response)$")
 _REMOVED = "Removed"
 _SAY_REMOVED = frozenset({"imgur", "kemono", "coomer", "imagevenue", "ahottie"})
+_AS_FIREFOX = Path(__file__).with_name("gallerydl_firefox")  # what has it ask as Firefox does
 _ANOTHER_LINK = "Trying fallback URL"  # (of the same file: a smaller copy's, say)
 # It waits, as its site asks: how long (cut to the minute, from a minute on), till when (to the
 # second, in the local time) and why ("rate limit", "429 Too Many Requests", "CloudFront block")
@@ -156,6 +157,7 @@ class GalleryDl(Downloader):
     reads_again = True
     begins = "Finding files"
     details_chunk = 100  # files whose sizes a lookup asks for at once
+    as_firefox = True
     permanent_errors = re.compile(
         r"NotFoundError|Authentication|Authorization|AuthRequired|Unsupported URL"
         r"|FormatError|FilterError|File ?name too long"  # (glibc's words, then musl's)
@@ -226,6 +228,8 @@ class GalleryDl(Downloader):
         plugins = ctx.config_dir / "gallery-dl" / "plugins"
         if plugins.is_dir():
             argv += ["-X", str(given_plugins(self.id, plugins, plugin_modules, ctx.config_dir))]
+        if ctx.firefox:  # (it can't by itself: its connections are Python's)
+            argv += ["-X", str(_AS_FIREFOX)]
         # gallery-dl keeps its own folder layout under /downloads
         argv += ["--no-colors", "-d", str(ctx.download_dir)]
         # gallery-dl's defaults, which the keys and the listing rely on

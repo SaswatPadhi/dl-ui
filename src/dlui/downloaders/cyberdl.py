@@ -88,6 +88,7 @@ class Cyberdl(ListedFiles):
         ),
         replace(RATE_LIMIT, follows=Curl.id),
     )
+    as_firefox = True
     lists_by = frozenset({"password"})
     # (what no retry changes: the link, its password, what's behind it, and what it can't do)
     permanent_errors = re.compile(
@@ -203,6 +204,7 @@ class Cyberdl(ListedFiles):
             "config": str(config) if config.is_file() else None,
             "plugins": str(plugins),
             "cookies": str(ctx.cookies) if ctx.cookies else None,
+            "firefox": bool(ctx.firefox),
         }
         argv = super()._run(options, ctx, spec)
         proxy: list[str] = ["-", "-"]

@@ -726,6 +726,263 @@
     "Referer: http://site.test/yard.html",
     "Cookie: a=1"
    ]
+  },
+  {
+   "name": "a script's, for JSON",
+   "kind": "script",
+   "method": "GET",
+   "link": "https://site.test/files/data.json",
+   "page": "https://site.test/",
+   "own": {
+    "Accept": "application/json"
+   },
+   "weight": 22,
+   "h2": [
+    "user-agent: Mozilla/5.0 (X11; Linux x86_64; rv:162.0) Gecko/20100101 Firefox/162.0",
+    "accept: application/json",
+    "accept-language: en-US,en;q=0.9",
+    "accept-encoding: gzip, deflate, br, zstd",
+    "referer: https://site.test/",
+    "sec-fetch-dest: empty",
+    "sec-fetch-mode: cors",
+    "sec-fetch-site: same-origin",
+    "te: trailers"
+   ],
+   "h1": [
+    "Host: site.test",
+    "User-Agent: Mozilla/5.0 (X11; Linux x86_64; rv:162.0) Gecko/20100101 Firefox/162.0",
+    "Accept: application/json",
+    "Accept-Language: en-US,en;q=0.9",
+    "Accept-Encoding: gzip, deflate, br, zstd",
+    "Referer: https://site.test/",
+    "Connection: keep-alive",
+    "Sec-Fetch-Dest: empty",
+    "Sec-Fetch-Mode: cors",
+    "Sec-Fetch-Site: same-origin"
+   ],
+   "plain": [
+    "Host: site.test",
+    "User-Agent: Mozilla/5.0 (X11; Linux x86_64; rv:162.0) Gecko/20100101 Firefox/162.0",
+    "Accept: application/json",
+    "Accept-Language: en-US,en;q=0.9",
+    "Accept-Encoding: gzip, deflate",
+    "Referer: http://site.test/",
+    "Connection: keep-alive"
+   ]
+  },
+  {
+   "name": "a script's, of another host of its site",
+   "kind": "script",
+   "method": "GET",
+   "link": "https://api.site.test/files/api.json",
+   "page": "https://site.test/",
+   "own": {
+    "Accept": "application/json"
+   },
+   "weight": 22,
+   "h2": [
+    "user-agent: Mozilla/5.0 (X11; Linux x86_64; rv:162.0) Gecko/20100101 Firefox/162.0",
+    "accept: application/json",
+    "accept-language: en-US,en;q=0.9",
+    "accept-encoding: gzip, deflate, br, zstd",
+    "referer: https://site.test/",
+    "origin: https://site.test",
+    "sec-fetch-dest: empty",
+    "sec-fetch-mode: cors",
+    "sec-fetch-site: same-site",
+    "te: trailers"
+   ],
+   "h1": [
+    "Host: api.site.test",
+    "User-Agent: Mozilla/5.0 (X11; Linux x86_64; rv:162.0) Gecko/20100101 Firefox/162.0",
+    "Accept: application/json",
+    "Accept-Language: en-US,en;q=0.9",
+    "Accept-Encoding: gzip, deflate, br, zstd",
+    "Referer: https://site.test/",
+    "Origin: https://site.test",
+    "Connection: keep-alive",
+    "Sec-Fetch-Dest: empty",
+    "Sec-Fetch-Mode: cors",
+    "Sec-Fetch-Site: same-site"
+   ],
+   "plain": [
+    "Host: api.site.test",
+    "User-Agent: Mozilla/5.0 (X11; Linux x86_64; rv:162.0) Gecko/20100101 Firefox/162.0",
+    "Accept: application/json",
+    "Accept-Language: en-US,en;q=0.9",
+    "Accept-Encoding: gzip, deflate",
+    "Referer: http://site.test/",
+    "Origin: http://site.test",
+    "Connection: keep-alive"
+   ]
+  },
+  {
+   "name": "a script's POST to another host of its site",
+   "kind": "script",
+   "method": "POST",
+   "link": "https://api.site.test/files/api-post.json",
+   "page": "https://site.test/",
+   "own": {
+    "Content-Type": "application/json"
+   },
+   "weight": 22,
+   "h2": [
+    "user-agent: Mozilla/5.0 (X11; Linux x86_64; rv:162.0) Gecko/20100101 Firefox/162.0",
+    "accept: */*",
+    "accept-language: en-US,en;q=0.9",
+    "accept-encoding: gzip, deflate, br, zstd",
+    "referer: https://site.test/",
+    "content-type: application/json",
+    "content-length: 2",
+    "origin: https://site.test",
+    "sec-fetch-dest: empty",
+    "sec-fetch-mode: cors",
+    "sec-fetch-site: same-site",
+    "te: trailers"
+   ],
+   "h1": [
+    "Host: api.site.test",
+    "User-Agent: Mozilla/5.0 (X11; Linux x86_64; rv:162.0) Gecko/20100101 Firefox/162.0",
+    "Accept: */*",
+    "Accept-Language: en-US,en;q=0.9",
+    "Accept-Encoding: gzip, deflate, br, zstd",
+    "Referer: https://site.test/",
+    "Content-Type: application/json",
+    "Content-Length: 2",
+    "Origin: https://site.test",
+    "Connection: keep-alive",
+    "Sec-Fetch-Dest: empty",
+    "Sec-Fetch-Mode: cors",
+    "Sec-Fetch-Site: same-site"
+   ],
+   "plain": [
+    "Host: api.site.test",
+    "User-Agent: Mozilla/5.0 (X11; Linux x86_64; rv:162.0) Gecko/20100101 Firefox/162.0",
+    "Accept: */*",
+    "Accept-Language: en-US,en;q=0.9",
+    "Accept-Encoding: gzip, deflate",
+    "Referer: http://site.test/",
+    "Content-Type: application/json",
+    "Content-Length: 2",
+    "Origin: http://site.test",
+    "Connection: keep-alive"
+   ]
+  },
+  {
+   "name": "an XMLHttpRequest's POST",
+   "kind": "script",
+   "method": "POST",
+   "link": "https://site.test/files/xhr-post",
+   "page": "https://site.test/",
+   "own": {
+    "Content-Type": "application/x-www-form-urlencoded",
+    "X-Requested-With": "XMLHttpRequest"
+   },
+   "weight": 22,
+   "h2": [
+    "user-agent: Mozilla/5.0 (X11; Linux x86_64; rv:162.0) Gecko/20100101 Firefox/162.0",
+    "accept: */*",
+    "accept-language: en-US,en;q=0.9",
+    "accept-encoding: gzip, deflate, br, zstd",
+    "x-requested-with: XMLHttpRequest",
+    "content-type: application/x-www-form-urlencoded",
+    "content-length: 2",
+    "origin: https://site.test",
+    "referer: https://site.test/",
+    "sec-fetch-dest: empty",
+    "sec-fetch-mode: cors",
+    "sec-fetch-site: same-origin",
+    "te: trailers"
+   ],
+   "h1": [
+    "Host: site.test",
+    "User-Agent: Mozilla/5.0 (X11; Linux x86_64; rv:162.0) Gecko/20100101 Firefox/162.0",
+    "Accept: */*",
+    "Accept-Language: en-US,en;q=0.9",
+    "Accept-Encoding: gzip, deflate, br, zstd",
+    "X-Requested-With: XMLHttpRequest",
+    "Content-Type: application/x-www-form-urlencoded",
+    "Content-Length: 2",
+    "Origin: https://site.test",
+    "Connection: keep-alive",
+    "Referer: https://site.test/",
+    "Sec-Fetch-Dest: empty",
+    "Sec-Fetch-Mode: cors",
+    "Sec-Fetch-Site: same-origin"
+   ],
+   "plain": [
+    "Host: site.test",
+    "User-Agent: Mozilla/5.0 (X11; Linux x86_64; rv:162.0) Gecko/20100101 Firefox/162.0",
+    "Accept: */*",
+    "Accept-Language: en-US,en;q=0.9",
+    "Accept-Encoding: gzip, deflate",
+    "X-Requested-With: XMLHttpRequest",
+    "Content-Type: application/x-www-form-urlencoded",
+    "Content-Length: 2",
+    "Origin: http://site.test",
+    "Connection: keep-alive",
+    "Referer: http://site.test/"
+   ]
+  },
+  {
+   "name": "a form sent",
+   "kind": "page",
+   "method": "POST",
+   "link": "https://site.test/files/form",
+   "page": "https://site.test/",
+   "own": {
+    "Content-Type": "application/x-www-form-urlencoded"
+   },
+   "weight": 42,
+   "h2": [
+    "user-agent: Mozilla/5.0 (X11; Linux x86_64; rv:162.0) Gecko/20100101 Firefox/162.0",
+    "accept: text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+    "accept-language: en-US,en;q=0.9",
+    "accept-encoding: gzip, deflate, br, zstd",
+    "content-type: application/x-www-form-urlencoded",
+    "content-length: 2",
+    "origin: https://site.test",
+    "referer: https://site.test/",
+    "upgrade-insecure-requests: 1",
+    "sec-fetch-dest: document",
+    "sec-fetch-mode: navigate",
+    "sec-fetch-site: same-origin",
+    "sec-fetch-user: ?1",
+    "priority: u=0, i",
+    "te: trailers"
+   ],
+   "h1": [
+    "Host: site.test",
+    "User-Agent: Mozilla/5.0 (X11; Linux x86_64; rv:162.0) Gecko/20100101 Firefox/162.0",
+    "Accept: text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+    "Accept-Language: en-US,en;q=0.9",
+    "Accept-Encoding: gzip, deflate, br, zstd",
+    "Content-Type: application/x-www-form-urlencoded",
+    "Content-Length: 2",
+    "Origin: https://site.test",
+    "Connection: keep-alive",
+    "Referer: https://site.test/",
+    "Upgrade-Insecure-Requests: 1",
+    "Sec-Fetch-Dest: document",
+    "Sec-Fetch-Mode: navigate",
+    "Sec-Fetch-Site: same-origin",
+    "Sec-Fetch-User: ?1",
+    "Priority: u=0, i"
+   ],
+   "plain": [
+    "Host: site.test",
+    "User-Agent: Mozilla/5.0 (X11; Linux x86_64; rv:162.0) Gecko/20100101 Firefox/162.0",
+    "Accept: text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+    "Accept-Language: en-US,en;q=0.9",
+    "Accept-Encoding: gzip, deflate",
+    "Content-Type: application/x-www-form-urlencoded",
+    "Content-Length: 2",
+    "Origin: http://site.test",
+    "Connection: keep-alive",
+    "Referer: http://site.test/",
+    "Upgrade-Insecure-Requests: 1",
+    "Priority: u=0, i"
+   ]
   }
  ]
 }
