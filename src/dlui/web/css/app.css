@@ -459,17 +459,20 @@ div.tool-head > .tool-marker { visibility: hidden; }
 .job .top .badge { font-size: inherit; --bs-badge-padding-y: .2em; --bs-badge-padding-x: .45em; }
 .job .top .added { flex-shrink: 0; margin-left: auto; white-space: nowrap; font-variant-numeric: tabular-nums;
   text-box: trim-both cap alphabetic; translate: 0 var(--figure-shift-400, 0em); } /* (a 3's middle on its chips' middle line) */
-.job .top .tool { flex-shrink: 0; }
-/* Its tool's chip, a button for its own options and its log, tappable a little beyond its edges. Its
-   icon a little smaller than the tool's name, centered as it was (scaled: the space it had, kept,
-   counted in), a little apart from the name. */
-.job .top .job-tool { position: relative; border: 0; }
-.job .top .job-tool::after { content: ""; position: absolute; inset: -.35rem -.25rem -.2rem; }
-.job .top .job-tool .bi { margin: 0 .3em 0 -.075em; }
-.job .top .job-tool .bi::before { transform: scale(.85); }
-.job .top .job-tool:focus-visible { outline: 0; box-shadow: 0 0 0 .25rem rgba(var(--bs-secondary-rgb), .5); }
-@media (hover: hover) { .job .top .job-tool:hover { filter: brightness(.94); } }
-@media (forced-colors: active) { .job .top .job-tool { border: 1px solid ButtonText; } }
+.job .top :is(.tool, .job-inspect) { flex-shrink: 0; }
+/* Its tool's chip, a button for its own options and its log, and Inspect, a button for its file host's
+   browser: each tappable as a whole, and a little beyond its edges. Their icons a little smaller than their
+   words, centered as they were (scaled: the space they had, kept, counted in), a little apart from them. */
+.job .top :is(.job-tool, .job-inspect) { position: relative; border: 0; }
+.job .top :is(.job-tool, .job-inspect)::after { content: ""; position: absolute; inset: -.35rem -.25rem -.2rem; }
+.job .top :is(.job-tool, .job-inspect) .bi { margin: 0 .3em 0 -.075em; }
+.job .top :is(.job-tool, .job-inspect) .bi::before { transform: scale(.85); }
+.job .top :is(.job-tool, .job-inspect):focus-visible { outline: 0; box-shadow: 0 0 0 .25rem rgba(var(--bs-secondary-rgb), .5); }
+@media (hover: hover) { .job .top :is(.job-tool, .job-inspect):hover { filter: brightness(.94); } }
+@media (forced-colors: active) { .job .top :is(.job-tool, .job-inspect) { border: 1px solid ButtonText; } }
+/* Inspect: pastel purple (a file host's browser is purple on its card) with dark text, in both themes, as
+   the tools' chips are */
+.job .top .job-inspect { background: #e2d9f3; color: #2c1a4d; font-weight: 500; }
 /* A download that pausing starts over, as it can't resume: a warning, after its tool */
 .job .top .restarts { font-size: .8125rem; }
 /* Its eye, a bare icon, tappable well beyond it */

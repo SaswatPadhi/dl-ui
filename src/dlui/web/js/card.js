@@ -39,6 +39,8 @@ const held = (job) => job.status === "queued" && (job.solve?.state === "line" ||
 const PAGE = ["bi-hourglass-split", "text-host", "On the host's page", "host"];
 /** Its browser, stuck where its recipe got it: it waits for the user to take it over (Take over), for a while. */
 export const takeOver = (job) => job.solve?.state === "going" && job.solve.phase === "stuck";
+/** Whether a job's file host browser is open and can be watched: its header has Inspect then. */
+const watched = (job) => job.solve?.state === "going" && Boolean(job.solve.watch);
 const TAKE = ["bi-hand-index-thumb-fill", "text-host", "Stuck", "host"];
 const statusOf = (job) => (lightning(job) ? LIGHTNING : takeOver(job) ? TAKE : needsYou(job) ? CAPTCHA
   : held(job) ? HOST : job.solve?.state === "going" ? PAGE : STATUS[job.status] || STATUS.queued);
@@ -327,16 +329,13 @@ function actions(job) {
   if (lightning(job)) {
     return group(button("resume", "bi-play-fill", "Resume (the rest after these files)", id, "btn-outline-success")) + last;
   }
-  // A file host's browser, while it's open: its screen, watched (inspect.js); with Solve or Take over, as they're
-  // all of it
-  const glass = job.solve?.state === "going" && job.solve.watch ? button("inspect", "bi-window", "Inspect browser", id) : "";
-  if (takeOver(job) && glass) { // (its icon alone, as Solve's)
-    return group(glass, `<button type="button" class="btn btn-host take" data-action="take" data-id="${id}"
+  if (takeOver(job) && watched(job)) { // (its icon alone, as Solve's; it opens Inspect's window)
+    return group(`<button type="button" class="btn btn-host take" data-action="take" data-id="${id}"
       title="Take over browser" aria-label="Take over browser" aria-haspopup="dialog"><i
       class="bi bi-hand-index-thumb-fill" aria-hidden="true"></i></button>`) + last;
   }
   if (needsYou(job)) { // (its icon alone: it's purple, and its bar says what's wanted)
-    return group(glass, `<button type="button" class="btn btn-host solve" data-action="solve" data-id="${id}"
+    return group(`<button type="button" class="btn btn-host solve" data-action="solve" data-id="${id}"
       title="Solve captcha" aria-label="Solve captcha" aria-haspopup="dialog"><i class="bi bi-puzzle-fill"
       aria-hidden="true"></i></button>`) + last;
   }
@@ -344,7 +343,7 @@ function actions(job) {
     const pause = button("pause", "bi-pause-fill", "Pause (choose files, resume later)", id);
     const now = job.retry_at || job.solve?.state === "wait" ? button("next", "bi-arrow-clockwise", "Retry now", id)
       : (inLine.get(job.id) ?? job.solve?.place) > 1 ? button("next", "bi-chevron-double-up", "Start next", id) : "";
-    return (glass && group(glass)) + group(now, pause) + last;
+    return group(now, pause) + last;
   }
   if (job.status === "paused") {
     return group(button("resume", "bi-play-fill", "Resume", id, "btn-outline-success")) + last;
@@ -504,7 +503,8 @@ export function render(job) {
   const copy = `<button type="button" class="copy-link job-copy" data-action="copy" data-id="${job.id}"
     title="Copy link" aria-label="Copy link"><i class="bi bi-copy small"></i></button>`;
   put(el.querySelector(".head"), `<span class="job-name">${copy}${opens}${added}</span>`);
-  // Above it: its tool's chip, which opens its own options and its log; a triangle, if pausing would start
+  // Above it: its tool's chip, which opens its own options and its log; Inspect, while its file host's
+  // browser is open, which shows that browser live (inspect.js); a triangle, if pausing would start
   // it over, as it can't resume; at the right, when it was added (today's: the time alone), and its eye:
   // open, it hides the job from the queue; shut (a hidden job, shown as the navbar's eye is open), it shows
   // it again. (Its profile, its tab says.)
@@ -513,12 +513,15 @@ export function render(job) {
   const tool = `<button type="button" class="badge rounded-pill tool tool-${esc(job.tool)} job-tool" data-action="options"
     data-id="${esc(job.id)}" title="Options and log" aria-label="${toolText}: options and log" aria-haspopup="dialog"><i
     class="bi bi-gear" aria-hidden="true"></i>${toolText}</button>`;
+  const inspect = watched(job) ? `<button type="button" class="badge rounded-pill job-inspect" data-action="inspect"
+    data-id="${esc(job.id)}" title="Inspect browser" aria-label="Inspect browser" aria-haspopup="dialog"><i
+    class="bi bi-window" aria-hidden="true"></i>Inspect</button>` : "";
   const starts = "Cannot resume: pausing restarts the current file";
   const restarts = job.resumable === false && !over(job)
     ? `<i class="bi bi-exclamation-triangle-fill text-warning restarts" role="img" title="${starts}" aria-label="${starts}"></i>` : "";
   const eye = job.hidden ? button("hide", "bi-eye-slash", "Hidden · Show in the queue again", esc(job.id), "quiet job-eye")
     : button("hide", "bi-eye", "Hide from the queue", esc(job.id), "quiet job-eye");
-  put(el.querySelector(".top"), `${tool}${restarts}
+  put(el.querySelector(".top"), `${tool}${inspect}${restarts}
     <span class="added" title="Added ${esc(addedAt(job.added_at))}"><span class="visually-hidden">Added </span>${when}</span>${eye}`);
   const own = parseSpeed(job.options?.rate_limit); // its own speed limit
   const limit = own ? `<span class="badge rounded-pill site number" title="Speed limit for this download">
