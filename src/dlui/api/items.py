@@ -196,8 +196,9 @@ async def get_about(job_id: str, idx: IndexParam, svc: Svc) -> dict[str, Any]:
     says: looked at as its picture is fetched from its site (its first 64 KB, and a part further
     on where those say), else now, before anything else of its job's pictures and clips. Of a
     video: its ``width`` and ``height``, as its site says of the version that's downloaded (which
-    its clips may not be cut from: yt-dlp's), else found as its clips are cut, or now. Empty where
-    nothing is known, or can be (its server sends nothing but all of a file, say)."""
+    its clips may not be cut from: yt-dlp's), else found as its clips are cut, or now. If its link
+    has expired, once its job's files are listed again. Empty where nothing is known, or can be
+    (its server sends nothing but all of a file, say)."""
     return await svc.manager.pictures.known(job_id, idx)
 
 

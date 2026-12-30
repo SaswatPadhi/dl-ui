@@ -18,6 +18,7 @@ from PIL import Image
 from PIL.TiffImagePlugin import IFDRational as R
 
 from dlui.downloaders import Item
+from dlui.downloaders.gallerydl import GalleryDl
 from dlui.media.about import HEAD, MOST_READS, look, picture
 from dlui.media.thumbs import thumb_id
 from dlui.queue.tasks import PICTURES
@@ -326,6 +327,39 @@ def test_a_picture_says_of_itself_as_its_picture_is_fetched(client, settings, fi
     assert client.get(f"/api/jobs/{job}/items/0/thumb").status_code == 200
     eventually(lambda: not client.app.state.services.manager.pictures._learning)
     assert asked(file_server, "/given/shot.jpg") == [f"bytes=0-{HEAD - 1}"]  # (known already)
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("kind", ["jpg", "mp4"])
+def test_a_file_whose_link_expired_is_looked_at_by_its_new_one(
+    client, file_server, monkeypatch, kind
+):
+    """A picture or a video whose link has expired (410), as its window asks what it says of
+    itself: its download's files are listed again, and it's looked at by its new link. One turned
+    down by its new link too says nothing: its files aren't listed again, as they just were."""
+    data = saved("JPEG", exif=exif()) if kind == "jpg" else video(2)
+    listed = []
+
+    def files(when: str) -> list[Item]:
+        for name in "ab":
+            file_server.given[f"/given/{when}/{name}.{kind}"] = data
+        return [
+            Item(name, f"{name}.{kind}", url=file_server.url(f"/given/{when}/{name}.{kind}"))
+            for name in "ab"
+        ]
+
+    async def list_items(self, url, options, ctx, run, found=None):
+        listed.append(url)
+        return files("new")
+
+    monkeypatch.setattr(GalleryDl, "list_items", list_items)
+    job = seeded(client, "gallerydl", *files("old"))
+    for path in ("old/a", "old/b", "new/b"):
+        file_server.refused[f"/given/{path}.{kind}"] = 410
+    said = client.get(f"/api/jobs/{job}/items/0/about").json()
+    assert said == (SAID if kind == "jpg" else {"width": 320, "height": 240})
+    assert client.get(f"/api/jobs/{job}/items/1/about").json() == {}
+    assert len(listed) == 1
 
 
 @pytest.mark.integration

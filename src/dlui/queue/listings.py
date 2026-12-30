@@ -30,6 +30,7 @@ MAX_LISTINGS = 4  # file listings that run at the same time
 REFRESHES = 2  # jobs whose files are listed again in the background at the same time
 REFRESH_CHECK = 60.0  # seconds between looks for jobs whose files are due to be listed again
 LISTING_SHOW_INTERVAL = 2.0  # seconds between showings of the files a listing has found so far
+LISTED_CHECK = 0.2  # seconds between looks whether a job's files have been listed again
 # A listing that found its link isn't its tool's kind: another tool took it over (fall_back)
 _FELL_BACK: dict[str, Any] = {"state": "fell back"}
 # Seconds since a job's files were listed (or that was tried) after which their links, as its
@@ -171,6 +172,16 @@ class Listings:
                 log.info("Job %s: a file's link was refused: listing its files again", job_id)
                 self.stop(job_id, clips=False)  # (its sizes not found yet: after it)
                 self.again(job)
+
+    async def relisted(self, job_id: str) -> bool:
+        """``relist`` a job's files for who waits for one's link: once they're listed again (as
+        another asked for, say). Whether they were; not if they may not have expired."""
+        await self.relist(job_id)
+        if not self.being_listed(job_id, again=True):
+            return False
+        while self.being_listed(job_id, again=True):  # noqa: ASYNC110
+            await asyncio.sleep(LISTED_CHECK)
+        return True
 
     def links_old(self, job: Job) -> bool:
         """Whether a job's listed files' links may have expired: listed RELIST_AFTER s ago or more,

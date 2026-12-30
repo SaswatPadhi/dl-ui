@@ -141,6 +141,38 @@ def test_a_file_tapped_opens_its_window_and_its_box_chooses_it(browser):
         assert not page.errors
 
 
+def test_one_files_details_or_list_is_waited_for_at_a_time(browser):
+    """What a file's window asks for, or an archive's list, may take a while (its link expired:
+    its download's files are listed again first): it's let go once another file's is asked for,
+    or the window closes. Browsers have six connections to a server, for all a page asks for."""
+    files = [Item(name, name) for name in ("a.jpg", "b.jpg", "c.zip", "d.zip")]
+    asks = """window.asks.map(([of, { aborted }]) => of + (aborted ? ' left' : '')).join()"""
+    with serve(jobs=[gallery()], items={"done00": files}) as site:
+        page = open_page(browser, site.url, DESKTOP)
+        page.evaluate("""() => { localStorage.setItem('dlui.files.view', '"list"');
+          const { fetch } = window;
+          window.asks = [];
+          window.fetch = (url, init) => {
+            const [of] = /\\d+\\/(about|inside)$/.exec(url) ?? [];
+            if (!of) return fetch(url, init);
+            window.asks.push([of, init.signal]);
+            return new Promise((_, gone) => init.signal.addEventListener('abort',
+              () => gone(init.signal.reason)));
+          }; }""")
+        page.click(CARD)
+        page.click(f"{row('a.jpg')} .name-clamp")
+        until(page, f"() => {asks} === '0/about'")
+        page.keyboard.press("ArrowRight")
+        until(page, f"() => {asks} === '0/about left,1/about'")
+        page.keyboard.press("Escape")
+        until(page, f"() => {asks} === '0/about left,1/about left'")
+        page.click(f"{row('c.zip')} .name-clamp")
+        page.click(f"{row('d.zip')} .name-clamp")
+        until(page, f"() => {asks}.endsWith(',2/inside left,3/inside')")
+        page.context.close()
+        assert not page.errors
+
+
 def test_a_pictures_window_shows_what_the_server_knows_of_it(browser):
     """A picture's window asks the server what it knows of it past its listing, once, and shows
     it as it comes: its size, when, with which camera and lens, its exposure, where. A PDF's asks

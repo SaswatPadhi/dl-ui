@@ -90,7 +90,7 @@ class JobFiles extends Files {
   numbers = new Map(); // its folders', once for all
   fetched = 0; // when its files were last asked for
   later = null; // (again, once RELOAD has passed)
-  opening = null; // {idx}: the archive whose list is being fetched, tapped last
+  opening = null; // {idx, asking}: the archive whose list is being fetched, tapped last
   cant = new Map(); // idx -> why an archive can't be opened, as the server said
 
   constructor(jobId) {
@@ -638,11 +638,12 @@ class JobFiles extends Files {
    * tapped since, that one alone); or, if it can't be, it flashes red, then its window says why. */
   async look(it) {
     const was = this.opening;
-    const opening = this.opening = { idx: it.idx };
+    was?.asking.abort(); // (its list comes all the same, for when it's tapped again)
+    const opening = this.opening = { idx: it.idx, asking: new AbortController() };
     this.update(was ? [was.idx, it.idx] : [it.idx]);
     let answer = null;
     try {
-      answer = await api(`/jobs/${this.jobId}/items/${it.idx}/inside`);
+      answer = await api(`/jobs/${this.jobId}/items/${it.idx}/inside`, { signal: opening.asking.signal });
     } catch (e) {
       if (e.status === 422) this.cant.set(it.idx, e.message);
       else if (this.opening === opening) toast(e);

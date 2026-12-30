@@ -452,10 +452,11 @@ class Pictures:
         return task
 
     async def _looked(
-        self, job: Job, tool: Downloader, ctx: RunContext, item: Item
+        self, job: Job, tool: Downloader, ctx: RunContext, item: Item, again: bool = False
     ) -> dict[str, object] | None:
         """What a picture says of itself, kept (nothing, of one whose server sends nothing but all
-        of it); None if it couldn't be looked at just now (its server refused, say)."""
+        of it); None if it couldn't be looked at just now (its server refused, say). As its
+        window asks: by its link as it is now, once more (``again``), if it had expired."""
         key = (job.id, item.key)
         if (kept := await asyncio.to_thread(self._known, job, item)) is not None:
             return kept
@@ -469,11 +470,31 @@ class Pictures:
             await self.manager.quotas.note(job.proxy_id, mega.quota_until(exc.wait))
             return None
         except Exception as exc:  # (its server refused, say: looked at again next time)
+            asked = key in self._first and not again
+            if asked and (now := await self._linked_again(job, tool, item, exc)):
+                job, ctx, item = now
+                return await self._looked(job, tool, ctx, item, again=True)
             log.info("Job %s: no details yet for %s: %s", job.id, item.name, exc)
             return None
         if said is not None:
             await asyncio.to_thread(self._keep_known, job, item, said)
         return said
+
+    async def _linked_again(
+        self, job: Job, tool: Downloader, item: Item, exc: Exception
+    ) -> tuple[Job, RunContext, Item] | None:
+        """A file whose link, as its listing found it, was turned down (``exc``) as if it had
+        expired: with the one it has once its job's files are listed again
+        (``Listings.relisted``). None if it was for something else, or if they haven't been
+        listed since."""
+        if not (isinstance(exc, Refused) and exc.stale and tool.listed_source(item, job.url)):
+            return None
+        again = await self.manager.listings.relisted(job.id)
+        now = await self.store.get_item(job.id, item.idx)
+        if now is None or not (again or now != item):
+            return None
+        job, ctx = await self._context(await self.manager.get_job(job.id))
+        return job, ctx, now
 
     async def _look(
         self, job: Job, tool: Downloader, ctx: RunContext, item: Item, first: bool = False

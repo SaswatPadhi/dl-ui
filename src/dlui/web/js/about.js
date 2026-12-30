@@ -31,6 +31,7 @@ let list = []; // the files to go through, by their numbers, as the picker shows
 let at = 0; // the one shown
 const asked = new Set(); // those downloaded now (⚡) since it opened: its ⚡ is gone
 const known = new Map(); // idx -> what the server knows of it past its listing (its about), since it opened
+let learning = null; // the asking for that of the file shown: one at a time (learn)
 
 // A file's kind, by its name's extension: its word and its icon (as Downloads' for the same kinds); a few
 // formats by their own names
@@ -124,13 +125,18 @@ function draw(it) {
 }
 
 /** What the server knows of a picture or a video past its listing, asked for once (where it knows of it;
- * not of a video listed with its resolution: that's all): shown as it comes. */
+ * not of a video listed with its resolution: that's all): shown as it comes. That may take a while (its link
+ * expired: its download's files are listed again first), and a browser has six connections to a server for all
+ * it asks: another's isn't waited for any longer (it comes all the same, for when that's shown again). */
 function learn(it) {
+  learning?.abort();
+  learning = null;
   const where = files.aboutOf(it);
   if (!where || it.width || known.has(it.idx) || !(it.preview || /-(image|play)$/.test(kindOf(it.name)[1]))) return;
   known.set(it.idx, {}); // (asked for)
   const picker = files;
-  api(where).then((said) => {
+  learning = new AbortController();
+  api(where, { signal: learning.signal }).then((said) => {
     if (files !== picker || !said || typeof said !== "object") return;
     known.set(it.idx, said);
     const shown = files.entry(list[at]);
@@ -251,6 +257,7 @@ stage.addEventListener("error", (ev) => {
 // Its picker closed under it (signed out, say): it closes too
 $("#files-modal").addEventListener("hidden.bs.modal", closeAbout);
 dialog.addEventListener("close", () => {
+  learning?.abort();
   if (clips.tile() === stage) clips.stop();
   stage.replaceChildren();
   const [last, picker] = [list[at], files];

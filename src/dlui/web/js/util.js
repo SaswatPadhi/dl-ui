@@ -28,10 +28,11 @@ function unreachable(message, status) {
  * JSON API call. Throws Error(message) on HTTP errors (its `status` too), and where dl-ui can't be
  * reached (above). A 401 also dispatches "dlui:unauthorized" so the app can return to the sign-in
  * screen. `withHeaders`: the answer is {body, headers}. `since`: the ETag of the answer last taken;
- * while it's the same (304), the answer is {body: null, headers}.
+ * while it's the same (304), the answer is {body: null, headers}. `signal`: an AbortController's,
+ * which gives up on it.
  */
-export async function api(path, { method = "GET", body, withHeaders = false, since = null } = {}) {
-  const init = { method, headers: {} };
+export async function api(path, { method = "GET", body, withHeaders = false, since = null, signal } = {}) {
+  const init = { method, headers: {}, signal };
   if (body !== undefined) {
     init.headers["Content-Type"] = "application/json";
     init.body = JSON.stringify(body);

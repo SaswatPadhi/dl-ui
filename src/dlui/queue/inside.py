@@ -20,7 +20,7 @@ Fetched first, at once: an archive's start (64 KB) and its end; then what those 
 Nothing else is: a tar has no list of its files, nor has a RAR 4. One that can't be opened says why
 (``Cant``), kept but where that may change (a server that refused, Settings, its volumes). One whose
 link its site turns down as if it had expired is found again first, as its job's clips are: by
-listing the job's files again (``Listings.relist``).
+listing the job's files again (``Listings.relisted``).
 """
 
 from __future__ import annotations
@@ -59,7 +59,6 @@ _KEPT = 8  # archives whose lists are kept in memory, the last ones looked in
 _FOUND = 64  # and the archives that files tapped are (or are volumes of), the last ones
 _AT_ONCE = 4  # volumes fetched at once, of a RAR in several
 _TAKES = 120.0  # s: an archive whose list takes longer to fetch isn't waited for
-_LISTED = 0.2  # s between looks whether a job's files have been listed again
 _TAR = re.compile(r".+\.(?:tar|cbt)(?:\.part|\.\d{3,})?", re.I).fullmatch
 _PARTS_OF_ONE = re.compile(r".+\.\d{3,}").fullmatch  # (".7z.001": one file, cut in parts)
 _SEVEN = b"7z\xbc\xaf\x27\x1c"
@@ -260,13 +259,9 @@ class Insides:
 
     async def _listed_again(self, job_id: str, found: _Set) -> _Set | None:
         """An archive whose link may have expired, with its files as its job's are listed again
-        (``Listings.relist``), once they are; None if they aren't (they were just now, say), nor
+        (``Listings.relisted``), once they are; None if they aren't (they were just now, say), nor
         have been since it was asked for."""
-        listings = self.manager.listings
-        await listings.relist(job_id)
-        if again := listings.being_listed(job_id, again=True):
-            while listings.being_listed(job_id, again=True):  # noqa: ASYNC110
-                await asyncio.sleep(_LISTED)
+        again = await self.manager.listings.relisted(job_id)
         item = await self.store.get_item(job_id, found.parts[0].idx)
         now = _set(item, await self.store.list_items(job_id)) if item else None
         return now if again or now != found else None
