@@ -42,6 +42,7 @@ from dlui.store import (
     PAUSED,
     QUEUED,
     RETRY_FILES,
+    TRY_NOW,
     WAIT_UNTIL,
     Job,
     now,
@@ -137,6 +138,8 @@ class Run:
         self.grab: set[int] | None = set(grab) if grab else None
         self.grabbed: set[int] = set()
         self.retrying = bool(job.stats.get(RETRY_FILES))  # for its files that failed, alone
+        # Tried though its profile's MEGA quota is used up, as far as is known: till its files come
+        self.tries_quota = TRY_NOW in job.stats
         # By their keys: those downloaded, those its tool said so of before this run, and how much
         # it has, of how much, of those it has been on and isn't done with (the one it is on, and
         # one it left for a file asked for first: there, to go on with)
@@ -721,6 +724,7 @@ class Run:
                 with contextlib.suppress(asyncio.CancelledError):
                     await updates
                 self.ends.tool_ends()
+            await self._quota_lets()  # (all of it here before the last update)
             outcome = tool.finish(returncode, state, ctx)
             if jail.ways_out:  # it would only be refused again
                 error = f"Killswitch blocked {jail.ways_out[0]}"
@@ -766,6 +770,7 @@ class Run:
                 continue
             state.dirty = False
             try:
+                await self._quota_lets()
                 if self.listed:  # listed files, live
                     self.done = self._done_with()
                     marks = len(self.done), len(state.gone), len(state.failed_files)
@@ -783,6 +788,13 @@ class Run:
                     self.manager.publish(job)
             except Exception:  # the download goes on regardless
                 log.exception("Failed to update job %s", job.id)
+
+    async def _quota_lets(self) -> None:
+        """Its files come, though its profile's MEGA quota was used up as it was tried (Retry
+        now): it isn't anymore, so what waited for it goes on too."""
+        if self.tries_quota and self.tool.comes(self.state) and WAIT_UNTIL not in self.state.stats:
+            self.tries_quota = False
+            await asyncio.shield(self.manager.quotas.clear(self.job.proxy_id))
 
     def _show(self) -> None:
         """Its state, shown as it is now: before its tool runs, nothing else shows it."""

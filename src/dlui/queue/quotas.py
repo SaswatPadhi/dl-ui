@@ -12,7 +12,7 @@ from typing import TYPE_CHECKING
 from dlui.downloaders import mega
 from dlui.errors import JobError, OverQuota, UserError
 from dlui.media import previews
-from dlui.store import WAIT_UNTIL, now
+from dlui.store import QUEUED, TRY_NOW, WAIT_UNTIL, Job, now
 
 if TYPE_CHECKING:
     from dlui.queue import JobManager
@@ -45,6 +45,11 @@ class Quotas:
     def used_up(self) -> dict[str, str]:
         """The profiles it's used up on, and until when."""
         return {p: until for p in self._until if (until := self.until(p))}
+
+    def holds(self, job: Job) -> str | None:
+        """Until when a job in line waits for it, if it does (one tried all the same doesn't)."""
+        waits = self.registry.get(job.tool).quota and job.status == QUEUED
+        return self.until(job.proxy_id) if waits and TRY_NOW not in job.stats else None
 
     def waiting(self) -> tuple[list[str], list[str]]:
         """The jobs that wait for it: those of the tools it counts against (MEGA's), on the

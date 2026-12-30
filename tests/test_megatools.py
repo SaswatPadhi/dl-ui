@@ -20,7 +20,7 @@ from PIL import Image
 
 from dlui.downloaders import mega as mega_api
 from dlui.media import previews
-from dlui.queue import ends
+from dlui.queue import ends, runs
 from tests.conftest import wait_job, wait_listed, wait_retry
 from tests.support.mega import EBLOCKED, ENOENT, MegaServer
 from tests.support.servers import FAKE_HOST, HttpProxy, Socks5Proxy, picture, video
@@ -303,6 +303,73 @@ def test_a_profiles_quota_holds_its_mega_downloads_and_clips(client, mega, monke
     assert client.post("/api/proxies/direct/mega-quota/check").json() == {"until": None}
     assert client.get("/api/state").json()["queue"]["mega_quota"] == {}
     assert wait_job(client, job["id"])["status"] == "completed", log(client, job)
+
+
+def test_one_retried_now_tells_whether_the_quota_is_still_used_up(client, mega):
+    """Its profile's MEGA downloads wait for the quota, but one retried by hand is asked for all
+    the same. MEGA still saying no, they wait on, till when it says now. Once its data comes, the
+    others go on too, while it's still coming."""
+    one, node = mega.share_file("One.bin", b"x" * (4 << 20))
+    two, _ = mega.share_file("Two.bin", b"y" * 1000)
+    mega.quota_api[node.handle] = 600
+    until = lambda: client.get("/api/state").json()["queue"]["mega_quota"].get("direct")  # noqa: E731
+    first = queue(client, one)
+    before = eventually(until)
+    second = queue(client, two)
+    mega.quota_api[node.handle] = 1200
+    client.post(f"/api/jobs/{first['id']}/next")
+    eventually(lambda: until() > before)
+    for job in (first, second):
+        waiting = wait_job(client, job["id"], until=("queued",))
+        assert waiting["quota"] and waiting["retry_at"] == until(), waiting
+    mega.quota_api.clear()
+    mega.rate = 32 << 10  # bytes/s: two minutes, for all of it
+    assert "quota" not in client.post(f"/api/jobs/{first['id']}/next").json()
+    assert wait_job(client, second["id"])["status"] == "completed", log(client, second)
+    assert client.get(f"/api/jobs/{first['id']}").json()["status"] == "running"
+    assert until() is None
+    mega.rate = 0
+    assert wait_job(client, first["id"])["status"] == "completed", log(client, first)
+
+
+def test_only_data_ends_the_wait_even_if_its_all_here_at_once(client, mega, monkeypatch):
+    """One retried by hand that gets none (it's gone, say) changes nothing; a small one, all of it
+    here before its run is looked at, does."""
+    monkeypatch.setattr(runs, "EMIT_INTERVAL", 60)
+    gone, node = mega.share_file("Gone.bin", b"x" * 1000)
+    small, _ = mega.share_file("Small.bin", b"y" * 1000)
+    mega.quota_api[node.handle] = 600
+    quota = lambda: client.get("/api/state").json()["queue"]["mega_quota"]  # noqa: E731
+    first = queue(client, gone)
+    eventually(quota)
+    second = queue(client, small)
+    mega.quota_api.clear()
+    node.gone = EBLOCKED
+    client.post(f"/api/jobs/{first['id']}/next")
+    assert wait_job(client, first["id"])["status"] == "failed", log(client, first)
+    assert quota() and client.get(f"/api/jobs/{second['id']}").json()["quota"]
+    client.post(f"/api/jobs/{second['id']}/next")
+    assert wait_job(client, second["id"])["status"] == "completed", log(client, second)
+    assert quota() == {}
+
+
+def test_one_that_ran_as_the_quota_was_used_up_says_nothing_of_it(client, mega):
+    """A download under way goes on getting its data once MEGA has turned another down: the
+    profile's others wait all the same."""
+    one, _ = mega.share_file("One.bin", b"x" * (4 << 20))
+    two, node = mega.share_file("Two.bin", b"y" * 1000)
+    mega.quota_api[node.handle] = 600
+    mega.rate = 32 << 10
+    first = queue(client, one)
+    has = lambda: client.get(f"/api/jobs/{first['id']}").json()["stats"].get("bytes_done") or 0  # noqa: E731
+    eventually(has)
+    queue(client, two)
+    until = eventually(lambda: client.get("/api/state").json()["queue"]["mega_quota"])
+    for _ in range(2):  # (what it has, told twice more)
+        had = has()
+        eventually(lambda had=had: has() > had)
+    assert client.get("/api/state").json()["queue"]["mega_quota"] == until
+    client.post(f"/api/jobs/{first['id']}/cancel")
 
 
 def test_files_there_already(client, settings, mega):

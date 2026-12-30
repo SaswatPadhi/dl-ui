@@ -65,6 +65,7 @@ from dlui.store import (
     QUEUED,
     RETRY_FILES,
     RUNNING,
+    TRY_NOW,
     Job,
     Store,
     arrived,
@@ -392,8 +393,7 @@ class JobManager:
             data["options"] = masked(tool.options, job.options)  # (its secrets: never shown)
             data["resumable"] = tool.resumable(job.url, job.options, job.stats)
             # Held by its profile's MEGA quota: tried when it lets it (but a paused one)
-            waits = tool.quota and job.status == QUEUED
-            until = self.quotas.until(job.proxy_id) if waits else None
+            until = self.quotas.holds(job)
             if until and until >= (job.retry_at or ""):
                 data |= {"retry_at": until, "why": "Over quota", "quota": True}
         else:  # (its tool gone: which of them are secret isn't known, so none is shown)
@@ -613,7 +613,8 @@ class JobManager:
 
     async def start_next(self, job_id: str) -> Job:
         """A waiting job goes first in line (one waiting to be retried, now): the next to
-        start once a download ends, or at once if one may start."""
+        start once a download ends, or at once if one may start. One that waits for its profile's
+        MEGA quota is tried all the same: MEGA may let it come by now."""
         async with self.as_it_is(job_id) as run:
             job = await self.get_job(job_id)
             if job.status != QUEUED or run:
@@ -625,6 +626,8 @@ class JobManager:
                 before = datetime.fromisoformat(first) - timedelta(seconds=1)
                 job.created_at = before.isoformat(timespec="seconds")
             job.retry_at = None
+            if job.tool in self.registry and self.quotas.holds(job):
+                job.stats[TRY_NOW] = True
             await self.save(job)
             await self.solving.forget_wait(job)
         self.dispatcher.wake()

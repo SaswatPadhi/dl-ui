@@ -36,6 +36,8 @@ FIRST = "first"
 # files that failed, are tried again then, not after the usual delays, and as often as it comes (the
 # run isn't a failed try)
 WAIT_UNTIL = "wait_until"
+# In the stats of a job that waits for its profile's MEGA quota: tried all the same (Retry now)
+TRY_NOW = "try_now"
 _JSON_FIELDS = ("options", "stats", "files", "listing", "fallback")
 # Set by themselves too (set_listing, set_options, set_fallback): a copy of a job saves them only
 # if it changed them since it was read (see save_job)
@@ -365,9 +367,10 @@ class Store:
     ) -> Job | None:
         """Atomically mark the next due queued job as running and return it, skipping the jobs
         of the proxy profiles that are ``full``, and those of ``held``'s tools on its profiles
-        (MEGA's, on those whose transfer quota is used up), and those whose runs aren't over
-        (``running``: a run saves how it ended just before, and a copy of a job saved as it
-        waited may say it waits still); and of ``solved``'s tools (file hosts'), all but its jobs
+        (MEGA's, on those whose transfer quota is used up; but one tried all the same:
+        ``TRY_NOW``), and those whose runs aren't over (``running``: a run saves how it ended
+        just before, and a copy of a job saved as it waited may say it waits still); and of
+        ``solved``'s tools (file hosts'), all but its jobs
         (the user is needed for the others: ``claim``); one for files asked for now first
         (``grab``, or ``first``: resumed as it waited for them)."""
         tools, profiles = held
@@ -382,7 +385,8 @@ class Store:
                             AND id NOT IN ({", ".join("?" * len(running))})
                             AND proxy_id NOT IN ({", ".join("?" * len(full))})
                             AND NOT (tool IN ({", ".join("?" * len(tools))})
-                                     AND proxy_id IN ({", ".join("?" * len(profiles))}))
+                                     AND proxy_id IN ({", ".join("?" * len(profiles))})
+                                     AND json_extract(stats, '$.{TRY_NOW}') IS NULL)
                             AND (tool NOT IN {_EACH} OR id IN {_EACH})
                           ORDER BY json_extract(stats, '$.grab') IS NULL
                                    AND json_extract(stats, '$.first') IS NULL, created_at, rowid

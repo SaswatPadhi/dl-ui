@@ -337,6 +337,9 @@ class Megatools(Downloader):
         reply = mega.answer(await run(mega.argv(ctx, link, mega.download(link, item.key))))
         return mega.media(reply, key)
 
+    def comes(self, state: JobState) -> bool:
+        return state.notes.get("saved", 0) > 0 or state.notes.get("got", 0) > 0
+
     def parse_line(
         self, line: str, stream: str, state: JobState, ctx: RunContext
     ) -> bool | str | None:

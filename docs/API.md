@@ -86,7 +86,7 @@ Each tool's options, as `GET /api/tools` lists them:
 | `GET /api/jobs/{id}/log?tail=500` | its log's last lines (up to 20,000), as text: each run of its tool, with when it began and ended; `X-Log-Cut: 1` when there are more. `?whole=true`: all of it, as a file to save |
 | `POST /api/jobs/{id}/pause` | pause it: a running one stops, keeping what it has; a finished one re-opens |
 | `POST /api/jobs/{id}/resume` | queue it again: a paused one, for all of its chosen files. One getting files asked for now (`stats.grab`) goes on with the rest once those are in: running, at once (nothing stops); waiting its turn, with those first as it runs (`stats.first`), ahead of the downloads waiting still |
-| `POST /api/jobs/{id}/next` | a waiting job starts next (one waiting to be retried, now); `409` for others |
+| `POST /api/jobs/{id}/next` | a waiting job starts next (one waiting to be retried, now; one that waits for its profile's MEGA quota too: once its data comes, so do the others that wait there); `409` for others |
 | `POST /api/jobs/{id}/cancel` | cancel a queued, running or paused job |
 | `POST /api/jobs/{id}/retry` | retry a finished job, or one waiting to be retried; with `{"tool", "proxy", "options"}`, another way |
 | `DELETE /api/jobs/{id}` | remove it: its log, pictures and clips go, and what its files were said not to be copies of; the partial files it left of files it didn't finish are held for 7 days, hidden beside where they were (`.dl-ui-held-<token>`), for a job of the same link and tool to carry on from, then deleted; a finished one's are deleted at once (but those another job may use yet are left as they are: one of the same link and tool, or with that file listed and not downloaded); its downloaded files stay |

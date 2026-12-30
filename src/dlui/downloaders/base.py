@@ -474,6 +474,10 @@ class Downloader:
     def poll(self, state: JobState, ctx: RunContext) -> None:
         """Update ``state`` with what the tool doesn't print, twice a second while it runs."""
 
+    def comes(self, state: JobState) -> bool:
+        """Whether its site has sent it any of a file in this run (of a tool with a ``quota``)."""
+        return False
+
     async def list_items(
         self,
         url: str,
