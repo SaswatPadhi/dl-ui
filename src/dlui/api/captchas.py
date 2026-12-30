@@ -7,12 +7,13 @@ from __future__ import annotations
 import asyncio
 import io
 import zipfile
-from collections.abc import AsyncIterator
+from collections.abc import AsyncGenerator
 from typing import Annotated, Any
 
 from fastapi import APIRouter, HTTPException, Query, Response
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field, StringConstraints, model_validator
+from starlette.types import Send
 
 from dlui import safefs
 from dlui.api.common import Route, Svc
@@ -121,16 +122,34 @@ async def screen(
     return streamed(svc.manager.solving.screen(job_id), quality, fields)
 
 
-def streamed(session: Session, quality: int, fields: bool) -> StreamingResponse:
-    """A browser's screen, as it changes, for as long as the page reads it (``screen``)."""
+class _Closing(StreamingResponse):
+    """A streamed response that closes its body (an async generator) as soon as the response
+    ends, however it ends. When the client goes away while a chunk is being sent, Starlette
+    cancels the response and leaves the generator suspended, so its cleanup would wait for the
+    garbage collector."""
 
-    async def said() -> AsyncIterator[bytes]:
+    def __init__(self, body: AsyncGenerator[bytes], **kwargs: Any) -> None:
+        super().__init__(body, **kwargs)
+        self._body = body
+
+    async def stream_response(self, send: Send) -> None:
+        try:
+            await super().stream_response(send)
+        finally:
+            await self._body.aclose()
+
+
+def streamed(session: Session, quality: int, fields: bool) -> StreamingResponse:
+    """A browser's screen, as it changes, for as long as the page reads it (``screen``). When the
+    page stops reading, dl-ui stops watching at once, and the browser stops sending."""
+
+    async def said() -> AsyncGenerator[bytes]:
         async with session.watched(quality, fields) as watcher:
             async for message in watcher.said():
                 yield message
 
     headers = {"Cache-Control": "no-store", "X-Accel-Buffering": "no"}
-    return StreamingResponse(said(), media_type="application/octet-stream", headers=headers)
+    return _Closing(said(), media_type="application/octet-stream", headers=headers)
 
 
 @router.post("/jobs/{job_id}/screen", status_code=204)

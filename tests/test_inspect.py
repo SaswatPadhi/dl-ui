@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import gc
 import io
 import json
 import os
@@ -23,6 +24,7 @@ import httpx2
 import pytest
 from PIL import Image
 
+from dlui.api.captchas import streamed
 from dlui.app import create_app
 from dlui.filehosts import browser as the_browser
 from dlui.filehosts.hosts import KNOWN, PLUGINS
@@ -224,6 +226,45 @@ def test_a_page_that_comes_later_is_sent_all_of_it_at_once(http, settings, file_
                 assert sum(w * h for (_, _, w, h), _ in parts) == SIZE[0] * SIZE[1]
                 assert near(second.at(150, 100), BLUE) and near(second.at(20, 20), GREEN)
         done.set()
+
+
+async def test_a_page_that_goes_away_stops_watching_at_once():
+    """A page that closes its window while dl-ui is still sending it a frame stops watching right
+    away: the screen is let go, so the browser sends no more. Starlette cancels the response while
+    it waits on that send and leaves the body unclosed, so without closing it here, letting go
+    waited for the garbage collector (which this test turns off)."""
+    left, sent = asyncio.Event(), asyncio.Event()
+
+    class Watching:
+        async def said(self):
+            while True:  # (frames, one after another)
+                yield b"F"
+                await asyncio.sleep(0.01)
+
+    class Session:
+        @contextlib.asynccontextmanager
+        async def watched(self, quality, fields):
+            try:
+                yield Watching()
+            finally:
+                left.set()
+
+    async def receive():
+        await sent.wait()  # (the page goes once dl-ui is sending it a frame)
+        return {"type": "http.disconnect"}
+
+    async def send(message):
+        if message["type"] == "http.response.body":
+            sent.set()
+            await asyncio.Event().wait()  # (a page that reads no more: the send never ends)
+
+    scope = {"type": "http", "asgi": {"version": "3.0", "spec_version": "2.3"}}
+    gc.disable()
+    try:
+        await asyncio.wait_for(streamed(Session(), 75, False)(scope, receive, send), 5)
+        assert left.is_set()  # (at once: not when the body is garbage collected)
+    finally:
+        gc.enable()
 
 
 def test_the_browser_sends_it_only_while_a_page_watches(http, settings, file_server):
