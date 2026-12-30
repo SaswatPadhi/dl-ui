@@ -213,8 +213,9 @@ async def get_inside(
     alone), its ``more`` (more files than are listed), and which volume after its last is
     ``missing``. Its list comes from its site the first time (its start and end, then what those
     say it's in, as Settings' File ends fetches a file's end, up to its Max; MEGA's only with its
-    switch), and is kept. 422 if it can't be opened (``detail``: why: "a tar has no list of its
-    files"), 404 if there's no such folder in it."""
+    switch), and is kept; if its link has expired, once its job's files are listed again. 422 if
+    it can't be opened (``detail``: why: "a tar has no list of its files"), 404 if there's no such
+    folder in it."""
     return await svc.manager.insides.listing(job_id, idx, path, search)
 
 

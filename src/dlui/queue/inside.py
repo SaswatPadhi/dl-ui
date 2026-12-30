@@ -18,7 +18,9 @@ Fetched first, at once: an archive's start (64 KB) and its end; then what those 
   (WinRAR's, at first) lists those, and those in its start, and says so (``cut``).
 
 Nothing else is: a tar has no list of its files, nor has a RAR 4. One that can't be opened says why
-(``Cant``), kept but where that may change (a server that refused, Settings, its volumes).
+(``Cant``), kept but where that may change (a server that refused, Settings, its volumes). One whose
+link its site turns down as if it had expired is found again first, as its job's clips are: by
+listing the job's files again (``Listings.relist``).
 """
 
 from __future__ import annotations
@@ -57,6 +59,7 @@ _KEPT = 8  # archives whose lists are kept in memory, the last ones looked in
 _FOUND = 64  # and the archives that files tapped are (or are volumes of), the last ones
 _AT_ONCE = 4  # volumes fetched at once, of a RAR in several
 _TAKES = 120.0  # s: an archive whose list takes longer to fetch isn't waited for
+_LISTED = 0.2  # s between looks whether a job's files have been listed again
 _TAR = re.compile(r".+\.(?:tar|cbt)(?:\.part|\.\d{3,})?", re.I).fullmatch
 _PARTS_OF_ONE = re.compile(r".+\.\d{3,}").fullmatch  # (".7z.001": one file, cut in parts)
 _SEVEN = b"7z\xbc\xaf\x27\x1c"
@@ -66,11 +69,12 @@ Fetch = Callable[[Part], Awaitable[tuple[bytes, int, int]]]
 
 class Cant(Exception):
     """An archive that can't be opened, and why (its window: "Can't be opened: <why>"); kept
-    (``lasting``) where that won't change."""
+    (``lasting``) where that won't change; ``expired``: its link may have, as its job's listing
+    found it."""
 
-    def __init__(self, why: str, lasting: bool = True) -> None:
+    def __init__(self, why: str, lasting: bool = True, expired: bool = False) -> None:
         super().__init__(why)
-        self.why, self.lasting = why, lasting
+        self.why, self.lasting, self.expired = why, lasting, expired
 
 
 @dataclass
@@ -233,23 +237,39 @@ class Insides:
 
     async def _looked(self, job_id: str, found: _Set) -> Opened:
         """An archive's list: kept, else fetched, and kept (or why it can't be opened, where that
-        won't change)."""
+        won't change); by its link as it is now, once more, if it had expired."""
         if kept := await asyncio.to_thread(self._kept, job_id, found):
             return kept
         try:
-            async with asyncio.timeout(_TAKES):
+            try:
+                listing, missing = await self._fetched(job_id, found)
+            except Cant as cant:
+                if not (cant.expired and (again := await self._listed_again(job_id, found))):
+                    raise
+                found = again
                 listing, missing = await self._fetched(job_id, found)
         except Cant as cant:
             if cant.lasting:
                 await asyncio.to_thread(self._keep, job_id, found, {"cant": cant.why})
             raise
-        except TimeoutError:
-            raise Cant("fetching the file list takes too long", lasting=False) from None
         files = [_kept_as(one) for one in listing.files]
         said = {"files": files, "cut": listing.cut, "more": listing.more, "missing": missing}
         await asyncio.to_thread(self._keep, job_id, found, said)
         top = await asyncio.to_thread(archives.tree, listing)
         return Opened(found.name, top, listing.cut, listing.more, missing)
+
+    async def _listed_again(self, job_id: str, found: _Set) -> _Set | None:
+        """An archive whose link may have expired, with its files as its job's are listed again
+        (``Listings.relist``), once they are; None if they aren't (they were just now, say), nor
+        have been since it was asked for."""
+        listings = self.manager.listings
+        await listings.relist(job_id)
+        if again := listings.being_listed(job_id, again=True):
+            while listings.being_listed(job_id, again=True):  # noqa: ASYNC110
+                await asyncio.sleep(_LISTED)
+        item = await self.store.get_item(job_id, found.parts[0].idx)
+        now = _set(item, await self.store.list_items(job_id)) if item else None
+        return now if again or now != found else None
 
     async def _fetched(self, job_id: str, found: _Set) -> tuple[Listing, str | None]:
         """What an archive's list says, fetched from its site; and the volume after its last, if
@@ -265,9 +285,10 @@ class Insides:
             raise Cant("MEGA transfer quota is used up", lasting=False)
         reader = _Reader(self.manager, job.id, job.options, tool, ctx, found.parts)
         try:
-            if found.how == "rar":
-                return await _rar(reader, found)
-            return await _one(reader, found, self.unpacking)
+            async with asyncio.timeout(_TAKES):
+                if found.how == "rar":
+                    return await _rar(reader, found)
+                return await _one(reader, found, self.unpacking)
         except OverQuota as exc:  # (its profile's MEGA downloads, clips and pictures wait)
             await self.manager.quotas.note(job.proxy_id, mega.quota_until(exc.wait))
             raise Cant("MEGA transfer quota is used up", lasting=False) from None
@@ -280,8 +301,13 @@ class Insides:
                 raise Cant("7-Zip is not installed", lasting=False) from None
             log.info("Job %s: could not read %s: %s", job.id, found.name, exc)
             raise Cant("damaged, or not the type its name says", lasting=False) from None
+        except TimeoutError:
+            raise Cant("fetching the file list takes too long", lasting=False) from None
         except OSError as exc:  # (its server refused, say)
-            raise Cant(f"could not fetch the file list: {exc}", lasting=False) from None
+            why = f"could not fetch the file list: {exc}"
+            stale = isinstance(exc, previews.Refused) and exc.stale
+            expired = stale and tool.listed_source(found.parts[0], job.url)
+            raise Cant(why, lasting=False, expired=expired) from None
 
 
 def _set(item: Item, items: list[Item]) -> _Set:

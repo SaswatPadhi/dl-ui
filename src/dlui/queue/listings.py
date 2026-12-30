@@ -34,9 +34,9 @@ LISTING_SHOW_INTERVAL = 2.0  # seconds between showings of the files a listing h
 _FELL_BACK: dict[str, Any] = {"state": "fell back"}
 # Seconds since a job's files were listed (or that was tried) after which their links, as its
 # listing found them, may have expired (sites sign theirs): one turned down as if it had (a
-# video's, a picture's: previews.stale) has them listed again, first in line, as does a run that
-# downloads from them (yt-dlp's, of a playlist listed with its formats) before its tool runs. Not
-# sooner: so fresh, they hadn't (a file gone from its site is turned down so too)
+# video's, a picture's, an archive's: previews.stale) has them listed again, first in line, as does
+# a run that downloads from them (yt-dlp's, of a playlist listed with its formats) before its tool
+# runs. Not sooner: so fresh, they hadn't (a file gone from its site is turned down so too)
 RELIST_AFTER = 3600.0
 # Why a file that was listed through another profile isn't to be had, where its list through its
 # job's own doesn't have it: the only links to it were given to the other

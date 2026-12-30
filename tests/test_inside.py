@@ -13,11 +13,13 @@ import struct
 import tarfile
 import threading
 import zipfile
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import pytest
 
 from dlui.downloaders import Item
+from dlui.downloaders.gallerydl import GalleryDl
 from dlui.media import ends, lists, unpack
 from dlui.media.unpack import Files
 from dlui.queue.inside import HEAD
@@ -376,6 +378,40 @@ def test_what_comes_as_its_profile_goes_to_another_proxy(client, file_server, wh
         assert got[-1].status_code == 200 and new.connections
         said = got[-1].json()
         assert names(said) == ["a.txt"] if what == "inside" else said == SAID
+
+
+@pytest.mark.integration
+def test_an_archive_whose_link_expired_opens_by_its_new_one(client, file_server, monkeypatch):
+    """Archives whose links have expired (410): their job's files are listed again, once for all
+    those that wait for it, and they open by their new links. One turned down by its new link too
+    says so: its files aren't listed again, as they just were."""
+    zipped = io.BytesIO()
+    with zipfile.ZipFile(zipped, "w") as made:
+        made.writestr("a.txt", b"hello")
+    listed = []
+
+    def files(when: str) -> list[Item]:
+        for name in ("x.zip", "y.zip", "z.zip"):
+            file_server.given[f"/given/{when}/{name}"] = zipped.getvalue()
+        return [
+            Item(name, name, url=file_server.url(f"/given/{when}/{name}"))
+            for name in ("x.zip", "y.zip", "z.zip")
+        ]
+
+    async def list_items(self, url, options, ctx, run, found=None):
+        listed.append(url)
+        await asyncio.sleep(0.5)
+        return files("new")
+
+    monkeypatch.setattr(GalleryDl, "list_items", list_items)
+    job = seeded(client, *files("old"), tool="gallerydl")
+    for path in ("old/x.zip", "old/y.zip", "old/z.zip", "new/z.zip"):
+        file_server.refused[f"/given/{path}"] = 410
+    with ThreadPoolExecutor() as asking:
+        answers = list(asking.map(lambda n: inside(client, job, n), (0, 1)))
+    assert [names(answer) for answer in answers] == [["a.txt"], ["a.txt"]]
+    assert why(client, job, 2).startswith("could not fetch the file list: ")
+    assert len(listed) == 1
 
 
 @pytest.mark.integration
