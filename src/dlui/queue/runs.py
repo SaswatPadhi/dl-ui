@@ -323,6 +323,8 @@ class Run:
         if self.cancelled:  # (paused too, maybe, just before)
             job.status = CANCELLED
             job.stats.pop(GRAB, None)
+        elif self.ending and self.grab is None and await self._all_in(outcome):
+            await self._complete()
         elif self.paused:
             job.status = PAUSED
             job.stats.pop(GRAB, None)
@@ -356,6 +358,15 @@ class Run:
         else:
             job.status, job.error = FAILED, outcome.error or "Failed"  # (its own: why)
 
+    async def _all_in(self, outcome: Outcome) -> bool:
+        """Return whether the run had ended well, with all of the job's files, by the time it was
+        told to stop (a pause that came just then, say): the job is done then. Paused, or back in
+        line, it would run again, and a file host's would save its file a second time."""
+        if not outcome.ok or self.tool.one_file:
+            return outcome.ok
+        left = await self.store.list_items(self.job.id, pending=True) or await self._failed_left()
+        return not (left or self.state.left_out or (self.job.listing or {}).get("left_out"))
+
     def _back_in_line(self) -> None:
         """It runs again, this run not a failed try."""
         self.job.status, self.job.attempts = QUEUED, max(self.job.attempts - 1, 0)
@@ -369,7 +380,8 @@ class Run:
         job.stats.pop("file_end", None)
         await self._saved_one()  # (counted as downloaded, first)
         job.stats["saved"] = await asyncio.to_thread(_saved, job, self.settings.download_dir)
-        self.manager.copies.folder.came(job.files)
+        if not self.manager.stopping:  # (else found by the first walk of dl-ui's next start)
+            self.manager.copies.folder.came(job.files)
         await self._left_out()
         await self._retry_failed()
         if self.tool.remembers_saved:

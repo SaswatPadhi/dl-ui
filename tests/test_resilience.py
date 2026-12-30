@@ -29,7 +29,7 @@ from dlui.jail.runner import run_process
 from dlui.jail.sandbox import Jail
 from dlui.queue import dispatcher, runs
 from dlui.store import Store
-from tests.conftest import wait_job, wait_listed, wait_retry, wait_until
+from tests.conftest import FINISHED, wait_job, wait_listed, wait_retry, wait_until
 from tests.support.dummy import Dummy
 
 # A tool that ignores SIGTERM, with a child process of its own (as yt-dlp has ffmpeg).
@@ -204,6 +204,30 @@ def test_a_download_paused_then_cancelled_as_its_tool_stops_is_cancelled(
     for what in ("pause", "cancel"):
         assert client.post(f"/api/jobs/{job['id']}/{what}").json()["status"] == "running"
     assert wait_job(client, job["id"], until=("paused", "cancelled"))["status"] == "cancelled"
+
+
+@pytest.mark.parametrize(
+    ("options", "ends"),
+    [
+        ({"files": "a,b"}, "completed"),
+        ({"files": "a,b", "unlisted": True}, "completed"),
+        ({"files": "a,b", "broken": "b"}, "paused"),
+        ({"files": "a,b", "broken": "b", "unlisted": True}, "paused"),
+    ],
+)
+def test_a_download_paused_just_as_its_tool_ends(client, monkeypatch, options, ends):
+    """Is done if it has all of its files. One without some of them stays paused: it does not try
+    them again by itself."""
+    get = runs.Run._get
+
+    async def paused_then(run: runs.Run) -> Any:
+        ended = await get(run)
+        run.pause()
+        return ended
+
+    monkeypatch.setattr(runs.Run, "_get", paused_then)
+    job = wait_job(client, add(client, "dummy", options=options)["id"], until=(*FINISHED, "paused"))
+    assert (job["status"], job["retry_at"]) == (ends, None)
 
 
 def test_output_that_isnt_text(client, settings):

@@ -912,6 +912,38 @@ def test_dl_ui_started_again_carries_on_with_its_link(settings, registry, file_s
     assert saved(settings, "a.rar").read_bytes() == make_payload("a.rar", 6000000)
 
 
+@pytest.mark.parametrize("how", ["pause", "hold", "restart"])
+def test_stopped_just_as_its_file_is_saved_it_is_done(
+    settings, registry, file_server, monkeypatch, how
+):
+    """A pause, a hold of the queue or a stop of dl-ui that comes between the end of its tool and
+    its own. Run again, it would need another captcha, and save its file a second time."""
+    get = runs.Run._get
+
+    async def told_then(run: runs.Run) -> Any:
+        ended = await get(run)
+        if how == "restart":
+            run.manager.stopping = True
+            run.stop()
+        else:
+            getattr(run, how)()
+        return ended
+
+    monkeypatch.setattr(runs.Run, "_get", told_then)
+    file, rar = file_server.url("/files/a.rar?size=300000"), saved(settings, "a.rar")
+    with (
+        TestClient(create_app(settings, registry)) as client,
+        StandIn(settings.browser_dir, solved(lambda visit: file)),
+    ):
+        body = {"url": file_server.url("/stand/a/a.rar.html")}
+        solve(client, job := client.post("/api/jobs", json=body).json()[0])
+        tap(client, job)
+        until(client, job, lambda now: rar.is_file() and now["status"] != "running")
+    with TestClient(create_app(settings, registry)) as client:
+        now = client.get(f"/api/jobs/{job['id']}").json()
+    assert (now["status"], now["progress"], now["attempts"]) == ("completed", 100.0, 1)
+
+
 def test_a_links_file_belongs_to_one_download(client, settings, file_server, add, monkeypatch):
     """A second download of a link fails at once, for good, while the first one has a partial file:
     no captcha, no request, nothing written. Once the first is removed, a retry carries on from the
