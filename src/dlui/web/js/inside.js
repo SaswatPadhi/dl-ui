@@ -42,6 +42,9 @@ class Inside extends FolderFiles {
 
   get prefs() { return "dlui.inside"; }
 
+  /** Shown as a list or a grid, with as many columns, as the job's files it was opened from. */
+  get viewPrefs() { return this.picker.viewPrefs; }
+
   get orders() { return ["name", "size", "date"]; }
 
   get firstOrder() { return "name"; }

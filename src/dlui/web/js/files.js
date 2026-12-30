@@ -160,7 +160,8 @@ export function stepUp(kind, depth) {
  *
  * What a kind of it is, it says itself:
  * - ``kind``, its name; ``prefs``, what its like were shown as is stored under (and what was searched for
- *   in each, by ``whose`` it is); ``orders``, the keys its files can be sorted by, and ``firstOrder``;
+ *   in each, by ``whose`` it is); ``viewPrefs``, the prefix for its list/grid view and grid columns
+ *   (``prefs`` by default); ``orders``, the keys its files can be sorted by, and ``firstOrder``;
  * - ``start()``, as it's shown; ``leave()``, as something else is; ``again()``, to list its files again;
  *   ``summarize()``, its footer;
  * - its files: ``file(idx)``, one by its number; ``found()``, those in the folder shown, or that Search
@@ -195,10 +196,14 @@ export class Files {
   /** Whether the window shows it. Nothing is drawn of it otherwise. */
   get shown() { return current === this; }
 
+  /** The storage prefix for the list/grid view and the grid's column count: its own ``prefs``, unless it
+   * shows part of another window's files, as an archive opened from a job's files does. */
+  get viewPrefs() { return this.prefs; }
+
   /** As its like were shown last. */
   begin() {
-    this.view = storage.get(`${this.prefs}.view`, "list").replace("big", "grid"); // ("big": 1.5's first builds)
-    this.cols = Math.min(4, storage.get(`${this.prefs}.cols`, narrow ? 2 : 4)); // (up to 6, before 3.8)
+    this.view = storage.get(`${this.viewPrefs}.view`, "list").replace("big", "grid"); // ("big": 1.5's first builds)
+    this.cols = Math.min(4, storage.get(`${this.viewPrefs}.cols`, narrow ? 2 : 4)); // (up to 6, before 3.8)
     const was = storage.get(`${this.prefs}.order`, this.firstOrder).replace("modified", "date"); // (3.3's)
     this.order = TITLES[was] && this.orders.includes(keyOf(was)) ? was : this.firstOrder;
   }
@@ -392,14 +397,14 @@ export class Files {
   /** So many to a row, in the grid. */
   columns(n) {
     this.cols = n;
-    storage.set(`${this.prefs}.cols`, n);
+    storage.set(`${this.viewPrefs}.cols`, n);
     tiles.columns(n);
   }
 
   /** As a list, or as a grid. */
   as(view) {
     this.view = view;
-    storage.set(`${this.prefs}.view`, view);
+    storage.set(`${this.viewPrefs}.view`, view);
     this.render();
   }
 

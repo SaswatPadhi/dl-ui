@@ -187,3 +187,57 @@ def test_a_jobs_archive_opens_and_back_is_the_job_as_it_was(browser, tmp_path):
         until(page, SEARCHED, ["z", ["z"]])
         assert not page.errors
         page.context.close()
+
+
+# How the file window shows its files: "grid 3", a grid of three to a row; "list 3", a list
+SHOWN_AS = """() => { const files = document.querySelector('#files-list');
+  const view = files.classList.contains('files-grid') ? 'grid' : 'list';
+  return `${view} ${files.style.getPropertyValue('--cols')}`; }"""
+# A job's files as a grid of three to a row, and the download folder as a grid of its own
+VIEWS = {"dlui.files.view": "grid", "dlui.files.cols": 3, "dlui.explorer.view": "grid"}
+
+
+def test_a_jobs_archive_is_shown_as_its_files_are(browser, tmp_path):
+    """An archive opened from a job's files, downloaded or not, is shown as they are (a grid of so
+    many to a row), not as the download folder is; shown otherwise in it, they are too, once back
+    there; and the download folder is shown as it was."""
+    x = Item("x", "x.zip", size=9, done=True, selected=True, path="x.zip")  # (gallery-dl's key)
+    packed = pack(tmp_path / "x.zip", {"in.txt": b"in"}).read_bytes()
+    entry = {"name": "in.txt", "size": 2, "modified": "2026-07-01T09:14:00Z", "saved": None}
+    listed = {"path": "", "entries": [entry], "more": False, "archive": {"name": "y.zip"}}
+    job = gallery()
+    items = {job.id: [x, Item("b", "y.zip", size=9)]}
+    with serve(jobs=[job], items=items, kept={"x.zip": packed}) as site:
+        page = open_page(browser, site.url, DESKTOP)
+        page.evaluate(
+            "(views) => { for (const [key, v] of Object.entries(views)) "
+            "localStorage.setItem(key, JSON.stringify(v)); }",
+            VIEWS,
+        )
+        page.route("**/items/1/inside*", lambda route: route.fulfill(json=listed))
+        page.click("[data-open=files]")
+        until(page, FADED_IN)
+        shown = f"(as) => ({SHOWN_AS})() === as"
+        for name, kind, was, now in (
+            ("y.zip", "inside", "grid 3", "grid 2"),
+            ("x.zip", "downloads", "grid 2", "list 2"),
+        ):
+            until(page, shown, was)
+            page.click(f"#files-list [title='{name}'] .pic", force=True)  # (a box that's off)
+            page.wait_for_selector(f"#files-modal[data-window={kind}] [title='in.txt']")
+            assert page.evaluate(SHOWN_AS) == was, name
+            if now == "grid 2":
+                page.click("#files-cols-menu")
+                page.click("#files-modal [data-cols='2']")
+            else:
+                page.click("#files-modal [data-view=list]")
+            until(page, shown, now)
+            page.go_back()
+            page.wait_for_selector("#files-modal[data-window=job]")
+            until(page, shown, now)
+        close_files(page)
+        page.click("#open-downloads")
+        page.wait_for_selector("#files-modal[data-window=downloads] [title='x.zip']")
+        assert page.evaluate(SHOWN_AS) == "grid 4"
+        assert not page.errors
+        page.context.close()

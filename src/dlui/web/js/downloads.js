@@ -57,9 +57,9 @@ class Downloads extends FolderFiles {
   archive = null; // the archive it's in, if it is, as the server says: {path, locked, error, missing, more}
 
   /** ``here``: the folder shown ("": the top), as the server names it; ``job``, where it's opened at a job's:
-   * {id, folder}; ``visit``: come to from a job's files, to look into an archive of it. Else it's the one
-   * shown next time. */
-  constructor(here, job = null, visit = false) {
+   * {id, folder}; ``visit``: the job's files it was opened from, to look into an archive of theirs. Else
+   * it's the one shown next time. */
+  constructor(here, job = null, visit = null) {
     super();
     this.here = here;
     this.job = job;
@@ -69,6 +69,10 @@ class Downloads extends FolderFiles {
   get kind() { return "downloads"; }
 
   get prefs() { return "dlui.explorer"; }
+
+  /** An archive opened from a job's files is shown as a list or a grid, with as many columns, as those
+   * files are. */
+  get viewPrefs() { return this.visit?.viewPrefs ?? this.prefs; }
 
   get orders() { return ["name", "size", "date", "saved", "matches"]; }
 
@@ -344,7 +348,7 @@ export async function openArchive(files, it) {
   if (current !== files) return; // (another window's shown by now)
   files.was = { query: $("#files-filter").value, spot: tiles.spot(it.idx) };
   stepIn({ kind: files.kind, key: files.key(files.at), depth: files.depth(files.at), back: () => show(files) });
-  const inside = new Downloads(path, null, true);
+  const inside = new Downloads(path, null, files);
   inside.was = { query: "" }; // (what's searched for there is another's)
   show(inside);
 }
