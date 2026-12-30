@@ -100,14 +100,19 @@ def test_a_link_that_none_finds_anything_at_stays_with_the_first(client):
 @pytest.mark.parametrize(
     ("fail", "others"),
     [
-        ("HttpError: '401 Unauthorized' for 'https://s.test/'", True),
+        ("Unable to extract the post's data", True),
         ("An unexpected error occurred: KeyError - 'media'. Please report this issue", True),
+        ("HttpError: '401 Unauthorized' for 'https://s.test/'", False),  # (it's its user's to do)
+        ("HttpError: '403 Forbidden' for 'https://s.test/'", False),
+        ("Cloudflare challenge", False),
+        ("A captcha is to be solved", False),
         ("HttpError: '404 Not Found' for 'https://s.test/'", False),  # (it's gone, for them too)
         ("HttpError: '503 Busy' for 'https://s.test/'", False),  # (later, by itself)
     ],
 )
 def test_the_others_are_asked_where_it_may_be_the_tool(client, fail, others):
-    """Not where it's the site, or what the link leads to: they'd be told the same."""
+    """Not where it's the site, or what the link leads to: they'd be told the same. Nor where it
+    turned that tool down: it isn't asked by one after another."""
     some = {"ytdlp": {"files": "a"}}
     job = add(client, paused=True, options={"gallerydl": {"fail": fail}} | some)
     wait_until(lambda: asked(client, job) == ["gallerydl", *["ytdlp"] * 2 * others], 30)

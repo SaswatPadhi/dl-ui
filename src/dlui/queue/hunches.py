@@ -118,7 +118,7 @@ class Hunches:
     async def _finder(self, job_id: str, why: str, held: list[Logged]) -> dict[str, Any] | None:
         """The first of the tools after a job's own that know its link's site (``Job.fallback``) to
         find a file there. None if none does, or if ``why`` is no reason to ask them: its site
-        doesn't answer, say, or no longer has it."""
+        doesn't answer, say, or no longer has it, or turned the tool down."""
         if (means := known(why)) and means not in ITS_OWN:
             return None
         with contextlib.suppress(JobError):  # (removed meanwhile)

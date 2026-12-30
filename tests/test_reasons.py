@@ -2,7 +2,7 @@
 
 import pytest
 
-from dlui.reasons import MOST, short
+from dlui.reasons import ITS_OWN, MOST, short
 
 
 @pytest.mark.parametrize(
@@ -100,3 +100,11 @@ def test_an_error_in_a_few_words(error, words):
 def test_a_long_error_is_cut_at_a_word():
     said = short("so " + "very " * 40 + "odd")
     assert said.startswith("So very very") and said.endswith("very…") and len(said) <= MOST + 1
+
+
+def test_a_sites_no_is_no_reason_to_ask_another_tool():
+    """Nor what it wants of its user."""
+    assert not ITS_OWN & {short(said) for said in ("bots", "'403 Forbidden'", "log in", "captcha")}
+    assert {short(said) for said in ("bots", "'403 Forbidden'", "log in", "captcha")} == {
+        *("Blocked by site", "Access denied", "Sign in required", "Captcha required"),
+    }
