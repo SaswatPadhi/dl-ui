@@ -10,12 +10,18 @@ const SELF = browser.runtime.getURL("");
 const SHOWN = /^(text\/|image\/|application\/(xhtml\+xml|xml|json|javascript|pdf)\b)/i;
 const PLAYED = /^(video|audio)\//i;
 const ALL = { urls: ["<all_urls>"] };
+// How a site turns one away, or has it wait while it looks at it (one that's not there, or asks for a
+// sign-in, is an answer to anybody)
+const TURNS_AWAY = new Set([403, 429, 503]);
 
 let ours = null; // the run's tab (a profile's browser: the one in view)
 let files = []; // the addresses of files, as the recipe tells them
 let pages = null; // and of the host's pages
 let status = null; // the page's, as its host sent it
 let taken = RUN.taken; // the recipe got stuck, or there's none: the run's the user's (its pages ask)
+let turned = false; // a visit's: the page's answer turned the browser away, or has it checked first
+let since = Date.now(); // and since when it's been so, but for the time that the user took over a captcha
+let asking = false;
 const sent = new Map(); // the headers of the pages asked for, by their requests
 const forms = new Map(); // and the fields sent with them, if any
 
@@ -56,7 +62,10 @@ browser.runtime.onMessage.addListener((what, sender) => {
   if (RUN.taken && "taken" in what) return Promise.resolve(true); // (whichever tab's)
   if (sender.tab?.id !== ours || sender.frameId !== 0) return undefined;
   if ("taken" in what) return Promise.resolve(taken); // (a page asks, as it comes)
+  if ("turned" in what) return Promise.resolve({ turned, since });
+  if ("in" in what) return void letIn(sender.url);
   if ("stuck" in what) taken = true;
+  if ("captcha" in what) [asking, since] = [what.captcha != null, Date.now()];
   tell("page" in what ? { page: { ...what.page, status } } : what);
   return undefined;
 });
@@ -116,13 +125,18 @@ browser.webRequest.onHeadersReceived.addListener(
   (request) => {
     const header = (name) =>
       request.responseHeaders.find((h) => h.name.toLowerCase() === name)?.value ?? "";
-    if (request.type === "main_frame" && request.tabId === ours) status = request.statusCode;
+    if (request.type === "main_frame" && request.tabId === ours) {
+      status = request.statusCode;
+      turned = TURNS_AWAY.has(status) || !!header("x-amzn-waf-action") || header("cf-mitigated") === "challenge";
+      if (asking) [asking, since] = [false, Date.now()]; // (answered: it's another page now)
+    }
     const type = header("content-type");
     const saved = /^\s*attachment/i.test(header("content-disposition"));
     const shown = SHOWN.test(type) || (request.type !== "main_frame" && PLAYED.test(type));
     if (![200, 206].includes(request.statusCode) || !(saved || (type && !shown))) return {};
     const { originUrl } = request;
-    if (originUrl === undefined ? request.tabId === ours : pages?.test(originUrl)) {
+    if (RUN.visit) letIn(request.url); // (a file: the site gives it to the browser)
+    else if (originUrl === undefined ? request.tabId === ours : pages?.test(originUrl)) {
       hand(request, sent.get(request.requestId) ?? [], true);
     }
     return { cancel: true };
@@ -140,6 +154,40 @@ browser.webRequest.onErrorOccurred.addListener(({ requestId, tabId, type, url, e
   if (type !== "main_frame" || tabId !== ours || isFile(url)) return;
   if (error !== "NS_BINDING_ABORTED") tell({ lost: error }); // (another page came first)
 }, documents);
+
+// --- a site that checks who comes ---------------------------------------------------------------
+
+/** The browser's in: what it was let in with is told, the cookies that go with what's asked for there
+ * (those it keeps apart for each site, too: Cloudflare's are). */
+async function letIn(address) {
+  const { hostname } = new URL(address);
+  const goes = ({ domain, hostOnly }) =>
+    hostOnly ? domain === hostname : `.${hostname}`.endsWith(`.${domain.replace(/^\./, "")}`);
+  const cookies = (await browser.cookies.getAll({ partitionKey: {} })).filter(goes).map((c) => ({
+    name: c.name,
+    value: c.value,
+    domain: c.domain.replace(/^\./, ""),
+    path: c.path,
+    alone: c.hostOnly,
+    secure: c.secure,
+    http: c.httpOnly,
+    until: c.expirationDate ?? null,
+  }));
+  tell({ in: { address, agent: navigator.userAgent, cookies } });
+}
+
+// What isn't a page (an API's answer, say) has no script of ours to say so
+if (RUN.visit) {
+  browser.webRequest.onCompleted.addListener(
+    ({ tabId, type, url, statusCode, responseHeaders }) => {
+      if (type !== "main_frame" || tabId !== ours || turned || statusCode < 200) return;
+      const kind = responseHeaders.find((h) => h.name.toLowerCase() === "content-type")?.value ?? "";
+      if (!/^\s*(text\/html|application\/xhtml\+xml)\b/i.test(kind)) letIn(url);
+    },
+    documents,
+    ["responseHeaders"],
+  );
+}
 
 // --- other tabs -------------------------------------------------------------------------------
 
@@ -191,7 +239,8 @@ browser.tabs.query({}).then(([tab]) => {
   ours = tab.id;
   try {
     files = RUN.recipe.file.map((pattern) => new RegExp(pattern, "i"));
-    pages = new RegExp(RUN.recipe.pages, "i");
+    // (a site that checks who comes needs no other tab for it: an ad's, then)
+    pages = RUN.visit ? null : new RegExp(RUN.recipe.pages, "i");
     for (const step of RUN.recipe.steps) {
       for (const key of RUN.patterns) new RegExp(step[key] ?? "", "i");
     }

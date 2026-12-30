@@ -21,9 +21,11 @@ EXTENSION = Path(__file__).with_name("extension")
 LIMIT = 8 << 20  # bytes it may say at once (a page's source, as it's given up on)
 
 
-def write(folder: Path, *, relay: str, driver: str, recipe: dict, taken: bool = False) -> None:
+def write(
+    folder: Path, *, relay: str, driver: str, recipe: dict, taken: bool = False, visit: bool = False
+) -> None:
     """The extension, for one run: its sockets and its host's recipe, in run.js; ``taken``: the
-    user's from the start (a profile's browser)."""
+    user's from the start (a profile's browser); ``visit``: to a site that checks who comes."""
     shutil.copytree(EXTENSION, folder)
     run = {
         "relay": f"file://{relay}",
@@ -31,6 +33,7 @@ def write(folder: Path, *, relay: str, driver: str, recipe: dict, taken: bool = 
         "recipe": recipe,
         "patterns": PATTERNS,
         "taken": taken,
+        "visit": visit,
     }
     (folder / "run.js").write_text(f'"use strict";\nconst RUN = {json.dumps(run)};\n')
 

@@ -40,6 +40,8 @@ _LINK = re.compile(r"https?://[!-~]{1,8000}")
 _TOKEN = re.compile(r"[!#$%&'*+.^_`|~0-9A-Za-z-]{1,200}")  # (RFC 9110's, a header's name)
 _VALUE = re.compile(r"[^\x00-\x08\x0a-\x1f\x7f]{0,16000}")
 _FORM = re.compile(r"[!-~]{0,100000}")  # (a form's fields, as they're sent: urlencoded)
+_COOKIE = re.compile(r"[^\x00-\x1f\x7f;]{0,8000}")  # (a cookies file's: fields between tabs)
+_DOMAIN = re.compile(r"[a-zA-Z0-9][a-zA-Z0-9.:-]{0,252}")
 
 
 class Lost(Exception):
@@ -314,6 +316,7 @@ def _hello(said: Any) -> dict[str, Any]:
         "problem": words(said.get("problem"), 500),
         "watch": said.get("watch") is True,  # it can send a run's screen (Inspect)
         "browse": said.get("browse") is True,  # it can open a profile's own browser
+        "visit": said.get("visit") is True,  # it can get past what checks who comes to a site
     }
 
 
@@ -379,6 +382,26 @@ def _header(said: Any) -> bool:
     if not isinstance(said, list) or len(said) != 2 or not all(isinstance(s, str) for s in said):
         return False
     return bool(_TOKEN.fullmatch(said[0]) and _VALUE.fullmatch(said[1]))
+
+
+def cookies(said: Any) -> list[dict[str, Any]]:
+    """What a site let a browser in with (``visit``), as it has them ready for a cookies file: each
+    its name, value, domain and path, whether it's that host's ``alone``, for https alone
+    (``secure``), kept from scripts (``http``), and ``until`` when (None: till it closes). Those
+    that aren't cookies aren't here."""
+    found = []
+    for one in said[:200] if isinstance(said, list) else ():
+        if not isinstance(one, dict):
+            continue
+        texts = {key: one.get(key) for key in ("name", "value", "domain", "path")}
+        if not all(isinstance(text, str) and _COOKIE.fullmatch(text) for text in texts.values()):
+            continue
+        if not (_DOMAIN.fullmatch(texts["domain"]) and texts["path"].startswith("/")):
+            continue
+        until = number(one.get("until"), 1 << 40)
+        flags = {key: one.get(key) is True for key in ("alone", "secure", "http")}
+        found.append({**texts, **flags, "until": until and int(until)})
+    return found
 
 
 def words(said: Any, most: int = 500) -> str | None:

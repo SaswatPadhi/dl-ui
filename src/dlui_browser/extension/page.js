@@ -30,6 +30,7 @@
     [/^https?:\/\/challenges\.cloudflare\.com\//, '[name="cf-turnstile-response"]'],
   ];
   const HIDDEN = /[?&#](size=invisible|frame=checkbox-invisible)/; // (a badge, nothing to tick)
+  const SQUARE = 28; // px from the left of any of their boxes to tick, halfway down: its square
   // Where one is to be, once its own script has come and put it there
   const PLACE = ':is(.cf-turnstile, .g-recaptcha, .h-captcha)[data-sitekey]:not([data-size="invisible"])';
   const FIELDS = 'input:not([type]), input[type="text"], input[type="number"], input[type="tel"]';
@@ -37,6 +38,13 @@
   const TYPING = `${FIELDS}, input[type="email"], input[type="password"], input[type="search"],
     input[type="url"], textarea, [contenteditable]:not([contenteditable="false"])`;
   const MANY = 32; // text fields told, at most
+  // A page that checks who comes, before the site's own: by its title, or by what's on it (Cloudflare,
+  // DDoS-Guard, Anubis and the like), whatever its status says
+  const CHECKING =
+    /^\s*(just a moment|attention required|ddos-guard|checking your browser|making sure you.re not a bot|please wait a few moments|verifying you are human|sentinel captcha)/i;
+  const CHECK = `#challenge-running, #challenge-stage, #challenge-form, #challenge-spinner, #cf-wrapper
+    #challenge-error-text, #trk_jschal_js, #turnstile-wrapper, #ddg-captcha, #anubis_challenge`;
+  const LOOKS = 3; // in a row that find nothing of a check, till the site has let us in
 
   const say = (what) => browser.runtime.sendMessage(what).catch(() => {});
   const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -199,7 +207,9 @@
     // (Another site's frame isn't seen into: the recipe says so, and there may be something in it)
     const typing = captcha.typing || fields.length > 0;
     const filled = fields.length ? fields.some(({ value }) => value) : captcha.typing;
-    return { x: from[0], y: from[1], width: to[0] - from[0], height: to[1] - from[1], typing, filled };
+    // (A visit's: the driver ticks it. Its challenge, once that's open, is taller by far)
+    const tick = RUN.visit && asked && width >= 200 && height <= 100 ? spot(x + SQUARE, y + height / 2) : null;
+    return { x: from[0], y: from[1], width: to[0] - from[0], height: to[1] - from[1], typing, filled, tick };
   }
 
   // --- the steps --------------------------------------------------------------------------------
@@ -272,10 +282,8 @@
     return true;
   }
 
-  async function look() {
-    words = null;
-    const named = RUN.recipe.title && find(RUN.recipe.title)?.textContent.replace(/\s+/g, " ").trim();
-    if (named && named !== title) say({ title: (title = named).slice(0, 300) });
+  /** The captcha on the page, if there's one to be answered: told each time it changes. */
+  function captchaNow() {
     const parts = asking();
     const place = parts && show(parts);
     if (JSON.stringify(place) !== shown) {
@@ -284,9 +292,38 @@
       say({ captcha: place });
     }
     if (parts) busy = last = Date.now();
+    return parts;
+  }
+
+  async function look() {
+    words = null;
+    const named = RUN.recipe.title && find(RUN.recipe.title)?.textContent.replace(/\s+/g, " ").trim();
+    if (named && named !== title) say({ title: (title = named).slice(0, 300) });
+    const parts = captchaNow();
     const waiting = parts || Date.now() < last + CALM || coming();
     for (const step of steps) if (await apply(step, waiting)) return;
     if (Date.now() > Math.max(busy, until) + PATIENCE) stuck("no recipe step matched this page");
+  }
+
+  /** Whether this page checks who comes, rather than being the site's own. */
+  const checking = (turned) => turned || CHECKING.test(document.title) || !!document.querySelector(CHECK);
+
+  /** A site that checks who comes: its own scripts see to that, or its captcha, which the driver ticks
+   * if that's all there is to it, and shows the user if it isn't. It's let us in once its page isn't one
+   * that checks; one that goes on checking (``since`` when, however many pages it takes for it) doesn't. */
+  async function visit(turned, since) {
+    busy = since;
+    for (let clear = 0; !over && !yours; await sleep(TICK)) {
+      if (!checking(turned)) {
+        if (++clear < LOOKS) continue;
+        over = true;
+        say({ in: true });
+        return;
+      }
+      clear = 0;
+      captchaNow();
+      if (Date.now() > busy + PATIENCE) stuck("the site blocked the browser");
+    }
   }
 
   /** Given up on, with the page as it is: a recipe is mended by it. The user's from then on. */
@@ -295,13 +332,14 @@
     say({ stuck: why, html: excerpt() });
   }
 
-  /** The user's: the steps that end it, looked for, and where the page's text fields are, told as
-   * they change; nothing else. */
-  async function takenOver() {
+  /** The user's: the steps that end it, looked for (or a site's having let them in), and where the
+   * page's text fields are, told as they change; nothing else. */
+  async function takenOver(turned) {
     const ends = steps.filter((step) => ["limit", "gone", "refused"].some((kind) => step[kind]));
     while (!over) {
       words = null;
       try {
+        if (RUN.visit && !checking(turned)) return say({ in: true });
         for (const step of ends) if (await apply(step, true)) return;
         const fields = typing();
         const now = JSON.stringify(fields);
@@ -325,6 +363,8 @@
       );
     }
     yours = (await browser.runtime.sendMessage({ taken: true }).catch(() => false)) === true;
+    const { turned, since } = RUN.visit ? await browser.runtime.sendMessage({ turned: true }) : {};
+    if (RUN.visit && !yours) await visit(turned, since);
     while (!over && !yours) {
       try {
         await look();
@@ -333,7 +373,7 @@
       }
       await sleep(TICK);
     }
-    if (yours) await takenOver();
+    if (yours) await takenOver(turned);
   }
 
   // (its tab's come into view again: they're said anew, those of the one before being gone)

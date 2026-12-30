@@ -45,13 +45,14 @@ class Order:
     timezone: str = "UTC"
     hold: bool = False  # stuck, it waits for the user (Take over), till dl-ui ends it
     browse: bool = False  # no link, no recipe: the user's from the start (a profile's browser)
+    visit: bool = False  # no recipe: a page of a site's that checks who comes, for its cookies
 
 
 def order(message: dict, shared: Path = SHARED) -> Order:
     relay = message.get("relay")
     if not isinstance(relay, str) or not _NAME.fullmatch(relay) or relay == CONTROL:
         raise Wrong(f"relay isn't a run's socket: {relay!r}")
-    browse = message.get("browse") is True
+    browse, visit = (message.get(kind) is True for kind in ("browse", "visit"))
     link = None if browse else message.get("link")
     if not browse and not (isinstance(link, str) and _LINK.fullmatch(link)):
         raise Wrong("link must be an ASCII http(s) URL")
@@ -68,12 +69,13 @@ def order(message: dict, shared: Path = SHARED) -> Order:
         run=name(message),
         link=link,
         relay=str(shared / relay),
-        recipe=BROWSE if browse else recipe(message.get("recipe")),
+        recipe=NONE if browse or visit else recipe(message.get("recipe")),
         address=address,
         trip=trip,
         timezone=_zone(exit_.get("timezone")),
         hold=message.get("hold") is True,
         browse=browse,
+        visit=visit,
     )
 
 
@@ -150,8 +152,8 @@ DEEDS = ("press", "limit", "gone", "refused")
 PATTERNS = ("on", "says", "wait", "limit", "gone", "refused")  # (the others name elements: CSS)
 
 
-# A profile's browser's (``browse``): every page is its own, and nothing's done on any
-BROWSE = {
+# A profile's browser's (``browse``), and a visit's: every page is its own, nothing's done on any
+NONE = {
     "pages": "",
     "file": [],
     "title": None,
@@ -246,6 +248,37 @@ def link(given: object) -> dict:
     return {**asked, **({"body": body} if body else {}), "asked": given.get("asked") is True}
 
 
+def visited(given: object) -> dict:
+    """What a site let the browser in with (``visit``): where it was by then, the name it went by,
+    and the cookies that go with what's asked for there, each with where it's for and till when."""
+    if not isinstance(given, dict) or not _LINK.fullmatch(str(given.get("address"))):
+        raise Wrong("the page the browser was admitted to has no URL")
+    cookies = given.get("cookies")
+    if not isinstance(cookies, list) or len(cookies) > 200:
+        raise Wrong("the site's cookies must be a list")
+    agent = given.get("agent")
+    if not isinstance(agent, str) or not _VALUE.fullmatch(agent):
+        raise Wrong("the browser did not report its user agent")
+    found = [cookie for one in cookies if (cookie := _cookie(one))]
+    return {"address": given["address"], "agent": agent, "cookies": found}
+
+
+def _cookie(given: object) -> dict | None:
+    """One, as a cookies file can have it; None if it can't."""
+    if not isinstance(given, dict):
+        return None
+    name, value, domain, path = (given.get(key) for key in ("name", "value", "domain", "path"))
+    texts = (name, value, domain, path)
+    if not all(isinstance(text, str) and _PLAIN.fullmatch(text) for text in texts) or not domain:
+        return None
+    until = given.get("until")
+    known = isinstance(until, int | float) and not isinstance(until, bool) and until > 0
+    flags = {key: given.get(key) is True for key in ("alone", "secure", "http")}
+    said = {"name": name, "value": value, "domain": domain, "path": path or "/"}
+    return {**said, **flags, "until": min(int(until), 1 << 40) if known else None}
+
+
+_PLAIN = re.compile(r"[^\x00-\x1f\x7f;]{0,8000}")  # (a cookies file's: fields between tabs)
 _TOKEN = re.compile(r"[!#$%&'*+.^_`|~0-9A-Za-z-]{1,200}")  # (RFC 9110's, a header's name)
 _VALUE = re.compile(r"[^\x00-\x08\x0a-\x1f\x7f]{0,16000}")
 _FORM = re.compile(r"[!-~]{0,100000}")  # (a form's fields, as they're sent: urlencoded)

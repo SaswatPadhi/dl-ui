@@ -58,7 +58,8 @@ class Browser:
         self.order = order
         self.slot = slot  # its display's number, and its folder's name
         self.hears = hears  # the ports of the container's address servers (``stun.serve``)
-        self.desktop = desktops.draw(len(os.sched_getaffinity(0)))
+        # (a visit's cookies are for dl-ui's tools, which go by the plain name)
+        self.desktop = desktops.draw(len(os.sched_getaffinity(0)), plain=order.visit)
         self.folder = FOLDERS / str(slot)
         self.heard: asyncio.Queue[dict] = asyncio.Queue(1000)  # what its extension says
         self.jail: jail.Jail | None = None  # Firefox's
@@ -172,7 +173,8 @@ class Browser:
         told = self.desktop.settings(version()["firefox"])
         (folder / "home/profile/user.js").write_text(settings.user_js(told))
         sockets = {"relay": order.relay, "driver": f"{folder}/driver"}
-        extension.write(folder / "extension", recipe=order.recipe, taken=order.browse, **sockets)
+        kind = {"taken": order.browse, "visit": order.visit}
+        extension.write(folder / "extension", recipe=order.recipe, **kind, **sockets)
 
     def _jail(
         self,

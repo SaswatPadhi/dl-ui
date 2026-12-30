@@ -74,14 +74,14 @@ class Desktop:
         )
 
 
-def draw(processors: int, chance: random.Random | None = None) -> Desktop:
+def draw(processors: int, chance: random.Random | None = None, plain: bool = False) -> Desktop:
     """One, as they come, but none rarer than ``RARE``. ``processors``: how many there are here,
-    as it can't have more."""
+    as it can't have more. ``plain``: with Mozilla's own Firefox, by its name, as dl-ui's is."""
     chance = chance or random.SystemRandom()
     table = json.loads(TABLE.read_text())
     for _ in range(1000):  # (a few in a hundred are drawn again)
         desktop, share = _drawn(table, processors, chance)
-        if share >= RARE:
+        if share >= RARE and not (plain and desktop.ubuntu):
             return desktop
     raise ValueError("no desktop profile is common enough")
 

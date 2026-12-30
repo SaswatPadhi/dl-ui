@@ -1,6 +1,6 @@
 # dl-ui's browser
 
-An optional container beside dl-ui, for links that need a browser: file hosts whose free downloads have a countdown and a captcha. For each link it opens a Firefox that has never been anywhere, does the host's steps, has the user solve the captcha, and hands dl-ui the request for the file, for its curl to make. Then there's nothing left of that browser. Where the steps get stuck, the user can take it over for a while, as dl-ui says.
+An optional container beside dl-ui, for links that need a browser: file hosts whose free downloads have a countdown and a captcha. For each link it opens a Firefox that has never been anywhere, does the host's steps, has the user solve the captcha, and hands dl-ui the request for the file, for its curl to make. And sites that take one of dl-ui's tools for a bot: it gets past their check, for the tool to go on with its cookies. Then there's nothing left of that browser. Where the steps get stuck, the user can take it over for a while, as dl-ui says.
 
 How to add it is in [dl-ui's README](../README.md#adding-the-browser); how to build and test it, in [DEVELOPMENT.md](DEVELOPMENT.md#the-browser).
 
@@ -8,6 +8,7 @@ How to add it is in [dl-ui's README](../README.md#adding-the-browser); how to bu
 - **Jailed,** each in dl-ui's own jail (`src/dlui/jail`), so that browsers on different profiles can't get to each other. (Before Linux 6.12, one that a page has taken over could end another's, and no more than that.)
 - **Mozilla's own Firefox,** its folder as Mozilla ships it. What dl-ui sets is beside it: `policies.json`, and each run's profile.
 - **As any other.** Each is on a real Linux desktop, drawn by how common it is, but never one that fewer than 1 in 2^15 people have, all of it together (its screen, fonts, colors, panels, processors and voices: their shares multiplied). What a page can't see is switched off; what it can see is as Mozilla ships it, which the tests compare.
+- **At a site that checks who comes** (a *visit*), there's no recipe: it opens the page, and once the site has let it in, tells dl-ui its cookies there. A box to tick is ticked, once, as it comes to rest; if that isn't all, the captcha is the user's, as a file host's is. A site that goes on checking for 45 seconds, however many pages it takes for it, has it stuck. Its Firefox is one by Mozilla's own name, as dl-ui's tools go by that one.
 - **For Intel and AMD alone.** On ARM, a page can tell the processor by its arithmetic, and hardly anyone browses with Firefox there.
 
 ## Recipes
@@ -56,10 +57,10 @@ dl-ui listens on `control.sock` in the folder they share, and the browser's cont
 
 | | |
 |---|---|
-| `hello` | First of all: `protocol` (1), `firefox` (162.0.2) and the day it was `built`; `curl`, how `curl_cffi` says hello as that Firefox does; `room`, how many browsers at once there's memory for; `problem`, why nothing works here (`null`: it does); `watch` (`true`), that it sends a run's screen as dl-ui asks (below: an image from before says nothing of it); `browse` (`true`), that it opens a profile's browser (`run`, below) |
+| `hello` | First of all: `protocol` (1), `firefox` (162.0.2) and the day it was `built`; `curl`, how `curl_cffi` says hello as that Firefox does; `room`, how many browsers at once there's memory for; `problem`, why nothing works here (`null`: it does); `watch` (`true`), that it sends a run's screen as dl-ui asks (below: an image from before says nothing of it); `browse` (`true`), that it opens a profile's browser (`run`, below); `visit` (`true`), that it goes to sites that check who comes |
 | `opened` | The link is being opened, on this `desktop` |
 | `title` | What the page calls the file: `text` |
-| `pressed` | A `step` of the recipe is done: its name |
+| `pressed` | A `step` of the recipe is done: its name. Or a visit's box is ticked |
 | `wait` | The host's countdown began: `seconds`; `alone`: the user isn't needed after it either |
 | `captcha` | Its `picture` (PNG, base64), each time it changes, `width` by `height`; `typing`: it has a text field; `seconds` left to answer it, if the recipe has a limit. No `picture`: it's answered, or gone |
 | `stuck` | The recipe's stuck, and the run held for the user (`hold`): `why`, `page`, `picture` and `html`, as `failed` has them. Its browser waits for them till dl-ui ends it, on the pages they go to too; nothing of the recipe's is done from then on but what ends it: the file's request, or the host's `limit`, `gone` or `refused` |
@@ -69,6 +70,7 @@ dl-ui listens on `control.sock` in the folder they share, and the browser's cont
 | `how` | |
 |---|---|
 | `link` | The file's request, as Firefox had it ready: `link` has its `url`, `method`, `headers` (all of them, in their order) and, by a form (`POST`), its fields as they're sent (`body`). `asked`: the host has been asked for it once already, which a link that works once may not outlive |
+| `in` | A visit's: the site has let it in, at this `address`. What it calls itself (`agent`), and the `cookies` that go with what's asked for there (200 at most), each its `name`, `value`, `domain` and `path`, whether it's for that host `alone`, `secure`, kept from scripts (`http`), and `until` when (seconds since 1970; `null`: till it's closed) |
 | `limit` | Not now: the host's `text`, and the `seconds` till it is |
 | `gone`, `refused` | There's no such file, or not without paying: the host's `text` |
 | `late` | The captcha wasn't answered in time. Nothing was sent |
@@ -79,7 +81,7 @@ dl-ui listens on `control.sock` in the folder they share, and the browser's cont
 
 | | |
 |---|---|
-| `run` | A new one: its name (`run`); `relay`, the name of its socket in the shared folder (SOCKS5, host names and all); `link`; `exit`, what's known of its profile's: `address`, `timezone`, and `trip`, the seconds there and back; the host's `recipe`; and with `hold` (`true`), stuck, it waits for the user (`stuck`) rather than failing. With `browse` (`true`), a profile's browser, with neither `link` nor `recipe`: a blank page, the user's from the start (`mouse`, `wheel`, `key`, `type`) till dl-ui ends it; it says `opened`, then `fields` as they change, those of the tab in view; its tabs are all the user's, none of them closed for them (an ad's, say); a file's request is stopped, as ever, and ends nothing |
+| `run` | A new one: its name (`run`); `relay`, the name of its socket in the shared folder (SOCKS5, host names and all); `link`; `exit`, what's known of its profile's: `address`, `timezone`, and `trip`, the seconds there and back; the host's `recipe`; and with `hold` (`true`), stuck, it waits for the user (`stuck`) rather than failing. With `browse` (`true`), a profile's browser, with neither `link` nor `recipe`: a blank page, the user's from the start (`mouse`, `wheel`, `key`, `type`) till dl-ui ends it; it says `opened`, then `fields` as they change, those of the tab in view; its tabs are all the user's, none of them closed for them (an ad's, say); a file's request is stopped, as ever, and ends nothing. With `visit` (`true`), a page of a site's that checks who comes: `link`, and no `recipe`; it ends `in`, and a file or anything else that the site answers with at that address is as good as a page |
 | `point` | The user's finger on the captcha's picture: `x`, `y`, and whether it's `down`. A tap is one that is, and one that isn't |
 | `write` | `text` they typed, into the field they tapped, in place of what's in it: 400 keys at most, ASCII's letters and Enter (`\n`) |
 | `mouse` | While it's held: the user's mouse, or finger, moved to `x`, `y` on its window, as it's sent (below), and whether its button's `down` |

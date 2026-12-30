@@ -29,7 +29,7 @@ import pick
 import pytest
 from PIL import Image
 
-from dlui.filehosts.browser import LINE
+from dlui.filehosts.browser import LINE, cookies
 from dlui.filehosts.screen import Screen as Kept
 from dlui_browser import desktops, extension, jail, picture, protocol, settings, stun
 from tests.browser.recipes import FORMS, SCRIPTED
@@ -90,6 +90,8 @@ def test_a_profiles_browser_has_no_link_nor_recipe():
     }
     assert protocol.order({"run": "a1", "relay": "a1.sock", "browse": True}).link is None
     assert not protocol.order(ORDER).browse
+    visit = protocol.order({"run": "a1", "relay": "a1.sock", "link": ORDER["link"], "visit": True})
+    assert (visit.visit, visit.link, visit.recipe) == (True, ORDER["link"], order.recipe)
 
 
 @pytest.mark.parametrize(
@@ -123,6 +125,24 @@ def test_a_profiles_browser_has_no_link_nor_recipe():
 def test_an_order_that_isnt_one(changed, why):
     with pytest.raises(protocol.Wrong, match=why):
         protocol.order({**ORDER, **changed})
+
+
+def test_a_visits_cookies_are_taken_as_a_pages_word():
+    """At both ends: with a tab or a line's end in it, one would be others' in a cookies file."""
+    good = {"name": "a", "value": "1", "domain": "media.test", "path": "/", "until": 2_000_000_000}
+    good |= {"alone": False, "secure": True, "http": True}
+    given = {"address": "https://media.test/", "agent": "Firefox"}
+
+    def taken(cookie: object) -> list[dict]:
+        said = protocol.visited({**given, "cookies": [cookie]})["cookies"]
+        assert cookies(said) == said == cookies([cookie])
+        return said
+
+    assert taken(good) == [good]
+    line = "1\n.other.test\tTRUE\t/\tTRUE\t0\tb\t2"
+    for wrong in ({"value": line}, {"name": "a\tb"}, {"domain": ""}, {"path": None}, {"value": 1}):
+        assert taken({**good, **wrong}) == []
+    assert taken("a=1") == []
 
 
 def test_what_the_extension_says_is_taken_as_a_pages_word():

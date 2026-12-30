@@ -6,6 +6,10 @@ here: buttons are pressed, by the display's mouse; the captcha is shown to the u
 the display, and no other), and their finger moved on it. dl-ui is told how it ended once there's
 nothing left of the browser.
 
+A visit (``visit``) is to a site that checks who comes: once it's let in, it's over. Where all that
+takes is a box ticked (*Verify you are human*), it's ticked here, once; what else there is to it is
+the user's, as any captcha is.
+
 A run that the recipe gets stuck in (``stuck``) has failed; or, if dl-ui says to hold it, it's the
 user's to take over: dl-ui is told how it is, as it would be of its failure, and the browser waits,
 till dl-ui ends it, for the user's hand, anywhere on its window (``mouse``, ``wheel``, ``key``,
@@ -39,6 +43,8 @@ ANSWER = 900  # seconds a captcha waits for the user, where its host doesn't say
 LONGEST = 2 * 3600  # seconds a run may last
 LOOK = 0.25  # seconds between two looks at the captcha
 ANOTHER = 5  # seconds without any, from which on the next is another, with its own time
+REST = 4  # looks in a row that find it as it was: it's come to rest (it turns a wheel as it works)
+TICKING = 20  # seconds a visit has to be let in by its box, ticked here, till that's the user's
 SETTLE = 0.1  # seconds after the user's mouse is moved, before it's pressed (50 ms will do)
 WEEK = 7 * 86400
 
@@ -59,6 +65,10 @@ class Run:
         self._typing = False  # whether it has a field to type in
         self._filled = False  # and whether there's something in that
         self._answer_by: float | None = None  # when it's too late to answer it
+        self._tick: tuple[int, int] | None = None  # where to tick a visit's, if it's a box to tick
+        self._ticked = False
+        self._rests = 0  # looks in a row that found it as it was
+        self._tick_by = 0.0  # till when it's seen to here (0: it hasn't come yet)
         self._gone = 0.0  # when there was none any more
         self._hands = asyncio.Lock()  # one thing pressed or typed at a time
         self._task: asyncio.Task | None = None
@@ -155,6 +165,8 @@ class Run:
                 until, lost = time.monotonic() + 5, protocol.words(said["lost"], 100)
             elif "link" in said:
                 return {"how": "link", "link": protocol.link(said["link"])}
+            elif "in" in said:
+                return {"how": "in", **protocol.visited(said["in"])}
             elif said.get("ended") in ("limit", "gone", "refused"):
                 return self._told(said)
             elif "stuck" in said:
@@ -177,6 +189,8 @@ class Run:
             self.say("title", text=protocol.words(said["title"], 300))
         elif self.order.browse:  # (a file it'd save is stopped, as ever, but ends nothing)
             return None
+        elif "in" in said:
+            return {"how": "in", **protocol.visited(said["in"])}
         elif "link" in said:
             return {"how": "link", "link": protocol.link(said["link"])}
         elif said.get("ended") in ("limit", "gone", "refused"):
@@ -199,13 +213,19 @@ class Run:
         self._asked(None)
         self._answer_by = None  # (another captcha has its own time)
 
-    async def _press(self, spot: object) -> None:
-        if not isinstance(spot, list) or len(spot) != 2:
+    async def _press(self, given: object) -> None:
+        if (spot := self._spot(given)) is None:
             raise Wrong("the extension returned no position to click")
-        width, height = self.browser.desktop.screen
-        x, y = protocol.number(spot[0], width - 1), protocol.number(spot[1], height - 1)
         async with self._hands:
-            await self.browser.screen.press(int(x), int(y))
+            await self.browser.screen.press(*spot)
+
+    def _spot(self, given: object) -> tuple[int, int] | None:
+        """A place on the display, as the extension says it; None if it isn't one."""
+        if not isinstance(given, list) or len(given) != 2:
+            return None
+        width, height = self.browser.desktop.screen
+        x, y = protocol.number(given[0], width - 1), protocol.number(given[1], height - 1)
+        return int(x), int(y)
 
     def _told(self, said: dict) -> dict:
         """In the host's own words, why there's no file: not now (a limit), or not at all."""
@@ -227,6 +247,7 @@ class Run:
         """A captcha is there, or another part of it (a challenge it opened), or none any more."""
         before, self._captcha = self._captcha, protocol.box(where, self.browser.desktop.screen)
         said = where if isinstance(where, dict) else {}
+        self._tick = self._spot(said.get("tick")) if self.order.visit else None
         self._typing, self._filled = (said.get(key) is True for key in ("typing", "filled"))
         if before and not self._captcha:
             self._gone = time.monotonic()
@@ -242,14 +263,16 @@ class Run:
     async def _show(self) -> None:
         """Its picture, each time it changes."""
         limited = self.order.recipe["captcha"]["within"] is not None
-        last = None
+        last = seen = None
         while True:
             await asyncio.sleep(LOOK)
             if (box := self._captcha) is None:
-                last = None
+                last = seen = None
                 continue
             pixels = self.browser.screen.look(box)
-            if (box, pixels) == last:
+            self._rests = self._rests + 1 if (box, pixels) == seen else 0
+            seen = (box, pixels)
+            if (box, pixels) == last or (self._tick and await self._ticks(self._tick)):
                 continue
             _, _, width, height = box
             picture = await asyncio.to_thread(png, pixels, width, height)
@@ -263,6 +286,22 @@ class Run:
                 seconds=left,
             ):
                 last = (box, pixels)
+
+    async def _ticks(self, spot: tuple[int, int]) -> bool:
+        """A visit's box to tick, at ``spot``: whether that's seen to here, for now. At first it
+        works by itself; once it rests, it's ticked, and works on. If it's there still as it rests
+        again, or it's back, or this takes too long, it's the user's."""
+        self._tick_by = self._tick_by or time.monotonic() + TICKING
+        rests = self._rests >= REST
+        if time.monotonic() > self._tick_by or (rests and self._ticked):
+            self._tick_by = -1.0  # (theirs from now on)
+            return False
+        if rests:
+            self._ticked, self._rests = True, -REST  # (it may take a moment to begin)
+            async with self._hands:
+                await self.browser.screen.press(*spot)
+            self.say("pressed", step="the captcha box")
+        return True
 
     # --- its screen, as dl-ui shows it ------------------------------------------------------------
 
