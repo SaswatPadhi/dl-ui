@@ -363,6 +363,12 @@ list.addEventListener("click", async (ev) => {
       return;
     }
   }
+  await act(btn, ev.detail === 0);
+});
+
+/** Do what a card's button does, as a tap on it would; ``keyed``, as a key's click (the next card's eye
+ * takes the focus from a hidden one's). */
+async function act(btn, keyed) {
   const { action, id, tool, proxy } = btn.dataset;
   try {
     if (["cancel", "pause", "resume", "next"].includes(action)) await api(`/jobs/${id}/${action}`, { method: "POST" });
@@ -370,7 +376,7 @@ list.addEventListener("click", async (ev) => {
     else if (action === "inspect") openInspect(id);
     else if (action === "take") openInspect(id, true);
     else if (action === "copy") await copyText(btn, state.jobs.get(id)?.url);
-    else if (action === "hide") await hide(state.jobs.get(id), ev.detail === 0);
+    else if (action === "hide") await hide(state.jobs.get(id), keyed);
     else if (action === "retry") {
       await api(`/jobs/${id}/retry`, { method: "POST", body: { tool: tool || null, proxy: proxy || null } });
     } else if (action === "remove") {
@@ -381,7 +387,7 @@ list.addEventListener("click", async (ev) => {
   } catch (e) {
     toast(e);
   }
-});
+}
 
 // Keyboard activation on openable job cards: Enter or Space opens what a tap would.
 list.addEventListener("keydown", (ev) => {
