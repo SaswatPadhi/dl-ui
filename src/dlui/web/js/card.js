@@ -192,7 +192,8 @@ function lacking(job) {
 }
 
 /** What a file host's download says of its host, at its bar's left and right: that its captcha needs the user;
- * that its recipe failed, and how long its browser waits for the user (a countdown, however long); that it waits
+ * that its recipe failed (or, any tool's, that its site takes the tool for a bot, and its browser too), and how
+ * long its browser waits for the user (a countdown, however long); that it waits
  * for its host's other download (one at a time through a profile), its place in line at the right; that its
  * host's limit is reached, when it's tried again at the right; how its browser gets on; or that there's none to
  * use. ``aside``: what's at the right otherwise. */
@@ -200,7 +201,7 @@ function captchaSays(job, aside) {
   const { state: at, place, until, why, phase, picture } = job.solve;
   if (takeOver(job)) {
     const left = ends(job, Date.now() + (secondsLeft(job) || 0) * 1000, " in ", " at ", Infinity);
-    return ["Recipe failed", `Closes${left || " in 0:00"}`];
+    return [job.solve.visit ? "Blocked by site" : "Recipe failed", `Closes${left || " in 0:00"}`];
   }
   if (at === "wait") return ["Bandwidth limit reached", `Retry${ends(job, here(until)) || " soon"}`];
   if (at === "off") return [why, aside];

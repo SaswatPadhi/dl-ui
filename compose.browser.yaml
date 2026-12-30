@@ -4,7 +4,7 @@ services:
     volumes:
       - browser:/run/dl-ui-browser
 
-  # optional: for file hosts alone
+  # optional: for file hosts, and sites that take a tool for a bot
   browser:
     image: ghcr.io/saswatpadhi/dl-ui-browser
     restart: unless-stopped

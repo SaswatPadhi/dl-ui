@@ -12,11 +12,12 @@ from collections.abc import Awaitable, Callable, Coroutine
 from typing import TYPE_CHECKING, Any
 
 from dlui.downloaders import Downloader, Item
-from dlui.downloaders.base import NO_FILES, told
+from dlui.downloaders.base import NO_FILES, LeftOut, told
 from dlui.errors import JobError, UserError
 from dlui.proxies import DIRECT_ID, redact
 from dlui.queue.commands import Logged
 from dlui.queue.lookups import Feed, Lookup
+from dlui.queue.passes import nothing_aside
 from dlui.queue.tasks import FILES, SIZES, Task, track
 from dlui.queue.turns import Turns
 from dlui.store import CANCELLED, FINISHED, MAX_REFRESH_HOURS, Job, now
@@ -315,8 +316,9 @@ class Listings:
                         async with self._turns(rank):
                             task.began = time.time()
                             self._in_line.discard(job_id)
+                            aside = functools.partial(self._turns.aside, rank)
                             listing, only = await self._list_files(
-                                job_id, downloader, refresh, task, feed
+                                job_id, downloader, refresh, task, feed, aside
                             )
                     finally:
                         self._in_line.discard(job_id)
@@ -431,6 +433,7 @@ class Listings:
         refresh: bool = False,
         task: Task | None = None,
         feed: Feed | None = None,
+        aside: Callable[[], contextlib.AbstractAsyncContextManager[None]] = nothing_aside,
     ) -> tuple[dict[str, Any] | None, set[int] | None]:
         """List a job's files (``refresh``: again, adding new ones); return its listing, and
         the files whose sizes are to be looked up, if not all whose sizes aren't known: listed
@@ -493,15 +496,22 @@ class Listings:
             def run(argv: list[str], lines: Callable[[str], Awaitable[None]] | None = None):
                 return self.commands.capture(job_id, argv, ctx, lines=lines, held=held)
 
-            items = await downloader.list_items(
-                job.url, job.options, ctx, run, None if refresh else found
-            )
+            left_out: list[LeftOut] = []
+
+            async def ask() -> list[Item] | None:
+                nonlocal left_out
+                items = await downloader.list_items(
+                    job.url, job.options, ctx, run, None if refresh else found
+                )
+                out = [line for *_, lines in held for text in lines for line in text.splitlines()]
+                left_out = downloader.left_out(ctx, out) if items is not None else []
+                if items == []:
+                    raise UserError(left_out[0].why if left_out else NO_FILES)
+                return items
+
+            items = await self.manager.passes.through(job, downloader, ctx, held, aside, ask)
             if items is None:
                 return None, None  # the tool can't list this one
-            out = [line for *_, lines in held for text in lines for line in text.splitlines()]
-            left_out = downloader.left_out(ctx, out)
-            if not items:
-                raise UserError(left_out[0].why if left_out else NO_FILES)
             done, gone = downloader.done_keys(ctx), downloader.gone_keys(ctx)  # (by now)
             mark(items)
             downloaded = [i for i in items if i.done]

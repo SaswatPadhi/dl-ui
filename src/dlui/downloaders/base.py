@@ -160,6 +160,9 @@ class RunContext:
     # The Firefox that its site is asked as, where that turned its tool down as itself (None: it
     # hasn't)
     firefox: look.Firefox | None = None
+    # Told each error of a listing's or a title's command as it comes: whether that's enough, and
+    # it's stopped there (``queue.passes``)
+    enough: Callable[[str], bool] | None = None
     # The run's own, which nothing a site sends can have: a mark of the lines a tool's run says
     # itself, among those it passes on from a site (curl's result, among a server's headers)
     token: str = field(default_factory=lambda: secrets.token_hex(8))
@@ -480,6 +483,10 @@ class Downloader:
         far they are with it as ``stats.file_bytes`` and ``stats.file_size`` (if known).
         """
         return None
+
+    def of_a_file(self, line: str) -> bool:
+        """Whether an error of a run's is of a file's own server, not of its site's pages."""
+        return False
 
     def poll(self, state: JobState, ctx: RunContext) -> None:
         """Update ``state`` with what the tool doesn't print, twice a second while it runs."""

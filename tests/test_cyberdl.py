@@ -3,6 +3,7 @@ with curl, through the queue and a proxy that cyberdrop-dl can't use itself."""
 
 from __future__ import annotations
 
+import os
 import shutil
 from collections.abc import Iterator
 from pathlib import Path
@@ -20,6 +21,7 @@ from dlui.downloaders.listed import tag
 from dlui.downloaders.opendir_run import Curl
 from dlui.queue import pictures
 from tests.conftest import refresh_listing, wait_job, wait_listed
+from tests.support.checked import SITE, Checked, gallery
 from tests.support.servers import Socks5Proxy, make_payload, picture, video
 from tests.support.shares import CRAWLER, HOST, Shares, id_of
 
@@ -408,3 +410,46 @@ def test_auto_gives_it_its_sites_links(client, settings, shares, through, monkey
     done = wait_job(client, job["id"])
     assert (done["tool"], done["status"], done["attempts"]) == ("curl", "failed", 1), done
     assert "cyberdrop-dl does not support this link: handing over to curl" in log(client, job)
+
+
+GALLERY = """
+from cyberdrop_dl.crawlers.crawler import Crawler
+from cyberdrop_dl.url_objects import AbsoluteHttpURL
+from cyberdrop_dl.utils.errors import error_handling_wrapper
+
+
+class GalleryCrawler(Crawler):
+    PRIMARY_URL = AbsoluteHttpURL("https://media.test")
+    SUPPORTED_DOMAINS = ("media.test",)
+    DOMAIN = FOLDER_DOMAIN = "media.test"
+    SUPPORTED_PATHS = {"Gallery": "/g/<name>"}
+
+    async def fetch(self, scrape_item):
+        await self.gallery(scrape_item)
+
+    @error_handling_wrapper
+    async def gallery(self, scrape_item):
+        soup = await self.request_soup(scrape_item.url)
+        for link in soup.select("a.file"):
+            url = self.PRIMARY_URL / link["data-name"]
+            await self.handle_file(url, scrape_item, link["data-name"], ".jpg")
+"""
+
+
+def test_a_site_that_turns_it_down_is_asked_as_firefox(client, settings, shares):
+    """Its own way to (``network.impersonate``), made all of Firefox: a site that goes by how a
+    connection begins lets it in."""
+    if not look.LIBRARY:
+        (pytest.fail if os.environ.get("CI") else pytest.skip)("scripts/firefox isn't built here")
+    (settings.config_dir / "cyberdrop-dl/plugins/gallery.py").write_text(GALLERY)
+    config = "network:\n  tls:\n    verify: false\n"
+    (settings.config_dir / "cyberdrop-dl/config.yaml").write_text(config)
+    with Checked(goes_by="connection") as site:
+        gallery(site)
+        with Socks5Proxy(hosts=(SITE,), ports={443: site.port}) as proxy:
+            profile = client.post("/api/proxies", json={"name": "Away", "url": proxy.url()}).json()
+            job = queue(client, f"https://{SITE}/g/holiday", profile["id"], paused=True)
+            wait_listed(client, job["id"], looked_up=False)
+            assert len(items(client, job)) == 3, log(client, job)
+        came = [(came.status, came.is_firefoxs) for came in site.asked("/g/holiday")]
+    assert came == [(403, False), (200, True)]

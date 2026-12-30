@@ -55,7 +55,7 @@ curl -o .env https://raw.githubusercontent.com/SaswatPadhi/dl-ui/main/example.en
 
 It needs Linux 6.0 or later with Landlock (on in Debian, Ubuntu, Fedora, Alpine and TrueNAS SCALE); without it, dl-ui won't start. `latest` is the newest release (also `padhi/dl-ui` on Docker Hub), rebuilt when yt-dlp, gallery-dl, cyberdrop-dl or Firefox release. Update with `docker compose pull && docker compose up -d`.
 
-**One container is all dl-ui needs.** A second one, its browser, is optional: only [file hosts](#file-hosts)' downloads go through it.
+**One container is all dl-ui needs.** A second one, its browser, is optional: for [file hosts](#file-hosts)' downloads, and for sites that take a tool for a bot.
 
 **Behind a reverse proxy:** serve it at a host's root, or under a subpath with `DLUI_BASE_PATH=/dl-ui` (the proxy may keep or strip the prefix). A reverse proxy on another machine or container must be in `DLUI_TRUSTED_PROXIES` (`172.16.0.0/12` for Docker's networks) for its forwarded headers to count.
 
@@ -172,7 +172,7 @@ services:
     volumes:
       - browser:/run/dl-ui-browser
 
-  # optional: for file hosts alone
+  # optional: for file hosts, and sites that take a tool for a bot
   browser:
     image: ghcr.io/saswatpadhi/dl-ui-browser
     restart: unless-stopped

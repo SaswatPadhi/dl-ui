@@ -7,9 +7,10 @@ import contextlib
 import functools
 import logging
 import time
+from collections.abc import AsyncIterator
 from typing import TYPE_CHECKING
 
-from dlui.downloaders import Downloader
+from dlui.downloaders import Downloader, RunContext
 from dlui.errors import JobError, UserError
 from dlui.queue.commands import Logged
 from dlui.queue.listings import MAX_LISTINGS
@@ -88,14 +89,15 @@ class Titles:
                     _, ctx = await self.commands.context(job)
                     held: list[Logged] = []  # (written with what it found)
                     title = None
+
+                    def run(argv: list[str], ctx: RunContext = ctx, held: list[Logged] = held):
+                        what = "finding the title"
+                        return self.commands.capture(job_id, argv, ctx, what, shown=True, held=held)
+
+                    find = functools.partial(downloader.find_title, job.url, job.options, ctx, run)
                     try:
-                        title = await downloader.find_title(
-                            job.url,
-                            job.options,
-                            ctx,
-                            lambda argv: self.commands.capture(
-                                job_id, argv, ctx, "finding the title", shown=True, held=held
-                            ),
+                        title = await self.manager.passes.through(
+                            job, downloader, ctx, held, self._aside, find
                         )
                     finally:
                         self.commands.write_log(job_id, held, f"title: {title}" if title else None)
@@ -106,6 +108,15 @@ class Titles:
                     return
         if title and not job.title:
             await self.manager.set_title(job_id, title, publish=True)
+
+    @contextlib.asynccontextmanager
+    async def _aside(self) -> AsyncIterator[None]:
+        """Its place, given up for as long as the block lasts (dl-ui's browser is at its site)."""
+        self._slots.release()
+        try:
+            yield
+        finally:
+            await self._slots.acquire()
 
     def stop(self, job_id: str) -> None:
         """Stop finding a job's title (or asking its link's site), if that's under way."""

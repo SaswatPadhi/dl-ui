@@ -2,7 +2,7 @@
 
 import pytest
 
-from dlui.reasons import ITS_OWN, MOST, short
+from dlui.reasons import ITS_OWN, MOST, checked, is_forbidden, short
 
 
 @pytest.mark.parametrize(
@@ -100,6 +100,42 @@ def test_an_error_in_a_few_words(error, words):
 def test_a_long_error_is_cut_at_a_word():
     said = short("so " + "very " * 40 + "odd")
     assert said.startswith("So very very") and said.endswith("very…") and len(said) <= MOST + 1
+
+
+@pytest.mark.parametrize(
+    ("error", "check", "no"),
+    [
+        # gallery-dl's, yt-dlp's, cyberdrop-dl's and scripts/firefox's words for a check
+        ("Cloudflare challenge", True, False),
+        ("DDoS-Guard challenge", True, False),
+        ("[generic] Got HTTP Error 403 caused by Cloudflare anti-bot challenge; try again with"
+         ' --extractor-args "generic:impersonate"', True, True),
+        ("Anubis anti-bot protection detected", True, False),
+        ("[dl-ui] turned down (403, a check): https://media.test/g/1", True, True),
+        ("[dl-ui] turned down (405, a check): https://media.test/g/1", True, False),
+        ("[dl-ui] turned down (403): https://media.test/g/1", False, True),
+        # Its answer, and nothing of a check
+        ("HttpError: '403 Forbidden' for 'https://media.test/g/1'", False, True),
+        ("[site] 1: Unable to download webpage: HTTP Error 403: Forbidden (caused by <…>)", False,
+         True),
+        ("The requested URL returned error: 403", False, True),
+        ("HttpError: '401 Unauthorized' for 'https://media.test/403'", False, False),
+        ("[site] 1: HTTP Error 429: Too Many Requests", False, False),
+        ("HttpError: '451 Unavailable For Legal Reasons' for 'https://a.test/g'", False, False),
+        ("The requested URL returned error: 503", False, False),
+        ("[site] 1: Unable to extract title", False, False),
+    ],
+)  # fmt: skip
+def test_a_sites_check_is_told_from_its_no(error, check, no):
+    assert (checked([error]), is_forbidden(error)) == (check, no)
+
+
+@pytest.mark.parametrize(
+    ("status", "words"), [(403, "Access denied"), (429, "Too many requests"), (503, "Server error")]
+)
+def test_what_a_site_said_before_a_404_is_why(status, words):
+    for last in ("HttpError: '404 Not Found' for 'https://a.test/g'", "NotFoundError: No album"):
+        assert short(f"HTTP Error {status} (before {last})") == words
 
 
 def test_a_sites_no_is_no_reason_to_ask_another_tool():

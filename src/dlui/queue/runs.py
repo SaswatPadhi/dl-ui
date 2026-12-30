@@ -9,6 +9,7 @@ import contextlib
 import functools
 import logging
 import os
+import re
 import sqlite3
 import stat
 import time
@@ -28,6 +29,7 @@ from dlui.proxies import redact
 from dlui.queue.commands import logged_command
 from dlui.queue.ends import Ends
 from dlui.queue.files import finds_files, in_folder
+from dlui.queue.passes import DOWN, Pass, nothing_aside, said_before
 from dlui.queue.progress import TOO_SLOW, Pace, overall
 from dlui.queue.tasks import LISTING_FIRST
 from dlui.queue.writing import Writing
@@ -153,6 +155,12 @@ class Run:
         self.limit: int | None = None  # the speed limit its tool's current run keeps, bytes/s
         self.tool_running = False  # its tool's process is (a run of it)
         self.runs = 0  # runs of its tool that have ended (its processes gone)
+        # Whether its site has its tool checked, which it had let in till now; and since when that
+        # hasn't brought anything: whether dl-ui's browser went there, and how far the job was
+        self.turned_down = False
+        self.had: Pass | None = None  # what it had let in the tool's current run with
+        self.went = False
+        self.went_at: tuple[int, float | None] | None = None
         self.writing = Writing(self)
         self.ends = Ends(self)  # its files' ends, fetched as they download (Settings' File ends)
         # It's over, how it ended being saved (it stays among those running till it is): what's
@@ -483,7 +491,11 @@ class Run:
         self.manager.titles.stop(job.id)  # (the tool reports the title from now on)
         while True:
             ctx.proxy, ctx.cache_dir, ctx.reach = await self.commands.profile(job)  # as it is now
-            ctx.cookies = self.commands.cookies(job, ctx.cache_dir)
+            if self.turned_down and not await self._let_in_again():
+                return Outcome(
+                    ok=False, error=f"{job.site} blocked the download as a bot"
+                ), returncode
+            self.had = self.commands.let_in(job, ctx)
             if outcome := await self._solved_first():
                 return outcome, returncode
             ctx.selection = await self._batch(tried)
@@ -511,6 +523,11 @@ class Run:
                 if failed or "files_failed" in self.state.stats:
                     self.state.update(files_failed=len(failed))
             stopped = self.told_to_stop.is_set()
+            if self.turned_down and not stopped:  # (it went on to its end: there was no other way)
+                if outcome.ok:
+                    self.turned_down = False
+                else:
+                    self.again = True
             if outcome.page and not stopped and await self._page_instead(outcome.error or ""):
                 return Outcome(ok=False, again=True), returncode
             if self.again and not self.ending:
@@ -528,6 +545,24 @@ class Run:
                 self.slow_tried |= self.slow  # the rest are in: those too slow, once more
             else:
                 return self._slow_outcome(outcome), returncode
+
+    async def _let_in_again(self) -> bool:
+        """Its site has its tool checked, which it had let in till now (what it was let in with has
+        run out, say): whether there's another way to ask it (``Passes.other_way``). Not where that
+        has brought nothing since the last time."""
+        self.turned_down = False
+        job, tool, ctx = self.job, self.tool, self.ctx
+        far = len(await asyncio.to_thread(tool.done_keys, ctx)), self.state.progress
+        if far != self.went_at:
+            self.went, self.went_at = False, far
+        try:
+            way = await self.manager.passes.other_way(
+                job, tool, ctx, self.had, self.went, [], nothing_aside, self.told_to_stop
+            )
+        finally:
+            self._show()
+        self.went = self.went or bool(way)
+        return way is not None
 
     async def _page_instead(self, why: str) -> bool:
         """Whether another tool took over its link, a file's by its name that led to a web page
@@ -681,7 +716,7 @@ class Run:
             self._apply_state()
             await self.manager.save(job)
 
-        log_path = self.settings.logs_dir / f"{job.id}.log"
+        log_path, passes = self.settings.logs_dir / f"{job.id}.log", self.manager.passes
         with log_path.open("a", encoding="utf-8", buffering=1) as log_file:
             via = ctx.proxy.name if ctx.proxy else "Direct"
             log_file.write(f"\n=== Attempt {job.attempts} · {now()} · {tool.name}")
@@ -689,7 +724,18 @@ class Run:
             log_file.write(f" · Via {via}{limit}\n")
             log_file.write(f"$ {logged_command(argv)}\n")
 
+            down: re.Match[str] | None = None  # what turned it down (as Firefox, it's told)
+
             async def on_line(line: str, stream: str) -> None:
+                nonlocal down
+                if stream == "err" and not (down and down["check"]):  # (a check, if any did)
+                    down = DOWN.search(line) or down
+                if stream == "err" and not self.turned_down:
+                    self.turned_down = passes.looked_at(job, tool, ctx, line)
+                    if self.turned_down and (
+                        ctx.firefox or passes.more_ways(job, ctx.via, self.had, line)
+                    ):
+                        self.restart()
                 verdict = tool.parse_line(line, stream, state, ctx)
                 if verdict is not True:  # True: progress noise, kept out of the log
                     log_file.write(redact(verdict if isinstance(verdict, str) else line) + "\n")
@@ -722,6 +768,8 @@ class Run:
                     await updates
                 self.ends.tool_ends()
             outcome = tool.finish(returncode, state, ctx)
+            if outcome.permanent and (before := said_before(job, down, outcome.error or "")):
+                outcome = Outcome(ok=False, error=before)  # (not for good)
             if jail.ways_out:  # it would only be refused again
                 error = f"Killswitch blocked {jail.ways_out[0]}"
                 outcome = Outcome(ok=False, error=error, permanent=True)

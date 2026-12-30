@@ -524,6 +524,10 @@ class GalleryDl(Downloader):
         own, headers = self.asks_with(item, url, ctx)
         return Media(url, headers, args=own)
 
+    def of_a_file(self, line: str) -> bool:
+        match = _LOG_LINE.match(line)
+        return bool(match) and match["source"].startswith("download")
+
     def parse_line(
         self, line: str, stream: str, state: JobState, ctx: RunContext
     ) -> bool | str | None:

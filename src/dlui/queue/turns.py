@@ -28,24 +28,37 @@ class Turns:
 
     @contextlib.asynccontextmanager
     async def __call__(self, rank: Callable[[], int]) -> AsyncIterator[None]:
-        if self._busy < self.limit and not self._waiting:
-            self._busy += 1
-        else:
-            turn: asyncio.Future[None] = asyncio.get_running_loop().create_future()
-            waiting = (rank, next(self._order), turn)
-            self._waiting.append(waiting)
-            try:
-                await turn
-            except asyncio.CancelledError:
-                if waiting in self._waiting:
-                    self._waiting.remove(waiting)
-                elif turn.done() and not turn.cancelled():  # its turn came as it was stopped
-                    self._done()
-                raise
+        await self._turn(rank)
         try:
             yield
         finally:
             self._done()
+
+    async def _turn(self, rank: Callable[[], int]) -> None:
+        if self._busy < self.limit and not self._waiting:
+            self._busy += 1
+            return
+        turn: asyncio.Future[None] = asyncio.get_running_loop().create_future()
+        waiting = (rank, next(self._order), turn)
+        self._waiting.append(waiting)
+        try:
+            await turn
+        except asyncio.CancelledError:
+            if waiting in self._waiting:
+                self._waiting.remove(waiting)
+            elif turn.done() and not turn.cancelled():  # its turn came as it was stopped
+                self._done()
+            raise
+
+    @contextlib.asynccontextmanager
+    async def aside(self, rank: Callable[[], int]) -> AsyncIterator[None]:
+        """One's turn, which it has, given up for as long as the block lasts (it waits for something
+        else meanwhile); then it waits for another."""
+        self._done()
+        try:
+            yield
+        finally:
+            await self._turn(rank)
 
     def resize(self, n: int) -> None:
         """At most ``n`` at once from now on: those waiting go now, if that's more (if it's

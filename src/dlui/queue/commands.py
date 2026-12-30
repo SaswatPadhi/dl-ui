@@ -6,21 +6,27 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import hashlib
 import os
 import secrets
 import shlex
 import signal
 from collections.abc import Awaitable, Callable, Iterator
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from dlui import safefs
 from dlui.config import Settings
 from dlui.downloaders import Downloader, Registry, RunContext
+from dlui.downloaders.matchers import host
 from dlui.errors import JobError, UserError
 from dlui.jail import sandbox
 from dlui.jail.ffmpeg import folder
 from dlui.proxies import DIRECT_ID, ProxyProfile, cache_key, redact, scrubbed_env
 from dlui.store import Job, Store, now
+
+if TYPE_CHECKING:
+    from dlui.queue.passes import Pass, Passes
 
 LINE_LIMIT = 1 << 24  # bytes in a line of a listing's output, at most
 SHOWN_LINES = 20  # of a lookup's output that goes to the log (a title's), at most
@@ -38,23 +44,47 @@ def logged_command(argv: list[str]) -> str:
 
 
 async def _read(
-    proc: asyncio.subprocess.Process, lines: Callable[[str], Awaitable[None]]
-) -> tuple[bytes, bytes]:
+    proc: asyncio.subprocess.Process,
+    lines: Callable[[str], Awaitable[None]] | None,
+    enough: Callable[[str], bool] | None,
+) -> tuple[bytes, bytes, bool]:
     """A process's output and errors, once it ends, each line of its output given to ``lines``
-    as it comes."""
+    as it comes; and whether it was stopped, at an error that's ``enough``."""
     assert proc.stdout and proc.stderr
-    errors = asyncio.create_task(proc.stderr.read())
+    stopped = False
+
+    async def each(
+        stream: asyncio.StreamReader, to: Callable[[str], Awaitable[None]] | None
+    ) -> bytes:
+        if to is None:  # (a line of it may be longer than any that's read by itself)
+            return await stream.read()
+        said = bytearray()
+        async for line in stream:
+            said += line
+            await to(line.decode("utf-8", "replace").rstrip("\r\n"))
+        return bytes(said)
+
+    async def error(line: str) -> None:
+        nonlocal stopped
+        if enough and enough(line) and not stopped:
+            stopped = True
+            _kill(proc)
+
+    errors = asyncio.create_task(each(proc.stderr, error if enough else None))
     try:
-        out = bytearray()
-        async for line in proc.stdout:
-            out += line
-            await lines(line.decode("utf-8", "replace").rstrip("\r\n"))
+        out = await each(proc.stdout, lines)
         err = await errors
         await proc.wait()
-        return bytes(out), err
+        return out, err, stopped
     except BaseException:
         errors.cancel()
         raise
+
+
+def _kill(proc: asyncio.subprocess.Process) -> None:
+    """Stop a side command, and what it started (its group)."""
+    with contextlib.suppress(ProcessLookupError):
+        os.killpg(proc.pid, signal.SIGKILL)
 
 
 class Commands:
@@ -67,7 +97,9 @@ class Commands:
         store: Store,
         registry: Registry,
         lookups_of: Callable[[str], int],
+        passes: Passes,
     ) -> None:
+        self.passes = passes  # what sites let tools in with
         self.settings = settings
         self.store = store
         self.registry = registry
@@ -87,17 +119,33 @@ class Commands:
         proxy, reach = await sandbox.pinned(proxy, job.url)
         return proxy, cache, reach
 
-    def cookies(self, job: Job, cache: Path) -> Path | None:
+    def let_in(self, job: Job, ctx: RunContext) -> Pass | None:
+        """As whom its site lets a job's tool in, as it is now (``Passes``; None: as itself): with
+        which cookies, the user's too, and whether it asks as Firefox."""
+        assert ctx.cache_dir
+        its = self.passes.of(job, ctx.via)
+        ctx.cookies = self.cookies(job, ctx.cache_dir, its)
+        ctx.firefox = its.firefox if its else None
+        return its
+
+    def cookies(self, job: Job, cache: Path, its: Pass | None = None) -> Path | None:
         """The job's cookies file, as its profile's own copy: the tools add the cookies a
         site sets to it, which must not reach the site through another profile. A new
-        version of the file starts the copies over."""
-        if not job.cookies:
+        version of the file starts the copies over. With those ``its`` site let dl-ui's browser in
+        with, they're a copy of its tool's own."""
+        name, version, given = job.cookies or "", "", b"# Netscape HTTP Cookie File\n"
+        if name:
+            source = self.settings.cookies_dir / name
+            if not source.is_file():
+                raise JobError(f"Cookies file {name!r} not found")
+            version = f"{source.stat().st_mtime_ns} {source.stat().st_size}"
+        if jar := its.jar().encode() if its else b"":
+            site = job.site or host(job.url)
+            of = hashlib.sha256(f"{job.tool} {site}".encode()).hexdigest()[:12]
+            name, version = f"{name}@{of}", f"{version} {hashlib.sha256(jar).hexdigest()[:32]}"
+        elif not name:
             return None
-        source = self.settings.cookies_dir / job.cookies
-        if not source.is_file():
-            raise JobError(f"Cookies file {job.cookies!r} not found")
-        copy, seen = cache / "cookies" / job.cookies, cache / "cookies" / f"{job.cookies}.from"
-        version = f"{source.stat().st_mtime_ns} {source.stat().st_size}"
+        copy, seen = cache / "cookies" / name, cache / "cookies" / f"{name}.from"
         # The cache is the tools' to write: never through a link they could have made there
         try:
             copied = safefs.read(seen, cache, 100)
@@ -105,7 +153,9 @@ class Commands:
             copied = None
         if not (safefs.exists(copy, cache) and copied == version.encode()):
             safefs.makedirs(copy.parent, cache, own=True)
-            safefs.write(copy, cache, source.read_bytes())
+            if job.cookies:
+                given = source.read_bytes()
+            safefs.write(copy, cache, given.rstrip(b"\n") + b"\n" + jar if jar else given)
             safefs.write(seen, cache, version)
         return copy
 
@@ -160,7 +210,6 @@ class Commands:
         if job.tool not in self.registry:
             raise JobError(f"Unknown tool {job.tool!r}")
         proxy, cache, reach = await self.profile(job)
-        cookies = self.cookies(job, cache)
         job_dir = self.settings.jobs_dir / job.id
         job_dir.mkdir(parents=True, exist_ok=True)
         tool = self.registry.get(job.tool)
@@ -170,7 +219,6 @@ class Commands:
             config_dir=self.settings.config_dir,
             job_dir=job_dir,
             proxy=proxy,
-            cookies=cookies,
             cache_dir=cache,
             ffmpeg=folder(),
             files=list(job.files),
@@ -179,6 +227,7 @@ class Commands:
             installed=tool.installed_in(),
             lookups=self.lookups_of(job.proxy_id),
         )
+        self.let_in(job, ctx)
         return tool, ctx
 
     def on_disk(self, job: Job) -> RunContext:
@@ -210,6 +259,8 @@ class Commands:
         env["DENO_DIR"] = str(cache / "deno")
         if ctx.tool in self.registry:
             env.update(self.registry.get(ctx.tool).environment(ctx))
+        if ctx.firefox:
+            env.update(ctx.firefox.environment(ctx.url))
         return env
 
     async def capture(
@@ -248,10 +299,9 @@ class Commands:
                 limit=LINE_LIMIT,
             )
             try:
-                out, err = await (_read(proc, lines) if lines else proc.communicate())
+                out, err, stopped = await _read(proc, lines, ctx.enough)
             except BaseException:  # stopped (or ``lines`` failed)
-                with contextlib.suppress(ProcessLookupError):
-                    os.killpg(proc.pid, signal.SIGKILL)
+                _kill(proc)
                 raise
             ended(proc.returncode)
             errors = redact(err.decode("utf-8", "replace")).strip()
@@ -262,7 +312,8 @@ class Commands:
                 if shown and (said := out.decode("utf-8", "replace").strip()):
                     logged.append(redact("\n".join(said.splitlines()[:SHOWN_LINES])))
                 logged += [errors] if errors else []
-                logged.append(f"=== Exit code {proc.returncode} · {now()}")
+                how = "Stopped" if stopped else f"Exit code {proc.returncode}"
+                logged.append(f"=== {how} · {now()}")
         if proc.returncode and out.strip() in (b"", b"null"):  # yt-dlp's -J: null, when it fails
             last = errors.splitlines()[-1] if errors else f"exit code {proc.returncode}"
             raise UserError(f"Could not list the files: {last.removeprefix('ERROR: ')}")

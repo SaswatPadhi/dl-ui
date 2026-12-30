@@ -46,6 +46,7 @@ from dlui.queue.inside import Insides
 from dlui.queue.listings import Listings
 from dlui.queue.liveness import Liveness
 from dlui.queue.partials import Partials
+from dlui.queue.passes import Passes
 from dlui.queue.pictures import Pictures
 from dlui.queue.quotas import Quotas
 from dlui.queue.runs import Run, kept_stats
@@ -104,7 +105,8 @@ class JobManager:
         self.registry = registry
         self.bus = bus
         self.lookup_turns = ProfileTurns(store)
-        self.commands = Commands(settings, store, registry, self.lookup_turns.at_once)
+        self.passes = Passes(self)  # what sites let tools in with
+        self.commands = Commands(settings, store, registry, self.lookup_turns.at_once, self.passes)
         self.quotas = Quotas(self)
         self.order = Order(self)
         self.hunches = Hunches(self)
@@ -162,6 +164,7 @@ class JobManager:
         self.speed_limit = kept_rate(await self.store.get_setting("speed_limit"))
         self.retries = kept_retries(await self.store.get_setting("retries"))
         await self.quotas.start()
+        await self.passes.start()
         if saved := await self.store.get_setting("previews"):  # (else as it is: by default)
             previews.choose(Choice.loaded(saved))
         if saved := await self.store.get_setting("duplicates"):
@@ -606,6 +609,7 @@ class JobManager:
                 job.listing = None  # listed first again (else it downloads everything)
             job.status, job.error, job.attempts = QUEUED, None, 0
             job.stats.pop(GRAB, None)  # (all of its chosen files, then)
+            self.passes.open(job)
             await self.save(job)
         self.titles.start(job)
         self.dispatcher.wake()
@@ -625,6 +629,7 @@ class JobManager:
                 before = datetime.fromisoformat(first) - timedelta(seconds=1)
                 job.created_at = before.isoformat(timespec="seconds")
             job.retry_at = None
+            self.passes.open(job)
             await self.save(job)
             await self.solving.forget_wait(job)
         self.dispatcher.wake()
@@ -770,6 +775,7 @@ class JobManager:
             job.stats = kept_stats(job.stats)
             job.attempts, job.retry_at, job.started_at, job.finished_at = 0, None, None, None
             job.created_at = arrived()  # retried jobs go to the back of the queue
+            self.passes.open(job)
             await self.save(job)
         self.titles.start(job)
         self.dispatcher.wake()
@@ -797,11 +803,13 @@ class JobManager:
                     self.listings.start(job)
                 if naming:
                     self.titles.start(job)
-        self.forget_cache(old)
+        await self.forget_cache(old)
 
-    def forget_cache(self, proxy: ProxyProfile) -> None:
-        """Delete what the tools kept for a profile at its address."""
+    async def forget_cache(self, proxy: ProxyProfile) -> None:
+        """Delete what the tools kept for a profile at its address, and what sites let them in
+        with there."""
         shutil.rmtree(self.settings.config_dir / "cache" / "profiles" / cache_key(proxy), True)
+        await self.passes.forget(cache_key(proxy))
 
     async def remove(self, job_id: str) -> None:
         async with self.as_it_is(job_id) as run:

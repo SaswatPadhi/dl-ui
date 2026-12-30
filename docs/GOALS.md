@@ -13,7 +13,7 @@ Downloading from the web to a home server, from a phone as easily as from a desk
 
 ## Rules
 
-- **Simple to run.** One container, two volumes, sensible defaults. (A browser, for file hosts, is a container more, for who wants it.)
+- **Simple to run.** One container, two volumes, sensible defaults. (A browser, for file hosts and sites' checks for bots, is a container more, for who wants it.)
 - **Few taps.** Essentials visible with their defaults, exceptions a tap away, no pagination.
 - **Precise and concise.** Each control says what it does, in as few words as it takes.
 - **Secure by default.** Sign-in required, unprivileged, every tool jailed.
@@ -63,6 +63,7 @@ Downloading from the web to a home server, from a phone as easily as from a desk
   1. A file host's browser, live from its card, taken over where its recipe gets stuck.
   2. Recipes learned from what's done by hand: a stuck one mended by how it was got going again, and any new file host's written as it's done once; each change shown as a diff of its recipe, to merge, edit or ignore.
   3. Offline copies of modern pages full of scripts: a page, and those of its site that it links to as many links deep as asked, saved as a folder with all that they loaded, the scripts still running and the links pointing within it, opened apart from dl-ui and never reaching the live web.
+  4. Sites that take a tool for a bot, asked again as Firefox, then through dl-ui's browser.
 - **Ideas** (nothing promised): per-site proxy rules; a profile's health, and a queue held while it's down; fallback profiles; presets (*Music: m4a, Direct*); subscriptions; a share target, an iOS Shortcut, a bookmarklet; notifications (ntfy, Apprise, a webhook); more tools as plugins (aria2c, spotdl, gdown, wget); cookie files uploaded in Settings.
 
 ## Decisions
@@ -107,12 +108,13 @@ Downloading from the web to a home server, from a phone as easily as from a desk
 - **File hosts in a real browser**: Mozilla's Firefox as it ships, in a container of its own without a network, new for each download and gone after. The user solves the captchas; no solving service, no premium, nothing faked. Never two downloads of a host at once through a profile, and nothing asked of a host till the user's there, but of one that mostly asks for nothing back (its plugin says so).
 - **curl downloads what the browser found**: Firefox stops at the file's request, and curl_cffi makes it, as the same browser would, through the same profile, once.
 - **A host is a plugin**, a JSON recipe in `/config`, none of them in the repo, nor any host's name: one that changes needs neither a new dl-ui nor a new image.
+- **A site that takes a tool for a bot is asked again as dl-ui's browser asks**: by the same tool, as the same Firefox, so that the site sees two clients at most; then with the cookies that the browser itself was let in with, at the job's own link. For a title and a list of files, and only where the site itself says that it checks who comes. A plain 403 has its tool ask once more as that Firefox, never the browser; what else a site answers, the card says, and the user sees to it. A download goes on so, and isn't tried so for a file on another server. What a site took is that tool's alone, through that profile, till it's turned down (a cookie may say a year, and its site take it for half an hour). A box to tick is ticked by the browser, once; the rest is the user's.
 - **Plugins from `/config`**, run in their tools' jails, never in dl-ui; one whose upstream bug is fixed isn't loaded.
 
 **Proxies and security**
 - **Sign-in by default.** Session cookies for the page, hashed Bearer tokens for scripts; `DLUI_AUTH=none` only behind a proxy that signs in; a new password signs everyone out.
 - **No leaks between profiles.** Each profile has its own caches and cookies; never Direct by mistake (the default, or one in use, can't be deleted).
-- **Nothing stands out.** The tools go as their authors ship them, each one more of its users; what dl-ui asks for itself is as Firefox asks, its connection too, not a name alone; APIs are asked by plain curl.
+- **Nothing stands out.** The tools go as their authors ship them, each one more of its users, but at a site that has just turned one down as that; what dl-ui asks for itself is as Firefox asks, its connection too, not a name alone; APIs are asked by plain curl.
 - **A killswitch the kernel keeps.** Every process dl-ui starts is jailed (Landlock, seccomp), its connections made by dl-ui to its proxy alone, and none made to it; Linux 6.0 or later.
 - **Direct reaches the Internet alone**: not dl-ui, the LAN or a cloud's metadata, but a link's own local host.
 - **socks5h, never socks5**, so no name is looked up around the proxy.

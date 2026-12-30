@@ -4,6 +4,7 @@ command line (which option to give it, at which link), and those are its log's."
 from __future__ import annotations
 
 import re
+from collections.abc import Iterable
 
 MOST = 80  # characters: what no row below has words for is cut there
 
@@ -37,6 +38,9 @@ _ROWS = (
     ("Can't write to Downloads", r"permission denied: '|read-only file system"),
     ("File name too long", r"file ?name too long"),
     ("Converting failed", r"^postprocessing\b|\bffmpeg exited|conversion failed"),
+    # (what its site said, before its tool's last word: not found)
+    ("Access denied", r"^HTTP Error 403 \(before "),
+    ("Server error", r"^HTTP Error 503 \(before "),
     # Its site's limits
     ("Over quota", r"transfer quota|over quota|\bEOVERQUOTA\b"),
     ("Too many requests", r"\b429\b|too many requests|rate.?limit"),
@@ -147,6 +151,14 @@ FOR_NOW = frozenset(
 ITS_OWN = frozenset(
     {"Nothing to download", "Unsupported link", "Can't read page", "Can't list files"}
 )
+# A site that looks at who comes before it answers, by a tool's words for it (or scripts/firefox's)
+_CHECKS = re.compile(
+    r"\b(?:cloudflare|ddos-guard|powblock)\b.{0,20}\b(?:challenge|captcha|protection)\b"
+    r"|\banti-?bot\b|\bnot a (?:ro)?bot\b|^\[dl-ui\] turned down \(\d+, a check\)",
+    re.I,
+)
+# How it answered, by HTTP's status in an error
+_STATUS = re.compile(r"(?:\bHTTP Error |\breturned error: |\bstatus (?:code )?|['(])([45]\d\d)\b")
 # Which part of the tool says so, of which video ("[youtube] dQw4w9WgXcQ: "), or as it did what; and
 # of an error that no row has words for, its kind ("HttpError: "), its links, and what to tell the
 # tool
@@ -165,6 +177,17 @@ def known(error: str) -> str | None:
     """What ``error`` means, by the words in it; None: none of the rows above has any."""
     text = _FROM.sub("", error)
     return next((means for words, means in _MEANS if words.search(text)), None)
+
+
+def checked(said: Iterable[str]) -> bool:
+    """Whether a site looked at who came first, by what a tool said."""
+    return any(_CHECKS.search(line) for line in said)
+
+
+def is_forbidden(error: str) -> bool:
+    """Whether a site answered a 403: no, and by itself no word of a check (``checked``)."""
+    status = _STATUS.search(error)
+    return bool(status and status[1] == "403")
 
 
 def short(error: str | None) -> str | None:
