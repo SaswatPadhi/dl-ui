@@ -13,6 +13,7 @@ import signal
 from collections.abc import Coroutine
 from pathlib import Path
 
+from dlui.machine import usage
 from dlui_browser import browser, jail, stun
 from dlui_browser.protocol import (
     CONTROL,
@@ -129,6 +130,8 @@ class Driver:
         try:
             if do == "run":
                 return self.start(message)
+            if do == "usage":  # (the container's, not a run's)
+                return self.report()
             run = self.runs.get(name(message))
             if run is None:  # (it has just ended)
                 return None
@@ -160,6 +163,12 @@ class Driver:
                 failed = {"say": "ended", "how": "failed", "why": str(exc)}
                 self.say({**failed, "run": str(message.get("run"))[:64]})
         return None
+
+    def report(self) -> None:
+        """Tell dl-ui how much CPU time and memory this container has used (null if unknown)."""
+        used = usage()
+        said = {"at": used.at, "cpu": used.cpu, "memory": used.memory} if used else {}
+        self.say({"say": "usage", "at": None, "cpu": None, "memory": None, **said})
 
     def start(self, message: dict) -> None:
         asked = order(message)
@@ -209,6 +218,7 @@ async def main() -> None:
     hello = {"say": "hello", "protocol": PROTOCOL, **browser.version()}
     hello |= {"curl": CURL, "room": driver.room, "problem": problem, "watch": True}
     hello |= {"browse": True}  # (a profile's browser)
+    hello |= {"usage": True}  # (its container's CPU time and memory, as dl-ui asks)
     log.info("Firefox %s, capacity %d", hello["firefox"], driver.room)
     serving = asyncio.create_task(driver.serve(hello))
     for told in (signal.SIGTERM, signal.SIGINT):

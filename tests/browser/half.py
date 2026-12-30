@@ -180,6 +180,7 @@ class Half:
         self.image, self.options = image, options
         self.runs: dict[str, Run] = {}
         self.greetings: queue.Queue[dict] = queue.Queue()
+        self.usages: queue.Queue[dict] = queue.Queue()  # its container's usage reports
 
     def __enter__(self) -> Half:
         self.folder = Path(tempfile.mkdtemp(prefix="dl-ui-browser-"))
@@ -224,6 +225,8 @@ class Half:
                         message = json.loads(line)
                         if message["say"] == "hello":
                             self.greetings.put(message)
+                        elif message["say"] == "usage":  # (its container's: no run's)
+                            self.usages.put(message)
                         else:
                             self.runs[message["run"]].said.put(message)
 

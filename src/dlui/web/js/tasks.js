@@ -8,6 +8,7 @@
 // focus, stays so as it changes; all of it folds, or unfolds, at once. An eye for each kind of work hides
 // it, or shows it again (remembered), as the file picker's do its files.
 
+import { drawMachine } from "./machine.js";
 import { on, profile, proxyBadge, siteBadge, state, toolBadge, toolName, UNTITLED } from "./state.js";
 import { $, api, byName, compact, duration, esc, hold, storage, toast } from "./util.js";
 
@@ -333,6 +334,7 @@ modalEl.addEventListener("hidden.bs.dropdown", showEyes);
 async function look() {
   clearTimeout(timer);
   const mine = ++looks;
+  const machine = api("/machine").then((now) => open && mine === looks && drawMachine(now), () => {});
   try {
     const now = await api("/tasks");
     if (!open || mine !== looks) return;
@@ -344,7 +346,8 @@ async function look() {
     if (!failing && !e.unreachable) toast(e);
     failing = true;
   }
-  timer = setTimeout(look, EVERY);
+  await machine;
+  if (open && mine === looks) timer = setTimeout(look, EVERY);
 }
 
 tree.addEventListener("click", async (ev) => {
@@ -386,6 +389,7 @@ modalEl.addEventListener("show.bs.modal", () => {
   last = [];
   for (const none of ["#tasks-empty", "#tasks-none-shown"]) $(none).classList.add("d-none");
   draw($("#tasks-summary"), "");
+  drawMachine(); // (not known yet)
   showEyes();
   look();
 });

@@ -31,6 +31,7 @@ from PIL import Image
 
 from dlui.filehosts.browser import LINE
 from dlui.filehosts.screen import Screen as Kept
+from dlui.machine import Usage
 from dlui_browser import desktops, extension, jail, picture, protocol, settings, stun
 from tests.browser.recipes import FORMS, SCRIPTED
 from tests.test_sandbox import ATTEMPT, Echo, jailed, listeners, run  # noqa: F401
@@ -38,7 +39,7 @@ from tests.test_sandbox import ATTEMPT, Echo, jailed, listeners, run  # noqa: F4
 for name in ("Xlib", "Xlib.ext"):  # (in the image alone: the display's a stand-in's here)
     sys.modules.setdefault(name, MagicMock())
 from dlui_browser import screen, watch  # noqa: E402
-from dlui_browser.__main__ import _typed, line  # noqa: E402
+from dlui_browser.__main__ import Driver, _typed, line  # noqa: E402
 from dlui_browser.run import Run  # noqa: E402
 
 ROOT = Path(__file__).parents[2]
@@ -728,6 +729,25 @@ def test_what_the_user_types_is_what_a_keyboard_has():
     for wrong in (None, 7, "é", "\t", "\b", "\x1b", "x" * 401):
         with pytest.raises(protocol.Wrong):
             _typed(wrong)
+
+
+def test_it_reports_its_containers_usage_when_dl_ui_asks(monkeypatch):
+    """The CPU time and memory of its own container (null where they can't be read), asked for
+    without a run: they're no run's."""
+    driver, written = Driver(), []
+    driver.writer = MagicMock(**{"is_closing.return_value": False, "write": written.append})
+    driver.writer.transport.get_write_buffer_size.return_value = 0
+    monkeypatch.setattr("dlui_browser.__main__.usage", lambda: Usage(12.5, 3_000_000, 200 << 20))
+    driver.obey(b'{"do": "usage"}')
+    assert json.loads(written[-1]) == {
+        "say": "usage",
+        "at": 12.5,
+        "cpu": 3_000_000,
+        "memory": 200 << 20,
+    }
+    monkeypatch.setattr("dlui_browser.__main__.usage", lambda: None)
+    driver.obey(b'{"do": "usage"}')
+    assert json.loads(written[-1]) == {"say": "usage", "at": None, "cpu": None, "memory": None}
 
 
 def test_the_mouse_is_where_the_display_has_it(monkeypatch):

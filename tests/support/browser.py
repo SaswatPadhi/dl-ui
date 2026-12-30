@@ -177,6 +177,7 @@ class StandIn:
 
     def __init__(self, folder: Path, script: Callable[[Visit], None], **hello: Any) -> None:
         self.folder, self.script, self.hello = folder, script, {**HELLO, **hello}
+        self.usage: Callable[[], dict[str, Any]] | None = None  # its answer to "usage", if any
         self.visits: dict[str, Visit] = {}
         self.seen: list[Visit] = []  # all there were
         self.wrong: list[BaseException] = []  # what went wrong in a script
@@ -219,7 +220,10 @@ class StandIn:
                     visit = self.visits[message["run"]] = Visit(self, message)
                     self.seen.append(visit)
                     threading.Thread(target=self._go, args=(visit,), daemon=True).start()
-                elif (visit := self.visits.get(message["run"])) and message["do"] == "watch":
+                elif message["do"] == "usage":  # (its container's: no run's)
+                    if self.usage:
+                        self.say(say="usage", **self.usage())
+                elif (visit := self.visits.get(message.get("run"))) and message["do"] == "watch":
                     visit.watched.put(message)
                 elif visit:
                     visit.told.put(message)

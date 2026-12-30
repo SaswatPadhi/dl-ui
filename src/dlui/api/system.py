@@ -19,6 +19,7 @@ from dlui.api.dupes import sets_count
 from dlui.api.proxies import proxies_payload
 from dlui.downloaders.auto import Preference
 from dlui.events import CLOSED
+from dlui.machine import FIRST
 from dlui.serverlog import SIZE
 from dlui.services import Services
 
@@ -183,6 +184,23 @@ async def get_tasks(svc: Svc) -> list[dict[str, Any]]:
     through a profile (``:server``): the download folder's (``downloads``), and all files compared
     with each other (``duplicates``: ``comparing``), which can't be stopped (``stops``: false)."""
     return await svc.manager.tasks.shown()
+
+
+@router.get("/machine")
+async def get_machine(svc: Svc) -> dict[str, Any]:
+    """The machine, for the top of the Tasks window. ``cpu``: percent busy (``used``) and the
+    number of ``cores``; ``memory``: bytes in use (``used``) of the ``total``; each with dl-ui's
+    share (``dlui``: its own container and its browser's together; null while unknown);
+    ``load``: the load averages over 1, 5 and 15 minutes. All three are null where the machine
+    can't be read. ``browsers``: how many of dl-ui's browsers are open (``used``) and how many
+    its browser's container has room for (``room``: 0 if it isn't running)."""
+    browser = svc.manager.solving.browser
+    pair, counts = browser.usage_pair(), browser.reports_usage
+    browser.ask_usage()  # (for the next look)
+    if counts and pair is None:  # (and another a moment later, so that the next look has two)
+        asyncio.get_running_loop().call_later(FIRST, browser.ask_usage)
+    figures = await asyncio.to_thread(svc.machine.figures, pair, counts)
+    return figures | {"browsers": {"used": len(browser.sessions), "room": browser.room}}
 
 
 @router.post("/tasks/stop")

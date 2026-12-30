@@ -1069,14 +1069,39 @@
           </div>
           <button type="button" class="btn-close ms-0" data-bs-dismiss="modal" aria-label="Close"></button>
         </div>
+        <!-- The machine: CPU, memory and load, with dl-ui's share in brackets (its own container and
+             its browser's), and how many of dl-ui's browsers are open out of how many fit. It stays
+             put above the tasks, which scroll below it (machine.js fills it in) -->
+        <div id="tasks-machine" class="task-stats" role="group" aria-label="Machine">
+          <div class="task-stat" data-gauge="cpu">
+            <div class="task-stat-head"><i class="bi bi-cpu-fill" aria-hidden="true"></i><span>CPU</span><span class="task-stat-of"></span></div>
+            <div class="task-stat-value"><span class="task-stat-n">—</span><small class="task-stat-unit"></small><small class="task-stat-share"></small></div>
+            <div class="task-stat-bar" role="meter" aria-label="CPU" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><span><i></i></span></div>
+          </div>
+          <div class="task-stat" data-gauge="memory">
+            <div class="task-stat-head"><i class="bi bi-memory" aria-hidden="true"></i><span>Memory</span><span class="task-stat-of"></span></div>
+            <div class="task-stat-value"><span class="task-stat-n">—</span><small class="task-stat-unit"></small><small class="task-stat-share"></small></div>
+            <div class="task-stat-bar" role="meter" aria-label="Memory" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><span><i></i></span></div>
+          </div>
+          <div class="task-stat" data-gauge="load">
+            <div class="task-stat-head"><i class="bi bi-activity" aria-hidden="true"></i><span>Load</span><span class="task-stat-of"></span></div>
+            <div class="task-stat-value"><span class="task-stat-n">—</span><small class="task-stat-unit"></small><small class="task-stat-share"></small></div>
+            <div class="task-stat-bar" role="meter" aria-label="Load" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><span><i></i></span></div>
+          </div>
+          <div class="task-stat" data-gauge="browsers">
+            <div class="task-stat-head"><i class="bi bi-window-stack" aria-hidden="true"></i><span>Browsers</span><span class="task-stat-of"></span></div>
+            <div class="task-stat-value"><span class="task-stat-n">—</span><small class="task-stat-unit"></small><small class="task-stat-share"></small></div>
+            <div class="task-stat-bar" role="meter" aria-label="Browsers" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><span><i></i></span></div>
+          </div>
+        </div>
         <div class="modal-body">
           <div id="tasks-tree" class="task-tree"></div>
-          <div id="tasks-empty" class="text-center text-body-secondary py-5 d-none">
+          <div id="tasks-empty" class="text-center text-body-secondary py-4 d-none">
             <i class="bi bi-cup-hot fs-1 d-block mb-2"></i>
             <div class="fw-medium text-body">Nothing running</div>
             <div class="small">Downloads and background work (listing files, looking up sizes, fetching thumbnails, cutting previews, hashing files) show up here.</div>
           </div>
-          <div id="tasks-none-shown" class="text-center text-body-secondary py-5 d-none">
+          <div id="tasks-none-shown" class="text-center text-body-secondary py-4 d-none">
             <i class="bi bi-eye-slash fs-1 d-block mb-2"></i>
             <div class="fw-medium text-body">No tasks to show</div>
             <button type="button" class="btn btn-link btn-sm" data-show-all>Show all</button>

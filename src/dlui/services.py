@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from dlui.auth import Authenticator
 from dlui.config import Settings
@@ -14,6 +14,7 @@ from dlui.disk.watch import Watcher
 from dlui.downloaders import Registry
 from dlui.downloaders.upstream import Upstream
 from dlui.events import EventBus
+from dlui.machine import Gauges
 from dlui.queue import JobManager
 from dlui.serverlog import ServerLog
 from dlui.store import Store
@@ -34,3 +35,4 @@ class Services:
     peeks: Peeks  # the downloaded files' pictures and clips, by path
     archives: Archives  # the downloaded archives, opened as folders
     watcher: Watcher  # the downloads' changes, for the jobs' files to follow
+    machine: Gauges = field(default_factory=Gauges)  # CPU, memory and load, for the Tasks window

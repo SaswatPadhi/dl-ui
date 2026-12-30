@@ -68,7 +68,7 @@ COPY --from=firefox /opt/firefox /opt/firefox
 COPY --from=fonts /opt/fonts /opt/fonts
 COPY docker/dlui_browser/policies.json /etc/firefox/policies/policies.json
 COPY src/dlui/jail/__init__.py src/dlui/jail/jailer.py src/dlui/jail/sandbox.py /opt/dl-ui/dlui/jail/
-COPY src/dlui/safefs.py /opt/dl-ui/dlui/
+COPY src/dlui/safefs.py src/dlui/machine.py /opt/dl-ui/dlui/
 COPY src/dlui_browser /opt/dl-ui/dlui_browser
 COPY docker/dlui_browser/pick.py docker/dlui_browser/keep.txt /
 

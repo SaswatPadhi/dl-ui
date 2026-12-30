@@ -50,13 +50,14 @@ How to go about a host: dl-ui's plugins for them, `/config/file-host/plugins/<ho
 <details>
 <summary><b>Messages:</b> what the container says to dl-ui, and dl-ui to it</summary>
 
-dl-ui listens on `control.sock` in the folder they share, and the browser's container connects, again and again until it's there. Each says JSON, a line each (up to 16 MB). All of it is about a run, by the name dl-ui gave it. Numbers of seconds may have a fraction.
+dl-ui listens on `control.sock` in the folder they share, and the browser's container connects, again and again until it's there. Each says JSON, a line each (up to 16 MB). All of it is about a run, by the name dl-ui gave it, except `hello` and `usage`. Numbers of seconds may have a fraction.
 
 **The container** says (`say`):
 
 | | |
 |---|---|
-| `hello` | First of all: `protocol` (1), `firefox` (162.0.2) and the day it was `built`; `curl`, how `curl_cffi` says hello as that Firefox does; `room`, how many browsers at once there's memory for; `problem`, why nothing works here (`null`: it does); `watch` (`true`), that it sends a run's screen as dl-ui asks (below: an image from before says nothing of it); `browse` (`true`), that it opens a profile's browser (`run`, below) |
+| `hello` | First of all: `protocol` (1), `firefox` (162.0.2) and the day it was `built`; `curl`, how `curl_cffi` says hello as that Firefox does; `room`, how many browsers at once there's memory for; `problem`, why nothing works here (`null`: it does); `watch` (`true`), that it sends a run's screen as dl-ui asks (below: an image from before says nothing of it); `browse` (`true`), that it opens a profile's browser (`run`, below); `usage` (`true`), that it reports its container's usage (`usage`, below) |
+| `usage` | Not about a run: the CPU time and memory its container has used, as dl-ui asks (`usage`, below). `at`, when it was read (seconds on the container's monotonic clock); `cpu`, microseconds of CPU time since the container started; `memory`, bytes in use, counted as `docker stats` does. `null` where its cgroup can't be read. dl-ui adds them to its own share in the Tasks window |
 | `opened` | The link is being opened, on this `desktop` |
 | `title` | What the page calls the file: `text` |
 | `pressed` | A `step` of the recipe is done: its name |
@@ -88,6 +89,7 @@ dl-ui listens on `control.sock` in the folder they share, and the browser's cont
 | `type` | While it's held: `text` they typed, where the page's cursor is, as `write` has it |
 | `watch` | Its screen, sent to `screen`, the name of a socket of dl-ui's in the shared folder, once its browser is up, for as long as dl-ui keeps that open (another `watch` takes its place) |
 | `end` | That's enough |
+| `usage` | Not about a run: how much CPU time and memory the container has used (`usage`, above). dl-ui asks once a second while a page shows the Tasks window, and only if the `hello` said `usage` |
 
 What a page made the browser say is the page's word, more or less. The container takes only what it knows of it, and dl-ui should too.
 

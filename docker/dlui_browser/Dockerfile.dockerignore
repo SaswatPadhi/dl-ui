@@ -4,4 +4,5 @@
 !src/dlui_browser
 !src/dlui/jail
 !src/dlui/safefs.py
+!src/dlui/machine.py
 **/__pycache__

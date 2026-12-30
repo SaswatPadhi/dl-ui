@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import io
+import json
 import threading
 from dataclasses import replace
 from typing import Any
@@ -532,5 +533,163 @@ def test_the_download_folders_work_shows_as_its_own(browser, monkeypatch):
         page.click("#tasks-tree .task-host > .task-stop")  # (all of it)
         until(page, f"() => ({BADGE})() === ''")
         until(page, "() => !document.querySelector('#tasks-tree .task-host')")
+        page.context.close()
+        assert not page.errors
+
+
+# --- the machine, at the top -----------------------------------------------------------------
+
+GB = 1 << 30
+FIGURES = {
+    "cpu": {"used": 86.4, "dlui": 12.2, "cores": 4},
+    "memory": {"used": round(2.9 * GB), "total": round(7.7 * GB), "dlui": round(1.1 * GB)},
+    "load": [2.37, 1.84, 1.12],
+    "browsers": {"used": 1, "room": 2},
+}
+# Each tile as it reads: its figure, the share in brackets, the detail at its right; its colour
+# (amber, red or none); and its bar's segments, as how full each is (in percent)
+TILES = """() => Object.fromEntries(
+  [...document.querySelectorAll('#tasks-machine [data-gauge]')].map((el) => {
+    const text = (s) => el.querySelector(s).textContent;
+    const is = (cls) => el.classList.contains(cls);
+    const tone = is('hot') ? 'red' : is('warm') ? 'amber' : '';
+    const bar = [...el.querySelectorAll('.task-stat-bar > span > i')]
+      .map((i) => Math.round(parseFloat(i.style.width)));
+    const figure = text('.task-stat-n') + text('.task-stat-unit');
+    const [share, of] = [text('.task-stat-share'), text('.task-stat-of')];
+    return [el.dataset.gauge, { figure, share, of, tone, bar }];
+  }))"""
+# Each tile's place: its top and left, and whether each of its lines fits on one line
+PLACES = """() => [...document.querySelectorAll('#tasks-machine [data-gauge]')].map((el) => {
+  const box = el.getBoundingClientRect();
+  const fits = [...el.querySelectorAll('.task-stat-head, .task-stat-value')].every((line) =>
+    line.scrollWidth <= line.clientWidth && line.getBoundingClientRect().height < 32);
+  return { top: Math.round(box.top), left: Math.round(box.left), fits };
+})"""
+TOP = "(s) => Math.round(document.querySelector(s).getBoundingClientRect().top)"
+
+
+def busy(jobs: int) -> list[dict]:
+    """Enough tasks to scroll: ``jobs`` downloads under way, each its own site."""
+    task = {"id": "t", "what": "38%", "began": BEGAN}
+    group = {"kind": "download", "tasks": [task], "waiting": 0}
+    made = [{"id": f"{n:010x}", "site": f"site{n}.test", "groups": [group]} for n in range(jobs)]
+    return [{"profile": "direct", "jobs": made}]
+
+
+def open_tasks(page, figures: dict, tasks: list[dict] | None = None) -> None:
+    page.route("**/api/machine", lambda route: route.fulfill(json=figures))
+    page.route("**/api/tasks", lambda route: route.fulfill(json=tasks or []))
+    page.click("[data-bs-target='#tasks-modal']")
+    page.wait_for_selector("#tasks-modal.show")
+    until(page, SLID)  # (in its place: it slides down as it opens)
+    shown = "document.querySelector('[data-gauge=cpu] .task-stat-n').textContent !== '—'"
+    until(page, f"() => {shown}")
+
+
+@pytest.mark.parametrize("width", [320, 390, 1280])
+def test_the_machine_is_at_the_top_four_in_a_row_or_two_by_two(browser, width):
+    """CPU, memory and load, with dl-ui's share in brackets, and its browsers in use of how many
+    there's room for: in a row on a desktop, two by two on a phone, each line whole."""
+    with serve() as site:
+        page = open_page(browser, site.url, {"width": width, "height": 800})
+        open_tasks(page, FIGURES, busy(3))
+        tiles = page.evaluate(TILES)
+        assert tiles["cpu"] == {
+            "figure": "86%", "share": "(12%)", "of": "4 cores", "tone": "amber", "bar": [86]
+        }  # fmt: skip
+        gb = "\u00a0GB"
+        assert tiles["memory"] == {
+            "figure": "2.9GB", "share": f"(1.1{gb})", "of": f"of 7.7{gb}", "tone": "", "bar": [38]
+        }  # fmt: skip
+        assert tiles["load"] == {
+            "figure": "2.37", "share": "", "of": "1.84 · 1.12", "tone": "", "bar": [59]
+        }  # fmt: skip
+        assert tiles["browsers"] == {
+            "figure": "1", "share": "", "of": "of 2", "tone": "", "bar": [100, 0]
+        }  # fmt: skip
+        places = page.evaluate(PLACES)
+        assert all(place["fits"] for place in places), places
+        tops = [place["top"] for place in places]
+        if width == 1280:
+            assert len(set(tops)) == 1  # (in a row)
+        else:
+            assert tops[0] == tops[1] < tops[2] == tops[3]  # (two by two)
+            assert places[0]["left"] == places[2]["left"] < places[1]["left"] == places[3]["left"]
+        page.context.close()
+        assert not page.errors
+
+
+@pytest.mark.parametrize("width", [320, 360, 390])
+def test_each_line_of_the_machine_stays_whole_however_narrow(browser, width):
+    """Long figures on narrow phones: the text shrinks with its card, and on the narrowest cards
+    the icons go, so that no line wraps or is cut."""
+    worst = {
+        "cpu": {"used": 100.0, "dlui": 100.0, "cores": 16},
+        "memory": {"used": round(12.3 * GB), "total": round(15.6 * GB), "dlui": round(10.2 * GB)},
+        "load": [12.34, 10.11, 19.87],
+        "browsers": {"used": 8, "room": 8},
+    }
+    with serve() as site:
+        page = open_page(browser, site.url, {"width": width, "height": 800})
+        open_tasks(page, worst)
+        places = page.evaluate(PLACES)
+        assert all(place["fits"] for place in places), places
+        page.context.close()
+        assert not page.errors
+
+
+@pytest.mark.parametrize("width", [390, 1280])
+def test_the_machine_stays_put_as_the_tasks_scroll(browser, width):
+    with serve() as site:
+        page = open_page(browser, site.url, {"width": width, "height": 700})
+        open_tasks(page, FIGURES, busy(40))
+        until(page, "() => document.querySelectorAll('#tasks-tree .task-host').length === 40")
+        machine, first = page.evaluate(TOP, "#tasks-machine"), page.evaluate(TOP, ".task-host")
+        body = "document.querySelector('#tasks-modal .modal-body')"
+        page.evaluate(f"() => {{ {body}.scrollTop = 400; }}")
+        until(page, f"() => ({TOP})('.task-host') < {first - 300}")  # (the tasks went up)
+        assert page.evaluate(TOP, "#tasks-machine") == machine
+        page.context.close()
+        assert not page.errors
+
+
+def test_the_machines_colours_and_what_isnt_known(browser):
+    """Amber from 75%, red from 90%; Browsers amber with all of them in use, and a dash with no
+    browser container ("of 0"); dl-ui's share left out while it isn't known, and every figure a
+    dash where the machine can't be read. Asked for while the window is open, never after."""
+    figures = {**FIGURES}
+    asked = []
+
+    def shows(page, gauge: str, **said: object) -> None:
+        tile = f"({TILES})()[{json.dumps(gauge)}]"
+        same = "([k, v]) => JSON.stringify(tile[k]) === JSON.stringify(v)"
+        wanted = json.dumps(said)
+        until(
+            page, f"() => {{ const tile = {tile}; return Object.entries({wanted}).every({same}); }}"
+        )
+
+    with serve() as site:
+        page = open_page(browser, site.url, DESKTOP)
+        page.on("request", lambda request: "/api/machine" in request.url and asked.append(1))
+        open_tasks(page, figures)
+        figures["cpu"] = {"used": 74.9, "dlui": None, "cores": 4}
+        shows(page, "cpu", figure="75%", share="", tone="")  # (74.9: under 75)
+        figures["cpu"] = {"used": 75.0, "dlui": 3.0, "cores": 4}
+        shows(page, "cpu", tone="amber", share="(3%)")
+        figures["cpu"] = {"used": 90.0, "dlui": 3.0, "cores": 1}
+        shows(page, "cpu", tone="red", of="1 core")
+        figures["browsers"] = {"used": 2, "room": 2}
+        shows(page, "browsers", figure="2", of="of 2", tone="amber", bar=[100, 100])
+        figures["browsers"] = {"used": 0, "room": 0}
+        shows(page, "browsers", figure="—", of="of 0", tone="", bar=[0])
+        figures.update(cpu=None, memory=None, load=None)
+        for gauge in ("cpu", "memory", "load"):
+            shows(page, gauge, figure="—", share="", of="", bar=[0])
+        page.keyboard.press("Escape")
+        page.wait_for_selector("#tasks-modal", state="hidden")
+        before = len(asked)
+        page.wait_for_timeout(1500)
+        assert len(asked) == before  # (not while it's closed)
         page.context.close()
         assert not page.errors

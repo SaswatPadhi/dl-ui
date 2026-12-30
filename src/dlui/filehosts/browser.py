@@ -14,11 +14,13 @@ import binascii
 import contextlib
 import json
 import logging
+import math
 import os
 import platform
 import re
 import secrets
 import time
+from collections import deque
 from collections.abc import AsyncIterator, Callable
 from dataclasses import dataclass, field
 from datetime import date
@@ -26,6 +28,7 @@ from pathlib import Path
 from typing import Any
 
 from dlui.filehosts.screen import Box, Screen, Watcher
+from dlui.machine import Usage
 
 log = logging.getLogger(__name__)
 
@@ -34,6 +37,7 @@ CONTROL = "control.sock"
 LINE = 16 << 20  # bytes the container may say at once (a page given up on, with its picture)
 STALE = 35  # days after which its Firefox is behind (a new one comes every two weeks)
 GOODBYE = 20  # seconds a browser may take to go, told to
+FRESH = 5  # seconds for which the container's last usage report counts as current
 _MACHINES = ("x86_64", "AMD64")  # that there's an image for
 
 _LINK = re.compile(r"https?://[!-~]{1,8000}")
@@ -56,6 +60,9 @@ class Browser:
         self.hello: dict[str, Any] | None = None  # what it said first; None: it isn't there
         self.off: str | None = "dl-ui has not started"  # why there can't be one; None: there can
         self.sessions: dict[str, Session] = {}
+        # The last two usage reports of its container (its CPU time and memory), when it was heard
+        self.usage: deque[Usage] = deque(maxlen=2)
+        self._usage_heard = 0.0
         self._server: asyncio.Server | None = None
         self._writer: asyncio.StreamWriter | None = None
         self._turn = asyncio.Lock()  # one container at a time (a second waits for the first to go)
@@ -113,6 +120,36 @@ class Browser:
         """How many browsers at once it has memory for."""
         return 0 if self.problem or not self.hello else self.hello["room"]
 
+    @property
+    def reports_usage(self) -> bool:
+        """Whether its container is connected and reports its CPU time and memory."""
+        return bool(self.hello and self.hello["usage"])
+
+    def ask_usage(self) -> None:
+        """Ask its container for a usage report, if it gives them (``usage`` keeps the answer)."""
+        if self.reports_usage:
+            self.say(do="usage")
+
+    def usage_pair(self) -> tuple[Usage, Usage] | None:
+        """Its container's last two usage reports, if both came recently enough to compare."""
+        if len(self.usage) < 2 or time.monotonic() - self._usage_heard > FRESH:
+            return None
+        return self.usage[0], self.usage[1]
+
+    def _used(self, said: dict[str, Any]) -> None:
+        """A usage report from its container. One that follows a stale one replaces it."""
+        at, cpu, memory = said.get("at"), said.get("cpu"), said.get("memory")
+        if not (isinstance(at, int | float) and math.isfinite(at)):
+            return
+        counts = (cpu, memory)
+        if not all(isinstance(n, int) and not isinstance(n, bool) and n >= 0 for n in counts):
+            return
+        now = time.monotonic()
+        if now - self._usage_heard > FRESH or (self.usage and at <= self.usage[-1].at):
+            self.usage.clear()
+        self.usage.append(Usage(float(at), cpu, memory))
+        self._usage_heard = now
+
     def public(self) -> dict[str, Any]:
         """What Settings says of it."""
         hello = self.hello or {}
@@ -153,10 +190,15 @@ class Browser:
         try:
             while line := await reader.readline():
                 said = json.loads(line)
-                if isinstance(said, dict) and (session := self.sessions.get(str(said.get("run")))):
+                if not isinstance(said, dict):
+                    continue
+                if said.get("say") == "usage":  # (its container's: no run's)
+                    self._used(said)
+                elif session := self.sessions.get(str(said.get("run"))):
                     session.heard(said)
         finally:
             self.hello = self._writer = None
+            self.usage.clear()
             for session in self.sessions.values():
                 session.heard({"say": "ended", "how": "lost"})
             log.info("dl-ui's browser disconnected")
@@ -314,6 +356,7 @@ def _hello(said: Any) -> dict[str, Any]:
         "problem": words(said.get("problem"), 500),
         "watch": said.get("watch") is True,  # it can send a run's screen (Inspect)
         "browse": said.get("browse") is True,  # it can open a profile's own browser
+        "usage": said.get("usage") is True,  # it reports its container's CPU time and memory
     }
 
 

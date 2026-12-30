@@ -231,6 +231,7 @@ What's deleted stays in the trash for 30 days, then it's purged (every hour, dl-
 |---|---|
 | `GET /api/logs` | dl-ui's own log, never a line for a request made to it: from `level` up (`DEBUG`, `INFO`, `WARNING` or `ERROR`; `INFO` by default), the last `limit` lines (up to 5,000; 500 by default), after line `after`, with `text` in them (or naming a job whose title has it) |
 | `GET /api/tasks` | jobs' downloads (under way or in line) and background work, by profile, job (with its `site`) and kind (`download`, `files`, `sizes`, `pictures`, `clips`, `hashing`, `title`); before them, dl-ui's own, as if through a profile, `:server`, and of jobs of its own: the download folder's, `downloads` (its files' `pictures` and `clips` being made, and their `hashing`: clips' frames, checksums); and all files compared with each other (as dl-ui starts, or as Settings' *Duplicates* change), `duplicates` (`comparing`), once that has taken a second |
+| `GET /api/machine` | the machine, for the top of the Tasks window: `cpu` (`used`, percent busy, and `cores`), `memory` (`used` and `total`, in bytes) and `load` (averages over 1, 5 and 15 minutes), all three `null` where the machine can't be read; CPU and memory each with dl-ui's share, `dlui` (its container and its browser's together, `null` until known); and `browsers`: how many of dl-ui's browsers are open (`used`) out of how many its browser's container has room for (`room`, 0 when it isn't running) |
 | `POST /api/tasks/stop` | stop what goes through a profile, `{"profile": "home-ssh"}` (`":server"`: dl-ui's own), or of that, what's from a `site`, or is a job's, `{"job": "…"}` (`"downloads"`: the download folder's): all of it, all of a `kind`, or one `task` of a job's |
 
 A download stopped pauses, keeping what it has, with nothing a pause sets off going through its profile (resume it with `POST /api/jobs/{id}/resume`); stopped with a profile, those in line pause first. Other work stopped is done again when it's needed: a job's files when they're asked for, say. `GET /api/tasks` answers:
@@ -244,6 +245,15 @@ A download stopped pauses, keeping what it has, with nothing a pause sets off go
 ```
 
 A task's `what` is empty where its kind says it all (a title being found, say), its `began` is `null` while it waits its turn, and `waiting` counts those yet to start. One that can't be stopped has `"stops": false`.
+
+`GET /api/machine` answers:
+
+```json
+{"cpu": {"used": 86.4, "dlui": 12.2, "cores": 4},
+ "memory": {"used": 3113851289, "total": 8268218368, "dlui": 1181116006},
+ "load": [2.37, 1.84, 1.12],
+ "browsers": {"used": 1, "room": 2}}
+```
 
 ## Live updates
 

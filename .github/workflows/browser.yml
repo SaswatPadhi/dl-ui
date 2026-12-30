@@ -17,6 +17,7 @@ on:
       - "tests/browser/**"
       - "src/dlui/jail/**"
       - "src/dlui/safefs.py"
+      - "src/dlui/machine.py" # (the container's usage, which it reports)
       - "src/dlui/look.py" # (what dl-ui's own requests say, compared with this Firefox)
       - "scripts/firefox/**"
       - "src/dlui/filehosts/**" # (dl-ui's half, which the tests run it with)

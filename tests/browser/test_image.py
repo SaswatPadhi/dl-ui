@@ -196,6 +196,19 @@ def test_its_screen_is_sent_as_it_changes_while_dl_ui_watches(half, hosts):
     assert ended["how"] == "link", ended.get("why")
 
 
+def test_it_reports_its_containers_usage(half):
+    """As dl-ui asks, for the Tasks window: the CPU time and memory of its own container (its
+    cgroup's), the CPU time growing as it runs."""
+    assert half.hello["usage"] is True
+    half.say(do="usage")
+    first = half.usages.get(timeout=10)
+    time.sleep(1)
+    half.say(do="usage")
+    second = half.usages.get(timeout=10)
+    assert all(isinstance(first[key], int) and first[key] > 0 for key in ("cpu", "memory")), first
+    assert second["at"] - first["at"] >= 1 and second["cpu"] >= first["cpu"], (first, second)
+
+
 def test_a_file_the_recipe_doesnt_know_is_handed_over_as_asked_for(half, hosts):
     recipe = {"pages": SCRIPTED["pages"], "steps": [{"press": "a.btn-free"}]}
     with half.run("https://media.test/surprise", recipe, hosts.port) as run:
