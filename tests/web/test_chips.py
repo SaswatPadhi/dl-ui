@@ -90,13 +90,16 @@ PREPARE = """([i, chip, mode]) => {
   return [rect(saved.hyphen || el), rect(box), marks('.bi'), marks('.times')];
 }"""
 CLEAR = """() => { const { el, box, hyphen } = window.chipSaved;
-  for (const e of [el, box, hyphen]) e?.style.setProperty('color', 'transparent', 'important'); }"""
+  // (an icon too: a profile's has a color of its own)
+  for (const e of [el, box, hyphen]) for (const held of e ? [e, ...e.querySelectorAll('*')] : [])
+    held.style.setProperty('color', 'transparent', 'important'); }"""
 RESTORE = """() => {
   const { el, box, texts, hyphen } = window.chipSaved;
   const now = [hyphen || el, box].map((e) => e.getBoundingClientRect()).map((r) => [r.left, r.top]);
   hyphen?.remove();
   texts.forEach(([n, data]) => { n.data = data; });
-  for (const e of [el, box]) e.style.removeProperty('color');
+  for (const e of [el, box]) for (const held of [e, ...e.querySelectorAll('*')])
+    held.style.removeProperty('color');
   return [el.isConnected, now];
 }"""
 
@@ -119,7 +122,7 @@ def middle_of_box(bare: Image.Image, box: list[float], clip: dict) -> float:
     inside, outside = px[x, (top + bottom) // 2], px[x, max(0, top - S)]
     span = sum(abs(u - v) for u, v in zip(inside, outside, strict=True))
     if span < 30:  # (no edge to see: as laid out)
-        return (top + bottom) / 2
+        return ((box[1] + box[3]) / 2 - clip["y"]) * S
     cover = [
         1 - sum(abs(u - v) for u, v in zip(px[x, y], inside, strict=True)) / span
         for y in range(bare.height)
