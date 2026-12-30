@@ -79,17 +79,13 @@ def normalize_proxy_url(url: str) -> str:
         raise ProxyError("Enter a proxy URL with a scheme, e.g. socks5h://host:1080")
     parts = urlsplit(url)
     scheme = parts.scheme.lower()
-    if scheme == "socks5":
-        raise ProxyError(
-            "socks5:// would look up host names here, around the proxy: use socks5h://, "
-            "which leaves them to the proxy"
-        )
     if scheme not in SCHEMES:
-        raise ProxyError(f"Unsupported scheme {scheme!r}; use one of: {', '.join(SCHEMES)}")
+        *rest, last = (f"{name}://" for name in SCHEMES)
+        raise ProxyError(f"Unsupported scheme {scheme!r}: use {', '.join(rest)} or {last}")
     if parts.path not in ("", "/") or parts.query or parts.fragment:
-        raise ProxyError("A proxy URL can't have a path, query or fragment")
+        raise ProxyError("A proxy URL cannot have a path, query or fragment")
     if not (host := parts.hostname):
-        raise ProxyError("The proxy URL needs a host")
+        raise ProxyError("The proxy URL is missing a host")
     try:
         port = parts.port
     except ValueError:
@@ -130,7 +126,9 @@ def submitted_url(url: str, saved_url: str | None = None) -> str:
         except ValueError:
             return normalize_proxy_url(url)  # it says what's wrong
         if where != (old.scheme.lower(), old.hostname, old.port, unquote(old.username or "")):
-            raise ProxyError("Enter the password again: a saved one only goes to its own proxy")
+            raise ProxyError(
+                "Enter the password again: a saved password is only sent to its original proxy"
+            )
         password = quote(unquote(old.password or ""), safe="")
         url = url.replace(MASK, password, 1)
     return normalize_proxy_url(url)
