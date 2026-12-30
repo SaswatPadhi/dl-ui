@@ -573,6 +573,29 @@ class JobManager:
         ctx = self.commands.on_disk(other)
         return bool(await asyncio.to_thread(tool.leftovers, ctx, undone, other.stats))
 
+    async def taken_files(self, run: Run, items: list[Item]) -> set[str]:
+        """Return the keys of ``items`` that belong to another job of the same tool: files that a
+        job added earlier is to download too, unless it was cancelled, or that another job is
+        downloading now (a later one, if the earlier one's files were not listed, or not chosen, as
+        it started)."""
+        tool, job, keys = run.tool, run.job, {item.key for item in items}
+        assert tool
+        earlier = await self.store.wanted_before(job.id, keys)
+        running = [r for r in self.active.values() if r is not run and r.job.tool == job.tool]
+        urls = {url for _, url in earlier} | {r.job.url for r in running}
+
+        def look() -> set[str]:
+            root = tool.save_root(job.url)
+            return {url for url in urls if root is not None and tool.save_root(url) == root}
+
+        shared = await asyncio.to_thread(look)
+        taken = {key for key, url in earlier if url in shared}
+        for other in running:  # (last: nothing is waited for until the caller has chosen)
+            if other.ctx and other.ctx.selection and other.job.url in shared:
+                both = keys.intersection(item.key for item in other.ctx.selection)
+                taken |= both and both - tool.done_keys(other.ctx)
+        return taken
+
     @contextlib.asynccontextmanager
     async def as_it_is(self, job_id: str) -> AsyncIterator[Run | None]:
         """A job as it is, for what's asked of it: its run (None, if it has none; one ending,

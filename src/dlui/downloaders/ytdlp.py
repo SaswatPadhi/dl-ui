@@ -309,6 +309,9 @@ class YtDlp(Downloader):
     def extracts(self, url: str) -> bool:
         return site_name(url) is not None
 
+    def save_root(self, url: str) -> str:
+        return safe_segment(site_name(url) or host_folder(url))
+
     def plugin_entries(self, config_dir: Path) -> dict[str, Path]:
         return plugin_entries(config_dir.joinpath(*self.plugin_folder))
 
@@ -394,7 +397,7 @@ class YtDlp(Downloader):
             argv += ["--sponsorblock-remove", ",".join(cuts)]
         argv += limit_rate(options["rate_limit"])
 
-        site = safe_segment(site_name(url) or host_folder(url))
+        site = self.save_root(url)
         # Names are cut to fit file systems' 255 bytes, with room for ".f137.mp4.part".
         template = f"{site}/%(uploader,channel|Unknown).100B/%(title).150B [%(id).40B].%(ext)s"
         argv += ["-P", str(ctx.download_dir), "-o", template]
@@ -628,7 +631,7 @@ class YtDlp(Downloader):
         root = ctx.download_dir  # (the folders its record names, in the downloads alone)
         folders = {os.path.dirname(path) for *_, path in _lines(ctx)}
         if not folders:
-            site = root / safe_segment(site_name(ctx.url) or host_folder(ctx.url))
+            site = root / self.save_root(ctx.url)
             with contextlib.suppress(OSError):
                 listed = safefs.listed(site, root) or {}
                 folders = {

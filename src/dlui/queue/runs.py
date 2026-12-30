@@ -69,6 +69,7 @@ KEPT_STATS = ("ranges", "partial", "output", "files_failed", "cursor", "file_end
 # A listed file chosen that a completed job's tool passed by, saying nothing of it: failed too
 NOT_DOWNLOADED = "Not downloaded"
 LINK_TAKEN = "Another download in the queue has this link: remove that one first"
+FILE_TAKEN = "Another download in the queue has this file: remove that one first"
 
 
 def kept_stats(stats: dict[str, Any]) -> dict[str, Any]:
@@ -507,7 +508,7 @@ class Run:
             ctx.cookies = self.commands.cookies(job, ctx.cache_dir)
             if outcome := await self._solved_first():
                 return outcome, returncode
-            ctx.selection = await self._batch(tried)
+            ctx.selection = await self._own_batch(tried)
             if ctx.selection is None:  # (a selection is without them already)
                 ctx.skip = frozenset(_keys(self.slow_out | (self.slow - self.slow_tried)))
             else:
@@ -661,6 +662,19 @@ class Run:
             self.again = False
             self.told_to_stop.clear()
         return self.told_to_stop.is_set()
+
+    async def _own_batch(self, tried: set[int]) -> list[Item] | None:
+        """The files for the tool's next run (``_batch``), but those that another job has
+        (``JobManager.taken_files``): they fail, and are only tried again by hand."""
+        while batch := await self._batch(tried):
+            if not (taken := await self.manager.taken_files(self, batch)):
+                break
+            self.tool.note_all_failed(self.state, self.ctx, taken, FILE_TAKEN)
+            await self._mark()
+            left_out = {item.idx for item in batch if item.key in taken}
+            tried |= left_out
+            self.first -= left_out
+        return batch
 
     async def _batch(self, tried: set[int]) -> list[Item] | None:
         """The files for the tool's next run, in order; None: everything (no listing; or one
@@ -918,9 +932,14 @@ class Run:
 
     def _slow_outcome(self, outcome: Outcome) -> Outcome:
         """How a run ended, a file too slow again aside: failed, it's a file that failed (tried
-        again by itself), unless the job has no other files, then the job failed."""
-        if outcome.ok and self.slow_out and not (self.done or self.tool.done_keys(self.ctx)):
+        again by itself), unless the job has no other files, then the job failed. So does one
+        whose files are all another job's (``_own_batch``), for good."""
+        if not outcome.ok or self.done or self.tool.done_keys(self.ctx):
+            return outcome
+        if self.slow_out:
             return Outcome(ok=False, error=TOO_SLOW)
+        if FILE_TAKEN in self.state.failed_files.values():
+            return Outcome(ok=False, error=FILE_TAKEN, permanent=True)
         return outcome
 
     async def _failed_left(self) -> dict[str, tuple[int, str]]:
@@ -990,9 +1009,8 @@ class Run:
             job.retry_at = until
             job.stats[RETRY_FILES] = True
         elif (  # (by the runs its files failed in, the fewest; else, by its own)
-            left
-            and (wait := retry_in(self.manager.retries, max(min(t for t, _ in left.values()), 1)))
-            is not None
+            (tries := [t for t, why in left.values() if why != FILE_TAKEN])
+            and (wait := retry_in(self.manager.retries, max(min(tries), 1))) is not None
         ) or (
             any(part["why"] in FOR_NOW for part in job.stats.get("left_out", ()))
             and (wait := retry_in(self.manager.retries, job.attempts)) is not None

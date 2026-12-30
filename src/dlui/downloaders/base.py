@@ -693,6 +693,23 @@ class Downloader:
                 found[key] = int(tries), why
         return found
 
+    def save_root(self, url: str) -> str | None:
+        """Return the folder that a link's files go to, for a tool that names a file the same
+        whichever link it comes from: two jobs then share a file if it has the same key in both,
+        and this folder is the same (``JobManager.taken_files``). None if each link has files of
+        its own."""
+        return None
+
+    def note_all_failed(
+        self, state: JobState, ctx: RunContext, keys: Iterable[str], why: str
+    ) -> None:
+        """Record that several files failed for the same reason (see ``note_failed``)."""
+        record = self.failed_keys(ctx)
+        for key in keys:
+            state.failed_files[key] = why
+            record[key] = record.get(key, (0, ""))[0] + 1, why
+        _write_failed(ctx, record)
+
     def note_failed(
         self, state: JobState, ctx: RunContext, key: str, why: str, tried: bool = True
     ) -> None:

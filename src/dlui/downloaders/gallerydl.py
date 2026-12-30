@@ -188,6 +188,9 @@ class GalleryDl(Downloader):
     def knows_site(self, url: str) -> bool:
         return gallerydl_category(url) is not None
 
+    def save_root(self, url: str) -> str:
+        return ""  # (a file's key is its whole path)
+
     def environment(self, ctx: RunContext) -> dict[str, str]:
         """yt-dlp's plugins for the yt-dlp that gallery-dl runs itself (it hands it videos), as
         yt-dlp's own runs have them: its default folder, ``$XDG_CONFIG_HOME/yt-dlp/plugins``.

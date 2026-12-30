@@ -470,6 +470,83 @@ def test_a_cancelled_downloads_files_go_to_the_next(client, settings, file_serve
     assert saved.read_bytes() == make_payload(name, 3_000_000)
 
 
+@pytest.mark.parametrize("tool", ["ytdlp", "gallerydl"])
+def test_a_file_of_two_links_belongs_to_the_download_added_first(
+    client, settings, file_server, tool
+):
+    """Two links that share files, as a video's and its playlist's do. While the first download is
+    in the queue with such a file to get, the later one fails on that file, for good, and gets its
+    others: one that the first has downloaded, and one that it is not to get. With no other file
+    chosen, it fails, and its tool never runs. Once the first is cancelled, a retry gets the
+    file."""
+    config = settings.config_dir / "gallery-dl" / "config.json"
+    config.parent.mkdir(parents=True, exist_ok=True)
+    config.write_text(json.dumps({"extractor": {"generic": {"enabled": True}}}))
+    page = {"ytdlp": "feed.xml?video=1", "gallerydl": "gallery.html?video=2"}[tool]
+    with Socks5Proxy(ports={80: file_server.port}) as proxy:
+        proxy_id, jobs = add_proxy(client, proxy), []
+        for n, chosen in enumerate(([1], [0, 1, 2], [0])):
+            job = queue(client, f"http://{FAKE_HOST}/{page}&n={n}", tool, proxy_id, paused=True)
+            jobs.append(wait_listed(client, job["id"])["id"])
+            client.put(f"/api/jobs/{job['id']}/items", json={"selected": chosen})
+        first, second, third = jobs
+        client.post(f"/api/jobs/{first}/resume")
+        assert wait_job(client, first, timeout=60)["status"] == "completed"
+        client.put(f"/api/jobs/{first}/items", json={"selected": [0, 1]})
+        assert client.get(f"/api/jobs/{first}").json()["status"] == "paused"
+        client.post(f"/api/jobs/{second}/resume")
+        client.post(f"/api/jobs/{third}/resume")
+        done = wait_job(client, second, timeout=60)
+        assert (done["status"], done["error"], done["retry_at"]) == ("failed", None, None)
+        why = "Another download in the queue has this file: remove that one first"
+        items = client.get(f"/api/jobs/{second}/items").json()
+        assert [i["failed"] for i in items] == [why, None, None]
+        assert ([i["done"] for i in items], len(files(settings))) == ([False, True, True], 2)
+        alone = wait_job(client, third)
+        assert (alone["status"], alone["attempts"]) == ("failed", 1)
+        assert (alone["error"], alone["why"]) == (why, "Another download has this file")
+        assert client.get(f"/api/jobs/{third}/items").json()[0]["failed"] == why
+        assert "=== Attempt" not in client.get(f"/api/jobs/{third}/log").text
+
+        client.post(f"/api/jobs/{first}/cancel")
+        client.post(f"/api/jobs/{second}/retry", json={})
+        done = wait_job(client, second, timeout=60)
+        assert (done["status"], done["listing"]["done"]) == ("completed", 3)
+        assert len(files(settings)) == 3
+
+
+def test_a_file_that_a_later_download_is_on_is_left_to_it(client, settings, file_server):
+    """The first one was not to get it as the later one started: chosen now, it fails there, while
+    the later one goes on."""
+    url = file_server.url("/feed.xml?held=1")
+    first, second = (
+        wait_listed(client, queue(client, f"{url}&n={n}", "ytdlp", paused=True)["id"])
+        for n in (1, 2)
+    )
+    client.put(f"/api/jobs/{first['id']}/items", json={"selected": [1]})
+    client.put(f"/api/jobs/{second['id']}/items", json={"selected": [0]})
+    client.post(f"/api/jobs/{second['id']}/resume")
+    received(client, settings, second["id"], 1_000)
+    client.put(f"/api/jobs/{first['id']}/items", json={"selected": [0, 1]})
+    client.post(f"/api/jobs/{first['id']}/resume")
+    done = wait_job(client, first["id"], timeout=60)
+    items = client.get(f"/api/jobs/{first['id']}/items").json()
+    assert (done["status"], done["error"]) == ("failed", None)
+    assert [(i["done"], bool(i["failed"])) for i in items[:2]] == [(False, True), (True, False)]
+    file_server.held.set()
+    assert wait_job(client, second["id"], timeout=60)["status"] == "completed"
+
+
+def test_a_video_with_the_same_id_on_another_site_is_another_file(client, file_server):
+    """It goes to another folder: only a second link to the same video, on its site, fails."""
+    url = file_server.url("/files/same.mp4?size=40000")
+    wait_listed(client, queue(client, url, "ytdlp", paused=True)["id"])
+    elsewhere = queue(client, url.replace("127.0.0.1", "localhost"), "ytdlp")
+    assert wait_job(client, elsewhere["id"], timeout=60)["status"] == "completed"
+    again = wait_job(client, queue(client, f"{url}&again=1", "ytdlp")["id"], timeout=60)
+    assert (again["status"], again["why"]) == ("failed", "Another download has this file")
+
+
 def received(client, settings, job_id: str, size: int = 150_000) -> None:
     """Wait until a running download knows which file it's on, and that has ``size`` bytes on the
     disk. (What yt-dlp says of it can be far behind: it says so twice a second, at most.)"""

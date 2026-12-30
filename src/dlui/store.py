@@ -503,6 +503,19 @@ class Store:
         )
         return {row[0] for row in rows}
 
+    async def wanted_before(self, job_id: str, keys: Collection[str]) -> list[tuple[str, str]]:
+        """Return which files of ``keys`` a job of the same tool that was added earlier is to
+        download too, each with that job's link. Completed and cancelled jobs do not count."""
+        rows = await self.db.fetchall(
+            "SELECT DISTINCT items.key, other.url FROM jobs AS job"
+            " JOIN jobs AS other ON other.tool = job.tool AND other.rowid < job.rowid"
+            " AND other.status NOT IN ('completed', 'cancelled')"
+            " JOIN items ON items.job_id = other.id AND items.selected AND NOT items.done"
+            f" AND items.gone IS NULL AND items.key IN {_EACH} WHERE job.id = ?",
+            (json.dumps(list(keys)), job_id),
+        )
+        return [(row["key"], row["url"]) for row in rows]
+
     async def jobs_using_proxy(self, proxy_id: str) -> int:
         """How many unfinished jobs go through a profile."""
         row = await self.db.fetchone(
