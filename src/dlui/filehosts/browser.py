@@ -38,6 +38,7 @@ LINE = 16 << 20  # bytes the container may say at once (a page given up on, with
 STALE = 35  # days after which its Firefox is behind (a new one comes every two weeks)
 GOODBYE = 20  # seconds a browser may take to go, told to
 FRESH = 5  # seconds for which the container's last usage report counts as current
+READS = 5  # seconds a browser may take to say what its page says at a place
 _MACHINES = ("x86_64", "AMD64")  # that there's an image for
 
 _LINK = re.compile(r"https?://[!-~]{1,8000}")
@@ -119,6 +120,11 @@ class Browser:
     def room(self) -> int:
         """How many browsers at once it has memory for."""
         return 0 if self.problem or not self.hello else self.hello["room"]
+
+    @property
+    def takes(self) -> bool:
+        """Whether it can open a link of a host without a recipe, for the user to do it by hand."""
+        return self.problem is None and bool(self.hello and self.hello["take"])
 
     @property
     def reports_usage(self) -> bool:
@@ -257,6 +263,7 @@ class Session:
     looks: int = 0  # how often it has changed
     screen: Screen | None = None  # its screen, while a page watches it
     typed: list[Box] = field(default_factory=list)  # where its page's text fields are, if stuck
+    asking: asyncio.Future[str | None] | None = None  # what its page says at a place (``read``)
 
     @property
     def watchable(self) -> bool:
@@ -299,6 +306,10 @@ class Session:
             self.captcha = _captcha(message)
             self.looks += 1
             message = {"say": "captcha"}
+        elif message.get("say") == "read":
+            if self.asking and not self.asking.done():
+                self.asking.set_result(words(message.get("text")))
+            return
         elif message.get("say") == "ended":  # (the last thing there is: heard, whatever was)
             self.captcha = None
             self.ended.set()
@@ -338,6 +349,23 @@ class Session:
     def typed_in(self, text: str) -> None:
         self.browser.say(do="type", run=self.name, text=text)
 
+    def open(self, link: str) -> None:
+        """A pop-up that was closed, after all."""
+        self.browser.say(do="open", run=self.name, link=link)
+
+    async def read(self, x: float, y: float) -> str | None:
+        """What its page says at a place on its screen, the sentence; None if there's none, or it
+        doesn't answer."""
+        self.asking = asyncio.get_running_loop().create_future()
+        self.browser.say(do="read", run=self.name, x=x, y=y)
+        with contextlib.suppress(TimeoutError):
+            return await asyncio.wait_for(self.asking, READS)
+        return None
+
+    def over(self, **how: Any) -> None:
+        """How it ends, by dl-ui's own word: heard as the browser's own is, and then it's closed."""
+        self.said.put_nowait({"say": "ended", **how})
+
 
 # --- what it says, as far as it's what it should be ---------------------------------------------
 
@@ -356,6 +384,7 @@ def _hello(said: Any) -> dict[str, Any]:
         "problem": words(said.get("problem"), 500),
         "watch": said.get("watch") is True,  # it can send a run's screen (Inspect)
         "browse": said.get("browse") is True,  # it can open a profile's own browser
+        "take": said.get("take") is True,  # it can open a link without a recipe
         "usage": said.get("usage") is True,  # it reports its container's CPU time and memory
     }
 

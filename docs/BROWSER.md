@@ -46,6 +46,16 @@ How to go about a host: dl-ui's plugins for them, `/config/file-host/plugins/<ho
   - `on`: only at these addresses. `name`: what it's called in `pressed`, and where it fails.
 - **`captcha`**: Cloudflare's, hCaptcha's and Google's are found by themselves, on any page, and nothing's pressed until one is answered (nor before it has come, where the page has its place). `box`: another kind's, with its own button in it; what the selector names is shown, all of it together. A button alone will do, on a host that wants a person's own press. `within`: how many seconds an answer is good for; then the browser is closed, before anything is sent. `typing`: `true` for one that's typed into in another site's frame, which can't be seen from the page (a field of the page's own is found by itself).
 
+## By hand
+
+A host without a recipe has none of its pages gone through by itself. Take over its download, and get to the file as you would in any browser: dl-ui learns a recipe from what you did. It's to be reviewed first (**Review recipe**, on the download's card): each line says where it's from, and nothing is used before you merge it.
+
+- **What it learns:** which links are the host's, from the one you added; where the file came from; each button that led to it, and none that did nothing; countdowns; a captcha of the host's own, and what closes a box that covers the page. What it can't know from one download, it leaves out: how long the host wants between two (`between`), say.
+- **Ads:** another site's page that would open in a new tab is closed before it loads. The window's menu (⋮) lists those, and opens one after all.
+- **A page that says no:** the menu has what it can mean (a download limit, a removed file, premium alone). Choose that, then tap the sentence that says so: the download goes by it, and it's in the recipe.
+- **A recipe that got stuck** is learned from in the same way, as you take over: it only gets lines added.
+- **The recording** is a HAR, as a browser's own developer tools save it, for you to look at or to mend a recipe by. The cookies' values, your address and what you typed aren't in it. It's kept with the download, till its recipe is merged or ignored.
+
 ## Communication protocol
 
 <details>

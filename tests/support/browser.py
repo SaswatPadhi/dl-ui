@@ -26,6 +26,7 @@ HELLO = {
     "problem": None,
     "watch": True,
     "browse": True,
+    "take": True,
 }
 # The headers that Firefox has ready for a file, but the host's
 HEADERS = [

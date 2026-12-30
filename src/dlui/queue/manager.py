@@ -49,6 +49,7 @@ from dlui.queue.liveness import Liveness
 from dlui.queue.partials import Partials
 from dlui.queue.pictures import Pictures
 from dlui.queue.quotas import Quotas
+from dlui.queue.recipes import Recipes
 from dlui.queue.runs import Run, kept_stats
 from dlui.queue.solving import Solving
 from dlui.queue.sorting import Order
@@ -116,6 +117,7 @@ class JobManager:
         self.insides = Insides(self)  # what's in archives not downloaded
         self.listings = Listings(self)
         self.solving = Solving(self)
+        self.recipes = Recipes(self)
         self.browsing = Browsing(self)  # a proxy profile's own browser
         self.live = Liveness(self)  # whether each profile works now
         self.titles = Titles(self)
@@ -172,6 +174,7 @@ class JobManager:
         self.registry.preference = Preference.loaded(*kept)
         self.anonymous_volumes = await asyncio.to_thread(storage.anonymous_volumes, self.settings)
         await self.pictures.relay.start()
+        await self.recipes.start()
         await self.solving.start()
         await self._set_owners()
         await self.dispatcher.start()
@@ -411,6 +414,7 @@ class JobManager:
         else:  # (its tool gone: which of them are secret isn't known, so none is shown)
             data["options"] = {key: MASK if value else value for key, value in job.options.items()}
         data["solve"] = self.solving.shown(job)  # its captcha: whose turn, how far (None: none)
+        data["recipe"] = job.id in self.recipes.sites  # one learned from it, to be looked through
         return data
 
     def publish(self, job: Job) -> None:
@@ -946,6 +950,7 @@ class JobManager:
         self.files.on_change(job_id)  # (no longer watched)
         self.bus.publish("job_removed", {"id": job_id})
         self.solving.removed(job_id)
+        self.recipes.removed(job_id)
         self.tasks.removed(job_id)
         self.copies.removed(job_id)
         self.idle.forget(job_id)

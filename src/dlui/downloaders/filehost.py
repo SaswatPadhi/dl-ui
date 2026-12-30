@@ -29,6 +29,7 @@ from dlui.downloaders.base import (
     RunContext,
     fit_name,
     host_folder,
+    is_web_url,
 )
 from dlui.downloaders.curl import Curl, OneFile
 from dlui.downloaders.matchers import same_key
@@ -36,7 +37,7 @@ from dlui.downloaders.options import OptionSpec
 from dlui.downloaders.rates import kept_rate
 from dlui.errors import UserError
 from dlui.filehosts.browser import Browser
-from dlui.filehosts.hosts import KNOWN, PLUGINS
+from dlui.filehosts.hosts import KNOWN, PLUGINS, Host
 from dlui.jail.sandbox import Secret
 
 _RUN = Path(__file__).with_name("filehost_run.py")
@@ -87,7 +88,7 @@ class FileHost(OneFile):
         return 120 if KNOWN.of(url) else 0
 
     def refuses(self, url: str) -> str | None:
-        if not KNOWN.of(url):
+        if not KNOWN.of(url) and not (self.browser and self.browser.takes and is_web_url(url)):
             return "No plugin for this host"
         off = self.browser and self.browser.off
         return f"{off} (README: File hosts)" if off else None
@@ -97,8 +98,8 @@ class FileHost(OneFile):
         return host.name if host else None
 
     def initial_title(self, url: str, options: dict[str, Any]) -> str | None:
-        host = KNOWN.of(url)
-        return options.get("filename") or (host.file_name(url) if host else None)
+        host = KNOWN.of(url) or Host.unknown(url)
+        return options.get("filename") or host.file_name(url)
 
     def named(self, path: str, url: str, item: Item | None = None) -> str:
         """Its ``<name>.<tag>.part``'s name, once it's whole: ``<name>``."""

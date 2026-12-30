@@ -455,17 +455,20 @@ def test_closed_before_its_begun_or_once_its_answered(client, settings, file_ser
         assert len(browser.seen) == seen + 2
 
 
-def test_a_plugin_that_goes_and_comes_back(client, settings, monkeypatch, add):
-    """Without it, its downloads say so; with it, they go on."""
+@pytest.mark.parametrize("take", [True, False])
+def test_a_plugin_that_goes_and_comes_back(client, settings, monkeypatch, add, take):
+    """Without it, its downloads can be done by hand, or say so if the browser is too old for that;
+    with it, they go on."""
     monkeypatch.setattr("dlui.queue.solving.LOOK", 0.1)
-    with StandIn(settings.browser_dir, ends("late")):
+    with StandIn(settings.browser_dir, ends("late"), take=take):
         state(client, job := add("a"), "ready")
         plugin = settings.config_dir / PLUGINS / "stand.json"
         text = plugin.read_text()
         plugin.write_text("{")
         client.post(f"/api/jobs/{job['id']}/pause")
         client.post(f"/api/jobs/{job['id']}/resume")
-        assert "No plugin" in state(client, job, "off")["solve"]["why"]
+        said = state(client, job, "take" if take else "off")["solve"]
+        assert said["by_hand"] and said.get("why") == (None if take else "No plugin for this host")
         filehost = {tool["id"]: tool for tool in client.get("/api/tools").json()}["filehost"]
         assert (filehost["plugins"], filehost["loaded_plugins"]) == (["stand"], [])
         plugin.write_text(text)

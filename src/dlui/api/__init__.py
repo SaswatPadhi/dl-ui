@@ -12,11 +12,15 @@ from dlui.api import (
     jobs,
     plugins,
     proxies,
+    recipes,
     settings,
     system,
     trash,
 )
 
 router = APIRouter(prefix="/api")
-for part in (system, captchas, jobs, items, dupes, files, trash, proxies, settings, plugins, auth):
+for part in (
+    *(system, captchas, recipes, jobs, items, dupes, files, trash, proxies, settings, plugins),
+    auth,
+):
     router.include_router(part.router)

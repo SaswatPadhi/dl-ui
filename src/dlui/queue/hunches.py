@@ -1,6 +1,7 @@
 """Links that Auto gave a tool that they may not be for: on a hunch (curl, for one that may be a
 file; open-dir, for one that may be a folder of an open directory), their site asked what they are,
-or as the best that knows their site, which may find nothing there. Another takes those over."""
+or as the best that knows their site, which may find nothing there. Another takes those over; the
+last of all is the user, by hand (``by_hand``)."""
 
 from __future__ import annotations
 
@@ -13,9 +14,10 @@ from typing import TYPE_CHECKING, Any
 
 from dlui.downloaders import AUTO, Downloader, Item
 from dlui.downloaders.base import Unsuited
+from dlui.downloaders.filehost import FileHost
 from dlui.errors import JobError, UserError
 from dlui.queue.commands import Logged
-from dlui.reasons import ITS_OWN, known
+from dlui.reasons import BY_HAND, ITS_OWN, known
 from dlui.store import PAUSED, QUEUED, Job
 
 if TYPE_CHECKING:
@@ -102,6 +104,27 @@ class Hunches:
             return None
         to = await asyncio.to_thread(self.registry.for_page, job.url, downloader)
         return await self.fall_back(job.id, downloader, why, to=to) if to else None
+
+    async def by_hand(self, job: Job, downloader: Downloader, why: str) -> Downloader | None:
+        """A link that Auto's picks couldn't download, of a site that no tool knows: it may be a
+        file host's, whose file the user may get by hand, in dl-ui's browser. Its tool takes the
+        link over then, and is returned: nothing's opened till the user says so (``Solving``).
+        None if there's no such browser, or ``why`` says that it's no page to be opened (its site
+        doesn't answer, say, or no longer has it)."""
+        if job.requested_tool != AUTO or downloader.id == FileHost.id or known(why) not in BY_HAND:
+            return None
+        if not self.manager.solving.browser.takes or job.files or (job.listing or {}).get("total"):
+            return None
+
+        def strange() -> bool:
+            if self.registry.preference.exception(job.url):  # (the user's word: that tool's)
+                return False
+            return not any(tool.knows_site(job.url) for tool in self.registry.all())
+
+        if not await asyncio.to_thread(strange):
+            return None
+        to = {"tool": FileHost.id, "options": None}
+        return await self.fall_back(job.id, downloader, why, to=to)
 
     async def not_listed(
         self, job_id: str, downloader: Downloader, why: Exception, held: list[Logged]

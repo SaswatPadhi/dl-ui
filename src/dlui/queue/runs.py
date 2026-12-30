@@ -272,6 +272,8 @@ class Run:
         manager.publish_queue()
         try:
             outcome, returncode = await self._get()
+            if not outcome.ok and await self._by_hand(outcome.error or ""):
+                outcome = Outcome(ok=False, again=True)
             # Till how it ended is saved, it's still running, as far as anything asked of its job
             # goes (a cancel, a pause, its removal: they wait for it, JobManager._settled)
             self.finishing = True
@@ -567,6 +569,16 @@ class Run:
         """Whether another tool took over its link, a file's by its name that led to a web page
         (``Hunches.page_instead``): what its own noted of the file that wasn't is forgotten."""
         other = await self.manager.hunches.page_instead(self.job, self.tool, why)
+        return await self._handed_over(other, why)
+
+    async def _by_hand(self, why: str) -> bool:
+        """Whether its link is the user's to download by hand (``Hunches.by_hand``)."""
+        if self.tool is None or self.told_to_stop.is_set():
+            return False
+        other = await self.manager.hunches.by_hand(self.job, self.tool, why)
+        return await self._handed_over(other, why)
+
+    async def _handed_over(self, other: Downloader | None, why: str) -> bool:
         if other is None:
             return False
         note = f"{why}: handing over to {other.name}"

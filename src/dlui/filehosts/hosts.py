@@ -15,7 +15,9 @@ from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
-from urllib.parse import unquote
+from urllib.parse import unquote, urlsplit
+
+from dlui.domains import domain_of
 
 log = logging.getLogger(__name__)
 
@@ -24,6 +26,10 @@ PLUGINS = Path("file-host", "plugins")  # in /config
 OURS = ("name", "links", "between", "alone", "no_resume", "like", "notes")
 LONGEST = 7 * 86400  # seconds between two downloads
 BIGGEST = 1 << 20  # bytes of a recipe
+# A link that ends as a file's name does (not as a page's), with ".html" after it or not
+_NAMED = re.compile(
+    r"/(?P<name>[^/?#]+?\.(?!html?\b|php|aspx?\b)\w{2,5})(\.html?)?/?([?#]|$)", re.I
+)
 
 
 class NotOne(ValueError):
@@ -43,7 +49,14 @@ class Host:
     between: float  # seconds from one free download's start to the next's, through an address
     alone: bool  # it mostly asks for nothing that's seen: its downloads start by themselves
     no_resume: bool  # it never sends part of a file, so a stopped download starts over
-    recipe: dict[str, Any]  # the browser's
+    recipe: dict[str, Any] | None  # the browser's (None: there's none, the user does it by hand)
+
+    @classmethod
+    def unknown(cls, url: str) -> Host:
+        """The host of a link that no recipe is for, by its domain. What ends as a file's name does
+        is taken for its file's."""
+        site = domain_of(urlsplit(url).hostname or "")
+        return cls(site, site, _NAMED, 0, alone=False, no_resume=False, recipe=None)
 
     @classmethod
     def made(cls, id_: str, given: dict[str, Any]) -> Host:

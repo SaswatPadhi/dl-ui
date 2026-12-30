@@ -10,6 +10,10 @@ a browser gets as far as the request for the file (``lead``), and the run goes o
 A host may mostly ask for nothing that's seen (its plugin's ``alone``): its downloads start by
 themselves then, in the queue's order, as any other's. A captcha that comes all the same waits for
 the user for a while; and one left unanswered has the next wait for them too, till one's solved.
+
+A host without a recipe has its downloads done by hand: none is in line there, and nothing's opened
+till the user takes one over. What they do is recorded, and a recipe learned from it
+(``queue.recipes``), as it is where a recipe got stuck and they took over.
 """
 
 from __future__ import annotations
@@ -26,14 +30,18 @@ from collections.abc import Callable, Collection, Iterator, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import TYPE_CHECKING, Any, TextIO
+from urllib.parse import urlsplit
 
 from dlui import safefs
+from dlui.domains import domain_of
 from dlui.downloaders import Outcome
 from dlui.downloaders.filehost import FileHost
 from dlui.downloaders.matchers import same_key
 from dlui.errors import JobError
 from dlui.filehosts.browser import Browser, Captcha, Session, boxes, link, new_name, number, words
 from dlui.filehosts.hosts import KNOWN, Host
+from dlui.filehosts.learning import Step, meaning, seconds
+from dlui.filehosts.recording import Ad, Recording
 from dlui.filehosts.relay import way_out
 from dlui.proxies import DIRECT_ID, cache_key, check_proxy, redact
 from dlui.reasons import short
@@ -51,7 +59,9 @@ ALONE = 180.0  # seconds a captcha waits for the user, where its download starte
 LOOK = 30.0  # seconds between two looks for the plugin a download lacks
 MOST_POINTS = 400  # of a finger's way, at once
 PAUSE = 0.25  # seconds between two of them, at most
+BY_HAND = 300.0  # seconds a browser without a recipe waits for the user, where "stuck" is Off
 NO_PLUGIN = "No plugin for this host"
+READY = ("ready", "take")  # a job's states that a browser can be opened in (``solve``)
 AGAIN = Outcome(ok=False, again=True)  # back in line, for its turn again: no failed try
 # In a job's folder: the page a browser gave up on, for its recipe to be mended by
 PAGE = {"said": "page.json", "source": "page.html", "picture": "page.png"}
@@ -66,7 +76,7 @@ class Going:
     host: Host
     out: TextIO  # its job's log
     phase: str = "opening"  # then "countdown", "captcha" and "sent", as its host's pages go; or
-    # "stuck": its recipe is, and it waits for the user to take it over
+    # "stuck": its recipe is, or there's none, and it waits for the user to take it over
     until: float | None = None  # when the countdown ends, it's too late to answer, or it closes
     lasts: float | None = None  # how long that is in all
     session: Session | None = None
@@ -80,6 +90,11 @@ class Going:
     stuck: dict[str, Any] | None = None  # its browser's word of it: how it failed, but for the user
     holds: float = 0.0  # seconds it waits for them then, from each thing they do in it
     told: float = 0.0  # when that wait ends, as its card was told last
+    recording: Recording | None = None  # what's done in it, once it's theirs
+    popups: dict[str, tuple[str, int]] = field(default_factory=dict)  # those closed, by their
+    # domains: the last one's link, and how many
+    said: list[Step] = field(default_factory=list)  # what they said that its pages mean
+    address: str | None = None  # its exit's
 
     def held(self) -> float | None:
         """Seconds it waits for the user still, while it's stuck (0: no longer); else None."""
@@ -122,6 +137,10 @@ class Going:
         said = {"state": "going", "phase": self.phase, "left": left, "of": self.lasts}
         said |= {"solved": self.solved, "alone": self.alone}
         said["watch"] = bool(self.session and self.session.watchable)  # (Inspect)
+        if self.host.recipe is None:
+            said["by_hand"] = True
+        if self.stuck is not None:
+            said["popups"] = [[site, times] for site, (_, times) in self.popups.items()]
         if (captcha := self.captcha) and self.session:
             said |= {"width": captcha.width, "height": captcha.height, "typing": captcha.typing}
             said["picture"] = self.session.looks
@@ -247,6 +266,10 @@ class Solving:
         """The queue's held: none of those told begins (``_look``)."""
         self._due.set()
 
+    def look_again(self) -> None:
+        """A plugin's there now, or another: the lines go by it at once."""
+        self._due.set()
+
     def _browser_changed(self) -> None:
         if self.browser.problem:  # (the user isn't left with those it can't open)
             self._told.clear()
@@ -261,7 +284,7 @@ class Solving:
             waits = [*self._until.values(), *self._again]
             ends = [datetime.fromisoformat(until).timestamp() for until in waits]
             soonest = min((max(0.0, end - time.time()) for end in ends), default=None)
-            if any(said and said.get("why") == NO_PLUGIN for said in self._shown.values()):
+            if any(said and said.get("by_hand") for said in self._shown.values()):
                 soonest = LOOK if soonest is None else min(soonest, LOOK)  # (one may be put there)
             with contextlib.suppress(TimeoutError):
                 await asyncio.wait_for(self._due.wait(), soonest and soonest + 0.1)
@@ -313,7 +336,9 @@ class Solving:
         told, alone, again = set(), set(), []
         for job, host in waiting:
             if host is None:
-                shown[job.id] = {"state": "off", "why": NO_PLUGIN}
+                shown[job.id] = said = self._without_recipe(job, held)
+                if said["state"] == "told":
+                    told.add(job.id)
                 continue
             line = (host.id, job.proxy_id)
             by_itself = host.alone and line not in self._asked and not self.browser.problem
@@ -351,6 +376,19 @@ class Solving:
                 with contextlib.suppress(JobError):  # (as it is by now: paused, say, or removed)
                     self.manager.publish(await self.manager.get_job(job.id))
 
+    def _without_recipe(self, job: Job, held: bool) -> dict[str, Any]:
+        """What's said of a job that waits, whose host has no recipe: that the user can take it
+        over (``take``), but for how long its host is to be left alone, as they said it says."""
+        host = Host.unknown(job.url)
+        said = {"state": "take", "host": host.name, "by_hand": True}
+        if not self.browser.takes:
+            return said | {"state": "off", "why": NO_PLUGIN}
+        if until := self._until.get((host.id, job.proxy_id)):
+            return said | {"state": "wait", "until": until}
+        if job.id in self._told and not held:
+            return said | {"state": "told"}
+        return said | ({"why": why} if (why := self._why.get(job.id)) else {})
+
     def shown(self, job: Job) -> dict[str, Any] | None:
         """What a job's card says of its captcha; None once there's nothing to say: its file
         comes, or it isn't in line."""
@@ -358,12 +396,14 @@ class Solving:
             return None
         if job.status == RUNNING and (going := self._going.get(job.id)):
             return {"host": going.host.name, **going.shown()}
-        name = self.tools[job.tool].site(job.url)
+        host = KNOWN.of(job.url) or Host.unknown(job.url)
+        said = {"host": host.name, **({} if host.recipe else {"by_hand": True})}
         if job.status == RUNNING:
             opening = job.id in self._begun
-            return {"state": "going", "host": name, "phase": "opening"} if opening else None
+            return {"state": "going", **said, "phase": "opening"} if opening else None
         if job.status == QUEUED:  # (just back in line: its place there is known in a moment)
-            return self._shown.get(job.id, {"state": "line", "host": name, "place": None})
+            state = "line" if host.recipe else "take"
+            return self._shown.get(job.id, {"state": state, **said, "place": None})
         return None
 
     # --- a host's wait ----------------------------------------------------------------------------
@@ -383,8 +423,10 @@ class Solving:
     async def forget_wait(self, job: Job) -> None:
         """A job is to go next: its host isn't waited for any longer (its address changed, say; if
         it hasn't, the host says so again)."""
-        host = KNOWN.of(job.url) if job.tool in self.tools else None
-        if host and self._until.pop((host.id, job.proxy_id), None):
+        if job.tool not in self.tools:
+            return
+        host = KNOWN.of(job.url) or Host.unknown(job.url)
+        if self._until.pop((host.id, job.proxy_id), None):
             await self._save_waits()
 
     async def forget_profile(self, profile: str) -> None:
@@ -404,7 +446,7 @@ class Solving:
             await self._look()
             self._can_solve()  # (still)
             ids = list(dict.fromkeys(ids))
-            ready = [i for i in ids if (self._shown.get(i) or {}).get("state") == "ready"]
+            ready = [i for i in ids if (self._shown.get(i) or {}).get("state") in READY]
             there = {*self._told, *self._begun} & {*ids}
             for job_id in there & {*self._going}:
                 self._come_to(job_id)
@@ -505,9 +547,9 @@ class Solving:
     async def hand(self, job_id: str, did: Sequence[tuple[Any, ...]]) -> None:
         """The user's hand on a stuck browser's screen (Take over), as it came (``played``). Its
         wait for them starts over."""
-        going = self._going.get(job_id)
-        if not going or not going.session or not going.held():
-            raise JobError("The browser is not waiting for you", 409)
+        going = self._theirs(job_id)
+        if going.recording:
+            going.recording.hand(did)
         alone = going.alone
         going.take()
         going.at("stuck", going.holds)
@@ -517,6 +559,34 @@ class Solving:
             self.manager.publish(job.job)
         async with going.hand:
             await played(did, lambda: going.session)
+
+    def _theirs(self, job_id: str) -> Going:
+        """A job's browser that waits for the user to take it over; a JobError if it doesn't."""
+        going = self._going.get(job_id)
+        if not going or not going.session or not going.held():
+            raise JobError("The browser is not waiting for you", 409)
+        return going
+
+    def popup(self, job_id: str, site: str) -> None:
+        """A site's pop-up that was closed in it, opened after all: the last one of its."""
+        going = self._theirs(job_id)
+        if site not in going.popups or not going.session:
+            raise JobError("No closed pop-up from this site", 404)
+        going.session.open(going.popups[site][0])
+
+    async def means(self, job_id: str, kind: str, x: float, y: float) -> None:
+        """What the page there means, in the user's word (``learning.MEANINGS``): there's no file,
+        for now or for good. The sentence at that place on its screen says so, and does the next
+        time (it goes into the host's recipe)."""
+        going = self._theirs(job_id)
+        text = await going.session.read(x, y) if going.session else None
+        if text is None:
+            raise JobError("No text there: tap the sentence itself", 422)
+        if not going.session:  # (gone meanwhile)
+            return
+        step = meaning(kind, text)
+        going.said.append(step)
+        going.session.over(how=kind, text=text, seconds=seconds(step.does[kind], text))
 
     # --- a run's browser --------------------------------------------------------------------------
 
@@ -539,7 +609,9 @@ class Solving:
                 return AGAIN
             self._begun.add(job.id)
         if host is None:
-            return Outcome(ok=False, error=NO_PLUGIN, permanent=True)
+            if not self.browser.takes:
+                return Outcome(ok=False, error=NO_PLUGIN, permanent=True)
+            host = Host.unknown(job.url)
         try:
             with self._logged(run, host, alone) as going:
                 ended = await self._browse(run, going)
@@ -572,6 +644,7 @@ class Solving:
         log_path = self.settings.logs_dir / f"{run.job.id}.log"
         with log_path.open("a", encoding="utf-8", buffering=1) as out:  # (each line as it comes)
             what = "Host pages (automatic)" if alone else "Solving the captcha"
+            what = what if host.recipe else "Host pages (by hand)"
             out.write(f"\n=== {what} · {now()} · {host.name} · Via {via}\n")
             going = self._going[run.job.id] = Going(host, out, alone=alone, solved=alone)
             try:
@@ -612,7 +685,8 @@ class Solving:
         if any(task.done() for task in told):
             return {"how": "stopped"}
         exit_ = looking.result()
-        known = [exit_.get("ip"), exit_.get("timezone")]
+        going.address = exit_.get("ip")
+        known = [going.address, exit_.get("timezone")]
         going.say(f"from {', '.join(filter(None, known)) or 'an unknown address'}")
         name = new_name()
         what = f"job {run.job.id}'s browser"
@@ -664,6 +738,8 @@ class Solving:
                         return {"how": "stopped"}
                     elif going.stuck is not None and going.held() == 0:
                         going.say("nobody took over in time")
+                        if not going.host.recipe:  # (it may be taken over again)
+                            return {"how": "stopped"}
                         kept = ("why", "page", "picture", "html")
                         return {"how": "failed", **{key: going.stuck.get(key) for key in kept}}
             finally:
@@ -676,6 +752,8 @@ class Solving:
         if what == "opened":
             firefox = (self.browser.hello or {}).get("firefox")
             going.say(f"opened in Firefox {firefox}")
+            if not going.host.recipe:
+                self._hand_over(run, going, {}, "no recipe")
         elif what == "title" and not run.job.title:  # (for now: its page may have it cut short)
             run.show(run.state.stats.get("stage"), words(said.get("text"), 300))
         elif what == "pressed":
@@ -702,15 +780,29 @@ class Solving:
                 going.say("captcha solved or gone")
                 self._show(run, going, "sent")
         elif what == "stuck":  # (its recipe is: the user's to take it over, if they come)
-            going.stuck, going.holds = said, FileHost.waits(run.job.options)
-            going.stay()
-            waits = (
-                f"; waiting {going.holds / 60:.0f} min for you to take over" if going.holds else ""
-            )
-            going.say(f"stuck: {words(said.get('why')) or '?'}{waits}")
-            self._show(run, going, "stuck", going.holds)
+            self._hand_over(run, going, said, f"stuck: {words(said.get('why')) or '?'}")
+        elif what == "seen" and going.recording:
+            if isinstance(event := going.recording.add(said.get("seen")), Ad):
+                site = domain_of(urlsplit(event.url).hostname or "")
+                times = going.popups.get(site, ("", 0))[1]
+                going.popups[site] = (event.url, times + 1)
+                self.manager.publish(run.job)
         elif what == "fields" and going.session:
             going.session.type_at(boxes(said.get("boxes")))
+
+    def _hand_over(self, run: Run, going: Going, said: dict[str, Any], why: str) -> None:
+        """A browser is the user's from now on, to be taken over for a while: its recipe is stuck
+        (``said``: how), or there's none. What they do in it is recorded."""
+        going.stuck, going.holds = said, FileHost.waits(run.job.options)
+        if not going.host.recipe:
+            going.holds = going.holds or BY_HAND
+        page, html = said.get("page"), said.get("html")
+        page = page if isinstance(page, dict) else None
+        going.recording = Recording(run.job.url, page, html if isinstance(html, str) else "")
+        going.stay()
+        waits = f"; waiting {going.holds / 60:.0f} min for you to take over" if going.holds else ""
+        going.say(f"{why}{waits}")
+        self._show(run, going, "stuck", going.holds)
 
     @staticmethod
     def _show(run: Run, going: Going, phase: str, seconds: float | None = None) -> None:
@@ -719,7 +811,7 @@ class Solving:
             "countdown": "Countdown",
             "captcha": "Captcha needed",
             "sent": "Waiting for site",
-            "stuck": "Recipe failed",
+            "stuck": "Recipe failed" if going.host.recipe else "No recipe",
         }
         going.at(phase, seconds)
         run.show(stages[phase])
@@ -733,10 +825,13 @@ class Solving:
         assert ctx and tool
         if run.told_to_stop.is_set():  # (how it ends is the run's to say)
             return Outcome(ok=False, again=True), "Stopped by dl-ui"
+        found = link(ended.get("link")) if how == "link" else None
+        if going.recording and (found or going.said) and await self._learned(run.job, going, found):
+            going.say("a recipe to review was learned")
         if how == "link" or (how == "limit" and not going.asking):
             self._asked.discard((host.id, profile))  # (it goes on without the user again)
         if how == "link":
-            if (found := link(ended.get("link"))) is None:
+            if found is None:
                 return self._failed("the browser handed over what isn't a link to a file"), None
             curl = (self.browser.hello or {}).get("curl") or {"impersonate": "", "curves": ""}
             await asyncio.to_thread(FileHost.keep_link, ctx, found, curl)
@@ -772,6 +867,14 @@ class Solving:
         if kept := await asyncio.to_thread(self._keep_page, run.job, going, ended, why):
             run.state.update(page=True)
         return self._failed(why), "the last page was saved" if kept else None
+
+    async def _learned(self, job: Job, going: Going, found: dict[str, Any] | None) -> bool:
+        """Whether what the user did in a job's browser, up to its file or to what they said that a
+        page means, has a recipe come of it, or more of their host's."""
+        assert going.recording
+        file, firefox = found and found["url"], (self.browser.hello or {}).get("firefox", "")
+        recipes = self.manager.recipes
+        return await recipes.learned(job, going.recording, file, going.said, firefox, going.address)
 
     @staticmethod
     def _failed(why: str) -> Outcome:

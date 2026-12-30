@@ -166,7 +166,7 @@ def _text(data: bytes) -> str:
         raise HTTPException(422, "Read-only: not a UTF-8 text file") from None
 
 
-def _write(folder: Path, path: str, text: str) -> None:
+def write(folder: Path, path: str, text: str) -> None:
     """Write ``text`` to a plugin file atomically: to a temporary file next to it, then renamed
     over it, so a tool that loads it reads either the old or the new version. Missing folders are
     created. Neither the file nor any folder on its path may be a symlink."""
@@ -288,7 +288,7 @@ async def write_plugin(tool_id: str, path: str, body: PluginIn, svc: Svc) -> dic
         await asyncio.to_thread(_checked, LANGUAGES[kind], body.text)
     except _Invalid as exc:
         raise HTTPException(422, str(exc)) from None
-    await asyncio.to_thread(_write, _folder(svc, tool), path, body.text)
+    await asyncio.to_thread(write, _folder(svc, tool), path, body.text)
     await publish_tools(svc)
     return await asyncio.to_thread(_listed, svc, tool)
 

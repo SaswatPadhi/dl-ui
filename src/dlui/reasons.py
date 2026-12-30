@@ -149,6 +149,12 @@ FOR_NOW = frozenset(
 ITS_OWN = frozenset(
     {"Nothing to download", "Unsupported link", "Can't read page", "Can't list files"}
 )
+# Those that a link of a site that no tool knows may have as it's a file host's, whose file the user
+# may get by hand (``queue.hunches``): a page, or one that lets only a browser in
+BY_HAND = ITS_OWN | {
+    *("Web page, not a file", "Not an open directory", "Can't read listing"),
+    *("Access denied", "Blocked by site", "Captcha required"),
+}
 # Which part of the tool says so, of which video ("[youtube] dQw4w9WgXcQ: "), or as it did what; and
 # of an error that no row has words for, its kind ("HttpError: "), its links, and what to tell the
 # tool

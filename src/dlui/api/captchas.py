@@ -1,6 +1,6 @@
 """File hosts' captchas: solved by the user, on a picture of each; a browser's screen, as it
-changes (Inspect), and the user's hand on it as they take a stuck one over; and the page a browser
-gave up on."""
+changes (Inspect), and the user's hand on it as they take one over (its recipe is stuck, or there's
+none); and the page a browser gave up on."""
 
 from __future__ import annotations
 
@@ -8,7 +8,7 @@ import asyncio
 import io
 import zipfile
 from collections.abc import AsyncGenerator
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, HTTPException, Query, Response
 from fastapi.responses import StreamingResponse
@@ -70,6 +70,18 @@ class Doing(BaseModel):
         if self.key is not None:
             return ("key", self.key, self.ctrl, self.shift)
         return ("text", self.text)
+
+
+class Popup(BaseModel):
+    site: str = Field(min_length=1, max_length=253)  # its domain
+
+
+class Meaning(BaseModel):
+    """What a page means, and where on the browser's screen the sentence is that says so."""
+
+    means: Literal["limit", "gone", "refused"]
+    x: At
+    y: At
 
 
 class Hand(BaseModel):
@@ -157,6 +169,21 @@ async def hand(job_id: str, body: Hand, svc: Svc) -> None:
     """The user's hand on a stuck browser's screen, as they take it over (``solve.phase``:
     ``stuck``): its wait for them starts over."""
     await svc.manager.solving.hand(job_id, [one.done() for one in body.did])
+
+
+@router.post("/jobs/{job_id}/screen/popup", status_code=204)
+async def popup(job_id: str, body: Popup, svc: Svc) -> None:
+    """Open the last pop-up of a site's that was closed in a browser that's taken over
+    (``solve.popups``). The site's others are let through from then on."""
+    svc.manager.solving.popup(job_id, body.site)
+
+
+@router.post("/jobs/{job_id}/screen/meaning", status_code=204)
+async def meaning(job_id: str, body: Meaning, svc: Svc) -> None:
+    """What the page there means: that there's no file, for now (``limit``: for as long as the
+    sentence at that place says) or for good (``gone``; ``refused``: for those who pay alone). The
+    download goes by it at once, and it's learned for the host's recipe. 422 if there's no text."""
+    await svc.manager.solving.means(job_id, body.means, body.x, body.y)
 
 
 @router.get("/jobs/{job_id}/page")

@@ -111,6 +111,7 @@ A job:
 | `position`, `resumable` | its place in the queue (smallest on top); `false` if pausing starts its download over |
 | `refresh_hours` | how many hours apart it looks for new files, its files listed again; `0`: never |
 | `solve` | a file host's captcha, whose turn it is and how it goes ([below](#file-hosts-captchas)); `null` for any other's |
+| `recipe` | `true` while there's a recipe to review that was learned from it ([below](#file-hosts-captchas)) |
 | `hidden` | hidden from the queue (the page shows it again as asked); on every device |
 | `created_at`, `started_at`, `finished_at` | when it came in line (added, or retried; to the microsecond: waiting jobs start in that order), last started and finished |
 | `added_at` | when it was added (a retry doesn't change it); links added at once have the same |
@@ -149,18 +150,27 @@ A file host's download (`tool`: `filehost`) begins in dl-ui's browser, where its
 | `ready` | its captcha can be solved now: it's its turn at its `host`, through its profile. `why` it's to be solved again, if it wasn't in time, or its browser went away |
 | `line` | another's turn first: its `place` in that line |
 | `wait` | its host's wait, `until` when; `POST /api/jobs/{id}/next` asks the host sooner |
-| `told` | told to be solved, in line for a browser |
-| `going` | its browser's open: `phase` is `opening`, `countdown`, `captcha` or `sent`, with the seconds `left` `of` so many, where there's a limit, and whether its captcha is `solved` (it goes on by itself). One that started by itself is `alone` till somebody comes to its captcha. While there's a captcha, `picture` counts its changes; it's so `width` and `height`, and with `typing`, has a field to type in. With `watch`, its screen can be watched (below). `stuck`: its recipe is, and its browser waits for you to take it over, `left` of `of` seconds (its option `take_over`: `0`, `120`, `300` or `600`, `300` at first; `0` doesn't wait), each thing you do in it starting that over; then it fails, its page kept |
+| `take` | its `host` has no recipe: you can do it by hand, now ([BROWSER.md](BROWSER.md#by-hand)). `why` it's to be done again, if its browser went away |
+| `told` | told to be solved, or done by hand, in line for a browser |
+| `going` | its browser's open: `phase` is `opening`, `countdown`, `captcha` or `sent`, with the seconds `left` `of` so many, where there's a limit, and whether its captcha is `solved` (it goes on by itself). One that started by itself is `alone` till somebody comes to its captcha. While there's a captcha, `picture` counts its changes; it's so `width` and `height`, and with `typing`, has a field to type in. With `watch`, its screen can be watched (below). `stuck`: its recipe is, and its browser waits for you to take it over, `left` of `of` seconds (its option `take_over`: `0`, `120`, `300` or `600`, `300` at first; `0` doesn't wait), each thing you do in it starting that over; then it fails, its page kept. So does the browser of one that's done by hand, from the start, 5 minutes with `0` too; then it's `take` again. `popups`: those it closed, `[["ads.example", 2], ...]`, by their sites, and how many |
 | `off` | `why` there's no browser to solve it in |
+
+With `by_hand` (`true`), its host has no recipe.
 
 | Endpoint | What it does |
 |---|---|
-| `POST /api/jobs/solve` | `{"ids": [...]}`: open a browser for each of these that's `ready`, as many at once as there's room for, the others after them; one that's `alone` stays open for you (else its captcha is closed in 3 minutes). Answers `{"solving": [ids]}` (`409`: none is, `503`: there's no browser) |
+| `POST /api/jobs/solve` | `{"ids": [...]}`: open a browser for each of these that's `ready`, or `take`, as many at once as there's room for, the others after them; one that's `alone` stays open for you (else its captcha is closed in 3 minutes). Answers `{"solving": [ids]}` (`409`: none is, `503`: there's no browser) |
 | `POST /api/jobs/solve/stop` | `{"ids": [...]}`: close theirs, before anything's sent; they're to be solved again. Those solved go on |
 | `GET /api/jobs/{id}/captcha` | its captcha as it looks now (PNG); `404` while there's none |
 | `POST /api/jobs/{id}/captcha` | your hand on it: `{"points": [[x, y, down, ms], ...]}`, the way of a finger or a mouse on that picture, whether it's down, and the milliseconds since the point before (400 at most); or `{"text": "7Kq"}`, typed into the field tapped (`\b`: Backspace) |
 | `GET /api/jobs/{id}/screen` | its browser's screen, as it changes, while it's open (`watch`; `409` otherwise), its JPEGs of `quality` (1 to 95; 75 if it's not given): bytes, little-endian. `S`, its width and height (2 bytes each), first and if they change; `F` for each frame: the mouse's x and y (2 bytes each; `0xFFFF`: not known), whether its button's down (1), how many parts follow (2), and each part that changed since the frame before: its x, y, width and height (2 bytes each), its JPEG's length (4) and the JPEG; `E` once the browser's closed. The first frame has all of the screen (Firefox's window, bars and all), and one that's slow to read gets fewer frames, never older ones. If its browser doesn't take it up within 15 s, `E`. With `fields=true`, while it's `stuck`: `T`, where its page's text fields are, as that changes: how many follow (2 bytes), and each one's x, y, width and height (2 bytes each), those a tap reaches |
 | `POST /api/jobs/{id}/screen` | your hand on its screen, while it's `stuck`: `{"did": [...]}`, what you did, in its order (400 at most), each one of `{"mouse": [x, y, down, ms]}`, where your mouse or finger went on that screen, whether its button's down, and the milliseconds since the one before; `{"wheel": [x, y, down, right]}`, its wheel turned there, so many clicks down (or up, fewer than none) and right (20 each at most); `{"key": "Enter", "ctrl": false, "shift": false}`, a key pressed, as a page names it (the browser takes ASCII's letters and some keys alone: [BROWSER.md](BROWSER.md)); `{"text": "7Kq"}`, typed where the page's cursor is. Its wait starts over. `409` once it doesn't wait for you |
+| `POST /api/jobs/{id}/screen/popup` | `{"site": "ads.example"}`: open the last pop-up of a site's that it closed (`popups`), after all; that site's are let through from then on |
+| `POST /api/jobs/{id}/screen/meaning` | `{"means": "limit", "x": 300, "y": 200}`: what the page there means, by the sentence at that place on its screen: a download `limit` (it waits for as long as that says, or an hour), the file `gone`, or `refused` (for those who pay alone). It's over at once, as it would be by a recipe, and the sentence goes into the host's. `422`: there's no text there |
+| `GET /api/jobs/{id}/recipe` | the recipe learned from it (`recipe`), as its host's plugin would be: the `plugin`'s file name, whether it's `new`, its `text`, and the lines `added` to one that's there (from 1); `notes`, where lines are from (`line`, `about`, `text`); and how many presses were left out: those that opened `ads` alone, and those that led `nowhere`. `404`: there's none |
+| `POST /api/jobs/{id}/recipe` | `{"text": "..."}`: save that as the plugin; `409` if it isn't what it would be any more (the plugin was edited, say) |
+| `DELETE /api/jobs/{id}/recipe` | forget it, and its recording |
+| `GET /api/jobs/{id}/recording` | what happened in its browser while it was yours, that the recipe is from: a HAR, without the cookies' values, the exit's address, and what you typed |
 | `GET /api/jobs/{id}/page` | the page its browser gave up on (`stats.page`), as a ZIP: its source, its picture, and what was done till then |
 
 ## The download folder
