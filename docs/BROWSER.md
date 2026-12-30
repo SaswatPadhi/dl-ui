@@ -1,6 +1,6 @@
 # dl-ui's browser
 
-An optional container beside dl-ui, for links that need a browser: file hosts whose free downloads have a countdown and a captcha. For each link it opens a Firefox that has never been anywhere, does the host's steps, has the user solve the captcha, and hands dl-ui the request for the file, for its curl to make. Then there's nothing left of that browser. Where the steps get stuck, the user can take it over for a while, as dl-ui says.
+An optional container beside dl-ui, for links that need a browser: file hosts whose free downloads have a countdown and a captcha. For each link it opens a Firefox that has never been anywhere, does the host's steps, has the user solve the captcha, and hands dl-ui the request for the file, for its curl to make. Then there's nothing left of that browser. Where the steps get stuck, the user can take it over for a while, as dl-ui says; and where there are none yet, they do it all by hand, once, for dl-ui to learn them.
 
 How to add it is in [dl-ui's README](../README.md#adding-the-browser); how to build and test it, in [DEVELOPMENT.md](DEVELOPMENT.md#the-browser).
 
@@ -39,6 +39,7 @@ How to go about a host: dl-ui's plugins for them, `/config/file-host/plugins/<ho
 - **`title`**: what has the file's name on the page, for its card to have one before the file comes.
 - **`steps`**: a few times a second, the first that applies is done.
   - `press`: a button, once it's there to be pressed; with `says`, the one of those named whose words are such (`"press": "button", "says": "^Free"`). If its click lands on something over it, such as an ad, it's pressed again. `wait`: the countdown it starts.
+  - `close`, with or without `says`: a button that puts away what covers the page, pressed as `press` is, but before a captcha is answered too, as it may cover that.
   - `wait` by itself: a countdown that's on the page.
   - `alone`, with either: by then the captcha is solved, if there was any to see, so the user needn't stay.
   - `limit`, `gone`, `refused`: words on the page that end it. A limit's length is in the pattern's groups (`days`, `hours`, `minutes`, `seconds`, or the first, in seconds), or else in `seconds`.
@@ -56,7 +57,7 @@ dl-ui listens on `control.sock` in the folder they share, and the browser's cont
 
 | | |
 |---|---|
-| `hello` | First of all: `protocol` (1), `firefox` (162.0.2) and the day it was `built`; `curl`, how `curl_cffi` says hello as that Firefox does; `room`, how many browsers at once there's memory for; `problem`, why nothing works here (`null`: it does); `watch` (`true`), that it sends a run's screen as dl-ui asks (below: an image from before says nothing of it); `browse` (`true`), that it opens a profile's browser (`run`, below); `usage` (`true`), that it reports its container's usage (`usage`, below) |
+| `hello` | First of all: `protocol` (1), `firefox` (162.0.2) and the day it was `built`; `curl`, how `curl_cffi` says hello as that Firefox does; `room`, how many browsers at once there's memory for; `problem`, why nothing works here (`null`: it does); `watch` (`true`), that it sends a run's screen as dl-ui asks (below: an image from before says nothing of it); `browse` (`true`), that it opens a profile's browser (`run`, below); `take` (`true`), that it opens a link without a recipe, and records what the user does (`seen`, below); `usage` (`true`), that it reports its container's usage (`usage`, below) |
 | `usage` | Not about a run: the CPU time and memory its container has used, as dl-ui asks (`usage`, below). `at`, when it was read (seconds on the container's monotonic clock); `cpu`, microseconds of CPU time since the container started; `memory`, bytes in use, counted as `docker stats` does. `null` where its cgroup can't be read. dl-ui adds them to its own share in the Tasks window |
 | `opened` | The link is being opened, on this `desktop` |
 | `title` | What the page calls the file: `text` |
@@ -65,6 +66,8 @@ dl-ui listens on `control.sock` in the folder they share, and the browser's cont
 | `captcha` | Its `picture` (PNG, base64), each time it changes, `width` by `height`; `typing`: it has a text field; `seconds` left to answer it, if the recipe has a limit. No `picture`: it's answered, or gone |
 | `stuck` | The recipe's stuck, and the run held for the user (`hold`): `why`, `page`, `picture` and `html`, as `failed` has them. Its browser waits for them till dl-ui ends it, on the pages they go to too; nothing of the recipe's is done from then on but what ends it: the file's request, or the host's `limit`, `gone` or `refused` |
 | `fields` | While it's held: where the page's text fields are on its window, as it's sent (below), each time that changes: `boxes`, each its x, y, width and height (32 at most). Those a tap reaches alone: in view, and not under anything else. In a profile's browser (`browse`), Firefox's address bar first, from the start |
+| `seen` | While the run is the user's, what happens in it, each thing as it does, for dl-ui to learn a recipe from (`seen`: its kind is `k`, its time `t`, in milliseconds since 1970; below) |
+| `read` | The sentence at a place, as dl-ui asked (`read`, below): `text` (`null`: there's none) |
 | `ended` | `how`, below. Nothing's left of that browser by then |
 
 | `how` | |
@@ -76,17 +79,32 @@ dl-ui listens on `control.sock` in the folder they share, and the browser's cont
 | `stopped` | dl-ui ended it |
 | `failed` | `why`; and where a page was open, `page` (its `address`, `title` and `status`), its `picture`, and its `html` (3 MB of it at most) if no step was for it: what a recipe is mended by |
 
+| `k` | |
+|---|---|
+| `page`, `again` | A page came, or was gone back to: its `url`, its `tab`, and `doc`, a name of its own, which all that it tells after that has too |
+| `look` | What there is on it to be pressed, each time that changes: `on`, by numbers, and `fresh`, what each new one is, or says now: its `tag`, `type`, words (`says`), where it `leads`, and `names`, the CSS selectors it answers to |
+| `press` | The user pressed one of them (`n`, and `el`, as `fresh` has it), or another part of the page (`button`: `false`); on a `picture` or not. `by`: the steps that would press it and no other, the most telling first; `known`: the recipe's own that would; `up`: it and what it's in, each with its `size`, whether it's `over` the page, and `by`, a selector for it |
+| `after` | 0.7 s later: which of those had `gone` |
+| `typed` | They typed in a field: which, and never what |
+| `count` | A `line` of the page counts down, `from` so many seconds |
+| `captcha` | One of a `kind` known has come, is `answered`, or is gone (`null`) |
+| `names` | What there is on the page that looks like a file's name, and a selector for each |
+| `tab`, `ad` | A page opened another in a new tab: the host's own, which the run goes on in, or another site's (`url`), closed before it was asked for |
+| `ask`, `sent`, `answer`, `body`, `done`, `failed` | A request, by its `id`: what was asked for and by which page, the headers sent, the answer's, its body (text and pictures, base64: 3 MB each at most, 30 MB in all), and how it ended |
+
 **dl-ui** says (`do`):
 
 | | |
 |---|---|
-| `run` | A new one: its name (`run`); `relay`, the name of its socket in the shared folder (SOCKS5, host names and all); `link`; `exit`, what's known of its profile's: `address`, `timezone`, and `trip`, the seconds there and back; the host's `recipe`; and with `hold` (`true`), stuck, it waits for the user (`stuck`) rather than failing. With `browse` (`true`), a profile's browser, with neither `link` nor `recipe`: a blank page, the user's from the start (`mouse`, `wheel`, `key`, `type`) till dl-ui ends it; it says `opened`, then `fields` as they change, those of the tab in view; its tabs are all the user's, none of them closed for them (an ad's, say); a file's request is stopped, as ever, and ends nothing |
+| `run` | A new one: its name (`run`); `relay`, the name of its socket in the shared folder (SOCKS5, host names and all); `link`; `exit`, what's known of its profile's: `address`, `timezone`, and `trip`, the seconds there and back; the host's `recipe`; and with `hold` (`true`), stuck, it waits for the user (`stuck`) rather than failing. Without a `recipe`, it's the user's from the start: a page of a site that it has been at, opened in a new tab, stays, any other site's is closed (`open`, below), and the first file asked for ends it (`asked`, as no recipe knows it by its address). With `browse` (`true`), a profile's browser, with neither `link` nor `recipe`: a blank page, the user's from the start (`mouse`, `wheel`, `key`, `type`) till dl-ui ends it; it says `opened`, then `fields` as they change, those of the tab in view; its tabs are all the user's, none of them closed for them (an ad's, say); a file's request is stopped, as ever, and ends nothing |
 | `point` | The user's finger on the captcha's picture: `x`, `y`, and whether it's `down`. A tap is one that is, and one that isn't |
 | `write` | `text` they typed, into the field they tapped, in place of what's in it: 400 keys at most, ASCII's letters and Enter (`\n`) |
 | `mouse` | While it's held: the user's mouse, or finger, moved to `x`, `y` on its window, as it's sent (below), and whether its button's `down` |
 | `wheel` | While it's held: its wheel, turned at `x`, `y`: so many clicks `down` (fewer than none: up), and `right` (left), 20 each at most |
 | `key` | While it's held: a key they pressed, by its name as a page has it (`KeyboardEvent.key`): one of ASCII's letters, or `Enter`, `Backspace`, `Tab`, `Delete`, the arrows, `Home`, `End`, `PageUp`, `PageDown` or `F5`; with `shift`, and with `ctrl`, which goes with `a`, `c`, `v`, `x`, `y`, `z`, `Backspace`, `Delete`, `ArrowLeft`, `ArrowRight`, `Home` and `End` alone (none that closes the browser, or opens another) |
 | `type` | While it's held: `text` they typed, where the page's cursor is, as `write` has it |
+| `open` | While it's held: a pop-up that was closed (`ad`), after all, by its `link`. Its site's are let through from then on |
+| `read` | While it's held: the sentence at `x`, `y` on its window, to be told (`read`, above) |
 | `watch` | Its screen, sent to `screen`, the name of a socket of dl-ui's in the shared folder, once its browser is up, for as long as dl-ui keeps that open (another `watch` takes its place) |
 | `end` | That's enough |
 | `usage` | Not about a run: how much CPU time and memory the container has used (`usage`, above). dl-ui asks once a second while a page shows the Tasks window, and only if the `hello` said `usage` |

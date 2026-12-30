@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import contextlib
 import io
 import itertools
 import json
@@ -79,11 +80,11 @@ def test_an_order():
 
 
 def test_a_profiles_browser_has_no_link_nor_recipe():
-    """None that dl-ui sends, either: a blank page, every page its own, nothing done on any."""
+    """None that dl-ui sends, either: a blank page, and nothing's done on any it goes to."""
     order = protocol.order({**ORDER, "browse": True})
     assert (order.browse, order.link) == (True, None)
     assert order.recipe == {
-        "pages": "",
+        "pages": "(?!)",
         "file": [],
         "title": None,
         "captcha": {"box": None, "within": None, "typing": False},
@@ -91,6 +92,21 @@ def test_a_profiles_browser_has_no_link_nor_recipe():
     }
     assert protocol.order({"run": "a1", "relay": "a1.sock", "browse": True}).link is None
     assert not protocol.order(ORDER).browse
+
+
+def test_whose_a_run_is_and_whats_recorded_of_it():
+    """A link without a recipe is the user's from the start; what they do in one is recorded, and in
+    one that's held for them; in a profile's browser it isn't."""
+    given = {key: value for key, value in ORDER.items() if key != "recipe"}
+    for changed, taken, record in (
+        (ORDER, False, False),
+        ({**ORDER, "hold": True}, False, True),
+        (given, True, True),
+        ({**given, "recipe": None}, True, True),
+        ({**given, "browse": True}, True, False),
+    ):
+        order = protocol.order(changed)
+        assert (order.taken, order.record) == (taken, record), changed
 
 
 @pytest.mark.parametrize(
@@ -104,7 +120,7 @@ def test_a_profiles_browser_has_no_link_nor_recipe():
         ({"relay": None}, "relay"),
         ({"run": "a/b"}, "run"),
         ({"exit": "Amsterdam"}, "exit"),
-        ({"recipe": None}, "recipe"),
+        ({"recipe": []}, "recipe"),
         ({"recipe": {**SCRIPTED, "pages": ""}}, "pages"),
         ({"recipe": {**SCRIPTED, "script": "alert(1)"}}, "has unknown keys: script"),
         ({"recipe": {**SCRIPTED, "captcha": {"within": -1}}}, "within"),
@@ -612,6 +628,63 @@ async def test_a_run_the_recipe_gets_stuck_in_is_held_for_the_users_hand_on_its_
     assert pointer.did == [] and said[1:] == [told]
 
 
+async def test_what_the_user_does_in_a_run_of_theirs_is_told_as_the_extension_records_it():
+    """And as they want it, a pop-up that was closed is opened, and the sentence at a place on its
+    window is read: by the extension, which is asked to. Not before the run is theirs."""
+    said: list[dict] = []
+    one = Run(protocol.order({**ORDER, "recipe": None}), 1, lambda m: said.append(m) or True)
+    left, top, _, _ = one.browser.desktop.window
+    one.open("https://ads.test/")
+    assert one.browser.asks.empty()
+    one._stuck = {"how": "taken"}
+    following = asyncio.create_task(one._follow())
+    one.open("https://ads.test/")
+    one.read(10, 20)
+    assert one.browser.asks.get_nowait() == {"open": "https://ads.test/"}
+    assert one.browser.asks.get_nowait() == {"read": (left + 10, top + 20)}
+    press = {"k": "press", "t": 1, "n": 3}
+    for word in ({"seen": press}, {"read": "Wait 2\u00a0hours"}, {"read": None}):
+        one.browser.heard.put_nowait(word)
+    the_file = {"url": "https://media.test/files/a/part1.rar", "method": "GET"}
+    one.browser.heard.put_nowait({"link": {**the_file, "headers": [["Host", "media.test"]]}})
+    assert (await following)["how"] == "link"
+    assert said == [
+        {"say": "seen", "run": "a1", "seen": press},
+        {"say": "read", "run": "a1", "text": "Wait 2\u00a0hours"},
+        {"say": "read", "run": "a1", "text": None},
+    ]
+
+
+async def test_the_extension_asks_what_there_is_for_it_to_do(tmp_path, monkeypatch):
+    """It's answered once there's something; or with nothing, after a while, to ask anew. What it
+    says meanwhile, on another connection, is heard."""
+    heard: list[dict] = []
+    asks: asyncio.Queue[dict] = asyncio.Queue()
+    path = str(tmp_path / "driver")
+    server = await extension.listen(path, heard.append, asks)
+
+    async def ask(request: bytes) -> bytes:
+        reader, writer = await asyncio.open_unix_connection(path)
+        with contextlib.closing(writer):
+            writer.write(b"\5\1\0" + b"\5\1\0\3\6driver" + b"\0\x50" + request)
+            assert len(await reader.readexactly(12)) == 12
+            answer = await reader.readuntil(b"\r\n\r\n")
+            size = int(re.search(rb"Content-Length: (\d+)", answer)[1])
+            return answer + await reader.readexactly(size)
+
+    asked = asyncio.create_task(ask(b"GET / HTTP/1.1\r\nHost: driver\r\n\r\n"))
+    said = b'{"seen": 1}'
+    head = b"POST / HTTP/1.1\r\nContent-Length: %d\r\n\r\n" % len(said)
+    assert (await ask(head + said)).startswith(b"HTTP/1.1 204")
+    assert heard == [{"seen": 1}] and not asked.done()
+    asks.put_nowait({"read": [1, 2]})
+    assert (await asked).endswith(b'\r\n\r\n{"read": [1, 2]}')
+    monkeypatch.setattr(extension, "WAITS", 0.01)
+    nothing = asyncio.wait_for(ask(b"GET / HTTP/1.1\r\n\r\n"), 10)
+    assert (await nothing).startswith(b"HTTP/1.1 204")
+    server.close()
+
+
 async def test_a_profiles_browser_is_the_users_and_its_address_bar_the_first_of_its_fields():
     """It's theirs from the start (``_browse``): a file's request ends nothing, nor does a host's
     word; where its page's text fields are is told with its address bar first, 32 in all."""
@@ -620,7 +693,7 @@ async def test_a_profiles_browser_is_the_users_and_its_address_bar_the_first_of_
     one.browser.screen = pointer = Pointer()
     left, top, _, _ = one.browser.desktop.window
     one.browser.bar = [260, 48, 1400, 32]
-    one._stuck = {"how": "browse"}
+    one._stuck = {"how": "taken"}
     following = asyncio.create_task(one._follow())
     heard = one.browser.heard.put_nowait
     the_file = {"url": "https://media.test/files/a/part1.rar", "method": "GET", "headers": []}
@@ -1066,7 +1139,7 @@ def test_what_dl_ui_is_told_fits_its_line():
 async def test_what_the_extension_says_is_heard(tmp_path):
     """As Firefox sends it: SOCKS5, for a host that isn't there, then HTTP."""
     heard: list[dict] = []
-    server = await extension.listen(str(tmp_path / "driver"), heard.append)
+    server = await extension.listen(str(tmp_path / "driver"), heard.append, asyncio.Queue())
     reader, writer = await asyncio.open_unix_connection(str(tmp_path / "driver"))
     writer.write(b"\5\1\0")
     assert await reader.readexactly(2) == b"\5\0"
@@ -1085,15 +1158,17 @@ async def test_what_the_extension_says_is_heard(tmp_path):
 
 
 def test_a_runs_extension_has_its_recipe_and_its_sockets(tmp_path):
-    recipe = protocol.recipe(SCRIPTED)
-    extension.write(tmp_path / "x", relay="/run/a.sock", driver="/runs/1/driver", recipe=recipe)
+    order = protocol.order(ORDER)
+    extension.write(tmp_path / "x", order, "/runs/1/driver")
     text = (tmp_path / "x/run.js").read_text()
     given = json.loads(text[text.index("{") : text.rindex("}") + 1])
-    assert given["relay"] == "file:///run/a.sock" and given["driver"] == "file:///runs/1/driver"
-    assert given["recipe"] == recipe and given["taken"] is False
-    extension.write(tmp_path / "y", relay="/run/a.sock", driver="/d", recipe=recipe, taken=True)
+    assert given["relay"] == f"file://{order.relay}"
+    assert given["driver"] == "file:///runs/1/driver"
+    assert given["recipe"] == order.recipe and given["taken"] is given["record"] is False
+    extension.write(tmp_path / "y", protocol.order({**ORDER, "recipe": None}), "/d")
     text = (tmp_path / "y/run.js").read_text()
-    assert json.loads(text[text.index("{") : text.rindex("}") + 1])["taken"] is True
+    given = json.loads(text[text.index("{") : text.rindex("}") + 1])
+    assert given["taken"] is given["record"] is True
     manifest = json.loads((tmp_path / "x/manifest.json").read_text())
     named = {*manifest["background"]["scripts"], *manifest["content_scripts"][0]["js"]}
     assert named <= {path.name for path in (tmp_path / "x").iterdir()}

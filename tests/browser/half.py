@@ -73,6 +73,7 @@ class Run:
         self.half, self.name, self.relay = half, name, relay
         self.said: queue.Queue[dict] = queue.Queue()
         self.heard: list[str] = []  # each kind of message so far
+        self.recorded: list[dict] = []  # what it said of what the user did (``seen``)
 
     def next(self, *kinds: str, timeout: float = 90) -> dict:
         """The next message of one of these kinds."""
@@ -83,6 +84,8 @@ class Run:
             except queue.Empty:
                 raise AssertionError(f"none of {kinds} came, after {self.heard}") from None
             self.heard.append(message["say"])
+            if message["say"] == "seen":
+                self.recorded.append(message["seen"])
             if message["say"] in kinds:
                 return message
             assert message["say"] != "ended", message | {"picture": None, "html": None}
@@ -116,6 +119,23 @@ class Run:
 
     def type(self, text: str) -> None:
         self.half.say(do="type", run=self.name, text=text)
+
+    def read(self, x: int, y: int) -> str | None:
+        """The sentence at a place on its window."""
+        self.half.say(do="read", run=self.name, x=x, y=y)
+        return self.next("read")["text"]
+
+    def open(self, link: str) -> None:
+        """A pop-up that it closed, after all."""
+        self.half.say(do="open", run=self.name, link=link)
+
+    def seen(self, *kinds: str, timeout: float = 30) -> dict:
+        """The next thing recorded of one of these kinds (``recorded`` has all of them)."""
+        until = time.monotonic() + timeout
+        while True:
+            seen = self.next("seen", timeout=until - time.monotonic())["seen"]
+            if seen["k"] in kinds:
+                return seen
 
     def end(self) -> None:
         self.half.say(do="end", run=self.name)
@@ -237,7 +257,7 @@ class Half:
         self.conn.sendall(json.dumps(message).encode() + b"\n")
 
     @contextlib.contextmanager
-    def run(self, link: str, recipe: dict, port: int, **more: object) -> Iterator[Run]:
+    def run(self, link: str, recipe: dict | None, port: int, **more: object) -> Iterator[Run]:
         """A browser for a link; its relay knows the stand-in hosts, all on ``port``."""
         name = f"run{len(self.runs) + 1}"
         with Relay(self.folder / f"{name}.sock", HOSTS, {443: port}) as relay:

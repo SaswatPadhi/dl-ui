@@ -44,7 +44,13 @@ class Order:
     trip: float = 0.1  # seconds there and back
     timezone: str = "UTC"
     hold: bool = False  # stuck, it waits for the user (Take over), till dl-ui ends it
-    browse: bool = False  # no link, no recipe: the user's from the start (a profile's browser)
+    taken: bool = False  # no recipe: the user's from the start
+    browse: bool = False  # nor a link: a profile's browser
+
+    @property
+    def record(self) -> bool:
+        """Whether what the user does in it is recorded, for a recipe to be made of."""
+        return self.hold or (self.taken and not self.browse)
 
 
 def order(message: dict, shared: Path = SHARED) -> Order:
@@ -52,9 +58,7 @@ def order(message: dict, shared: Path = SHARED) -> Order:
     if not isinstance(relay, str) or not _NAME.fullmatch(relay) or relay == CONTROL:
         raise Wrong(f"relay isn't a run's socket: {relay!r}")
     browse = message.get("browse") is True
-    link = None if browse else message.get("link")
-    if not browse and not (isinstance(link, str) and _LINK.fullmatch(link)):
-        raise Wrong("link must be an ASCII http(s) URL")
+    link = None if browse else link_of(message)
     exit_ = message.get("exit") or {}
     if not isinstance(exit_, dict):
         raise Wrong("exit must be an object")
@@ -64,17 +68,27 @@ def order(message: dict, shared: Path = SHARED) -> Order:
         address = None  # (IPv6: address servers are asked over IPv4)
     trip = exit_.get("trip")
     trip = number(trip, 5) if isinstance(trip, int | float) else 0.1
+    taken = browse or message.get("recipe") is None
     return Order(
         run=name(message),
         link=link,
         relay=str(shared / relay),
-        recipe=BROWSE if browse else recipe(message.get("recipe")),
+        recipe=NONE if taken else recipe(message["recipe"]),
         address=address,
         trip=trip,
         timezone=_zone(exit_.get("timezone")),
         hold=message.get("hold") is True,
+        taken=taken,
         browse=browse,
     )
+
+
+def link_of(message: dict) -> str:
+    """The link that a message has (``open``)."""
+    link = message.get("link")
+    if not isinstance(link, str) or not _LINK.fullmatch(link):
+        raise Wrong("link must be an ASCII http(s) URL")
+    return link
 
 
 def screen(message: dict, shared: Path = SHARED) -> str:
@@ -146,13 +160,13 @@ def _zone(given: object) -> str:
 
 # --- a host's recipe --------------------------------------------------------------------------
 
-DEEDS = ("press", "limit", "gone", "refused")
+DEEDS = ("press", "close", "limit", "gone", "refused")
 PATTERNS = ("on", "says", "wait", "limit", "gone", "refused")  # (the others name elements: CSS)
 
 
-# A profile's browser's (``browse``): every page is its own, and nothing's done on any
-BROWSE = {
-    "pages": "",
+# Of a run without one (``taken``): no page is known, and nothing's done on any
+NONE = {
+    "pages": "(?!)",
     "file": [],
     "title": None,
     "captcha": {"box": None, "within": None, "typing": False},

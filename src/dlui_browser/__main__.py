@@ -24,6 +24,7 @@ from dlui_browser.protocol import (
     Wrong,
     clicks,
     key,
+    link_of,
     name,
     order,
     screen,
@@ -151,6 +152,10 @@ class Driver:
                 self._later(run.key(*key(message)))
             elif do == "type":
                 self._later(run.typed(_typed(message.get("text"))))
+            elif do == "open":
+                run.open(link_of(message))
+            elif do == "read":
+                run.read(message.get("x"), message.get("y"))
             elif do == "watch":
                 run.watch(screen(message))
             elif do == "end":
@@ -218,6 +223,7 @@ async def main() -> None:
     hello = {"say": "hello", "protocol": PROTOCOL, **browser.version()}
     hello |= {"curl": CURL, "room": driver.room, "problem": problem, "watch": True}
     hello |= {"browse": True}  # (a profile's browser)
+    hello |= {"take": True}  # (a link without a recipe, and what the user does recorded)
     hello |= {"usage": True}  # (its container's CPU time and memory, as dl-ui asks)
     log.info("Firefox %s, capacity %d", hello["firefox"], driver.room)
     serving = asyncio.create_task(driver.serve(hello))

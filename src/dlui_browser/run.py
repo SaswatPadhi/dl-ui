@@ -10,10 +10,11 @@ A run that the recipe gets stuck in (``stuck``) has failed; or, if dl-ui says to
 user's to take over: dl-ui is told how it is, as it would be of its failure, and the browser waits,
 till dl-ui ends it, for the user's hand, anywhere on its window (``mouse``, ``wheel``, ``key``,
 ``type``). Nothing of the recipe's is done from then on but what ends it: the file's request, or
-the host's word that there's none.
+the host's word that there's none. What they do is recorded, and dl-ui told as it happens
+(``seen``), for a recipe to be made of it. A run without a recipe is theirs from the start.
 
-A profile's browser (``browse``) is the user's from the start, at a blank page, till dl-ui ends
-it: no recipe, no file, nothing but where they go and what they type, Firefox's address bar
+A profile's browser (``browse``) is the user's from the start too, at a blank page, till dl-ui
+ends it: no recipe, no file, nothing but where they go and what they type, Firefox's address bar
 among its text fields.
 """
 
@@ -65,7 +66,7 @@ class Run:
         self._stopped = False
         self._shown = asyncio.Event()  # its display's there
         self._watched: asyncio.Task | None = None  # its screen, sent to dl-ui
-        self._stuck: dict | None = None  # how it failed, held for the user to take over
+        self._stuck: dict | None = None  # how it failed, held for the user: theirs
 
     def say(self, what: str, **more) -> bool:
         return self._say({"say": what, "run": self.order.run, **more})
@@ -103,8 +104,8 @@ class Run:
         if self.order.link:
             await self.browser.screen.open(self.order.link)
         self.say("opened", desktop=dataclasses.asdict(self.browser.desktop))
-        if self.order.browse:
-            self._stuck = {"how": "browse"}  # (the user's, from the start)
+        if self.order.taken:
+            self._stuck = {"how": "taken"}  # (the user's, from the start)
             self._fields([])
         # (the last two end only by going wrong)
         parts = (self._follow(), self._show(), self.browser.broken())
@@ -167,10 +168,15 @@ class Run:
                 self.say("stuck", **{key: value for key, value in failed.items() if key != "how"})
 
     def _yours(self, said: dict) -> dict | None:
-        """What the extension says while the run's held for the user, as they take it over: where
-        the page's text fields are, and what ends it (how it ended, then)."""
+        """What the extension says while the run's the user's, as they take it over: where the
+        page's text fields are, what's recorded, the sentence they asked for, and what ends it
+        (how it ended, then)."""
         if "fields" in said:
             self._fields(said["fields"])
+        elif "seen" in said:
+            self.say("seen", seen=said["seen"])
+        elif "read" in said:
+            self.say("read", text=protocol.words(said["read"]))
         elif "page" in said:
             self._at(said["page"])
         elif "title" in said:
@@ -340,3 +346,13 @@ class Run:
         async with self._hands:
             if self._stuck and (screen := self.browser.screen):
                 await screen.write(text)
+
+    def open(self, link: str) -> None:
+        """A pop-up that was closed, which they want after all."""
+        if self._stuck:
+            self.browser.asks.put_nowait({"open": link})
+
+    def read(self, x: object, y: object) -> None:
+        """The sentence at a place on its window, which dl-ui is told then (``read``)."""
+        if self._stuck:
+            self.browser.asks.put_nowait({"read": self._on(x, y)})

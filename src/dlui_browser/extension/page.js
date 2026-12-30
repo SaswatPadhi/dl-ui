@@ -70,8 +70,8 @@
     );
   const find = (selector) => all(selector)[0];
   /** What a step presses: of what its selector names, the first that says what it's to say. */
-  const button = ({ press, says }) =>
-    all(press).find((e) => !says || says.test((e.innerText || e.value || "").trim()));
+  const button = ({ press, close, says }) =>
+    all(press ?? close).find((e) => !says || says.test((e.innerText || e.value || "").trim()));
   const text = () => (words ??= document.body?.innerText ?? "");
   const source = () => document.documentElement.outerHTML;
 
@@ -257,7 +257,7 @@
       say({ ended: end, step: step.name, text: found[0].slice(0, 500), ...more });
       return true;
     }
-    if (!step.press) {
+    if (!step.press && !step.close) {
       const left = !step.told && countdown(step);
       if (left) {
         step.told = true;
@@ -266,8 +266,8 @@
       }
       return false; // (the page counts by itself: the others may apply meanwhile)
     }
-    // (a captcha is answered before anything's pressed)
-    if (waiting || !mayPress(step) || !button(step)) return false;
+    // (a captcha is answered before anything's pressed, but what closes a box over the page, and it)
+    if ((waiting && !step.close) || !mayPress(step) || !button(step)) return false;
     await press(step);
     return true;
   }
@@ -337,7 +337,7 @@
   }
 
   // (its tab's come into view again: they're said anew, those of the one before being gone)
-  browser.runtime.onMessage.addListener(() => void (fielded = "[]"));
+  browser.runtime.onMessage.addListener(({ again }) => void (again && (fielded = "[]")));
 
   // Once the page is read, or after a while: what's on it can keep it from ever being
   const read = new Promise((resolve) => {

@@ -11,9 +11,11 @@ const SHOWN = /^(text\/|image\/|application\/(xhtml\+xml|xml|json|javascript|pdf
 const PLAYED = /^(video|audio)\//i;
 const ALL = { urls: ["<all_urls>"] };
 
-let ours = null; // the run's tab (a profile's browser: the one in view)
+let ours = null; // the run's tab (once it's the user's: the one in view)
+const tabs = new Set(); // all of its tabs (but a profile's browser's, which are all the user's)
 let files = []; // the addresses of files, as the recipe tells them
 let pages = null; // and of the host's pages
+const sites = new Set(); // the domains it has been at
 let status = null; // the page's, as its host sent it
 let taken = RUN.taken; // the recipe got stuck, or there's none: the run's the user's (its pages ask)
 const sent = new Map(); // the headers of the pages asked for, by their requests
@@ -54,9 +56,13 @@ function tell(what) {
 
 browser.runtime.onMessage.addListener((what, sender) => {
   if (RUN.taken && "taken" in what) return Promise.resolve(true); // (whichever tab's)
+  if ("seen" in what) return void see({ ...what.seen, tab: sender.tab?.id });
   if (sender.tab?.id !== ours || sender.frameId !== 0) return undefined;
   if ("taken" in what) return Promise.resolve(taken); // (a page asks, as it comes)
-  if ("stuck" in what) taken = true;
+  if ("stuck" in what) {
+    taken = true;
+    if (RUN.record) record();
+  }
   tell("page" in what ? { page: { ...what.page, status } } : what);
   return undefined;
 });
@@ -64,6 +70,19 @@ browser.runtime.onMessage.addListener((what, sender) => {
 // --- the file ---------------------------------------------------------------------------------
 
 const isFile = (url) => files.some((file) => file.test(url));
+
+/** The domain an address is on, as dl-ui has it (domains.py): "bbc.co.uk" of "www.bbc.co.uk". */
+function domain(url) {
+  const { hostname } = new URL(url);
+  const labels = hostname.split(".");
+  if (/^\d+$/.test(labels.at(-1)) || hostname.includes(":")) return hostname;
+  const second = /^(ac|co|com|edu|go|gob|gov|ne|net|or|org)$/.test(labels.at(-2));
+  return labels.slice(labels.length > 2 && labels.at(-1).length === 2 && second ? -3 : -2).join(".");
+}
+/** Whether a page is the host's own: by its recipe, or, as the user goes on without one, by where
+ * the run has been. */
+const own = (url) => pages?.test(url) || (taken && sites.has(domain(url)));
+
 const documents = { ...ALL, types: ["main_frame", "sub_frame", "other"] }; // (other: saved links)
 
 /** A form's fields as they're sent, by a POST; none, if that isn't as long as Firefox has it (with a
@@ -122,7 +141,7 @@ browser.webRequest.onHeadersReceived.addListener(
     const shown = SHOWN.test(type) || (request.type !== "main_frame" && PLAYED.test(type));
     if (![200, 206].includes(request.statusCode) || !(saved || (type && !shown))) return {};
     const { originUrl } = request;
-    if (originUrl === undefined ? request.tabId === ours : pages?.test(originUrl)) {
+    if (originUrl === undefined ? request.tabId === ours : own(originUrl)) {
       hand(request, sent.get(request.requestId) ?? [], true);
     }
     return { cancel: true };
@@ -146,37 +165,47 @@ browser.webRequest.onErrorOccurred.addListener(({ requestId, tabId, type, url, e
 // Hosts' pages open others over themselves, for ads, as one presses a button. They're closed, as a
 // person would close them, but before they're asked for. One that opens a page of the host's own is
 // the run's from then on (that page asked for as it was: by a form, from where it came), and the
-// one it came from is closed. A profile's browser is the user's, and so is each of its tabs: none
-// is closed, whatever it's for.
+// one it came from is closed; or it stays, once the run's the user's, who goes from one to another
+// as they like, and may open one that was closed. A profile's browser is the user's, and so is each
+// of its tabs: none is closed, whatever it's for.
 function leave(id) {
-  setTimeout(() => id !== ours && browser.tabs.remove(id).catch(() => {}), 5000);
+  setTimeout(() => tabs.has(id) || browser.tabs.remove(id).catch(() => {}), 5000);
 }
 function show(id) {
   browser.tabs.update(id, { active: true }).catch(() => {});
 }
 browser.tabs.onActivated.addListener(({ tabId }) => {
-  if (!RUN.taken) return;
+  if (!RUN.browse && !(taken && tabs.has(tabId))) return;
   ours = tabId;
   tell({ fields: [] }); // (the last one's; its own, it's asked for)
   browser.tabs.sendMessage(tabId, { again: true }).catch(() => {}); // (a blank page has none)
 });
 browser.tabs.onCreated.addListener(({ id }) => {
-  if (RUN.taken || ours === null || id === ours) return;
+  if (RUN.browse || ours === null || id === ours) return;
   show(ours);
   leave(id); // (one that stays empty)
 });
 browser.webRequest.onBeforeRequest.addListener(
   ({ tabId, type, url }) => {
-    if (tabId === ours && type === "main_frame") tell({ loading: true }); // (it's not stuck)
-    if (RUN.taken || ours === null || tabId === ours || tabId < 0) return {};
+    if (tabId === ours && type === "main_frame") {
+      tell({ loading: true }); // (it's not stuck)
+      sites.add(domain(url)); // (not of a tab left behind, which often goes to an ad)
+    }
+    if (RUN.browse || ours === null || tabs.has(tabId) || tabId < 0) return {};
     if (type === "main_frame") {
       if (isFile(url)) return {}; // (stopped above)
-      if (pages?.test(url)) {
-        leave(ours);
+      if (own(url)) {
+        see({ k: "tab", id: tabId, from: ours });
+        if (!taken) {
+          tabs.delete(ours);
+          leave(ours);
+        }
+        tabs.add(tabId);
         show((ours = tabId));
         tell({ loading: true });
         return {};
       }
+      see({ k: "ad", url });
       browser.tabs.remove(tabId).catch(() => {});
     }
     return { cancel: true };
@@ -185,10 +214,78 @@ browser.webRequest.onBeforeRequest.addListener(
   ["blocking"],
 );
 
+// --- the recording ----------------------------------------------------------------------------
+
+// What happens in a run while it's the user's, for dl-ui to make a recipe of, and to keep: what its
+// pages say (record.js), and each request with what it was answered, as a HAR has them.
+const KEPT = /^(text\/|image\/|application\/(xhtml\+xml|xml|json|(x-)?javascript|ld\+json)\b)/i;
+const MOST = 3 << 20; // bytes of an answer that are kept, at most: none of a longer one
+let room = 30 << 20; // and of all of them
+
+function see(what) {
+  if (RUN.record && taken) tell({ seen: { t: Date.now(), ...what } });
+}
+
+/** An answer's body, read as it passes on to the page. */
+function keep(requestId) {
+  const filter = browser.webRequest.filterResponseData(requestId);
+  const parts = [];
+  let size = 0;
+  filter.ondata = ({ data }) => {
+    filter.write(data);
+    if ((size += data.byteLength) <= Math.min(MOST, room)) parts.push(data);
+  };
+  filter.onstop = async () => {
+    filter.close();
+    if (size > Math.min(MOST, room)) return;
+    room -= size;
+    see({ k: "body", id: requestId, body: new Uint8Array(await new Blob(parts).arrayBuffer()).toBase64() });
+  };
+  filter.onerror = () => {}; // (the page went first)
+}
+
+function record() {
+  const { webRequest } = browser;
+  const listed = (headers) => (headers ?? []).map(({ name, value }) => [name, value ?? ""]);
+  const hear = (event, what, ...more) =>
+    event.addListener((r) => void (tabs.has(r.tabId) && see({ id: r.requestId, ...what(r) })), ALL, ...more);
+  hear(webRequest.onBeforeRequest, ({ tabId, type, method, url, originUrl, requestBody }) => {
+    const [bytes] = (requestBody?.raw ?? []).map((part) => part.bytes);
+    const raw = bytes && new TextDecoder().decode(bytes.slice(0, 1 << 20));
+    return { k: "ask", tab: tabId, type, method, url, from: originUrl, form: requestBody?.formData, raw };
+  }, ["requestBody"]);
+  hear(webRequest.onSendHeaders, ({ requestHeaders }) => ({ k: "sent", headers: listed(requestHeaders) }), ["requestHeaders"]);
+  hear(webRequest.onHeadersReceived, ({ requestId, statusCode, responseHeaders }) => {
+    const type = responseHeaders.find(({ name }) => name.toLowerCase() === "content-type")?.value;
+    if (KEPT.test(type) && (statusCode < 300 || statusCode >= 400)) keep(requestId);
+    return { k: "answer", status: statusCode, headers: listed(responseHeaders) };
+  }, ["blocking", "responseHeaders"]);
+  hear(webRequest.onCompleted, () => ({ k: "done" }));
+  hear(webRequest.onErrorOccurred, ({ error }) => ({ k: "failed", error }));
+  browser.tabs.sendMessage(ours, { record: true }).catch(() => {}); // (the page that's there already)
+  obey();
+}
+
+/** What the driver has for the extension to do: it's asked for, and answered once there's something. */
+async function obey() {
+  for (;;) {
+    const answer = await fetch(DRIVER, { cache: "no-store" }).catch(() => null);
+    const { open, read } = answer?.status === 200 ? await answer.json() : {};
+    if (open) {
+      sites.add(domain(open)); // (it was closed as another site's: it's the user's now)
+      browser.tabs.create({ url: open }).catch(() => {});
+    }
+    if (read) tell({ read: await browser.tabs.sendMessage(ours, { read }).catch(() => null) });
+    if (!answer) await new Promise((resolve) => setTimeout(resolve, 1000));
+  }
+}
+
 // --- the start --------------------------------------------------------------------------------
 
 browser.tabs.query({}).then(([tab]) => {
   ours = tab.id;
+  tabs.add(ours);
+  if (RUN.record && taken) record();
   try {
     files = RUN.recipe.file.map((pattern) => new RegExp(pattern, "i"));
     pages = new RegExp(RUN.recipe.pages, "i");

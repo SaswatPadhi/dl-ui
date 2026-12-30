@@ -61,6 +61,7 @@ class Browser:
         self.desktop = desktops.draw(len(os.sched_getaffinity(0)))
         self.folder = FOLDERS / str(slot)
         self.heard: asyncio.Queue[dict] = asyncio.Queue(1000)  # what its extension says
+        self.asks: asyncio.Queue[dict] = asyncio.Queue()  # and what it's to do
         self.jail: jail.Jail | None = None  # Firefox's
         self.screen: Screen | None = None
         self.bar: list[int] | None = None  # where its address bar is, on its window (``browse``)
@@ -111,7 +112,7 @@ class Browser:
             await self._there(voices)
 
         driver = folder / "driver"
-        self._extension = await extension.listen(str(driver), self.heard.put_nowait)
+        self._extension = await extension.listen(str(driver), self.heard.put_nowait, self.asks)
         cores = random.sample(sorted(os.sched_getaffinity(0)), desktop.processors)
         _, _, wide, high = desktop.window
         debugging = folder / "home/debugger"
@@ -158,7 +159,7 @@ class Browser:
 
     def _write(self) -> None:
         """Its folder, with what its processes read as they start."""
-        folder, order = self.folder, self.order
+        folder = self.folder
         shutil.rmtree(folder, ignore_errors=True)
         for name in ("sound", "voices", "home/profile", "home/.config/gtk-3.0"):
             (folder / name).mkdir(parents=True)
@@ -171,8 +172,7 @@ class Browser:
         (folder / "home/.config/gtk-3.0/settings.ini").write_text(self.desktop.gtk)
         told = self.desktop.settings(version()["firefox"])
         (folder / "home/profile/user.js").write_text(settings.user_js(told))
-        sockets = {"relay": order.relay, "driver": f"{folder}/driver"}
-        extension.write(folder / "extension", recipe=order.recipe, taken=order.browse, **sockets)
+        extension.write(folder / "extension", self.order, f"{folder}/driver")
 
     def _jail(
         self,
