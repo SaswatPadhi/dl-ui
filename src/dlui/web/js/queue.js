@@ -3,7 +3,8 @@
 // card's buttons soon after one on them, which changed them, is a double tap's second: it doesn't land on
 // the button that took the first one's place (Remove, where Cancel was). A card's eye hides the job from
 // the queue (it goes on as it was), on every device: the eye above (in the navbar, per browser) shows
-// hidden ones again, their eyes shut, as it's open.
+// hidden ones again, their eyes shut, as it's open. A tap on a card's status bar opens its log; elsewhere
+// on it, its files or its folder.
 
 import { ask } from "./ask.js";
 import {
@@ -13,6 +14,7 @@ import { openDownloads } from "./downloads.js";
 import { openInspect } from "./inspect.js";
 import { openFiles } from "./jobfiles.js";
 import { openOptions } from "./jobsheet.js";
+import { openLog } from "./log.js";
 import { needsYou, openSolve } from "./solve.js";
 import { swipes } from "./swipe.js";
 import {
@@ -336,7 +338,7 @@ async function openFolder(id) {
   openDownloads({ id, folder });
 }
 
-/** Open what tapping a card opens (pick()): its file picker, or its folder. */
+/** Open what tapping a card opens, but on its status bar (pick()): its file picker, or its folder; or nothing. */
 function openCard(card) {
   const { id, open } = card.dataset;
   if (open === "files") openFiles(id);
@@ -351,8 +353,9 @@ list.addEventListener("click", async (ev) => {
   if (!btn) {
     if (ev.target.closest("button, a, input, select, textarea, .dropdown-menu")) return;
     if (window.getSelection?.()?.toString()) return;
-    const card = ev.target.closest(".job[data-open]");
-    if (card) openCard(card);
+    const card = ev.target.closest(".job");
+    if (ev.target.closest(".foot")) openLog(card.dataset.id);
+    else if (card) openCard(card);
     return;
   }
   const buttons = btn.closest(BUTTONS.map((c) => `.${c}`).join(", "));

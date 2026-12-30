@@ -464,6 +464,30 @@ def test_a_cards_chip_opens_its_sheet_and_its_log(page):
     until(page, "() => !history.state?.dialog")
 
 
+def test_a_cards_status_bar_opens_its_log(browser):
+    """Tapped, a card's status bar opens its log, not its folder; on a card that opens nothing
+    elsewhere, too."""
+    done, waiting = finished_job(0), finished_job(1)
+    done.files = ["got/00.bin"]
+    waiting.status, waiting.finished_at = "paused", None
+    with serve(jobs=[done, waiting]) as site:
+        page = open_page(browser, site.url, PHONE)
+        page.wait_for_selector(card("done01"))
+        opens = [page.get_attribute(card(job), "data-open") for job in ("done00", "done01")]
+        assert opens == ["folder", None]
+        asked = []
+        page.on("request", lambda request: asked.append(request.url.partition("/jobs/")[2]))
+        for job in ("done00", "done01"):
+            page.click(f"{card(job)} .foot")
+            until(page, "() => document.activeElement.id === 'log-modal'")  # (it closes from then)
+            assert page.text_content("#log-id") == f"job {job}"
+            page.click("#log-modal .btn-close")
+            page.wait_for_selector("#log-modal", state="hidden")
+        assert not [path for path in asked if path.endswith("/folder")]
+        page.context.close()
+        assert not page.errors
+
+
 def test_a_cards_sheet_opened_again_before_its_close_event(page):
     """Saved, then opened again at once (by a script: sooner than its close event, which comes as a
     task of its own): saved first, then opened as ever; that close event, as it comes, changes

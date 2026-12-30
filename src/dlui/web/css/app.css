@@ -583,10 +583,12 @@ div.tool-head > .tool-marker { visibility: hidden; }
    line by its capitals: the browser trims its line to them (from their baseline to cap height), padded alike
    over and under (room for a "g", which the cut would take). A capital's 9 pixels tall in it, and it's 25, an
    odd number too, on whole pixels: so are the rows above it (their heights in sixteenths of a rem), else its
-   edges and its text each went to the nearest ones, a pixel apart in some cards. */
+   edges and its text each went to the nearest ones, a pixel apart in some cards. Tapped, it opens the log: under
+   a mouse, it's shaded rather than its card. */
 .job .foot { grid-area: 4 / 1 / 5 / -1; display: flex; align-items: center; column-gap: .4rem; height: 1.5625rem; margin: .25rem -.6rem 0;
   padding-inline: .6rem; border-radius: 0 0 calc(.5rem - var(--bs-border-width)) calc(.5rem - var(--bs-border-width)); white-space: nowrap;
-  font-size: .78rem; font-variant-numeric: tabular-nums; }
+  font-size: .78rem; font-variant-numeric: tabular-nums; cursor: pointer; }
+@media (hover: hover) { .job .foot:hover { background-image: linear-gradient(rgba(var(--bs-emphasis-color-rgb), .07) 0 0); } }
 .job:has(.stats:empty) .foot { margin-top: .375rem; } /* (under its buttons: a little further) */
 .job .foot > span { text-box: trim-both cap alphabetic; padding-block: .4em; }
 .job .foot > .says { flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
@@ -634,7 +636,7 @@ div.tool-head > .tool-marker { visibility: hidden; }
 .job-open { min-width: 0; color: inherit; text-decoration: none; }
 .job-open .title { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .job.job-clickable { cursor: pointer; }
-@media (hover: hover) { .job.job-clickable:hover { background-color: color-mix(in srgb, var(--bs-tertiary-bg) 55%, var(--bs-body-bg)); } }
+@media (hover: hover) { .job.job-clickable:hover:not(:has(.foot:hover)) { background-color: color-mix(in srgb, var(--bs-tertiary-bg) 55%, var(--bs-body-bg)); } }
 .job-copy { flex-shrink: 0; color: var(--bs-secondary-color); }
 .job-copy:hover, .job-copy:focus-visible { color: var(--bs-body-color); }
 /* A download's options (#job-sheet): under its tool's, a line of its own for new files (how often; when
