@@ -28,6 +28,8 @@ from dlui.app import create_app
 from dlui.downloaders.matchers import same_key
 from dlui.filehosts import browser as the_browser
 from dlui.filehosts.hosts import KNOWN, PLUGINS
+from dlui.media import previews
+from dlui.queue import ends as queue_ends
 from dlui.queue import runs
 from dlui.queue.solving import Solving
 from dlui.store import Store
@@ -99,6 +101,19 @@ def tap(client, job: dict, x: float = 30, y: float = 40) -> None:
     points = [[x, y, True, 0], [x, y, False, 80]]
     res = client.post(f"/api/jobs/{job['id']}/captcha", json={"points": points})
     assert res.status_code == 204, res.text
+
+
+def opened(client, job: dict) -> Any:
+    """The answer to a player that opens the download's file, once the file comes (again)."""
+    [item] = client.get(f"/api/jobs/{job['id']}/items").json()
+    answers: list[Any] = []
+
+    def comes(_: dict) -> bool:
+        answers.append(client.head(f"/api/jobs/{job['id']}/items/{item['idx']}/file"))
+        return answers[-1].status_code == 200
+
+    until(client, job, comes)
+    return answers[-1]
 
 
 def log(client, job: dict) -> str:
@@ -958,9 +973,11 @@ def test_a_cancelled_downloads_file_goes_to_the_next(client, settings, file_serv
 
 def test_its_file_is_listed_and_played_as_it_comes(client, settings, file_server):
     """Its file, listed as it comes, by the name it'll have (not its part's), plays as far as it's
-    there, its end fetched beside it, asked for as the file was; saved, it's the same one,
-    downloaded."""
-    whole, file = video(20, index_last=True), file_server.url("/given/clip.mp4?pause=200000")
+    there, its end fetched once, asked for as the file was: with the download paused, as the host
+    serves one connection at a time. Paused by the user, it has that end when it resumes. Saved,
+    it's the same one, downloaded."""
+    whole = video(20, index_last=True)
+    file = file_server.url("/given/clip.mp4?single=1&pause=200000")
     file_server.given["/given/clip.mp4"] = whole
     with StandIn(settings.browser_dir, solved(lambda visit: file)):
         url = file_server.url("/stand/c/clip.mp4.html")
@@ -977,12 +994,75 @@ def test_its_file_is_listed_and_played_as_it_comes(client, settings, file_server
         assert (half.status_code, half.headers["content-type"]) == (200, "video/mp4")
         assert 0 < len(half.content) < len(whole) and whole.startswith(half.content)
         assert client.head(url).headers["x-whole"] == str(len(whole))
-        asked = [h for _, path, h in file_server.requests if path.startswith("/given/")]
-        assert len({(h["User-Agent"], h["Accept"], h["Cookie"]) for h in asked}) == 1
+        client.post(f"/api/jobs/{job['id']}/pause")
+        until(client, job, lambda now: now["status"] == "paused")
+        client.post(f"/api/jobs/{job['id']}/resume")
+        until(client, job, lambda now: client.head(url).headers.get("x-whole") == str(len(whole)))
+        part = {"params": {"size": len(whole)}, "headers": {"Range": f"bytes={len(whole) - 99}-"}}
+        assert client.get(url, **part).content == whole[-99:]
         file_server.held.set()
-        assert wait_job(client, job["id"])["status"] == "completed", log(client, job)
+        done = wait_job(client, job["id"])
+        assert (done["status"], done["attempts"]) == ("completed", 1), log(client, job)
+        assert not list(settings.previews_dir.glob("*/ends/*"))
     [saved] = client.get(items).json()
     assert (saved["idx"], saved["done"], saved["size"]) == (item["idx"], True, len(whole))
+    assert (settings.download_dir / done["files"][0]).read_bytes() == whole
+    asked = [h for _, path, h in file_server.requests if path.startswith("/given/")]
+    assert len({(h["User-Agent"], h["Accept"], h["Cookie"]) for h in asked}) == 1
+    first, end, *rest = [h.get("Range") for h in asked]
+    assert first is None and end.endswith("-") and rest and not any(rest)  # (its end once)
+    assert file_server.broken == []
+
+
+@pytest.mark.parametrize("server", ["noranges=1", "refuse=300000"])
+def test_a_download_goes_on_without_the_end_of_its_file(client, settings, file_server, server):
+    """No end is requested from a host that can't resume the download. One that refuses the end
+    isn't asked for it again."""
+    whole = video(20, index_last=True)
+    file = file_server.url(f"/given/clip.mp4?single=1&pause=200000&{server}")
+    file_server.given["/given/clip.mp4"] = whole
+    with StandIn(settings.browser_dir, solved(lambda visit: file)):
+        url = file_server.url("/stand/c/clip.mp4.html")
+        job = client.post("/api/jobs", json={"url": url}).json()[0]
+        solve(client, job)
+        tap(client, job)
+        for _ in range(2):
+            until(client, job, lambda now: (now["listing"] or {}).get("state") == "ready")
+            until(client, job, lambda now: now["stats"].get("bytes_done") == 200_000)
+            assert "x-whole" not in opened(client, job).headers
+            if server == "noranges=1":
+                break
+            client.post(f"/api/jobs/{job['id']}/pause")
+            until(client, job, lambda now: now["status"] == "paused")
+            client.post(f"/api/jobs/{job['id']}/resume")
+        file_server.held.set()
+        done = wait_job(client, job["id"])
+        assert (done["status"], done["attempts"]) == ("completed", 1), log(client, job)
+    assert (settings.download_dir / done["files"][0]).read_bytes() == whole
+    asked = [h.get("Range") for _, path, h in file_server.requests if path.startswith("/given/")]
+    assert len([part for part in asked if part]) == (server != "noranges=1")
+    assert file_server.broken == []
+    assert ("could not fetch the end" in log(client, job)) == (server != "noranges=1")
+
+
+def test_paused_while_the_end_of_its_file_is_fetched(client, settings, file_server, monkeypatch):
+    """It's paused at once: the fetch is given up, not waited for."""
+
+    async def never(*_: Any, **__: Any) -> None:
+        await asyncio.sleep(60)
+
+    monkeypatch.setattr(queue_ends, "AFTER", 0.0)
+    monkeypatch.setattr(previews, "fetch_part", never)
+    file = file_server.url("/given/clip.mp4?pause=200000")
+    file_server.given["/given/clip.mp4"] = video(20, index_last=True)
+    with StandIn(settings.browser_dir, solved(lambda visit: file)):
+        url = file_server.url("/stand/c/clip.mp4.html")
+        job = client.post("/api/jobs", json={"url": url}).json()[0]
+        solve(client, job)
+        tap(client, job)
+        until(client, job, lambda now: "paused to fetch the end of the file" in log(client, job))
+        client.post(f"/api/jobs/{job['id']}/pause")
+        until(client, job, lambda now: now["status"] == "paused")
 
 
 def test_resumed_with_its_link_it_waits_as_others_do(

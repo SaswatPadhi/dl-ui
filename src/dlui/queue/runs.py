@@ -12,7 +12,7 @@ import os
 import sqlite3
 import stat
 import time
-from collections.abc import Collection
+from collections.abc import AsyncIterator, Collection
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, TextIO
 
@@ -23,7 +23,7 @@ from dlui.downloaders.matchers import same_key
 from dlui.downloaders.rates import format_rate
 from dlui.errors import UserError
 from dlui.jail import sandbox
-from dlui.jail.runner import run_process
+from dlui.jail.runner import LineHandler, run_process
 from dlui.proxies import redact
 from dlui.queue.commands import logged_command
 from dlui.queue.ends import Ends
@@ -63,9 +63,9 @@ RETRY_WAITS = (60, 120, 300, 600, 900, 1800, 3600, 7200, 21600)  # what it offer
 # What a run finds out that the next ones need: whether the server sends parts of the file (a
 # curl download that can't resume starts over at once), the file -J left unfinished, and the
 # name curl claimed for the job's own file; how many of its files failed, to try again (shown
-# as it runs again); and where a run its site failed stopped (gallery-dl's cursor), for the
-# next run alone.
-KEPT_STATS = ("ranges", "partial", "output", "files_failed", "cursor")
+# as it runs again); where a run its site failed stopped (gallery-dl's cursor), for the
+# next run alone; and the end of its file, fetched once for all of its runs (``queue.ends``).
+KEPT_STATS = ("ranges", "partial", "output", "files_failed", "cursor", "file_end")
 # A listed file chosen that a completed job's tool passed by, saying nothing of it: failed too
 NOT_DOWNLOADED = "Not downloaded"
 LINK_TAKEN = "Another download in the queue has this link: remove that one first"
@@ -156,6 +156,10 @@ class Run:
         self.pace = Pace()
         self.limit: int | None = None  # the speed limit its tool's current run keeps, bytes/s
         self.tool_running = False  # its tool's process is (a run of it)
+        # The tool's process holds ``connection`` while it runs. ``tool_stops`` stops the process:
+        # for good (``stop``), or until someone else has used the connection (``tool_paused``)
+        self.connection = asyncio.Lock()
+        self.tool_stops = asyncio.Event()
         self.runs = 0  # runs of its tool that have ended (its processes gone)
         self.writing = Writing(self)
         self.ends = Ends(self)  # its files' ends, fetched as they download (Settings' File ends)
@@ -169,6 +173,15 @@ class Run:
     def stop(self) -> None:
         """Its tool stops, keeping its partial files: what for is said first."""
         self.told_to_stop.set()
+        self.tool_stops.set()
+        self.ends.cancel()  # (the tool may be paused for one)
+
+    @contextlib.asynccontextmanager
+    async def tool_paused(self) -> AsyncIterator[None]:
+        """Stop the tool's process while the body runs, then start it again (``_run_tool``)."""
+        self.tool_stops.set()
+        async with self.connection:
+            yield
 
     def pause(self, quiet: bool = False) -> None:
         """Its job is paused, once its tool has stopped."""
@@ -352,6 +365,7 @@ class Run:
         that, if it may yet come), or is failed, for all of them."""
         job = self.job
         job.stats.pop("cursor", None)  # (its files that failed: tried from the start)
+        job.stats.pop("file_end", None)
         await self._saved_one()  # (counted as downloaded, first)
         job.stats["saved"] = await asyncio.to_thread(_saved, job, self.settings.download_dir)
         self.manager.copies.folder.came(job.files)
@@ -710,17 +724,7 @@ class Run:
             self.writing.tool_starts()
             self.tool_running = True
             try:
-                with self.commands.lent(ctx, argv) as (own, ended):
-                    returncode = await run_process(
-                        own,
-                        cwd=ctx.job_dir,
-                        env=self.commands.env(ctx),
-                        on_line=on_line,
-                        cancel=self.told_to_stop,
-                        jail=jail,
-                        started=lambda pid: setattr(state, "pid", pid),
-                    )
-                    ended(returncode)
+                returncode = await self._run_tool(argv, jail, on_line)
             finally:
                 self.tool_running = False
                 self.runs += 1
@@ -740,6 +744,28 @@ class Run:
             ended = f"=== Exit code {returncode} · {now()}"
             log_file.write(f"{ended}\n" if outcome.ok else f"{ended} · {why}\n")
         return outcome, returncode
+
+    async def _run_tool(self, argv: list[str], jail: sandbox.Jail, on_line: LineHandler) -> int:
+        """Run the tool's process, again after each pause (``tool_paused``), and return its exit
+        code."""
+        while True:
+            async with self.connection:
+                if not self.told_to_stop.is_set():
+                    self.tool_stops.clear()
+                with self.commands.lent(self.ctx, argv) as (own, ended):
+                    returncode = await run_process(
+                        own,
+                        cwd=self.ctx.job_dir,
+                        env=self.commands.env(self.ctx),
+                        on_line=on_line,
+                        cancel=self.tool_stops,
+                        jail=jail,
+                        started=lambda pid: setattr(self.state, "pid", pid),
+                    )
+                    ended(returncode)
+            paused = self.tool_stops.is_set() and not self.told_to_stop.is_set()
+            if not paused or returncode == 0:
+                return returncode
 
     async def _follow(self, log_file: TextIO) -> None:
         """Live updates as its tool runs, at most twice a second (saved every few seconds), also

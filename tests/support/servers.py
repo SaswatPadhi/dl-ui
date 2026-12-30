@@ -28,6 +28,7 @@ import os
 import posixpath
 import random
 import re
+import select
 import socket
 import socketserver
 import ssl
@@ -266,6 +267,8 @@ class _FileHandler(http.server.BaseHTTPRequestHandler):
             self._send_bytes(body.encode(), "text/html; charset=utf-8", head)
             return
         rate = int(query.get("rate", ["0"])[0])  # bytes per second; 0 = unthrottled
+        if "single" in query:
+            self._single(parts.path)
 
         start, end, status = 0, size - 1, 200
         ranges = "noranges" not in query  # one that can't send a part: the whole file, always
@@ -328,6 +331,18 @@ class _FileHandler(http.server.BaseHTTPRequestHandler):
                     return
                 self.wfile.write(chunk)
                 sent += len(chunk)
+
+    def _single(self, path: str) -> None:
+        """Serve one connection at a time for a file (``single``), as file hosts do: break off the
+        one before, unless its client has closed it."""
+        before, self.server.serving[path] = self.server.serving.get(path), self.connection
+        if before is None or before is self.connection:
+            return
+        with contextlib.suppress(OSError, ValueError):  # (reset, or closed by the server)
+            closed = select.select([before], [], [], 0)[0] and not before.recv(1, socket.MSG_PEEK)
+            if not closed:
+                self.server.broken.append(path)
+                before.shutdown(socket.SHUT_RDWR)
 
     def _open_directory(
         self, path: str, query: dict[str, list[str]], head: bool
@@ -515,6 +530,8 @@ class _FileHTTPServer(http.server.ThreadingHTTPServer):
     refused: dict[str, int]
     given: dict[str, bytes]
     held: threading.Event
+    serving: dict[str, socket.socket]
+    broken: list[str]
 
     def handle_error(self, request: Any, client_address: Any) -> None:
         if not isinstance(sys.exc_info()[1], ConnectionError):  # clients that hung up
@@ -539,7 +556,8 @@ class FileServer(_Threaded):
     """Threaded HTTP file server on 127.0.0.1 with a random port. A request with ``hold`` in
     its query is answered once ``held`` is set (30 s at most), and one with ``pause=N`` sends the
     rest of its file after N bytes once it is; one for a path in ``refused``, with the status that
-    has for it; one for a path in ``given``, with those bytes, as a file."""
+    has for it; one for a path in ``given``, with those bytes, as a file. With ``single``, a second
+    request for a file breaks off the first (``broken``: the paths of those)."""
 
     def __init__(self) -> None:
         self._server = _FileHTTPServer(("127.0.0.1", 0), _FileHandler)
@@ -548,6 +566,8 @@ class FileServer(_Threaded):
         self._server.refused = self.refused = {}
         self._server.given = self.given = {}
         self._server.held = self.held = threading.Event()
+        self._server.serving = {}
+        self._server.broken = self.broken = []
         self.port = self._server.server_address[1]
 
     def __exit__(self, *exc: object) -> None:

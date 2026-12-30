@@ -359,6 +359,9 @@ class Downloader:
     # Its downloads begin with a browser, and the user, who solves a captcha there (a file host's):
     # none starts by itself but one that has its link already (``queue.solving``)
     needs_solving = False
+    # Its links serve one connection at a time (a file host's): a second one makes the host drop the
+    # first. The download is paused while the end of its file is fetched (``queue.ends``).
+    one_connection = False
     # Files a lookup (details_command) gets at once: other jobs' take turns between them.
     details_chunk = 50
     # Such parts of a job's files looked up at the same time (as there are turns to spare);

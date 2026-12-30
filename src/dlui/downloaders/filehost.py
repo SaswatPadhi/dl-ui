@@ -67,6 +67,7 @@ class FileHost(OneFile):
     # stuck browser's wait, the next time it's stuck)
     lists_alone = frozenset({"filename", "rate_limit", "take_over"})
     needs_solving = True
+    one_connection = True
 
     def __init__(self) -> None:
         self.browser: Browser | None = None  # dl-ui's, once it has started

@@ -3,6 +3,10 @@ Settings' File ends has them: so that a file opens as it downloads, what reads i
 first (a video's player its index, an archive's reader its list of files). Each is kept, apart
 from its file, in the download's folder of dl-ui's own (``.dl-ui/<job>/ends``) while its file
 downloads, and taken away once it's whole, or once the run's tool stops.
+
+A file host's link serves one connection at a time (``Downloader.one_connection``). There, the
+download is paused while the end is fetched, and only if it can be resumed. This is done once: the
+end is kept for the download's later runs, until the file is whole.
 """
 
 from __future__ import annotations
@@ -99,6 +103,11 @@ class Ends:
             self._drop(key)
         self._tell()
 
+    def cancel(self) -> None:
+        """Stop fetching: the run is about to stop its tool."""
+        for task in self._fetching.values():
+            task.cancel()
+
     def _tell(self) -> None:
         self.looked.set()
         self.looked = asyncio.Event()
@@ -117,7 +126,8 @@ class Ends:
         self._seen.pop(key, None)
         if task := self._fetching.pop(key, None):
             task.cancel()
-        if end := self.kept.pop(key, None):
+        end = self.kept.pop(key, None)
+        if end and not (self.run.tool.one_connection and self.run.state.stats.get("partial")):
             with contextlib.suppress(OSError):
                 safefs.unlink(end.path, self.root)
 
@@ -130,6 +140,9 @@ class Ends:
             await self.manager.quotas.note(job.proxy_id, mega.quota_until(exc.wait))
         except (OSError, ValueError, UserError) as exc:  # not fetched: its server refused, say
             log.info("Job %s: could not fetch the end of %s: %s", job.id, redact(key), exc)
+            if self.run.tool.one_connection:  # (its log says that it was paused for it)
+                said = f"could not fetch the end of the file: {exc}"
+                await asyncio.to_thread(self.manager.commands.log_line, job.id, said)
 
     async def _fetched(self, key: str) -> object:
         """Its end, fetched and kept if it's one Settings has, and needs one; ``_LATER`` if what
@@ -138,6 +151,14 @@ class Ends:
         tool, ctx = run.tool, run.ctx
         if not (tool and ctx) or (tool.quota and not chosen.ends_quota):
             return None
+        once, stats = tool.one_connection, run.state.stats
+        if once:
+            if "file_end" in stats:  # (by an earlier run: kept, or nothing if it failed)
+                if end := stats["file_end"]:
+                    self.kept[key] = End(self._path(key), *end)
+                return None
+            if not tool.resumable(job.url, job.options, stats):
+                return None
         on = self.on()
         items = await self.manager.store.undone(job.id, {key, *on})
         item = next((one for one in items if one.key == key), None)
@@ -183,20 +204,26 @@ class Ends:
         )
         if media is None:
             return None
-        for _ in range(2):  # (a zip's or 7z's: where its list is, then that)
-            asked = part if kind == "archives" else ends.in_blocks(part)
-            room = most + ends.BLOCK  # (its block's start comes on top of what Settings lets it be)
-            data, start, total = await previews.fetch_part(
-                media, ctx, asked, room, media.kind or _AS[kind], patient=True
-            )
-            at = start if part.start is None else part.start
-            more = await asyncio.to_thread(ends.then, how, read, data[at - start :], at, total)
-            if more is None:
-                end = End(self._path(key), start, total, how in ends.NEEDED)
-                return await self._keep(key, name, data, end)
-            if (more.stop or total) - (more.start or 0) > most:
-                return None
-            part = more
+        if once:
+            said = "paused to fetch the end of the file"
+            await asyncio.to_thread(self.manager.commands.log_line, job.id, said)
+        async with run.tool_paused() if once else contextlib.nullcontext():
+            if once:
+                stats["file_end"] = []  # (never again for this download, even if this fails)
+            for _ in range(2):  # (a zip's or 7z's: where its list is, then that)
+                asked = part if kind == "archives" else ends.in_blocks(part)
+                room = most + ends.BLOCK  # (its block's start comes on top of what Settings has)
+                data, start, total = await previews.fetch_part(
+                    media, ctx, asked, room, media.kind or _AS[kind], patient=True
+                )
+                at = start if part.start is None else part.start
+                more = await asyncio.to_thread(ends.then, how, read, data[at - start :], at, total)
+                if more is None:
+                    end = End(self._path(key), start, total, how in ends.NEEDED)
+                    return await self._keep(key, name, data, end)
+                if (more.stop or total) - (more.start or 0) > most:
+                    return None
+                part = more
         return None
 
     def _path(self, key: str) -> Path:
@@ -213,6 +240,8 @@ class Ends:
             safefs.unlink(end.path, self.root)
             return
         self.kept[key] = end
+        if self.run.tool.one_connection:
+            self.run.state.update(file_end=[end.start, end.total, end.needed])
         said = "Job %s: fetched the end of %s, from byte %s of %s"
         log.info(said, self.run.job.id, name, end.start, end.total)
 

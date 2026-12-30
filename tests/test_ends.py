@@ -260,6 +260,8 @@ class Tool:
     """A stand-in for a run's tool: its file as far as it has it (``partial``), whether its site
     counts what it sends against a quota, and how often its file's source was asked for."""
 
+    one_connection = False
+
     def __init__(self, partial: Path | None, quota: bool = False) -> None:
         self.file, self.quota, self.asked = partial, quota, 0
 
