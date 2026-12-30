@@ -446,7 +446,35 @@ div.tool-head > .tool-marker { visibility: hidden; }
   .queue-tab { min-width: 5.75rem; padding-inline: .6rem; }
 }
 
-#jobs { display: flex; flex-direction: column; gap: .625rem; }
+#jobs { position: relative; display: flex; flex-direction: column; gap: .625rem; }
+/* Swipes on a card, on a touch screen (swipe.js): the browser keeps scrolling up and down, and pinching, and the
+   page takes moves sideways; zoomed in, the browser takes them all again (and there are no swipes). A card slid
+   aside doesn't widen the page. */
+#jobs .job { touch-action: pan-y pinch-zoom; }
+#jobs.zoomed .job { touch-action: auto; }
+#jobs.swiping { overflow-x: clip; }
+.job[data-swiped] { z-index: 1; }
+.job[data-swiped="right"] { box-shadow: -.375rem 0 .75rem rgba(0, 0, 0, .22); }
+.job[data-swiped="left"] { box-shadow: .375rem 0 .75rem rgba(0, 0, 0, .22); }
+/* Behind a card being swiped: the button it presses, its icon over its name, in its color; faint until letting go
+   presses it, then solid, its icon a little bigger */
+.swipe-under { position: absolute; z-index: 0; display: flex; align-items: center; padding: 0 1.25rem;
+  border-radius: .5rem; font-size: .75rem; font-weight: 600; letter-spacing: .01em; pointer-events: none; user-select: none; }
+.swipe-under.right { justify-content: flex-start; }
+.swipe-under.left { justify-content: flex-end; }
+.swipe-act { display: flex; flex-direction: column; align-items: center; gap: .3125rem; min-width: 3.5rem; }
+.swipe-act .bi { font-size: 1.25rem; line-height: 1; transition: transform .12s ease-out; }
+.swipe-under.armed .bi { transform: scale(1.2); }
+@media (prefers-reduced-motion: reduce) { .swipe-act .bi { transition: none; } }
+.swipe-under.secondary { background: var(--bs-secondary-bg); color: var(--bs-secondary-color); }
+.swipe-under.secondary.armed { background: var(--bs-secondary); color: #fff; }
+.swipe-under.success { background: var(--bs-success-bg-subtle); color: var(--bs-success-text-emphasis); }
+.swipe-under.success.armed { background: var(--bs-success); color: #fff; }
+.swipe-under.danger { background: var(--bs-danger-bg-subtle); color: var(--bs-danger-text-emphasis); }
+.swipe-under.danger.armed { background: var(--bs-danger); color: #fff; }
+.swipe-under.host { background: #e2d9f3; color: #2c1a4d; }
+[data-bs-theme="dark"] .swipe-under.host { background: #160d27; color: #a98eda; }
+.swipe-under.host.armed { background: #6f42c1; color: #fff; }
 /* A job: a card of its own, framed in its status bar's color (card.js), for that to be plainly its own.
    At its left, its way out; beside that, all starting at one edge, its title, its chips with its bar and
    its buttons, and its numbers. */

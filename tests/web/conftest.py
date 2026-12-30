@@ -218,6 +218,11 @@ class Hand:
         self.finger = tuple(self.sees(f"({middle})({found})"))
         self._touch("touchStart", self.finger)
 
+    def down_at(self, x: float, y: float) -> None:
+        """A finger down at ``x``, ``y`` (CSS pixels, from the window's top left corner)."""
+        self.finger = (x, y)
+        self._touch("touchStart", self.finger)
+
     def move(self, dx: float, dy: float) -> None:
         """The finger moved so far, in a sixth of a second."""
         x, y = self.finger

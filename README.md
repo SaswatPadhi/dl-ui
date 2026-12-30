@@ -22,7 +22,7 @@ A self-hosted web app that queues links for [yt-dlp], [gallery-dl], [cyberdrop-d
 - **File browser:** pick a playlist's, gallery's or folder's files by size, thumbnail and video preview, before or during the download, and check for new ones later. Browse, search and sort what's downloaded the same way, and open it right there: videos, music, pictures, PDFs, pages and text, and what's in zip, 7z and RAR archives, without extracting them. Deleted files stay in a trash for 30 days.
 - **Duplicates:** pictures and videos found twice, by how they look, their names or their bytes, before they're downloaded too. Go through them in sets, and clear the extra ones.
 - **Retries and resumes:** downloads survive restarts, and wait while the disk is low or MEGA's transfer quota is used up. A failed or slow file is retried on its own without holding up the rest.
-- **Phones:** installs to the home screen; light and dark themes.
+- **Phones:** installs to the home screen; light and dark themes. Swipe a download's card left to cancel or remove it, right to pause, resume or retry it.
 - **API:** everything the page does, through a JSON [API](docs/API.md).
 
 ## Quick start

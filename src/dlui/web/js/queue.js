@@ -14,6 +14,7 @@ import { openInspect } from "./inspect.js";
 import { openFiles } from "./jobfiles.js";
 import { openOptions } from "./jobsheet.js";
 import { needsYou, openSolve } from "./solve.js";
+import { swipes } from "./swipe.js";
 import {
   ACTIVE, came, emit, on, profile, proxyBadge, sortedJobs, state, toolName, UNTITLED,
 } from "./state.js";
@@ -23,6 +24,8 @@ import {
 
 const list = $("#jobs");
 const holding = hold(list); // (a card pressed stays where it is till it's had its click)
+// A card swiped presses a button of its own (before the click listener below: the click a swipe may make isn't a tap)
+swipes(list, (btn) => act(btn, false), () => holding.free());
 let showHidden = storage.get("dlui.queue.showHidden", false); // hidden jobs shown too (the eye above, open)
 /** Whether a job is in the queue: in its profile's tab. */
 const inQueue = (job) => showHidden || !job.hidden;
@@ -367,7 +370,8 @@ list.addEventListener("click", async (ev) => {
 });
 
 /** Do what a card's button does, as a tap on it would; ``keyed``, as a key's click (the next card's eye
- * takes the focus from a hidden one's). */
+ * takes the focus from a hidden one's). False where it didn't happen: a removal not confirmed after all, or
+ * an error (toasted). */
 async function act(btn, keyed) {
   const { action, id, tool, proxy } = btn.dataset;
   try {
@@ -380,13 +384,16 @@ async function act(btn, keyed) {
     else if (action === "retry") {
       await api(`/jobs/${id}/retry`, { method: "POST", body: { tool: tool || null, proxy: proxy || null } });
     } else if (action === "remove") {
-      if (await mayRemove([state.jobs.get(id)])) await api(`/jobs/${id}`, { method: "DELETE" });
+      if (!await mayRemove([state.jobs.get(id)])) return false;
+      await api(`/jobs/${id}`, { method: "DELETE" });
     }
     else if (action === "folder") await openFolder(id);
     else if (action === "options") openOptions(id);
   } catch (e) {
     toast(e);
+    return false;
   }
+  return true;
 }
 
 // Keyboard activation on openable job cards: Enter or Space opens what a tap would.
