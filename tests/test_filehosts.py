@@ -9,6 +9,7 @@ import asyncio
 import contextlib
 import http.server
 import json
+import random
 import socket
 import socketserver
 import struct
@@ -29,7 +30,7 @@ from dlui.filehosts import browser
 from dlui.filehosts.hosts import KNOWN, PLUGINS, Hosts
 from dlui.queue.runs import kept_stats
 from tests.support.browser import HEADERS
-from tests.support.servers import HttpProxy, Socks5Proxy, make_payload
+from tests.support.servers import HttpProxy, Socks5Proxy
 
 # --- whose links are whose ------------------------------------------------------------------------
 
@@ -380,7 +381,9 @@ def test_a_name_thats_taken_is_numbered():
     assert {name: numbered(name, 1) for name in names} == names
 
 
-FILE = make_payload("a.rar", 1_500_000)
+FILE = random.Random(1).randbytes(5_000_000)  # (nothing in it comes twice)
+MB, BLOCK = 1 << 20, 1 << 16
+WORDS = b"<html>A free download is closed after an hour</html>\r\n" * 100
 Asked = tuple[str, str, list[tuple[str, str]], bytes]  # how, what, its headers, what was sent
 
 
@@ -433,7 +436,7 @@ class _Handler(http.server.BaseHTTPRequestHandler):
             return self.say(302, b"there", Location=there.encode().decode("latin-1"))
         if what == "/on-and-on":  # (its head says it all, and then it never stops)
             return self.drip(302, b"x", Location="/file")
-        if what == "/over":
+        if what == "/over" and at:
             return self.drip(416, b"x", Content_Range=f"bytes */{len(FILE)}")
         if what == "/slow-page":
             return self.drip(200, b"<title>Come back later</title>", **page)
@@ -449,21 +452,35 @@ class _Handler(http.server.BaseHTTPRequestHandler):
             name = "attachment; filename=\"x\"; filename*=UTF-8''Caf%C3%A9%20%281%29.rar"
             return self.say(200, FILE, Content_Disposition=name)
         if what in ("/block", "/mute"):  # (its parts: from a block's start; or not a word of where)
-            start = int(at[6:-1]) // 65536 * 65536 if at else 0
+            start = int(at[6:-1]) // (2 * MB) * 2 * MB if at else 0
             said = {"Content_Type": "application/x-rar", "Accept_Ranges": "bytes"}
             if at and what == "/block":
                 said["Content_Range"] = f"bytes {start}-{len(FILE) - 1}/{len(FILE)}"
             return self.say(206 if at else 200, FILE[start:], **said)
-        if what == "/cut":  # (600 KB of it at a time)
+        if what == "/once" and len(self.asked) > 1:
+            return self.say(403, b"used", **page)
+        if what in ("/part", "/cut", "/brief", "/old", "/short", "/once"):  # (its parts; 2.5 MB
+            # at a time; 100 KB of a part; one that begins with 64 KB from elsewhere in the file;
+            # one that isn't all of the rest, as it says)
             start = int(at[6:-1]) if at else 0
+            if start > len(FILE):
+                return self.say(416, Content_Range=f"bytes */{len(FILE)}")
+            comes = FILE[start:-100_000] if what == "/short" else FILE[start:]
+            if what == "/cut":
+                comes = comes[:2_500_000]
+            elif what == "/brief":
+                comes = comes[:100_000]
+            elif what == "/old":
+                comes = FILE[2_900_000 : 2_900_000 + BLOCK] + comes[BLOCK:]
             self.send_response(206 if at else 200)
+            size = len(comes) if what == "/short" else len(FILE) - start
             if at:
-                self.send_header("Content-Range", f"bytes {start}-{len(FILE) - 1}/{len(FILE)}")
+                self.send_header("Content-Range", f"bytes {start}-{start + size - 1}/{len(FILE)}")
             self.send_header("Accept-Ranges", "bytes")
             self.send_header("Content-Type", "application/x-rar")
-            self.send_header("Content-Length", str(len(FILE) - start))
+            self.send_header("Content-Length", str(size))
             self.end_headers()
-            self.wfile.write(FILE[start : start + 600_000])
+            self.wfile.write(comes)
             self.close_connection = True
             return None
         return self.say(200, FILE, Content_Type="application/x-rar")
@@ -668,14 +685,15 @@ def test_nowhere_a_file_could_be(onward):
 def test_what_came_is_kept_for_the_next(fetch, host, tmp_path):
     """Cut off, it goes on from there, to a whole file; one named by its host is named so."""
     _, asked = host
-    for size in (600_000, 1_200_000):
+    sizes = [2_500_000, 5_000_000 - MB]
+    for size in sizes:
         code, said = fetch("/cut")
         assert code == 1 and "failed" in said[-1]
         assert there(tmp_path) == {"told.rar.0123456789.part": size}
     code, said = fetch("/cut")
-    assert code == 0 and said[0]["had"] == 1_200_000 and said[0]["ranges"] is True
+    assert code == 0 and said[0]["had"] == size and said[0]["ranges"] is True
     ranges = [dict(headers).get("Range") for _, _, headers, _ in asked]
-    assert ranges == [None, "bytes=600000-", "bytes=1200000-"]
+    assert ranges == [None, *(f"bytes={size - MB}-" for size in sizes)]
     assert [name for name, _ in asked[-1][2]][-2:] == ["Range", "Priority"]
     assert (tmp_path / "a.test" / "told.rar").read_bytes() == FILE
     assert fetch("/named")[0] == 0 and "Café (1).rar" in there(tmp_path)
@@ -687,14 +705,108 @@ def test_what_came_is_kept_for_the_next(fetch, host, tmp_path):
 def test_another_part_than_the_rest_is_never_taken_for_the_file(fetch, host, tmp_path, path):
     """All of it is asked for then, in its next runs too, if this one doesn't get it."""
     (folder := tmp_path / "a.test").mkdir()
-    (folder / "told.rar.0123456789.part").write_bytes(FILE[:700_000])
+    (folder / "told.rar.0123456789.part").write_bytes(FILE[:4_000_000])
     code, said = fetch(path)
     assert code == 0 and (folder / "told.rar").read_bytes() == FILE
-    assert [dict(headers).get("Range") for _, _, headers, _ in host[1]] == ["bytes=700000-", None]
+    ranges = [dict(headers).get("Range") for _, _, headers, _ in host[1]]
+    assert ranges == [f"bytes={4_000_000 - MB}-", None]
     assert said[0] == {"anew": True} and (said[1]["had"], said[1]["ranges"]) == (0, False)
     tool, state = default_registry().get("filehost"), JobState()
     tool.parse_line(f"{NOTE}{json.dumps(said[0])}", "out", state, None)
     assert kept_stats(state.stats) == {"ranges": False}
+
+
+JUNK = random.Random(3).randbytes(4_000_000)
+
+
+@pytest.mark.parametrize(
+    ("path", "had", "asked", "found"),
+    [
+        ("/part", FILE[:3_000_000], [1], ["all match"]),
+        # The partial file ends with bytes that are not the file's there: text, zeros, or a block
+        # from another place in it; or it's longer than the file
+        *(
+            ("/part", FILE[:2_990_000] + odd, [1], [f"replaced {len(odd):,} wrong bytes"])
+            for odd in (WORDS, bytes(8000), FILE[2_980_000:2_990_000])
+        ),
+        ("/part", FILE + b"!" * 99, [1], ["replaced 99 wrong bytes"]),
+        # The host starts its answer with a block from another place in the file
+        ("/old", FILE[:3_000_000], [1], [IGNORED := "ignored 65,536 wrong bytes from the host"]),
+        ("/old", FILE[:900_000], [None], [IGNORED]),
+        ("/old", FILE[:2_999_000] + b"!" * 999, [1], [f"{IGNORED}, replaced 999 wrong bytes"]),
+        # More than a megabyte is wrong: further back, three times at most, then from byte 0
+        (
+            "/part",
+            FILE[:2_000_000] + JUNK[:1_500_000],
+            [1, 2],
+            [AGAIN := "none match, downloading them again", "replaced 451,424 wrong bytes"],
+        ),
+        (
+            "/part",
+            FILE[:2_000_000] + JUNK[:2_900_000],
+            [1, 2, 3],
+            [AGAIN, AGAIN, "replaced 802,848 wrong bytes"],
+        ),
+        (
+            "/part",
+            FILE[:900_000] + JUNK[:3_200_000],
+            [1, 2, 3, None],
+            [AGAIN, AGAIN, OVER := "none match, restarting"],
+        ),
+        (
+            "/part",
+            FILE + JUNK[:1_500_000],
+            [1, 2],
+            [AGAIN, "replaced 451,424 wrong bytes"],
+        ),
+        # Less than that to go back: what there is of it
+        (
+            "/part",
+            FILE[:300_000] + JUNK[:2_200_000],
+            [1, 2, None],
+            [AGAIN, AGAIN, "replaced 102,848 wrong bytes"],
+        ),
+        ("/part", JUNK[:900_000], [None, None], [OVER]),
+    ],
+)
+def test_a_resumed_download_checks_the_end_of_its_partial_file(
+    fetch, host, tmp_path, path, had, asked, found
+):
+    """It requests the last megabyte again, and compares: from the first bytes that match, what the
+    host sends is the file. The log says what was wrong."""
+    (folder := tmp_path / "a.test").mkdir()
+    (folder / "told.rar.0123456789.part").write_bytes(had)
+    code, said = fetch(path)
+    assert code == 0 and (folder / "told.rar").read_bytes() == FILE
+    ranges = [dict(headers).get("Range") for _, _, headers, _ in host[1]]
+    assert ranges == [n and f"bytes={len(had) - n * MB}-" for n in asked]
+    tool = default_registry().get("filehost")
+    told = [line for line in said if {"checked", "mismatch"} & set(line)]
+    logged = [
+        tool.parse_line(f"{NOTE}{json.dumps(line)}", "out", JobState(), None) for line in told
+    ]
+    assert [line.partition(" already downloaded: ")[2] for line in logged] == found
+
+
+def test_a_partial_file_is_unchanged_until_it_is_compared(fetch, tmp_path):
+    """The connection breaks off before that: nothing is lost."""
+    (folder := tmp_path / "a.test").mkdir()
+    (part := folder / "told.rar.0123456789.part").write_bytes(FILE[:3_000_000])
+    code, said = fetch("/brief")
+    assert code == 1 and "failed" in said[-1] and part.read_bytes() == FILE[:3_000_000]
+
+
+def test_wrong_bytes_are_dropped_at_once_and_a_short_file_is_not_saved(fetch, tmp_path):
+    """None of the bytes compared match, and the link works only once: they are dropped anyway, so
+    that the next run compares the ones before them. And a host that sends less than the rest of the
+    file, and says so: the next run gets what's missing."""
+    (folder := tmp_path / "a.test").mkdir()
+    (part := folder / "told.rar.0123456789.part").write_bytes(JUNK)
+    assert fetch("/once")[0] == 3 and there(tmp_path) == {part.name: len(JUNK) - MB}
+    part.write_bytes(FILE[:3_000_000])
+    code, said = fetch("/short")
+    assert code == 1 and "only part of the rest" in said[-1]["failed"]
+    assert part.read_bytes() == FILE[:-100_000]
 
 
 @pytest.mark.parametrize(
@@ -718,7 +830,7 @@ def test_a_host_that_never_stops_talking(fetch, host, proxy, tmp_path, monkeypat
     began = time.monotonic()
     code, said = fetch("/on-and-on")
     assert code == 0 and said[-1] == {"done": str(tmp_path / "a.test" / "told.rar")}
-    (tmp_path / "a.test" / "more.rar.0123456789.part").write_bytes(FILE)
+    (tmp_path / "a.test" / "more.rar.0123456789.part").write_bytes(FILE + bytes(3 * MB))
     assert fetch("/over")[0] == 0 and there(tmp_path)["more.rar"] == len(FILE)
     assert time.monotonic() - began < 20
     monkeypatch.setattr(filehost_run, "_READING", 0.5)

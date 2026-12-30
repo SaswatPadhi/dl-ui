@@ -197,6 +197,9 @@ class FileHost(OneFile):
             return True
         if "file" in said:
             return self._begins(said, state, ctx)
+        if checked := said.get("checked") or said.get("mismatch"):
+            what = f"checked the last {checked:,} bytes already downloaded"
+            return f"[file host] {what}: {_found(said)}"
         if "anew" in said:  # (its next runs too, if this one doesn't get it)
             state.update(ranges=False)
             return "[file host] the host sent a different part than requested: restarting"
@@ -273,6 +276,18 @@ def _kept(job_dir: Path, via: str | None) -> dict[str, Any] | None:
     except ValueError:
         return None
     return kept if isinstance(kept, dict) and kept.get("via") == via else None
+
+
+def _found(said: dict[str, Any]) -> str:
+    """What the runner found when it compared the end of the partial file (``filehost_run``)."""
+    if "mismatch" in said:
+        return f"none match, {'restarting' if said['restart'] else 'downloading them again'}"
+    wrong = []
+    if said["ignored"]:
+        wrong.append(f"ignored {said['ignored']:,} wrong bytes from the host")
+    if said["replaced"]:
+        wrong.append(f"replaced {said['replaced']:,} wrong bytes")
+    return ", ".join(wrong) or "all match"
 
 
 def _tag(url: str) -> str:

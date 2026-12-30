@@ -20,6 +20,11 @@ A line that starts with NOTE is its own, JSON after it:
 
 - ``{"file": path, "had": 0, "size": 1000, "ranges": true}``: the file comes, to that part
 - ``{"got": 500, "speed": 100}``: twice a second
+- ``{"checked": 1048576, "ignored": 0, "replaced": 65483}``: the end of the partial file, compared
+  with the same bytes sent again: how many wrong ones the host sent first (ignored), and how many
+  the partial file ended with (replaced)
+- ``{"mismatch": 1048576, "restart": false}``: none of the bytes compared match. They are dropped,
+  and those before them are compared next (``restart``: the whole file is requested instead)
 - ``{"anew": true}``: its host sent another part of it than the rest: all of it is asked for
 - ``{"done": path}``
 - ``{"dead": why}``: the link isn't one of a file (any more); it takes another
@@ -56,6 +61,9 @@ _PAGES = frozenset({"text/html", "application/xhtml+xml", "application/json"})
 _SAID = 1 << 16  # bytes of a page that comes instead of the file, to say what it says
 _READING = 15  # seconds that such a page is read for, at most
 _SHORT = 4096  # a plain text no longer than that is a word of the host's, not a file
+_OVERLAP = 1 << 20  # bytes requested again when resuming, to compare with the partial file's end
+_CHECKS = 3  # overlaps compared, each further back, before the download restarts from byte 0
+_MATCH = 1 << 16  # consecutive equal bytes that count as a match
 _PORTS = {"http": ":80", "https": ":443"}  # that go without saying
 # What Firefox says over https alone
 _SECURE = frozenset({"sec-fetch-dest", "sec-fetch-mode", "sec-fetch-site", "sec-fetch-user"})
@@ -67,6 +75,10 @@ class Dead(Exception):
 
 class Failed(Exception):
     """It couldn't be downloaded, this time."""
+
+
+class Mismatch(Exception):
+    """The end of the partial file does not match what the host sends."""
 
 
 class Answer:
@@ -190,8 +202,8 @@ class Download:
         self.folder = Path(spec["folder"])
         self.end = f".{spec['tag']}.part"
         self.part = self._there()
-        self.had = self._size() if spec["resume"] else 0  # bytes of it, before this
-        self.got = 0  # and of what came since
+        self.mismatches = 0
+        self._resume_at(self._size() if spec["resume"] else 0)
         self.resumes = True  # its host sends the rest of a file, asked for that
         self.out: int | None = None  # the part, open
         self.body: bytes | None = None  # what's sent
@@ -214,6 +226,27 @@ class Download:
 
     def _size(self) -> int:
         return self.part.stat().st_size if self.part else 0
+
+    def _resume_at(self, had: int) -> None:
+        """Keep the first ``had`` bytes of the partial file, and request the file from ``_OVERLAP``
+        bytes before their end (from its start, if there are fewer)."""
+        self.start = max(had - _OVERLAP, 0)  # the first byte requested
+        self.had = had  # bytes of the partial file kept
+        self.overlap = bytearray()  # bytes received again, from ``start`` up to ``had``
+        self.got = 0  # bytes received, from ``start`` on
+
+    def _step_back(self) -> None:
+        """Drop the bytes that do not match the host's, to compare those before them next. After
+        ``_CHECKS`` mismatches, drop them all."""
+        assert self.part
+        self.mismatches += 1
+        compared = self.had - self.start
+        self._resume_at(self.start if self.mismatches < _CHECKS else 0)
+        note(mismatch=compared, restart=not self.had)
+        if self.out is not None:
+            os.close(self.out)
+            self.out = None
+        os.truncate(self.part, self.had)
 
     def run(self) -> int:
         teller = threading.Thread(target=self._tell, daemon=True)
@@ -238,18 +271,19 @@ class Download:
             self.body = self.spec["body"].encode()
         for _ in range(_HOPS):
             place(url, out=self.spec["proxy"] is not None)
-            answer = self._ask(url, headers)
+            try:
+                answer = self._ask(url, headers)
+            except Mismatch:
+                self._step_back()
+                continue
             if onward := answer.onward:
                 if self.body is not None and answer.status not in (307, 308):
                     self.body, headers = None, plain(headers)  # (a form's answer: looked at)
                 url, headers = sent_on(url, headers, onward)
             elif self._not_the_rest(answer):
-                if answer.status != 416:
-                    self.resumes = False
-                    note(anew=True)
-                elif answer.whole == self.had:  # (all of it had come before)
-                    return self._finish()
-                self.had = 0  # (it starts over)
+                self.resumes = False
+                note(anew=True)
+                self._resume_at(0)
             else:
                 return self._finish()
         raise Dead("redirect loop")
@@ -259,8 +293,8 @@ class Download:
     def _ask(self, url: str, headers: list[list[str]]) -> Answer:
         self.answer, self.page, self.trouble, self.enough = None, b"", None, False
         lines = [(name, value) for name, value in headers if name.lower() != "range"]
-        if self.had:  # (before Firefox's own last one)
-            lines.insert(-1, ("Range", f"bytes={self.had}-"))
+        if self.start:  # (before Firefox's own last one)
+            lines.insert(-1, ("Range", f"bytes={self.start}-"))
         curl = self.curl = Curl()
         try:
             self._set(curl, url, lines)
@@ -275,6 +309,8 @@ class Download:
             raise self.trouble
         if (answer := self.answer) is None:
             raise Failed("no response")
+        if self.start and answer.status == 416:  # (the partial file is longer than the file)
+            raise Mismatch
         if answer.onward or self._not_the_rest(answer):
             return answer
         if self.out is None and (self.page or not self._file_comes(answer)):
@@ -282,13 +318,17 @@ class Download:
             raise (Failed if answer.status in _BUSY else Dead)(f"no file came: {why}")
         if self.out is None:  # (an empty one)
             self._begin(answer)
+        if len(self.overlap) < self.had - self.start:  # (the file ends before the partial one)
+            self._compare()
+        if answer.whole and self.start + self.got < answer.whole:
+            raise Failed("the host sent only part of the rest of the file")
         return answer
 
     def _not_the_rest(self, answer: Answer) -> bool:
         """Whether the rest of what's there was asked for, and it's neither that nor all of the
         file: there's no more (416), or a part from elsewhere, or that doesn't say from where."""
-        elsewhere = answer.status == 206 and answer.from_ != self.had
-        return bool(self.had) and (elsewhere or answer.status == 416)
+        elsewhere = answer.status == 206 and answer.from_ != self.start
+        return bool(self.start) and (elsewhere or answer.status == 416)
 
     @staticmethod
     def _file_comes(answer: Answer) -> bool:
@@ -354,11 +394,14 @@ class Download:
                     late = time.monotonic() - self.heard > _READING
                     return _STOP if late or len(self.page) >= _SAID else len(data)
                 self._begin(self.answer)
-            view = memoryview(data)
-            while view:
-                view = view[os.write(self.out, view) :]  # type: ignore[arg-type]
             self.got += len(data)
-        except (Dead, Failed, OSError) as exc:
+            if missing := self.had - self.start - len(self.overlap):
+                self.overlap += data[:missing]
+                data = data[missing:]
+                if len(self.overlap) == self.had - self.start:
+                    self._compare()
+            self._write(data)
+        except (Dead, Failed, Mismatch, OSError) as exc:
             self.trouble = exc
             return _STOP
         return len(data)
@@ -370,16 +413,41 @@ class Download:
         if self.curl:
             self.curl.setopt(CurlOpt.VERBOSE, 0)  # (it'd say each piece of it)
         ranges = answer.status == 206 or answer.headers.get("accept-ranges", "").lower() == "bytes"
-        if self.had and answer.status != 206:
-            self.had, ranges = 0, False  # (all of it is sent again)
+        if self.start and answer.status != 206:  # (all of it is sent again)
+            self._resume_at(0)
+            ranges = False
         if self.part is None:
             self.folder.mkdir(parents=True, exist_ok=True)
             self.part = self._named(answer)
-        flags = os.O_WRONLY | os.O_CREAT | os.O_APPEND | os.O_NOFOLLOW | os.O_CLOEXEC
+        flags = os.O_RDWR | os.O_CREAT | os.O_APPEND | os.O_NOFOLLOW | os.O_CLOEXEC
         self.out = os.open(self.part, flags, 0o666)
         os.ftruncate(self.out, self.had)
-        size = None if answer.length is None else self.had + answer.length
+        size = None if answer.length is None else self.start + answer.length
         note(file=str(self.part), had=self.had, size=size, ranges=ranges and self.resumes)
+
+    def _write(self, data: bytes) -> None:
+        assert self.out is not None
+        view = memoryview(data)
+        while view:
+            view = view[os.write(self.out, view) :]
+
+    def _compare(self) -> None:
+        """Compare the end of the partial file with the same bytes as the host sends them now, and
+        correct it. Where a download breaks off, the host may send a block from another place in
+        the file: as the last one of the old connection, or as the first one of the new. From the
+        first ``_MATCH`` equal bytes on, what the host sends is right."""
+        assert self.out is not None
+        new, old = bytes(self.overlap), os.pread(self.out, self.had - self.start, self.start)
+        places = range(0, len(new) - _MATCH + 1, 4096)
+        match = next((n for n in places if new[n : n + _MATCH] == old[n : n + _MATCH]), None)
+        if match is None:
+            raise Mismatch
+        same = next((n for n in range(match, len(new)) if new[n] != old[n]), len(new))
+        if same < len(old):
+            os.ftruncate(self.out, self.start + same)
+            self._write(new[same:])
+        ignored = match if new[:match] != old[:match] else 0
+        note(checked=len(old), ignored=ignored, replaced=len(old) - same)
 
     def _named(self, answer: Answer) -> Path:
         spec = self.spec
@@ -410,7 +478,7 @@ class Download:
             seen.append((time.monotonic(), self.got))
             (since, before), (now, got) = seen[0], seen[-1]
             speed = round((got - before) / (now - since)) if now > since else 0
-            note(got=self.had + got, speed=speed)
+            note(got=max(self.had, self.start + got), speed=max(speed, 0))
 
 
 def plain(headers: list[list[str]]) -> list[list[str]]:
