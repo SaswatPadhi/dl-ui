@@ -84,7 +84,7 @@ function renderHeader() {
   $("#empty > .bi").className = `bi bi-${unfound ? "search" : "inbox"} fs-3 d-block mb-1`;
   // (all hidden: how many, the eye above says)
   $("#empty-text").textContent = unfound ? "No downloads match"
-    : jobs.length ? "No downloads to show." : "Nothing here yet. Paste a link to get started.";
+    : jobs.length ? "No downloads to show" : "Nothing here yet. Paste a link to get started.";
   renderEye(jobs.filter((job) => job.hidden).length);
 }
 
@@ -266,9 +266,9 @@ function volumeWarning(folders) {
   const many = folders.length > 1;
   banner.dataset.key = key;
   banner.querySelector(".text").innerHTML = `<i class="bi bi-exclamation-triangle"></i> Nothing is mounted at
-    ${folders.map((f) => `<code>${esc(f)}</code>`).join(" or ")}, so Docker made ${many ? "volumes" : "a volume"} there that
-    ${many ? "are" : "is"} easily lost: <code>docker volume prune</code> deletes ${many ? "them" : "it"} once the container is gone.
-    Mount ${many ? "folders" : "a folder"} of yours there to keep what's in ${many ? "them" : "it"}.`;
+    ${folders.map((f) => `<code>${esc(f)}</code>`).join(" or ")}, so Docker created ${many ? "anonymous volumes" : "an anonymous volume"}
+    there: <code>docker volume prune</code> deletes ${many ? "them" : "it"} once the container is removed. Mount
+    ${many ? "folders or named volumes" : "a folder or a named volume"} there to keep ${many ? "their" : "its"} contents.`;
 }
 $("#volume-banner .btn-close").addEventListener("click", () => {
   const banner = $("#volume-banner");
@@ -445,8 +445,8 @@ async function mayRemove(jobs) {
     for (const job of jobs) n[job.status] += 1;
     what = `${Object.entries(n).filter(([, k]) => k).map(([status, k]) => `${k} ${status}`).join(" and ")} jobs`;
   }
-  const who = jobs.length === 1 ? "It looks" : watched.length === 1 ? `${named(watched[0])} looks` : `${watched.length} of them look`;
-  return ask(`Remove ${what} from the list? ${who} for new files, and won't anymore. ${jobs.length === 1 ? "Its files stay" : "Their files stay"}.`,
+  const who = jobs.length === 1 ? "It" : watched.length === 1 ? named(watched[0]) : `${watched.length} of them`;
+  return ask(`Remove ${what} from the list? ${who} will stop checking for new files. ${jobs.length === 1 ? "Its" : "Their"} files are kept.`,
     { ok: "Remove", danger: true });
 }
 
@@ -460,7 +460,7 @@ const SORTS = { status: "desc", added: "desc", saved: "desc", name: "asc", size:
 const SORT_TITLES = {
   status: { desc: "Downloading, then waiting, paused, failed, cancelled and completed", asc: "Completed, then cancelled, failed, paused, waiting and downloading" },
   added: { desc: "Newest first", asc: "Oldest first" },
-  saved: { desc: "Recently saved, those not finished first", asc: "Saved earliest, those not finished last" },
+  saved: { desc: "Recently saved (unfinished first)", asc: "Saved earliest (unfinished last)" },
   name: { asc: "Name, A to Z", desc: "Name, Z to A" },
   size: { desc: "Largest first", asc: "Smallest first" },
   tool: { asc: "Tool, A to Z", desc: "Tool, Z to A" },

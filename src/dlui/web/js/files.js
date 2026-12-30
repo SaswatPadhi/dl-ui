@@ -419,7 +419,7 @@ export class Files {
       const n = plural(between.length, "folder");
       parts.splice(-2, 0, '<span class="sep">/</span>', `<span class="dropdown"><button type="button" class="up" data-bs-toggle="dropdown"
       aria-expanded="false" data-bs-popper-config='{"strategy": "fixed"}' title="${n}"
-      aria-label="${n} on the way">…</button><ul class="dropdown-menu">${between.join("")}</ul></span>`);
+      aria-label="${n} in between">…</button><ul class="dropdown-menu">${between.join("")}</ul></span>`);
     }
     put("#files-path", parts.join("")); // (as it was, as a job runs: a "…" menu stays open)
   }

@@ -18,7 +18,7 @@
 <body>
   <!-- Shown when dl-ui can't be reached, or the live updates have been cut off for a moment: over everything (main.js) -->
   <div id="offline-banner" class="offline-banner d-none" popover="manual" role="status"><span class="spinner-border spinner-border-sm"
-    aria-hidden="true"></span> Can't reach the dl-ui server, retrying…</div>
+    aria-hidden="true"></span> Cannot reach the dl-ui server, retrying…</div>
 
   <!-- Sign-in screen (shown when authentication is on and there's no session) -->
   <div id="login-view" class="login-view d-none">
@@ -107,12 +107,12 @@
                  from their cards (each tool's options, as new downloads get them, are Settings') -->
             <div class="d-flex gap-2">
               <button id="queue-btn" class="btn btn-primary flex-grow-1" type="submit"
-                title="Start them as their turn comes, each with its tool's options from Settings, or its own">
+                title="Add to the queue and start in turn, with each tool's options from Settings unless set per link">
                 <i class="bi bi-download"></i> <span>Queue</span>
                 <span class="kbd-hint d-none d-md-inline small opacity-75 ms-1">Ctrl+Enter</span>
               </button>
               <button id="paused-btn" class="btn btn-warning text-nowrap" type="button"
-                title="Add them without starting: choose their files and options from their cards, then resume them">
+                title="Add without starting, to choose files and options on each card first">
                 <i class="bi bi-pause-fill"></i> Add paused
               </button>
             </div>
@@ -126,7 +126,7 @@
         <div class="queue-head">
           <h2 class="visually-hidden">Queue</h2>
           <input id="queue-filter" class="form-control form-control-sm queue-filter" type="search"
-            placeholder="Filter" aria-label="Show only downloads with this in their name, link or tool">
+            placeholder="Filter" aria-label="Filter downloads by name, link or tool">
           <div class="queue-info">
             <div id="queue-totals"></div>
             <div id="queue-counts" class="counts"></div>
@@ -146,7 +146,7 @@
             <div id="tab-counts" class="counts"></div>
             <div class="btn-group btn-group-sm" role="group" aria-label="This profile's downloads">
               <button id="pause-btn" class="btn btn-outline-secondary" type="button" aria-label="Pause all"
-                title="Pause this profile's downloads: each keeps what it has"><i class="bi bi-pause-fill" aria-hidden="true"></i><span
+                title="Pause this profile's downloads (progress is kept)"><i class="bi bi-pause-fill" aria-hidden="true"></i><span
                 class="d-none d-sm-inline">Pause all</span></button>
               <button id="resume-btn" class="btn btn-outline-secondary" type="button" aria-label="Resume all"
                 title="Resume this profile's paused downloads"><i class="bi bi-play-fill" aria-hidden="true"></i><span
@@ -213,7 +213,7 @@
             </ul>
           </div>
           <span id="log-live" class="small text-body-secondary me-auto"></span>
-          <span id="log-id" class="small text-body-secondary font-monospace" title="The job's id, as dl-ui's own log names it"></span>
+          <span id="log-id" class="small text-body-secondary font-monospace" title="Job ID, as shown in the server log"></span>
           <button id="log-copy" type="button" class="btn btn-sm btn-outline-secondary"><i class="bi bi-clipboard"></i> Copy</button>
         </div>
       </div>
@@ -231,7 +231,7 @@
              how many there are -->
         <div class="modal-header py-2 flex-wrap">
           <h2 class="modal-title h6 min-w-0" id="files-title"><button type="button" class="copy-link job-copy" id="files-copy"
-            data-mode="job inside" title="Copy the link" aria-label="Copy the link"><i class="bi bi-copy small" aria-hidden="true"></i></button><span
+            data-mode="job inside" title="Copy link" aria-label="Copy link"><i class="bi bi-copy small" aria-hidden="true"></i></button><span
             class="crumbs" id="files-path"></span><small class="fw-normal text-body-secondary text-truncate" id="sets-summary"
             data-mode="sets"></small></h2>
           <!-- The download folder's trash (a recycling sign, not a bin, as Delete is no button to it),
@@ -323,8 +323,8 @@
               <li><button id="files-show-selected" type="button" class="dropdown-item files-eye"><i class="bi"></i> Selected <span id="files-selected-count"></span></button></li>
               <li><button id="files-show-unselected" type="button" class="dropdown-item files-eye"><i class="bi"></i> Unselected <span id="files-unselected-count"></span></button></li>
               <li><hr class="dropdown-divider"></li>
-              <li><button id="files-show-nothumb" type="button" class="dropdown-item files-eye"><i class="bi"></i> No Thumbnail <span id="files-nothumb-count"></span></button></li>
-              <li><button id="files-show-nopreview" type="button" class="dropdown-item files-eye"><i class="bi"></i> No Preview <span id="files-nopreview-count"></span></button></li>
+              <li><button id="files-show-nothumb" type="button" class="dropdown-item files-eye"><i class="bi"></i> No thumbnail <span id="files-nothumb-count"></span></button></li>
+              <li><button id="files-show-nopreview" type="button" class="dropdown-item files-eye"><i class="bi"></i> No preview <span id="files-nopreview-count"></span></button></li>
             </ul>
           </div>
           <button id="files-save" type="button" class="btn btn-sm btn-primary" data-mode="job">Save</button>
@@ -338,8 +338,8 @@
             <button id="downloads-shown" type="button" class="btn btn-sm btn-outline-secondary dropdown-toggle"
               data-bs-toggle="dropdown" data-bs-auto-close="outside" aria-expanded="false"><i class="bi bi-eye"></i> <span></span></button>
             <ul class="dropdown-menu small">
-              <li><button id="downloads-show-hidden" type="button" class="dropdown-item files-eye"><i class="bi"></i> Hidden Items <span id="downloads-hidden-count"></span></button></li>
-              <li><button id="downloads-show-partial" type="button" class="dropdown-item files-eye"><i class="bi"></i> Partial Items <span id="downloads-partial-count"></span></button></li>
+              <li><button id="downloads-show-hidden" type="button" class="dropdown-item files-eye"><i class="bi"></i> Hidden items <span id="downloads-hidden-count"></span></button></li>
+              <li><button id="downloads-show-partial" type="button" class="dropdown-item files-eye"><i class="bi"></i> Partial items <span id="downloads-partial-count"></span></button></li>
             </ul>
           </div>
           <span id="files-count" class="small text-body-secondary me-auto" data-mode="trash"></span>
@@ -407,16 +407,16 @@
       <button type="button" class="btn-close" aria-label="Close"></button>
     </div>
     <div class="viewer-stage inspect-stage" tabindex="-1">
-      <canvas class="inspect-screen" role="img" aria-label="Its browser's screen" width="0" height="0"></canvas>
+      <canvas class="inspect-screen" role="img" aria-label="Browser screen" width="0" height="0"></canvas>
       <div class="inspect-wait" role="status"><span class="spinner-border" aria-hidden="true"></span><span
-        class="visually-hidden">Waiting for its browser</span></div>
+        class="visually-hidden">Waiting for the browser</span></div>
       <span class="inspect-pointer" hidden><svg viewBox="0 0 12 19" aria-hidden="true"><path
         d="M1 1v15l3.6-3.4 2.6 5.9 2.3-1-2.6-5.8H12z" fill="#fff" stroke="#000" stroke-width="1.1"
         stroke-linejoin="round"/></svg></span>
       <div class="inspect-pill inspect-says" hidden></div>
       <div class="inspect-hint" hidden></div>
       <span class="inspect-ring" hidden></span>
-      <input class="inspect-keys" type="text" tabindex="-1" aria-label="What's typed into the field tapped"
+      <input class="inspect-keys" type="text" tabindex="-1" aria-label="Text for the selected field"
         autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false">
     </div>
   </dialog>
@@ -500,7 +500,7 @@
       </div>
       <div class="sheet-foot">
         <button type="button" class="btn btn-sm btn-link px-0 me-auto" id="link-sheet-defaults"
-          title="Auto's pick, and the options as Settings has them">Defaults</button>
+          title="Reset to Auto's pick and the default options from Settings">Defaults</button>
         <button type="button" class="btn btn-sm btn-outline-secondary" data-close>Cancel</button>
         <button type="submit" class="btn btn-sm btn-primary" value="save" id="link-sheet-save" disabled>Save</button>
       </div>
@@ -526,7 +526,7 @@
       <div class="plugins-edit">
         <div class="code">
           <textarea class="code-typed" id="plugins-text" spellcheck="false" autocomplete="off" autocapitalize="off"
-            autocorrect="off" aria-label="The plugin"></textarea>
+            autocorrect="off" aria-label="Plugin source"></textarea>
           <div class="code-shown" aria-hidden="true"></div>
         </div>
         <div class="plugins-said" id="plugins-said" hidden></div>
@@ -554,7 +554,7 @@
         <div class="solve-box" id="solve-box" hidden></div>
         <div class="input-group solve-typing" id="solve-typing" hidden>
           <input class="form-control" id="solve-text" type="text" maxlength="200" pattern="[ -~]*" autocapitalize="off"
-            autocorrect="off" spellcheck="false" placeholder="Tap its field above, then type" aria-label="Type into it">
+            autocorrect="off" spellcheck="false" placeholder="Tap a field above, then type" aria-label="Text to type">
           <button class="btn btn-outline-secondary" type="submit">Type</button>
         </div>
         <div class="solve-left" id="solve-left" hidden>
@@ -578,7 +578,7 @@
           <!-- The theme: as the system's, light or dark (main.js) -->
           <div id="theme-picker" class="btn-group btn-group-sm ms-auto" role="radiogroup" aria-label="Theme">
             <input type="radio" class="btn-check" name="theme" id="theme-auto" value="auto">
-            <label class="btn btn-outline-secondary" for="theme-auto" title="Auto theme (as the system's)"><i class="bi bi-circle-half"
+            <label class="btn btn-outline-secondary" for="theme-auto" title="Auto theme (follows the system)"><i class="bi bi-circle-half"
               aria-hidden="true"></i><span class="visually-hidden">Auto</span></label>
             <input type="radio" class="btn-check" name="theme" id="theme-light" value="light">
             <label class="btn btn-outline-secondary" for="theme-light" title="Light theme"><i class="bi bi-sun"
@@ -628,10 +628,10 @@
                         <span class="set-desc">Per download</span>
                       </div>
                       <div class="set-ctrl set-speed">
-                        <input id="speed-range" class="form-range" type="range" min="0" step="1" aria-label="Speed limit of each download">
+                        <input id="speed-range" class="form-range" type="range" min="0" step="1" aria-label="Speed limit per download">
                         <input id="speed-text" class="form-control form-control-sm" type="text" inputmode="decimal" autocomplete="off"
-                          spellcheck="false" placeholder="No limit" aria-label="Speed limit of each download"
-                          title="Any speed: 5M, 500K (a number alone: MB/s); empty for none">
+                          spellcheck="false" placeholder="No limit" aria-label="Speed limit per download"
+                          title="E.g. 5M or 500K (a bare number is MB/s); leave empty for no limit">
                       </div>
                     </div>
                     <div class="list-group-item set-row">
@@ -646,7 +646,7 @@
                     <div class="list-group-item set-row">
                       <div class="set-meta">
                         <span class="set-title">Retries</span>
-                        <span class="set-desc">Of a download that fails</span>
+                        <span class="set-desc">For a failed download</span>
                       </div>
                       <div class="set-ctrl set-pair">
                         <span class="set-pair-item">
@@ -711,9 +711,9 @@
                       </div>
                       <div class="pv-places">
                         <button id="pv-fewer" type="button" class="btn btn-sm btn-outline-secondary pv-step"><i class="bi bi-dash-lg" aria-hidden="true"></i></button>
-                        <div id="pv-track" class="clip-track" role="group" aria-label="Where each clip is cut from"></div>
-                        <button id="pv-more" type="button" class="btn btn-sm btn-outline-secondary pv-step" title="One clip more: where they're furthest apart"
-                          aria-label="One clip more"><i class="bi bi-plus-lg" aria-hidden="true"></i></button>
+                        <div id="pv-track" class="clip-track" role="group" aria-label="Clip positions"></div>
+                        <button id="pv-more" type="button" class="btn btn-sm btn-outline-secondary pv-step" title="Add a clip in the largest gap"
+                          aria-label="Add clip"><i class="bi bi-plus-lg" aria-hidden="true"></i></button>
                       </div>
                       <div class="pv-switches">
                         <div class="form-check form-switch mb-0">
@@ -962,9 +962,9 @@
                             spellcheck="false" autocomplete="off" autocapitalize="off" enterkeyhint="done">
                           <div class="dropdown chip-picker">
                             <button id="auto-tool" class="form-select form-select-sm" type="button" data-bs-toggle="dropdown"
-                              aria-expanded="false" aria-haspopup="menu"><span class="visually-hidden">Its tool: </span><span
+                              aria-expanded="false" aria-haspopup="menu"><span class="visually-hidden">Tool: </span><span
                               id="auto-chosen"></span></button>
-                            <ul id="auto-tools" class="dropdown-menu dropdown-menu-end chip-menu" role="menu" aria-label="Its tool"></ul>
+                            <ul id="auto-tools" class="dropdown-menu dropdown-menu-end chip-menu" role="menu" aria-label="Tool"></ul>
                           </div>
                           <button type="submit" class="btn btn-sm btn-outline-secondary" title="Add" aria-label="Add"><i class="bi bi-plus-lg" aria-hidden="true"></i></button>
                         </form>
@@ -1074,7 +1074,7 @@
           <div id="tasks-empty" class="text-center text-body-secondary py-5 d-none">
             <i class="bi bi-cup-hot fs-1 d-block mb-2"></i>
             <div class="fw-medium text-body">Nothing running</div>
-            <div class="small">Downloads, and files being listed, sizes looked up, thumbnails fetched, previews cut and files hashed show up here.</div>
+            <div class="small">Downloads and background work (listing files, looking up sizes, fetching thumbnails, cutting previews, hashing files) show up here.</div>
           </div>
           <div id="tasks-none-shown" class="text-center text-body-secondary py-5 d-none">
             <i class="bi bi-eye-slash fs-1 d-block mb-2"></i>
@@ -1108,13 +1108,13 @@
             <span id="server-log-title" class="text-nowrap"><i class="bi bi-terminal"></i> Log</span>
             <small id="server-log-total" class="fw-normal text-body-secondary text-truncate ms-1"></small></h2>
           <button id="server-log-new" type="button" class="btn btn-primary rounded-pill text-nowrap new-lines ms-2 d-none"
-            title="Go to them"><i class="bi bi-arrow-up"></i> <span></span></button>
+            title="Jump to new lines"><i class="bi bi-arrow-up"></i> <span></span></button>
           <button type="button" class="btn-close ms-3" data-bs-dismiss="modal" aria-label="Close"></button>
         </div>
         <div class="d-flex flex-wrap gap-2 align-items-center px-3 py-2 border-bottom">
           <input id="server-log-filter" class="form-control form-control-sm log-filter" type="search"
-            placeholder="Filter" aria-label="Show only lines with">
-          <div id="server-log-levels" class="btn-group btn-group-sm" role="radiogroup" aria-label="Lowest level shown">
+            placeholder="Filter" aria-label="Filter lines">
+          <div id="server-log-levels" class="btn-group btn-group-sm" role="radiogroup" aria-label="Minimum level">
             <input type="radio" class="btn-check" name="log-level" id="log-level-debug" value="DEBUG">
             <label class="btn btn-outline-secondary" for="log-level-debug">Debug</label>
             <input type="radio" class="btn-check" name="log-level" id="log-level-info" value="INFO">

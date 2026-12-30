@@ -196,7 +196,7 @@ class Sets extends FolderFiles {
 
   /** How alike its copies are to the best one: the least of them. */
   marks(it) {
-    const pill = likeness({ exact: it.exact, overall: it.alike }, 0, it.copies > 2 ? "alike, or more" : "alike");
+    const pill = likeness({ exact: it.exact, overall: it.alike }, 0, it.copies > 2 ? "alike or more" : "alike");
     const keys = ' data-open tabindex="0"'; // (tapped, it's opened)
     return this.view === "list" ? { bottom: pill, keys } : { cls: " stack", top: pill, keys };
   }

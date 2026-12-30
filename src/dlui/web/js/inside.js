@@ -111,8 +111,8 @@ class Inside extends FolderFiles {
 
   /** What of it isn't listed: a volume missing, some of its files, more than so many. */
   lacks({ missing, cut, more } = {}) {
-    const said = [missing && `${missing} is missing`, cut && "Only some of its files are listed",
-      more && `Only its first ${more.toLocaleString()} files are listed`].filter(Boolean).join(" · ");
+    const said = [missing && `${missing} is missing`, cut && "Only some of the files are listed",
+      more && `Only the first ${more.toLocaleString()} files are listed`].filter(Boolean).join(" · ");
     $("#files-cut").classList.toggle("d-none", !said);
     put("#files-cut", said && `<i class="bi bi-exclamation-triangle" aria-hidden="true"></i> ${esc(said)}`);
   }

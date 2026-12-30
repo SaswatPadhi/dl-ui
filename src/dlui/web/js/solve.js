@@ -133,7 +133,7 @@ function draw() {
   $("#solve-title").textContent = $("#solve-title").title = job.title || UNTITLED; // (its page may say it)
   const { host, phase, picture, width, height, typing } = job.solve || {};
   const there = picture != null;
-  $("#solve-note").textContent = there ? "" : { countdown: `${host} has you wait`, sent: `Waiting for ${host}…` }[phase]
+  $("#solve-note").textContent = there ? "" : { countdown: `${host} requires a wait`, sent: `Waiting for ${host}…` }[phase]
     ?? `Opening ${host || job.site}…`;
   $("#solve-wait").hidden = there;
   $("#solve-wait .spinner-border").hidden = phase === "countdown";
@@ -187,7 +187,7 @@ async function look(at) {
   for (let src = ""; src !== wanted && !box.hidden;) {
     src = wanted;
     const img = new Image();
-    img.alt = "The captcha: tap or drag in it as on its page";
+    img.alt = "Captcha: tap or drag as you would on the page";
     img.draggable = false;
     img.src = src;
     try {

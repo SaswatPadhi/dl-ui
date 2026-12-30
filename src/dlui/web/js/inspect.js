@@ -196,11 +196,11 @@ async function watch(what, controller, asked) {
         const count = (await bytes.take(2)).getUint16(0, true), all = await bytes.take(8 * count);
         typed = Array.from({ length: count }, (_, i) => [0, 2, 4, 6].map((at) => all.getUint16(8 * i + at, true)));
       } else if (kind === FRAME) await frame(bytes, controller);
-      else throw new Error("dl-ui sent what isn't a browser's screen");
+      else throw new Error("dl-ui sent an invalid screen image");
     }
   } catch (e) {
     if (signal.aborted || controller === leaving) return;
-    if (!(e instanceof Ended)) toast(e.name === "TypeError" ? "Can't reach the dl-ui server" : e);
+    if (!(e instanceof Ended)) toast(e.name === "TypeError" ? "Cannot reach the dl-ui server" : e);
   }
   if (controller === reading && dialog.open && shown === what) { // (its browser's closed)
     if (taking) farewell();

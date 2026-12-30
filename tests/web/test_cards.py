@@ -128,7 +128,7 @@ def test_every_download_hidden(page):
            }"""
     )
     until(page, "() => !document.querySelector('#empty').classList.contains('d-none')")
-    assert page.inner_text("#empty-text") == "No downloads to show."
+    assert page.inner_text("#empty-text") == "No downloads to show"
     assert page.inner_text("#hidden-count") == "30"
 
 

@@ -95,7 +95,7 @@ def test_a_copy_button_says_so_itself(browser):
               document.execCommand = () => false; }"""
         )
         copy()
-        until(page, f'() => ({TOASTS})().join() === "Couldn\'t copy"')
+        until(page, f'() => ({TOASTS})().join() === "Could not copy"')
         assert page.locator(marked).count() == 0
         page.context.close()
         assert not page.errors

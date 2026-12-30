@@ -62,8 +62,8 @@ function draw(force = false) {
   drawn = json;
   pick($("#dd-fingerprints"), now.fingerprints, AT_ONCE, "At a time", "bi-fingerprint");
   pick($("#dd-checksums"), now.checksums, CHECKSUMS, "At a time", "bi-hash");
-  pick($("#dd-picture-apart"), now.picture_apart, PICTURE_APART, "Bits apart, at most", "bi-bullseye");
-  pick($("#dd-frame-apart"), now.frame_apart, FRAME_APART, "Bits apart, at most", "bi-film");
+  pick($("#dd-picture-apart"), now.picture_apart, PICTURE_APART, "Max. bits apart", "bi-bullseye");
+  pick($("#dd-frame-apart"), now.frame_apart, FRAME_APART, "Max. bits apart", "bi-film");
   for (const [id, [field, place]] of Object.entries(SLIDERS)) {
     const slider = $(`#${id}`);
     if (slider === press?.slider || pending.has(slider)) continue;
@@ -73,7 +73,7 @@ function draw(force = false) {
   $("#dd-shapes").checked = now.shapes;
   $("#dd-lengths").checked = now.lengths;
   const adv = $("#dd-adv-summary");
-  if (adv) adv.textContent = `· highlight ${percent(now.visual)}%, crop ${percent(now.crop)}%, ${now.picture_apart}/${now.frame_apart} bits`;
+  if (adv) adv.textContent = `· Highlight ${percent(now.visual)}%, crop ${percent(now.crop)}%, ${now.picture_apart}/${now.frame_apart} bits`;
 }
 
 /** Save a slider's place, unless it's the one there is already. */

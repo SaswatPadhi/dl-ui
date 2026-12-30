@@ -70,7 +70,7 @@ function draw(force = false) {
   $("#pv-full").checked = now.full_images;
   $("#pv-mega").checked = now.clips_quota;
   pick($("#pv-seconds"), now.clip_seconds, SECONDS, "Per clip", "bi-stopwatch", (n) => `${n} s`); // (its seconds)
-  pick($("#pv-sleep"), now.sleep, SLEEPS, "Before each request to a site, at most", "bi-hourglass-split",
+  pick($("#pv-sleep"), now.sleep, SLEEPS, "Max. random pause before each request", "bi-hourglass-split",
     (n) => (n ? `${n.toFixed(1)} s` : "None"));
   // Clips are prefetched only if files are, and MEGA's only if clips are, and only if they're cut
   // at all: shown off meanwhile (as saved, once they are again)
@@ -80,7 +80,7 @@ function draw(force = false) {
   $("#pv-quota").checked = clips && now.clips_quota && now.prefetch_quota;
   $("#pv-quota").disabled = !clips || !now.clips_quota;
   // Files' ends: of none of the kinds, none at all (MEGA's neither: shown off meanwhile, as saved)
-  pick($("#fe-most"), now.ends_most, ENDS, "Of each file's end, at most", "bi-skip-end", (n) => `${n} MB`);
+  pick($("#fe-most"), now.ends_most, ENDS, "Max. size of each file end", "bi-skip-end", (n) => `${n} MB`);
   for (const [id, field] of Object.entries(KINDS)) $(`#${id}`).checked = now[field];
   const kinds = Object.values(KINDS).some((field) => now[field]);
   $("#fe-most button").disabled = !kinds;
@@ -96,7 +96,7 @@ function drawTrack() {
   if (touched !== null && touched >= places.length) touched = null;
   const fewer = $("#pv-fewer");
   fewer.disabled = places.length <= 1;
-  fewer.title = `One clip fewer: ${touched === null ? "the last" : `clip ${touched + 1}`}`;
+  fewer.title = `Remove clip: ${touched === null ? "the last" : `clip ${touched + 1}`}`;
   fewer.setAttribute("aria-label", fewer.title);
   $("#pv-more").disabled = places.length >= MOST;
   if (track.children.length !== places.length) {
@@ -115,9 +115,9 @@ function place(n) {
   handle.style.setProperty("--at", at / LAST);
   handle.querySelector(".clip-at").textContent = pct(at);
   handle.setAttribute("aria-valuenow", Math.round(at * 100));
-  handle.setAttribute("aria-valuetext", `${pct(at)} of the way into a video`);
+  handle.setAttribute("aria-valuetext", `${pct(at)} into the video`);
   handle.setAttribute("aria-label", `Clip ${n + 1} of ${places.length}`);
-  handle.title = `Clip ${n + 1}: from ${pct(at)} of the way into each video`;
+  handle.title = `Clip ${n + 1}: starts ${pct(at)} into each video`;
 }
 
 /** Move clip ``n`` to ``at`` (a fraction of a video), between its neighbors. */

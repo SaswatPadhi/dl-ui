@@ -27,7 +27,7 @@ export const STATUS = {
  * queue counts it, its bar yellow (a paused one's), sweeping while they come; ▶ resumes it all, and
  * the running tasks' pause stops them. */
 export const lightning = (job) => (job.status === "running" || job.status === "queued") && job.stats?.grab?.length > 0;
-const LIGHTNING = ["bi-lightning-charge-fill", "text-warning", "Paused, getting files now", "warning"];
+const LIGHTNING = ["bi-lightning-charge-fill", "text-warning", "Paused · Downloading chosen files", "warning"];
 // Purple: a host's gate, all that comes before its file does (blue: the file, coming). A captcha, which needs the
 // user, waiting for them or as they solve it.
 const CAPTCHA = ["bi-puzzle-fill", "text-host", "Captcha needed", "host"];
@@ -36,7 +36,7 @@ const CAPTCHA = ["bi-puzzle-fill", "text-host", "Captcha needed", "host"];
 const HOST = ["bi-hourglass-split", "text-host", "Host limit", "host"];
 const held = (job) => job.status === "queued" && (job.solve?.state === "line" || job.solve?.state === "wait" || job.quota);
 /** Its browser, at its host's page by itself: opening it, counting down, waiting for the site. */
-const PAGE = ["bi-hourglass-split", "text-host", "At its host's page", "host"];
+const PAGE = ["bi-hourglass-split", "text-host", "On the host's page", "host"];
 /** Its browser, stuck where its recipe got it: it waits for the user to take it over (Take over), for a while. */
 export const takeOver = (job) => job.solve?.state === "going" && job.solve.phase === "stuck";
 const TAKE = ["bi-hand-index-thumb-fill", "text-host", "Stuck", "host"];
@@ -313,7 +313,7 @@ const group = (...buttons) => `<div class="btn-group btn-group-sm">${buttons.joi
  * it): Cancel while it's unfinished, Remove (red) once it's finished. */
 function exit(job) {
   const id = esc(job.id);
-  return over(job) ? button("remove", "bi-trash3", "Remove from list (files stay)", id, "btn-sm btn-outline-danger")
+  return over(job) ? button("remove", "bi-trash3", "Remove from list (keep files)", id, "btn-sm btn-outline-danger")
     : button("cancel", "bi-x-lg", "Cancel", id, "btn-sm btn-outline-secondary");
 }
 
@@ -325,19 +325,19 @@ function actions(job) {
   const last = group(`<button type="button" class="btn btn-outline-secondary" data-action="folder" data-id="${id}"
     title="${folderTitle}" aria-label="${folderTitle}"${saved ? "" : " disabled"}><i class="bi bi-folder2-open"></i></button>`);
   if (lightning(job)) {
-    return group(button("resume", "bi-play-fill", "Resume: the rest too, once these are in", id, "btn-outline-success")) + last;
+    return group(button("resume", "bi-play-fill", "Resume (the rest after these files)", id, "btn-outline-success")) + last;
   }
   // A file host's browser, while it's open: its screen, watched (inspect.js); with Solve or Take over, as they're
   // all of it
-  const glass = job.solve?.state === "going" && job.solve.watch ? button("inspect", "bi-window", "Inspect its browser", id) : "";
+  const glass = job.solve?.state === "going" && job.solve.watch ? button("inspect", "bi-window", "Inspect browser", id) : "";
   if (takeOver(job) && glass) { // (its icon alone, as Solve's)
     return group(glass, `<button type="button" class="btn btn-host take" data-action="take" data-id="${id}"
-      title="Take over its browser" aria-label="Take over its browser" aria-haspopup="dialog"><i
+      title="Take over browser" aria-label="Take over browser" aria-haspopup="dialog"><i
       class="bi bi-hand-index-thumb-fill" aria-hidden="true"></i></button>`) + last;
   }
   if (needsYou(job)) { // (its icon alone: it's purple, and its bar says what's wanted)
     return group(glass, `<button type="button" class="btn btn-host solve" data-action="solve" data-id="${id}"
-      title="Solve its captcha" aria-label="Solve its captcha" aria-haspopup="dialog"><i class="bi bi-puzzle-fill"
+      title="Solve captcha" aria-label="Solve captcha" aria-haspopup="dialog"><i class="bi bi-puzzle-fill"
       aria-hidden="true"></i></button>`) + last;
   }
   if (ACTIVE.has(job.status)) {
@@ -354,11 +354,11 @@ function actions(job) {
   const done = endedWell(job);
   if (job.status === "completed" && !unavailable(job) && !failedFiles(job)) return last;
   // The page that dl-ui's browser gave up on, at a file host: what its recipe is mended by
-  const what = "Download the page it gave up on (to mend its host's recipe by)";
+  const what = "Download the page where the recipe failed (to fix the recipe)";
   const page = job.status === "failed" && job.stats?.page ? group(`<a class="btn btn-outline-secondary" href="api/jobs/${id}/page"
     download title="${what}" aria-label="${what}"><i class="bi bi-file-earmark-zip"></i></a>`) : "";
   const again = [failedFiles(job) && "the files that failed", unavailable(job) && "the unavailable files",
-    job.stats?.left_out && "what was left out"].filter(Boolean).join(" and ");
+    job.stats?.left_out && "the skipped files"].filter(Boolean).join(" and ");
   const toolItems = [{ id: "auto", name: "Auto" }, ...state.tools]
     .map((t) => `<li><button class="dropdown-item" type="button" data-action="retry" data-id="${id}" data-tool="${esc(t.id)}">
         ${esc(t.name)}${t.id === job.tool ? ' <span class="text-body-secondary">(same)</span>' : ""}</button></li>`)
@@ -497,12 +497,12 @@ export function render(job) {
   }
   // A finished job whose link has new files (found by listing it again): how many, by its title.
   const added = endedWell(job) && job.listing?.new
-    ? `<span class="badge rounded-pill text-bg-info" title="New files: choose them in the file picker">${job.listing.new}&nbsp;new</span>` : "";
+    ? `<span class="badge rounded-pill text-bg-info" title="New files found: choose them in the file picker">${job.listing.new}&nbsp;new</span>` : "";
   const title = job.title; // (no link: those are for logs)
   const name = `<span class="title${title ? "" : " untitled"}"${title ? ` title="${esc(title)}"` : ""}>${esc(title || UNTITLED)}</span>`;
   const opens = `<span class="job-open">${name}</span>`;
   const copy = `<button type="button" class="copy-link job-copy" data-action="copy" data-id="${job.id}"
-    title="Copy the link" aria-label="Copy the link"><i class="bi bi-copy small"></i></button>`;
+    title="Copy link" aria-label="Copy link"><i class="bi bi-copy small"></i></button>`;
   put(el.querySelector(".head"), `<span class="job-name">${copy}${opens}${added}</span>`);
   // Above it: its tool's chip, which opens its own options and its log; a triangle, if pausing would start
   // it over, as it can't resume; at the right, when it was added (today's: the time alone), and its eye:
@@ -513,15 +513,15 @@ export function render(job) {
   const tool = `<button type="button" class="badge rounded-pill tool tool-${esc(job.tool)} job-tool" data-action="options"
     data-id="${esc(job.id)}" title="Options and log" aria-label="${toolText}: options and log" aria-haspopup="dialog"><i
     class="bi bi-gear" aria-hidden="true"></i>${toolText}</button>`;
-  const starts = "Can't resume: paused, the file it's on starts over";
+  const starts = "Cannot resume: pausing restarts the current file";
   const restarts = job.resumable === false && !over(job)
     ? `<i class="bi bi-exclamation-triangle-fill text-warning restarts" role="img" title="${starts}" aria-label="${starts}"></i>` : "";
-  const eye = job.hidden ? button("hide", "bi-eye-slash", "Hidden: show it in the queue again", esc(job.id), "quiet job-eye")
+  const eye = job.hidden ? button("hide", "bi-eye-slash", "Hidden · Show in the queue again", esc(job.id), "quiet job-eye")
     : button("hide", "bi-eye", "Hide from the queue", esc(job.id), "quiet job-eye");
   put(el.querySelector(".top"), `${tool}${restarts}
     <span class="added" title="Added ${esc(addedAt(job.added_at))}"><span class="visually-hidden">Added </span>${when}</span>${eye}`);
   const own = parseSpeed(job.options?.rate_limit); // its own speed limit
-  const limit = own ? `<span class="badge rounded-pill site number" title="This download's speed limit">
+  const limit = own ? `<span class="badge rounded-pill site number" title="Speed limit for this download">
     <i class="bi bi-speedometer2"></i> ${speed(own)}</span>` : "";
   put(el.querySelector(".chips"), `${job.site ? siteBadge(job.site) : ""}${limit}`);
   put(el.querySelector(".stats"), esc(statsText(job)));

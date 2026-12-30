@@ -292,7 +292,7 @@ def test_an_archive_that_cant_be_opened_flashes_red_then_says_why(browser):
     """An archive that can't be opened, tapped: it's red a moment, then its window opens, which
     says why; it can be chosen there, as any file not downloaded."""
     files = [Item("t", "edits.tar", size=1_600_000_000)]
-    why = {"detail": "a tar has no list of its files"}
+    why = {"detail": "tar archives have no file list"}
     with serve(jobs=[gallery()], items={"done00": files}) as site:
         page = open_page(browser, site.url, DESKTOP)
         page.evaluate("() => localStorage.setItem('dlui.files.view', '\"list\"')")
@@ -303,7 +303,7 @@ def test_an_archive_that_cant_be_opened_flashes_red_then_says_why(browser):
         until(page, f"() => ({ABOUT})() === 'edits.tar'")
         assert not page.query_selector("#files-list .cant")
         said = page.text_content("#about .about-stage")
-        assert "Can't be opened: a tar has no list of its files" in said
+        assert why["detail"] in said
         assert "Tar archive" in page.evaluate(FACTS)
         assert page.is_visible("#about label[for=about-chosen]")
         page.context.close()

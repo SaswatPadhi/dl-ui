@@ -238,7 +238,7 @@ def test_a_copy_still_compared_fills_in_as_it_is(browser):
         page.click(f"{row('b.jpg')} [data-dupes]")
         shown(page, ["b.jpg", "b.jpg", "b-full.jpg", "b (1).jpg"])
         via = "() => document.querySelector('#files-via').textContent"
-        assert page.evaluate(via) == "4 items \u00b7 3 downloaded \u00b7 still comparing"
+        assert page.evaluate(via) == "4 items \u00b7 3 downloaded \u00b7 Still comparing"
         copy = row("b (1).jpg")
         assert page.get_attribute(f"{copy} .dupe-pill", "title") == "Still comparing"
         assert page.get_attribute(f"{copy} .dupe-ring", "aria-label") == "Picture: still comparing"

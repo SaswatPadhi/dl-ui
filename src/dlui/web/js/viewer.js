@@ -16,7 +16,7 @@ const dialog = $("#viewer");
 const stage = dialog.querySelector(".viewer-stage");
 const tab = dialog.querySelector(".viewer-open"); // ↗
 const bin = dialog.querySelector(".viewer-delete"); // 🗑
-const CANT = "This file can't be shown here.";
+const CANT = "This file cannot be previewed here.";
 const TEXT_MAX = 1 << 20; // of a text file: its first MiB
 const PAGE_MAX = 4 << 20; // of a page: its first 4 MiB
 // What a page holds that would fetch or run anything but pictures, media and styles (which dl-ui's
@@ -147,7 +147,7 @@ async function show(n) {
   const it = files[at];
   const ask = ++asked;
   stop();
-  $("#viewer-name").textContent = it.partial ? `${it.name} · downloading` : it.name; // (as far as it's there)
+  $("#viewer-name").textContent = it.partial ? `${it.name} · Downloading` : it.name; // (as far as it's there)
   bin.hidden = !changed || it.stays; // (one that can't be moved to the trash)
   place();
   stage.innerHTML = '<span class="spinner-border" role="status" aria-label="Loading"></span>';
@@ -159,7 +159,7 @@ async function show(n) {
     now = isAs(headers);
     isPage = headers.get("x-page") === "1"; // (sent as its text: see page())
   } catch (e) {
-    const gone = it.partial ? "Nothing of it is downloaded yet." : "This file isn't on disk anymore.";
+    const gone = it.partial ? "Nothing is downloaded yet." : "This file is no longer on disk.";
     if (e.unreachable) setTimeout(() => ask === asked && dialog.open && show(n), 3000); // (the banner says so; till then, it's loading)
     else if (ask === asked) say(e.status === 415 ? CANT : e.status === 404 ? gone : e.message);
     return;
@@ -177,7 +177,7 @@ async function show(n) {
     img.alt = it.name;
     // In place of the spinner once it's in, as big as fits.
     img.addEventListener("load", () => ask === asked && stage.replaceChildren(img), { once: true });
-    img.addEventListener("error", () => ask === asked && say("This browser can't show this picture."), { once: true });
+    img.addEventListener("error", () => ask === asked && say("This browser cannot display this image."), { once: true });
     img.src = src;
     stage.focus({ preventScroll: true });
     return;
@@ -190,7 +190,7 @@ async function show(n) {
     media.playsInline = true; // (on an iPhone: here, its own full screen a tap away)
     if (it.picture) media.poster = it.picture;
   }
-  const cant = () => say(`This browser can't play this ${kind === "video" ? "video" : "music"}.`);
+  const cant = () => say(`This browser cannot play this ${kind === "video" ? "video" : "music"}.`);
   if (!now.done && now.there) asItComes(media, it, now, ask, cant);
   else {
     media.addEventListener("error", () => { if (ask === asked && media.error) cant(); });
@@ -308,7 +308,7 @@ function asItComes(media, it, was, ask, cant) {
  * shows one only as a tab of its own (↗; in a page, it might save it to the device). */
 function pdf(src, name) {
   if (!navigator.pdfViewerEnabled || /Android/i.test(navigator.userAgent)) {
-    say("This browser shows a PDF in a tab of its own: ↗, above.");
+    say("This browser opens PDFs in a new tab: use ↗ above.");
     return;
   }
   stop();
@@ -448,7 +448,7 @@ async function text(src, ask) {
   if (total > data.length) {
     const cut = document.createElement("span");
     cut.className = "viewer-cut";
-    cut.textContent = `The first ${bytes(data.length)} of ${bytes(total)}.`;
+    cut.textContent = `Showing the first ${bytes(data.length)} of ${bytes(total)}.`;
     el.append(cut);
   }
   stage.replaceChildren(el);

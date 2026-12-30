@@ -36,6 +36,34 @@ def test_a_logs_runs_all_hidden_say_so(browser):
         assert not page.errors
 
 
+def test_a_logs_runs_read_in_either_case(browser):
+    """Run lines in lowercase (logs written by older versions) and capitalized ones parse the
+    same way: each run gets its end, a file listing is counted as one, and a run that dl-ui
+    stopped is shown as stopped."""
+    job = finished_job(0)
+    with serve(jobs=[job]) as site:
+        logs = site.downloads.parent / "config" / "logs"
+        logs.mkdir(parents=True, exist_ok=True)
+        at = [f"\u00b7 2026-12-01T10:00:0{n}+00:00" for n in range(6)]
+        old = f"=== attempt 1 {at[0]}\nfine\n=== exit code 0 {at[1]}\n"
+        listing = f"=== Listing files {at[2]}\nfound\n=== Exit code 0 {at[3]}\n"
+        stopped = f"=== Attempt 2 {at[4]}\nhalf\n=== Ended {at[5]} \u00b7 Stopped by dl-ui\n"
+        (logs / "done00.log").write_text(f"{old}\n{listing}\n{stopped}")
+        page = open_page(browser, site.url, DESKTOP)
+        page.click('#jobs .job[data-id="done00"] .job-tool')
+        page.click("#job-sheet-log")
+        ends = "() => [...document.querySelectorAll('#log-text .log-when')].map((e) => e.innerText)"
+        until(page, f"() => ({ends})().length === 3")
+        said = page.evaluate(ends)
+        assert "Exit code 0" in said[0] and "Exit code 0" in said[1], said
+        assert "Stopped by dl-ui" in said[2], said
+        failed = ends.replace("e.innerText", "Boolean(e.querySelector('.log-failed'))")
+        assert page.evaluate(failed) == [False, False, False]  # (stopped: not failed)
+        assert page.text_content("#log-files-count") == "1"
+        page.context.close()
+        assert not page.errors
+
+
 def test_a_logs_footer_on_a_phone_is_a_line(browser):
     """The runs shown, the job's id and Copy, side by side: the ✕ at the top closes it."""
     job = finished_job(0)
@@ -128,6 +156,27 @@ def test_the_server_log_after_a_look_that_failed(page):
           && document.querySelector('#server-log-lines .ln')""",
         timeout=8000,
     )
+
+
+def test_the_server_log_titles_the_jobs_it_names(browser):
+    """A job named by its id, where a line starts ("Job …") or within it ("… job …"), has its
+    title after the id."""
+    job = finished_job(0)
+    job.id = "00c0ffee11"
+    with serve(jobs=[job]) as site:
+        said = logging.getLogger("dlui.test")
+        said.warning("Job %s: 3 files listed", job.id)
+        said.warning("Failed to list job %s", job.id)
+        page = open_page(browser, site.url, DESKTOP)
+        page.wait_for_selector(f'#jobs .job[data-id="{job.id}"]')
+        open_server_log(page)
+        lines = "() => document.querySelector('#server-log-lines').innerText"
+        until(page, f"() => ({lines})().includes('Failed to list job')")
+        text = page.evaluate(lines)
+        assert f"Job {job.id} (\u201c00.bin\u201d): 3 files listed" in text, text
+        assert f"Failed to list job {job.id} (\u201c00.bin\u201d)" in text, text
+        page.context.close()
+        assert not page.errors
 
 
 WHERE = """(selectors) => selectors.map((selector) => {

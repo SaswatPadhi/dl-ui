@@ -100,7 +100,7 @@ def test_a_tabs_buttons_are_for_its_own_downloads(page):
     until(page, "() => document.querySelectorAll('#jobs .status-cancelled').length === 2")
     assert set(asks("#clear-btn", "clear")["ids"]) == {first, second}
     page.wait_for_selector("#empty:not(.d-none)")
-    assert page.inner_text("#empty-text") == "No downloads to show."
+    assert page.inner_text("#empty-text") == "No downloads to show"
     assert page.evaluate(OPEN) == home
     tab(page, "direct")
     assert page.evaluate(TABS) == ["Direct"]

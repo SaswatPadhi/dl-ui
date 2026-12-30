@@ -100,7 +100,7 @@ function draw() {
   menu.disabled = !folder.files.length;
   sheet.querySelector(".plugins-pick [data-new]").disabled = !folder.writable;
   typed.readOnly = !editable();
-  typed.setAttribute("aria-label", at ? named(at) : "The plugin");
+  typed.setAttribute("aria-label", at ? named(at) : "Plugin source");
   saving();
   deleteBtn.disabled = !editable();
   const words = wrong || (!folder.writable && "Read-only: plugin folder is not writable")
@@ -270,7 +270,7 @@ function name(slot) {
   const input = Object.assign(document.createElement("input"), {
     className: "form-control form-control-sm plugins-name", placeholder: "Name", spellcheck: false, autocapitalize: "off",
   });
-  input.setAttribute("aria-label", "The new plugin's name");
+  input.setAttribute("aria-label", "New plugin name");
   const there = [...slot.children];
   for (const el of there) el.hidden = true;
   slot.append(input);

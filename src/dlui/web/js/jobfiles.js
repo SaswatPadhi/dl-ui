@@ -57,7 +57,7 @@ const CUT = { files: "files", folders: "folders", depth: "folders deep" };
 // A tile's: 🗑 at its top right, ⚡ at its picture's bottom right. A row's: at its right, side by side, 🗑 the
 // last (a tap off the name, on the nearer: ⚡, not 🗑).
 const NOW = '<button type="button" class="btn btn-sm now" data-now title="Download now" aria-label="Download now"><i class="bi bi-lightning-charge-fill"></i></button>';
-const NOW_CHOSEN = NOW.replaceAll("Download now", "Download its chosen files now"); // (a folder's)
+const NOW_CHOSEN = NOW.replaceAll("Download now", "Download the chosen files now"); // (a folder's)
 const BIN = '<button type="button" class="btn btn-sm now bin" data-bin title="Move to the trash" aria-label="Move to the trash"><i class="bi bi-trash3"></i></button>';
 const ROUND = 2 * Math.PI * 8; // the ring's length (its radius: 8 of 20)
 const SPIN = "spinner-border"; // an archive's icon, as its list is fetched
@@ -162,7 +162,7 @@ class JobFiles extends Files {
       tiles.say(`<div class="p-3 small ${listing?.state === "error" ? "text-danger-emphasis" : "text-body-secondary"}">${
         listing?.state === "error" ? esc(listing.error)
         : listing ? `<span class="spinner-border spinner-border-sm"></span> ${listing.in_line ? "In line to list files…" : "Listing files…"}`
-        : "This job's files can't be listed."}</div>`);
+        : "This job's files cannot be listed."}</div>`);
       this.filter();
       this.summarize();
       return;
@@ -405,7 +405,7 @@ class JobFiles extends Files {
     super.heading();
     put("#files-via", this.via());
     const cut = Object.entries(job.listing?.cut || {}).map(([limit, n]) => `${n.toLocaleString()} ${CUT[limit] || limit}`);
-    const limits = cut.length && `Listed up to its limit${cut.length > 1 ? "s" : ""}: ${cut.join(", ")}`;
+    const limits = cut.length && `Listing stopped at the limit${cut.length > 1 ? "s" : ""}: ${cut.join(", ")}`;
     const lacks = [limits, leftOut(job.listing?.left_out)].filter(Boolean).join(" · ");
     $("#files-cut").classList.toggle("d-none", !lacks);
     put("#files-cut", lacks && `<i class="bi bi-exclamation-triangle" aria-hidden="true"></i> ${esc(lacks)}`);
@@ -441,7 +441,7 @@ class JobFiles extends Files {
       off: !it.open,
       top: it.done ? BIN : "",
       bottom: nowable(this.job) && it.on ? NOW_CHOSEN : "",
-      label: `Choose all of ${it.name}`,
+      label: `Choose all in ${it.name}`,
     };
   }
 
@@ -838,7 +838,7 @@ modalEl.addEventListener("hide.bs.modal", (ev) => {
   ev.preventDefault();
   if (files.asking) return;
   files.asking = true;
-  ask("Close without saving which files to download?", { ok: "Close", cancel: "Keep choosing", danger: true }).then((yes) => {
+  ask("Close without saving your file choices?", { ok: "Close", cancel: "Keep choosing", danger: true }).then((yes) => {
     files.asking = false;
     if (!yes) return;
     files.dirty = false;

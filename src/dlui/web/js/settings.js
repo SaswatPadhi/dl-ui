@@ -83,7 +83,7 @@ function renderProxies() {
     const direct = p.id === "direct";
     const star = p.id === state.proxies.default
       ? '<span class="proxy-default"><i class="bi bi-star-fill"></i>Default</span>'
-      : '<button type="button" class="btn btn-link proxy-star" data-act="default" title="Make it the default" aria-label="Make it the default"><i class="bi bi-star"></i></button>';
+      : '<button type="button" class="btn btn-link proxy-star" data-act="default" title="Make default" aria-label="Make default"><i class="bi bi-star"></i></button>';
     const quota = held[p.id] ? `<div class="mega-quota text-host-emphasis">MEGA quota used up until ${esc(clock(held[p.id], true))}
       <button type="button" class="btn btn-link p-0" data-act="mega" title="Check again" aria-label="Check again"><i class="bi bi-arrow-clockwise"></i></button></div>` : "";
     return `<div class="list-group-item set-row-stack proxy-row" data-id="${esc(p.id)}">
@@ -134,7 +134,7 @@ function renderPickers(color, icon) {
 /** dl-ui's own browser, which file hosts' downloads begin in: its Firefox, or why it can't be used. */
 function browserIs({ set_up: setUp, problem, firefox, stale }) {
   if (problem) return setUp ? `<span class="text-danger">${esc(problem)}</span>` : esc(problem);
-  const old = "Its Firefox is old: update dl-ui's browser";
+  const old = "Firefox is out of date: update dl-ui's browser image";
   return `Firefox ${esc(firefox)}${stale ? ` <i class="bi bi-exclamation-triangle-fill text-warning" role="img" title="${old}" aria-label="${old}"></i>` : ""}`;
 }
 
@@ -288,7 +288,7 @@ $("#proxy-form").addEventListener("submit", async (ev) => {
     return;
   }
   if ([...body.name].length > NAME_MAX) { // (one named before names were this short)
-    $("#proxy-form-result").innerHTML = `<span class="text-danger">A name has ${NAME_MAX} characters at most</span>`;
+    $("#proxy-form-result").innerHTML = `<span class="text-danger">Name must be at most ${NAME_MAX} characters</span>`;
     $("#proxy-name").focus();
     return;
   }
@@ -334,12 +334,12 @@ function renderTokens(tokens) {
         <div class="flex-grow-1 min-w-0">
           <div class="fw-medium">${esc(t.name)}</div>
           <div class="small text-body-secondary"><span class="font-monospace">${esc(t.hint)}</span>
-            · created ${esc(clock(t.created_at))} · ${t.last_used_at ? `last used ${esc(clock(t.last_used_at))}` : "never used"}</div>
+            · Created ${esc(clock(t.created_at))} · ${t.last_used_at ? `Last used ${esc(clock(t.last_used_at))}` : "Never used"}</div>
         </div>
         <button type="button" class="btn btn-sm btn-outline-danger" data-revoke title="Revoke" aria-label="Revoke ${esc(t.name)}">
           <i class="bi bi-trash3"></i></button>
       </div>`).join("")
-    : `<div class="list-group-item small text-body-secondary">No tokens yet.</div>`;
+    : `<div class="list-group-item small text-body-secondary">No tokens yet</div>`;
   refocus();
 }
 
@@ -441,8 +441,8 @@ function renderSessions(sessions) {
       <div class="flex-grow-1 min-w-0">
         <div class="fw-medium text-truncate" title="${esc(s.user_agent)}">${esc(device(s.user_agent))}${s.current
           ? ' <span class="badge rounded-pill text-bg-success">This device</span>' : ""}</div>
-        ${s.created_at ? `<div class="small text-body-secondary">signed in ${esc(clock(s.created_at))}${s.current
-          ? "" : ` · last seen ${esc(clock(s.last_seen_at))}`}</div>` : ""}
+        ${s.created_at ? `<div class="small text-body-secondary">Signed in ${esc(clock(s.created_at))}${s.current
+          ? "" : ` · Last seen ${esc(clock(s.last_seen_at))}`}</div>` : ""}
       </div>
       ${s.current ? `<button type="button" class="btn btn-sm btn-outline-secondary text-nowrap" data-logout
         title="Sign out" aria-label="Sign out"><i class="bi bi-box-arrow-right"></i><span class="d-none d-sm-inline"> Sign out</span></button>` : `<button type="button" class="btn btn-sm btn-outline-danger" data-end
@@ -474,7 +474,7 @@ $("#session-list").addEventListener("click", async (ev) => {
   const row = ev.target.closest("[data-end]")?.closest("[data-session]");
   if (!row) return;
   const name = row.querySelector(".fw-medium").textContent.trim();
-  if (!await ask(`Sign out “${name}”? It has to sign in again.`, { ok: "Sign out", danger: true })) return;
+  if (!await ask(`Sign out “${name}”? It will need to sign in again.`, { ok: "Sign out", danger: true })) return;
   try {
     await api(`/auth/sessions/${row.dataset.session}`, { method: "DELETE" });
   } catch (e) {
@@ -484,7 +484,7 @@ $("#session-list").addEventListener("click", async (ev) => {
 });
 
 $("#sessions-end").addEventListener("click", async () => {
-  if (!await ask("Sign out everywhere but here? Each has to sign in again.", { ok: "Sign out", danger: true })) return;
+  if (!await ask("Sign out all other devices? They will need to sign in again.", { ok: "Sign out", danger: true })) return;
   try {
     await api("/auth/sessions", { method: "DELETE" });
   } catch (e) {

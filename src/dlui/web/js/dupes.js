@@ -49,7 +49,7 @@ export const clipOf = (ref, n, preview) => (ref.path != null ? `api/clips/${n}/$
 /** How alike copies are, as a pill: Exact (the same bytes); ⌛ while that isn't known yet; else how alike
  * overall, ``said`` of it, amber over the threshold (``hot``). */
 export function likeness({ exact, overall }, hot, said = "alike overall") {
-  if (exact) return '<span class="dupe-pill hot" title="The same file, byte for byte">Exact</span>';
+  if (exact) return '<span class="dupe-pill hot" title="Identical files (byte for byte)">Exact</span>';
   if (overall == null) {
     return '<span class="dupe-pill" role="img" title="Still comparing" aria-label="Still comparing"><i class="bi bi-hourglass-split"></i></span>';
   }
@@ -242,8 +242,8 @@ class Dupes extends FolderFiles {
     put("#files-path", `<button type="button" class="host" data-to="" title="Back to ${back}">${back}</button><span
       class="sep">/</span><span class="here dupes-of" title="${esc(this.name)}">${layers(copies, got)}<span
       class="text-truncate">${esc(this.name)}</span></span>`);
-    put("#files-via", [plural(copies, "item"), `${got ? got.toLocaleString() : "none"} downloaded`,
-      this.comparing && "still comparing"].filter(Boolean).join(" · "));
+    put("#files-via", [plural(copies, "item"), `${got ? got.toLocaleString() : "None"} downloaded`,
+      this.comparing && "Still comparing"].filter(Boolean).join(" · "));
   }
 
   // --- drawn ------------------------------------------------------------------------------------

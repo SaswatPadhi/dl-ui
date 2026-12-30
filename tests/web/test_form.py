@@ -240,7 +240,7 @@ def test_a_links_sheet(page):
     page.fill('#link-sheet-options [data-key="password"]', "x")
     page.press('#link-sheet-options [data-key="password"]', "Enter")
     page.wait_for_selector("#link-sheet", state="hidden")
-    assert "(its own)" in cell(page, 1, "gallerydl", own=True)["title"]
+    assert "(custom)" in cell(page, 1, "gallerydl", own=True)["title"]
 
     page.click('.link-opts[data-line="0"]')
     page.wait_for_selector("#link-sheet[open]")
@@ -274,7 +274,7 @@ def test_links_that_are_there_twice_are_marked(page):
     out: its cell says so, and the line under the box, and it isn't among its tool's. Not with
     another tool of its own, nor once that download's cancelled; again, as one's added elsewhere."""
     marked = '.link-opts[data-line="0"][title^="Already in the queue"]'
-    repeated = '.link-opts[data-line="2"][title^="Same as a link above"]'
+    repeated = '.link-opts[data-line="2"][title^="Duplicate of a link above"]'
     said = "() => document.querySelector('#detected').innerText.trim()"
     job = add(page, 0, "curl")
     new = NOWHERE.format(1)

@@ -28,7 +28,7 @@ let looks = 0; // the last look's number: an earlier one's answer, come late, is
 let anew = false; // the lines as now chosen are still to come (a look for them failed): all of them, next
 let open = false;
 
-const JOB = /\bjob ([0-9a-f]{8,16})\b/g;
+const JOB = /\b[Jj]ob ([0-9a-f]{8,16})\b/g;
 
 /** A message as shown: each job it names (by id) with its title after it, if it's in the queue. */
 const titled = (message) => message.replace(JOB, (match, id) => {
@@ -81,7 +81,7 @@ function levels(counts, logged) {
     radio.disabled = off;
     if (off && radio.checked) radio.checked = false;
     $(`label[for="log-level-${name.toLowerCase()}"]`).title = off
-      ? `dl-ui logs from ${NAMES[logged]} up (DLUI_LOG_LEVEL)` : "";
+      ? `dl-ui logs ${NAMES[logged]} and above (DLUI_LOG_LEVEL)` : "";
   });
   if (from > 0 && names.indexOf(level) < from) {
     $(`#log-level-${logged.toLowerCase()}`).checked = true;
@@ -103,7 +103,7 @@ function status() {
   $("#server-log-total").textContent = `· ${total.toLocaleString()} ${total === 1 ? "entry" : "entries"}`;
   $("#server-log-copy").disabled = !n;
   if (n) return;
-  const why = text ? `No lines with “${esc(text)}”`
+  const why = text ? `No lines match “${esc(text)}”`
     : { WARNING: "No warnings or errors yet", ERROR: "No errors yet" }[level] || "No lines yet";
   box.innerHTML = `<div class="log-empty"><i class="bi bi-journal-check"></i><div>${why}</div></div>`;
 }

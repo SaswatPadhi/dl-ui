@@ -44,7 +44,7 @@ export function openOptions(id) {
 
 /** The options as they're being changed (which of them show may change with them); none, its tool gone. */
 const draw = () => redraw($("#job-sheet-options"), own.tool ? optionControls(own.tool, own.vals, "own", true, [own.url])
-  : '<span class="small text-body-secondary">No options: dl-ui doesn\'t have this tool now</span>');
+  : '<span class="small text-body-secondary">No options: this tool is no longer available</span>');
 
 /** Saving: once anything's changed. */
 const changed = () => JSON.stringify(own.vals) !== own.was || Number($("#job-every").value) !== own.hours;

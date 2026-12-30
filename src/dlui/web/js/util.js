@@ -42,7 +42,7 @@ export async function api(path, { method = "GET", body, withHeaders = false, sin
     res = await fetch("api" + path, init);
   } catch (e) {
     if (e.name === "AbortError") throw e;
-    throw unreachable("Can't reach the dl-ui server");
+    throw unreachable("Cannot reach the dl-ui server");
   }
   if (res.status === 401 && !path.startsWith("/auth/")) {
     document.dispatchEvent(new CustomEvent("dlui:unauthorized"));
@@ -50,7 +50,7 @@ export async function api(path, { method = "GET", body, withHeaders = false, sin
   if (res.status === 304 && since) return { body: null, headers: res.headers };
   if (!res.ok) {
     if ([502, 503, 504].includes(res.status) && !res.headers.get("content-type")?.includes("json")) {
-      throw unreachable(`The dl-ui server isn't answering (HTTP ${res.status})`, res.status); // (a reverse proxy's)
+      throw unreachable(`The dl-ui server is not responding (HTTP ${res.status})`, res.status); // (a reverse proxy's)
     }
     let message = `HTTP ${res.status}${res.statusText ? ` ${res.statusText}` : ""}`; // (HTTP/2's have no reason phrase)
     try {
@@ -159,7 +159,7 @@ const ticks = new WeakMap(); // a button that copied -> till when its icon is a 
 export async function copyText(btn, text) {
   if (!text) return false;
   if (!await toClipboard(text, btn.closest(".modal, dialog") || document.body)) {
-    toast("Couldn't copy");
+    toast("Could not copy");
     return false;
   }
   btn.classList.add("copied");

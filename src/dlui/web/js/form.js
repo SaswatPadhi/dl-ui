@@ -267,7 +267,7 @@ function renderCounts() {
     `<span class="tool-count" title="${esc(all(links[t.id]))}">${toolBadge(t.id)}<span class="count">${TIMES}&thinsp;${links[t.id].length}</span></span>`).join("");
   const notes = [out.queued && `${plural(out.queued, "link")} already in the queue`,
     out.repeated && plural(out.repeated, "repeated link"),
-    other.length && `${plural(other.length, "line")} without a link: left in the box`].filter(Boolean);
+    other.length && `${plural(other.length, "line")} without a link ${other.length === 1 ? "was" : "were"} left in the box`].filter(Boolean);
   $("#detected").innerHTML = notes.length ? `<i class="bi bi-exclamation-triangle"></i> ${notes.join(" · ")}` : "";
 }
 
@@ -332,7 +332,7 @@ function askAgain() {
   detect();
 }
 
-const WHY = { queued: "Already in the queue", repeated: "Same as a link above" };
+const WHY = { queued: "Already in the queue", repeated: "Duplicate of a link above" };
 
 /** What the button of a line of the box shows, in its margin: the tool its links go to (the first
  * one's), whether they have their own, and whether one's left out (its ``row``, as last noted); none
@@ -350,7 +350,7 @@ function button(text, row) {
     twice: Boolean(why),
     label: `${why ? `${why}. ` : ""}Options for ${found[0]}${found.length > 1 ? ` and ${found.length - 1} more` : ""}`,
     title: `${why ? `${why} · ` : ""}${tool ? `${toolName(tool)}: options` : "Options"} for ${these}${
-      mine ? (found.length > 1 ? " (their own)" : " (its own)") : ""} · ${ALT}`,
+      mine ? " (custom)" : ""} · ${ALT}`,
   };
 }
 

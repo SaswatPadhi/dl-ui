@@ -32,7 +32,7 @@ const shownBy = () => Object.entries(eyes).filter(([, on]) => on).map(([kind]) =
 
 /** What an archive with a password asks for, in place of what's in it. In plain sight, as it's typed off
  * a page, mostly, and is no one's own. */
-const LOCKED = hollow("bi-file-earmark-lock", '<span class="lock-said">This archive has a password</span>', `<form class="input-group input-group-sm unlock">
+const LOCKED = hollow("bi-file-earmark-lock", '<span class="lock-said">This archive is password-protected</span>', `<form class="input-group input-group-sm unlock">
   <input class="form-control" type="text" name="password" placeholder="Password" aria-label="Password" autocomplete="off" autocapitalize="off"
     autocorrect="off" spellcheck="false" required><button class="btn btn-primary" type="submit">Open</button></form>`);
 
@@ -93,7 +93,7 @@ class Downloads extends FolderFiles {
     modalEl.classList.toggle("in-archive", Boolean(archive));
     modalEl.classList.toggle("locked", Boolean(archive?.locked));
     const { missing, more } = archive ?? {};
-    const lacks = [missing && `${missing} is missing`, more && `Only its first ${more.toLocaleString()} files are listed`].filter(Boolean).join(" · ");
+    const lacks = [missing && `${missing} is missing`, more && `Only the first ${more.toLocaleString()} files are listed`].filter(Boolean).join(" · ");
     $("#files-cut").classList.toggle("d-none", !lacks);
     put("#files-cut", lacks && `<i class="bi bi-exclamation-triangle" aria-hidden="true"></i> ${esc(lacks)}`);
   }

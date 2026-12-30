@@ -117,7 +117,7 @@ function draw(it) {
   stage.dataset.idx = it.idx; // (its clips are found by it, as a tile's)
   stage.classList.toggle("plain", !src && !video);
   stage.innerHTML = `<span class="pic">${src ? `<img src="${src}" alt="">`
-    : why ? `<span class="about-cant">${icon}<span class="about-why">Can't be opened: ${esc(why)}</span></span>`
+    : why ? `<span class="about-cant">${icon}<span class="about-why">Cannot open: ${esc(why)}</span></span>`
       : icon}</span>${video ? dotsOf(it) : ""}`;
   if (video) clips.show(stage);
   else clips.stop(); // (another's: a tile's, or the file's before)

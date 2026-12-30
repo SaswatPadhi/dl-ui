@@ -23,7 +23,7 @@ let shownText = ""; // the runs shown, as text (to copy)
 // Which runs are shown, by kind: those that went well (exit code 0), and lookups of its title,
 // its files and their sizes (as they're named in the log)
 const show = Object.fromEntries(["ok", "title", "files", "sizes"].map((kind) => [kind, storage.get(`dlui.log.show-${kind}`, true)]));
-const KINDS = { title: /^finding the title\b/, files: /^listing files\b/, sizes: /^looking up sizes\b/ };
+const KINDS = { title: /^finding the title\b/i, files: /^listing files\b/i, sizes: /^looking up sizes\b/i };
 const kindOf = (run) => Object.keys(KINDS).find((kind) => KINDS[kind].test(run.what)) || null;
 const went = (run) => run.end?.[1] === "0"; // (well)
 const shows = (run) => !run.head || ((show.ok || !went(run)) && (!kindOf(run) || show[kindOf(run)]));
@@ -87,7 +87,7 @@ function command(line) {
 // stopped it (as exit code -15 says too); or "=== ended · <when> · <why>", with no exit code (a
 // listing or lookup that dl-ui stopped, say). Logs of dl-ui before 1.5 lack when, and a listing
 // that went well, the line.
-const END = /^=== (?:exit code (-?\d+)|ended)(?: · (\d{4}-\d\d-\d\dT\S+))?(?: · (.*))?$/;
+const END = /^=== (?:exit code (-?\d+)|ended)(?: · (\d{4}-\d\d-\d\dT\S+))?(?: · (.*))?$/i;
 const STOPPED = "stopped by dl-ui";
 
 /** How a run ended, as its heading's second line says: when, after how long, and its exit code
@@ -101,7 +101,7 @@ function ending(run, live) {
   }
   const [, code, at, why] = run.end;
   const ended = at ? ` · Ended ${value(when(at, run.at))} (${took(run.at, at)})` : "";
-  const stopped = why === STOPPED || code === "-15";
+  const stopped = why?.toLowerCase() === STOPPED || code === "-15";
   const exit = stopped ? value(code ? `Stopped by dl-ui (exit code ${code})` : "Stopped by dl-ui")
     : code ? value(`Exit code ${code}`, code === "0" ? "log-ok" : "log-failed")
     : value(`Ended: ${why || "no exit code"}`, "log-failed");
@@ -142,8 +142,8 @@ function draw(text) {
   showShown(runs);
   updateCopy();
   // Its earlier lines, left out: the whole log, as a file
-  const earlier = cut ? `<p class="log-cut">Only its last ${TAIL.toLocaleString()} lines are shown.
-    <a href="api/jobs/${encodeURIComponent(current)}/log?whole=true" download>Download the whole log</a></p>` : "";
+  const earlier = cut ? `<p class="log-cut">Only the last ${TAIL.toLocaleString()} lines are shown.
+    <a href="api/jobs/${encodeURIComponent(current)}/log?whole=true" download>Download full log</a></p>` : "";
   // Every run hidden by the eyes (how many, their button says: "0 of 9 runs")
   const empty = runs.some((r) => r.head) ? `<p class="text-body-secondary">No runs to show. <button type="button"
     class="btn btn-link btn-sm p-0 align-baseline" data-show-all>Show all</button></p>` : "";
@@ -246,7 +246,7 @@ async function refresh(scrollToEnd) {
       updateCopy();
     }
   }
-  $("#log-live").textContent = held ? "New lines wait while text is selected" : "";
+  $("#log-live").textContent = held ? "New lines are held while text is selected" : "";
   clearTimeout(timer);
   if (live || held || away) timer = setTimeout(() => refresh(away && scrollToEnd), 1000); // (held: once it's let go of)
 }

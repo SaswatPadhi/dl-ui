@@ -638,7 +638,7 @@ def test_search_keeps_the_focus_as_a_folder_comes(browser, soon):
 # The names drawn in the window from now on (and "-", for a job's files that can't be listed)
 SEEN = f"""() => {{ const list = document.querySelector('#files-list'); window.seen = new Set();
   new MutationObserver(() => {{ ({NAMES})().forEach((name) => window.seen.add(name));
-    if (list.textContent.includes("can't be listed")) window.seen.add('-'); }})
+    if (list.textContent.includes("cannot be listed")) window.seen.add('-'); }})
   .observe(list, {{ childList: true, subtree: true, characterData: true }}); }}"""
 
 

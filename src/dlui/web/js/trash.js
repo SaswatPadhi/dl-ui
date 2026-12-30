@@ -130,7 +130,7 @@ export class Trash extends FolderFiles {
 
   heading() {
     super.heading();
-    if (this.shown) put("#files-via", kept ? `Kept ${plural(kept, "day")}, then purged` : "");
+    if (this.shown) put("#files-via", kept ? `Kept for ${plural(kept, "day")}, then purged` : "");
   }
 
   marks() { return { keys: ' tabindex="0"' }; } // (nothing plays: for Space, and Delete)
@@ -191,9 +191,9 @@ export class Trash extends FolderFiles {
     if (!files.length) return;
     const size = files.reduce((sum, it) => sum + (it.size || 0), 0);
     const what = `${plural(files.length, "item")}${size ? `, ${bytes(size)}` : ""}`;
-    const question = !this.at && files.length === this.items.length ? `Empty the trash (${what})? None of it can be restored.`
-      : files.length === 1 ? `Purge ${files[0].name}? It can't be restored.`
-      : `Purge ${what}? None of it can be restored.`;
+    const question = !this.at && files.length === this.items.length ? `Empty the trash (${what})? This cannot be undone.`
+      : files.length === 1 ? `Purge ${files[0].name}? This cannot be undone.`
+      : `Purge ${what}? This cannot be undone.`;
     if (!await ask(question, { ok: "Purge", danger: true })) return;
     try {
       await this.send("purge", files);
