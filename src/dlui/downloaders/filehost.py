@@ -87,7 +87,7 @@ class FileHost(OneFile):
 
     def refuses(self, url: str) -> str | None:
         if not KNOWN.of(url):
-            return "there's no plugin for this host"
+            return "No plugin for this host"
         off = self.browser and self.browser.off
         return f"{off} (README: File hosts)" if off else None
 
@@ -165,7 +165,7 @@ class FileHost(OneFile):
 
     def build_command(self, url: str, options: dict[str, Any], ctx: RunContext) -> list[str]:
         if not (link := self.kept_link(ctx)):
-            raise UserError("Its link is needed first: solve its captcha")
+            raise UserError("Solve the captcha first to get the file's link")
         name = options.get("filename")
         spec = {
             "url": link["url"],
@@ -199,11 +199,11 @@ class FileHost(OneFile):
             return self._begins(said, state, ctx)
         if "anew" in said:  # (its next runs too, if this one doesn't get it)
             state.update(ranges=False)
-            return "[file host] its host sent another part than the rest: it starts over"
+            return "[file host] the host sent a different part than requested: restarting"
         if "done" in said:
             path = os.path.normpath(said["done"])
             if os.path.dirname(path) != os.path.normpath(ctx.download_dir / host_folder(ctx.url)):
-                return f"[file host] not its file: {path}"  # (it's in its folder, or none is)
+                return f"[file host] not the download's file: {path}"  # (not in its folder)
             state.update(partial=None, output=os.path.basename(path))
             state.add_file(path)
             state.set_title(os.path.basename(path))
@@ -212,8 +212,8 @@ class FileHost(OneFile):
         if why := said.get("dead"):
             state.notes["dead"] = True
             state.add_error(why)
-            return f"[file host] its link doesn't lead to the file: {why}"
-        state.add_error(why := str(said.get("failed") or "it failed"))
+            return f"[file host] the link does not lead to the file: {why}"
+        state.add_error(why := str(said.get("failed") or "failed"))
         return f"[file host] {why}"
 
     def _begins(self, said: dict[str, Any], state: JobState, ctx: RunContext) -> str:
@@ -225,10 +225,10 @@ class FileHost(OneFile):
         self._how_far(state, had, None)
         if link := self.kept_link(ctx):
             safefs.write(ctx.job_dir / _LINK, ctx.job_dir, json.dumps({**link, "used": True}))
-        after = f", after the {had:,} there are" if had else ""
-        whole = f"{size:,} bytes" if size is not None else "as much as comes"
-        note = "" if said.get("ranges") else " (its host can't resume it)"
-        return f"[file host] the file comes: {whole}{after}{note}"
+        after = f", after the {had:,} already downloaded" if had else ""
+        whole = f"{size:,} bytes" if size is not None else "to the end"
+        note = "" if said.get("ranges") else " (the host cannot resume)"
+        return f"[file host] receiving the file: {whole}{after}{note}"
 
     @staticmethod
     def _how_far(state: JobState, got: int, speed: int | None) -> None:

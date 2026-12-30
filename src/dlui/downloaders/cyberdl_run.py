@@ -57,11 +57,11 @@ PATHS = "cyberdl-paths.json"
 JAR = "cyberdl-cookies.txt"
 _MINE = "cyberdl-get-cookies.txt"
 _LAST = "cyberdrop-dl"
-UNKNOWN = "cyberdrop-dl has nothing for this link"
+UNKNOWN = "cyberdrop-dl does not support this link"
 # Files behind a link, and folders deep, at most: with more, it's going round in circles (a crawler
 # that takes a folder's for its share's, say)
 MOST, DEEP = 100_000, 50
-ENDLESS = f"there's no end to them (over {MOST:,}, or over {DEEP} folders deep)"
+ENDLESS = f"too many files (over {MOST:,}) or folders nested over {DEEP} deep"
 _POLL = 0.2  # seconds between looks at what it has found
 # HTTP statuses by which a dead link is turned down (a page that comes instead: another way)
 _EXPIRED = frozenset({400, 401, 403, 404, 410})
@@ -225,7 +225,7 @@ class Lister:
         if first is not None:
             take(first, alone=True)
         said = _said(output)
-        said += [f"{n} left out: {why}" for why, n in listed.left.items()]
+        said += [f"{n} skipped: {why}" for why, n in listed.left.items()]
         for line in said:
             log(line)
         self.errors(listed, said, proc.returncode)
@@ -243,8 +243,8 @@ class Lister:
         parts = [part for part in folder.split(os.sep) if part != "."]
         names = [local(fit(part.replace("/", "-")).encode()) for part in [*parts, name]]
         if None in names:
-            say(left="file", why="its name can't be saved")
-            log(f"a file left out, whose name can't be saved: {'/'.join([*parts, name])!r}")
+            say(left="file", why="file name cannot be saved")
+            log(f"skipped a file whose name cannot be saved: {'/'.join([*parts, name])!r}")
             return None
         site, its_id = [*map(str, line.get("id") or ()), "", ""][:2]
         own = str(line.get("original_filename") or name)
@@ -273,7 +273,7 @@ class Lister:
             return listed.errors.append(ENDLESS)
         failed = [line.partition("Scrape Failed: ")[2] for line in said if "Scrape Failed" in line]
         for row in _rows(os.path.join(self.folder, "scrape_errors.csv")):
-            url, why = unlocked(row.get("url") or ""), row.get("error") or "it failed"
+            url, why = unlocked(row.get("url") or ""), row.get("error") or "failed"
             if why == _SEE_LOG:
                 its = next((line for line in failed if line.startswith(url)), "")
                 why = its[len(url) :].strip().removeprefix("(").removesuffix(")") or why
@@ -372,7 +372,7 @@ def listing(spec: dict[str, Any], lister: Lister) -> int:
         say(not_listing=UNKNOWN)
         return 3
     left = "".join(f": {why}" for why in list(listed.left)[:1])
-    say(error=listed.errors[0] if listed.errors else f"No files that a link gets{left}")
+    say(error=listed.errors[0] if listed.errors else f"No files found{left}")
     return 4
 
 
@@ -417,8 +417,8 @@ class Fetch(Get):
         if they just were, as the file's own link was from then."""
         anew = not self.listed or time.monotonic() - self.listed_at > _FRESH
         if anew:
-            self.note(stage="Getting new links")  # (they may have expired)
-            log("a link was turned down: listing the files again, for new ones")
+            self.note(stage="Fetching new links")  # (they may have expired)
+            log("a link was refused: listing the files again for new links")
             self.listed = self.lister.run()
             self.listed_at = time.monotonic()
             self.curl.cookies = self.cookies()
@@ -431,7 +431,7 @@ class Fetch(Get):
             file.had = _size(file.part) or 0
             return True
         if not link and self.listed.links and not self.listed.errors:
-            self.down = "no longer behind the link", 404, True
+            self.down = "no longer available at the link", 404, True
         return False
 
     def there(self, asked: dict[str, Any], size: int) -> bool:

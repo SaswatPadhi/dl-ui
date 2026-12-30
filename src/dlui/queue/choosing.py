@@ -47,7 +47,7 @@ class Choosing:
             job = await self.manager.get_job(job_id)
             items = await self.store.list_items(job_id)
             if not (items and job.listing and job.listing["state"] in ("ready", "listing")):
-                raise JobError("The job's files aren't listed")
+                raise JobError("The job's files are not listed yet")
             undone = {item.idx for item in items if not (item.done or item.gone)}
             if seen is not None and {i for i in undone if i < seen} <= selected:
                 selected |= {i for i in undone if i >= seen}
@@ -136,16 +136,16 @@ class Choosing:
         async with self.manager.as_it_is(job_id) as run:
             found = await self.store.get_items(job_id, asked)
             if not asked or len(found) < len(asked):
-                raise JobError("No such file", 404)
+                raise JobError("File not found", 404)
             items = [item for item in found if not (item.done or item.gone)]
             if len(found) == 1 and not items:
                 raise JobError(
-                    "That file is downloaded already"
+                    "That file is already downloaded"
                     if found[0].done
                     else "The site no longer has that file"
                 )
             if not items:
-                raise JobError("Those files are downloaded already, or the site no longer has them")
+                raise JobError("Those files are already downloaded, or the site no longer has them")
             now = {item.idx for item in items}
             if run:
                 await self.store.select_items(job_id, now)
@@ -169,7 +169,7 @@ class Choosing:
                 grab = job.stats.get(GRAB)
                 if not (job.status == PAUSED or (job.status == QUEUED and grab)):
                     raise JobError(
-                        "Only a running, paused or completed download can download a file now"
+                        "Only running, paused or completed downloads can download a file now"
                     )
                 await self.store.select_items(job_id, now)
                 job.stats[GRAB] = sorted({*(grab or ()), *now})

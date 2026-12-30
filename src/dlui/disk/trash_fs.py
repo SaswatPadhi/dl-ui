@@ -96,7 +96,7 @@ def move_in(base: Path, real: Path, name: str, trash_id: str) -> None:
             if os.fstat(src).st_dev != os.fstat(dst).st_dev:
                 raise OSError(errno.EXDEV, "on another file system", name)
             if stat.S_ISDIR(info.st_mode) and _holds_mount(real / name):
-                raise OSError(errno.EBUSY, "holds another file system", name)
+                raise OSError(errno.EBUSY, "contains another file system", name)
             safefs.rename_new(src, name, dst, name)
     except BaseException:
         with contextlib.suppress(OSError), safefs.folder(base / TRASH, base) as top:
@@ -243,7 +243,7 @@ def move_except(
             if os.fstat(src).st_dev != os.fstat(dst).st_dev:
                 raise OSError(errno.EXDEV, "on another file system", name)
             if _holds_mount(real / name):
-                raise OSError(errno.EBUSY, "holds another file system", name)
+                raise OSError(errno.EBUSY, "contains another file system", name)
             _moved_but(src, dst, name, name, set(kept), ways, partial)
     except BaseException:
         with contextlib.suppress(Exception):  # (none of it moved: nothing to put back)
@@ -537,7 +537,7 @@ def destroy_part(base: Path, trash_id: str, name: str, inner: str) -> None:
             os.unlink(parts[-1], dir_fd=at)
         else:
             if _holds_mount(Path(os.readlink(f"/proc/self/fd/{at}")) / parts[-1]):
-                raise OSError(errno.EBUSY, "holds another file system", parts[-1])
+                raise OSError(errno.EBUSY, "contains another file system", parts[-1])
             shutil.rmtree(parts[-1], dir_fd=at)
     _prune(base, trash_id, name, parts[:-1])
 
@@ -554,7 +554,7 @@ def destroy(base: Path, name: str) -> None:
             os.unlink(name, dir_fd=top)
             return
         if _holds_mount(Path(os.readlink(f"/proc/self/fd/{top}")) / name):
-            raise OSError(errno.EBUSY, "holds another file system", name)
+            raise OSError(errno.EBUSY, "contains another file system", name)
         shutil.rmtree(name, dir_fd=top)
 
 

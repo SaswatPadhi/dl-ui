@@ -252,7 +252,7 @@ class Download:
                 self.had = 0  # (it starts over)
             else:
                 return self._finish()
-        raise Dead("its link leads round and round")
+        raise Dead("redirect loop")
 
     # --- a request --------------------------------------------------------------------------------
 
@@ -274,7 +274,7 @@ class Download:
         if self.trouble:
             raise self.trouble
         if (answer := self.answer) is None:
-            raise Failed("no answer")
+            raise Failed("no response")
         if answer.onward or self._not_the_rest(answer):
             return answer
         if self.out is None and (self.page or not self._file_comes(answer)):
@@ -297,7 +297,7 @@ class Download:
     def _set(self, curl: Curl, url: str, lines: list[tuple[str, str]]) -> None:
         spec = self.spec
         if curl.impersonate(spec["impersonate"], default_headers=False):
-            raise Failed(f"curl_cffi doesn't know {spec['impersonate']!r}: dl-ui needs an update")
+            raise Failed(f"curl_cffi does not support {spec['impersonate']!r}: update dl-ui")
         if spec["curves"]:
             curl.setopt(CurlOpt.SSL_EC_CURVES, spec["curves"].encode())
         curl.setopt(CurlOpt.URL, url.encode())
@@ -399,7 +399,7 @@ class Download:
             except FileExistsError:
                 continue
             return path
-        raise Failed(f"no free name for {name}")
+        raise Failed(f"no free file name for {name}")
 
     def _tell(self) -> None:
         """How far it is, twice a second, and how fast over the last few."""
@@ -428,9 +428,9 @@ def place(url: str, out: bool = False) -> SplitResult:
     except ValueError:  # ("http://[", say)
         host = None
     if host is None:
-        raise Dead("its link leads nowhere a file could be")
+        raise Dead("the link does not lead to a file")
     if out and local(host):
-        raise Dead("its link leads to a local address")
+        raise Dead("the link leads to a local address")
     return parts
 
 

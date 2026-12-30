@@ -15,15 +15,15 @@ def parse_rate(value: str | int | None) -> int | None:
         return None
     if isinstance(value, int):
         if value < 0:
-            raise ValueError("A speed limit can't be negative")
+            raise ValueError("Speed limit cannot be negative")
         rate = value
     elif match := _RATE.fullmatch(str(value).strip()):
         number, unit = match.groups()
         rate = float(number) * 1024 ** " KMG".index(unit.upper() or " ")
     else:
-        raise ValueError(f"Not a speed: {value!r} (e.g. 5M, 500K)")
+        raise ValueError(f"Invalid speed: {value!r} (e.g. 5M, 500K)")
     if rate > MOST:  # (a number too big for the tools; inf, for a float)
-        raise ValueError(f"A speed limit can't be more than {format_rate(MOST)}")
+        raise ValueError(f"Speed limit cannot exceed {format_rate(MOST)}")
     return round(rate) or None
 
 

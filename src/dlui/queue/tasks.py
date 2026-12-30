@@ -319,7 +319,7 @@ class Tasks:
                 count = await self.count()
             except Exception:  # (looked at again next time; said once, till it works again)
                 if not failing:
-                    log.exception("couldn't count the running tasks")
+                    log.exception("Failed to count running tasks")
                 failing = True
                 continue
             # (what began as it was counted, and is over by the next look, is in it: counted again)

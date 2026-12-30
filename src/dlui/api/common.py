@@ -174,7 +174,7 @@ async def kept(path: Path, svc: Services, media_type: str) -> Opened:
             safefs.served, path, svc.settings.download_dir, safefs.STRICT
         )
     except FileNotFoundError:
-        raise HTTPException(404, "Not there anymore") from None
+        raise HTTPException(404, "File no longer exists") from None
     return Opened(
         fd, info, media_type=media_type, headers={"Cache-Control": "private, max-age=604800"}
     )
@@ -265,12 +265,12 @@ async def shown(
     more, tail = {}, None
     try:
         if not (kind := await asyncio.to_thread(browse.media_type, name, fd, dest)):
-            raise HTTPException(415, "This file can't be shown here")
+            raise HTTPException(415, "This file cannot be previewed here")
         if size is not None:
             if size > info.st_size:
                 tail = coming and await asyncio.to_thread(coming.tail, size)
                 if not tail and size > os.fstat(fd).st_size:  # (it may be whole by now)
-                    raise HTTPException(409, "This file isn't what it was")
+                    raise HTTPException(409, "This file has changed")
             info = os.stat_result((*info[:6], size, 0, 0, 0))  # (its tag, by its time: the same)
         elif coming and request.method == "HEAD" and kind.startswith(("video/", "audio/")):
             if end := await coming.opened(fd):
@@ -331,7 +331,7 @@ async def _said(
         log.warning("%s was cut short: %s", name, exc)
         raise Cut from None
     if begin < stop:
-        log.warning("%s was cut short: its archive is damaged, or not all there", name)
+        log.warning("%s was cut short: the archive is damaged or incomplete", name)
         raise Cut
 
 
@@ -351,7 +351,9 @@ def wanted(request: Request, size: int, tag: str) -> tuple[int, int] | None:
     else:
         start, stop = int(found[1]), min(size, int(found[2]) + 1 if found[2] else size)
     if start >= stop:
-        raise HTTPException(416, "Nothing there", headers={"Content-Range": f"bytes */{size}"})
+        raise HTTPException(
+            416, "Requested range is empty", headers={"Content-Range": f"bytes */{size}"}
+        )
     return start, stop
 
 
@@ -370,7 +372,7 @@ async def inside(one: Inside, request: Request) -> Response:
         except Cut as exc:
             raise HTTPException(422, "This archive is damaged") from exc
     if not (kind := browse.media_type(one.name, lambda: start, dest)):
-        raise HTTPException(415, "This file can't be shown here")
+        raise HTTPException(415, "This file cannot be previewed here")
     part = wanted(request, source.size, one.tag)
     begin, stop = part or (0, source.size)
     headers |= {

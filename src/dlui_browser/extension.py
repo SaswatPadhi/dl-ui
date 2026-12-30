@@ -81,5 +81,5 @@ async def _request(reader: asyncio.StreamReader) -> bytes | None:
         if name.strip().lower() == b"content-length":
             size = int(value)
     if size > LIMIT:
-        raise ValueError("too much at once")
+        raise ValueError("too many requests at once")
     return await reader.readexactly(size)

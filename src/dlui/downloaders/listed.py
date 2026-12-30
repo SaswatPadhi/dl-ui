@@ -230,7 +230,7 @@ class ListedFiles(Downloader):
             state.failed += 1
             why = str(note.get("why") or "gone")
             # (an FTP server says the same of a file that it doesn't let one read)
-            what = "Removed, or not allowed" if why.startswith("FTP") else "Removed"
+            what = "Removed or not accessible" if why.startswith("FTP") else "Removed"
             self.note_gone(state, ctx, note["gone"], f"{what} ({why})")
             self._end_file(state)
             return f"[{self.id}] {_name_of(note['gone'], ctx)}: {what.lower()} ({why})"
@@ -246,7 +246,7 @@ class ListedFiles(Downloader):
         state.add_file(path)
         if "present" in note:
             state.update(files_skipped=state.stats.get("files_skipped", 0) + 1)
-            text = f"[{self.id}] {note['path']} is there already"
+            text = f"[{self.id}] {note['path']} already exists"
         else:
             state.notes["saved"] = state.notes.get("saved", 0) + (
                 size_in(path, ctx.download_dir) or 0

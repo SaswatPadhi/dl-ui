@@ -230,7 +230,8 @@ FTP_TLS = OptionSpec(
         ("required", "Required"),
         ("any", "Required, any certificate"),
     ),
-    help="FTP links: TLS if the server offers it, or required (its certificate checked, or any)",
+    help="TLS for FTP links: if the server offers it, or required (certificate verified, or any "
+    "certificate)",
     advanced=True,
     schemes=FTP_SCHEMES,
 )
@@ -455,7 +456,7 @@ class Curl(OneFile):
             placeholder="auto",
             # Not a path, and not "-" (curl's standard output)
             pattern=r"(?!\.{1,2}$|-$)[^/\\]+",
-            help="Save as this name (lets interrupted downloads resume)",
+            help="Save under this name (lets interrupted downloads resume)",
             max_length=255,
             per_link=True,
         ),
@@ -523,12 +524,12 @@ class Curl(OneFile):
             except ValueError:
                 at = ""
             if at.endswith("/"):
-                raise Unsuited("A web page at a folder's link, not a file", "folder")
+                raise Unsuited("A web page at a folder link, not a file", "folder")
             raise Unsuited("A web page, not a file")
         if kind in _XML or kind.endswith("+xml"):
             raise Unsuited("A feed or a manifest, not a file")
         if kind in _PLAYLISTS:
-            raise Unsuited("A stream's playlist, not a file")
+            raise Unsuited("A stream playlist, not a file")
         return Probed()
 
     async def _ftp_probe(
@@ -792,14 +793,17 @@ class Curl(OneFile):
                 # curl reports -J names relative to --output-dir
                 path = os.path.normpath(os.path.join(folder, path))
                 if os.path.dirname(path) != folder:  # (its file is in its folder, or none is)
-                    return f"[curl] not its file: {path}"
+                    return f"[curl] not the download's file: {path}"
                 if self._page_instead(path, state, ctx) and starts_page(_head(path, ctx)):
                     state.notes["page"] = path
-                    return f"[curl] a web page, not the file: {path} isn't kept"
+                    return f"[curl] a web page, not the file: {path} discarded"
                 if self._undone(path, str(info.get("url_effective") or ""), state, ctx):
                     state.notes["packed"] = True
                     safefs.unlink(Path(path), ctx.download_dir, safefs.LINKS)
-                    return f"[curl] {path} came unpacked: it's asked for as it is"
+                    return (
+                        f"[curl] {path} arrived decompressed: downloading it again without "
+                        "decompression"
+                    )
                 # Finished: the meter's last line may come after this (its own stream), and
                 # takes it for the file being written no more
                 if "ranges" in state.notes:
@@ -856,7 +860,7 @@ class Curl(OneFile):
                 eta=_seconds(match["t_left"]),
             )
             if told and state.stats["ranges"] is False:
-                return "[curl] the server can't resume downloads: paused, this one starts over"
+                return "[curl] the server cannot resume downloads: pausing restarts this one"
             return True
         if "% Total" in line or line.lstrip().startswith("Dload") or line.startswith(SSL_WARNING):
             return True  # meter header (or TLS as asked)

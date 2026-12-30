@@ -19,7 +19,7 @@ from tests.support.servers import picture
 from tests.test_inspect import Page, add, http, settings, until  # noqa: F401
 
 PICTURE = base64.b64encode(picture("white", (64, 32))).decode()
-WHY = "free: something is in its way"
+WHY = "free: another element covers it"
 
 
 def stuck(visit: Visit) -> None:
@@ -103,12 +103,15 @@ def test_a_stuck_browser_closes_once_it_has_waited_as_it_would_have_failed(
         assert http.post(f"/api/jobs/{job['id']}/screen", json=touch).status_code == 204
         assert http.get(f"/api/jobs/{job['id']}").json()["solve"]["left"] > 1.5
         done = until(http, job, lambda now: now["status"] == "failed", timeout=15)
-    assert done["error"] == f"Its page: {WHY}"
+    assert done["error"] == f"Host page: {WHY}"
     with zipfile.ZipFile(io.BytesIO(http.get(f"/api/jobs/{job['id']}/page").content)) as kept:
         assert kept.read("page.html") == b"<p>A wall</p>"
         assert kept.read("page.png").startswith(b"\x89PNG")
     log = http.get(f"/api/jobs/{job['id']}/log").text
-    assert f"stuck: {WHY}; it waits 0 min for you" in log and "nobody took it over in time" in log
+    assert (
+        f"stuck: {WHY}; waiting 0 min for you to take over" in log
+        and "nobody took over in time" in log
+    )
 
 
 def test_off_a_stuck_browser_isnt_waited_for(http, settings, file_server):  # noqa: F811
@@ -119,7 +122,7 @@ def test_off_a_stuck_browser_isnt_waited_for(http, settings, file_server):  # no
         job = http.post("/api/jobs", json=body).json()[0]
         done = until(http, job, lambda now: now["status"] == "failed")
         assert stand.seen[0].order["hold"] is False
-    assert done["error"] == f"Its page: {WHY}"
+    assert done["error"] == f"Host page: {WHY}"
 
 
 def test_what_isnt_a_hand_on_a_stuck_browser_is_turned_down(http, settings, file_server):  # noqa: F811

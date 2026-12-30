@@ -64,7 +64,7 @@ class Gone(OSError):
 EOVERQUOTA = -17
 QUOTA_WAIT = 3600
 QUOTA_MARGIN = 30
-OVER_QUOTA = "over MEGA's transfer quota"
+OVER_QUOTA = "MEGA transfer quota exceeded"
 
 
 def quota_until(wait: int | None) -> str:
@@ -161,7 +161,7 @@ def answer(text: str | bytes) -> Any:
     try:
         reply = json.loads(text)
     except ValueError as exc:
-        raise OSError("MEGA's answer wasn't JSON") from exc
+        raise OSError("MEGA's response was not JSON") from exc
     if isinstance(reply, list) and len(reply) == 1:
         reply = reply[0]
     if isinstance(reply, dict) and isinstance(reply.get("err"), int):
@@ -171,7 +171,7 @@ def answer(text: str | bytes) -> Any:
             raise Gone(f"not on MEGA: {_GONE[reply]}")
         if reply == EOVERQUOTA:
             raise OverQuota(OVER_QUOTA)
-        raise OSError(f"MEGA answered {reply}")
+        raise OSError(f"MEGA returned {reply}")
     return reply
 
 
@@ -268,7 +268,7 @@ async def fetch_picture(ctx: RunContext, link: Link, key: bytes, picture: str) -
     where = answer(await _run(ctx, argv(ctx, link, {"a": "ufa", "fah": handle, "ssl": 2, "r": 1})))
     url = where.get("p") if isinstance(where, dict) else where
     if not isinstance(url, str) or not url.startswith(("https://", "http://")):
-        raise OSError("MEGA didn't say where its picture is")
+        raise OSError("MEGA did not return the thumbnail's location")
     wanted = b64decode(handle)
     command = [*_curl(ctx, "application/octet-stream"), "--fail"]
     command += ["--max-filesize", str(MAX_PICTURE), "--data-binary", "@-"]
@@ -301,9 +301,9 @@ def media(reply: Any, key: bytes) -> Media | None:
         raise OverQuota(OVER_QUOTA, wait if isinstance(wait, int) and wait >= 0 else None)
     url, size = (reply.get("g"), reply.get("s")) if isinstance(reply, dict) else (None, None)
     if not isinstance(url, str) or not url.startswith(("https://", "http://")):
-        raise OSError("MEGA didn't say where the file is")
+        raise OSError("MEGA did not return the file's location")
     if not isinstance(size, int) or size < 0:
-        raise OSError("MEGA didn't say how big the file is")
+        raise OSError("MEGA did not return the file's size")
     args = (*_ASKS, "--data-binary", "")  # (each part's a POST of nothing)
     return Media(url, HEADERS, size=size, ctr=file_key(key), args=args) if size else None
 

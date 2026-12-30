@@ -273,4 +273,4 @@ def test_a_tool_that_turns_hostile_gets_nowhere(dlui):
     assert [way for way, how in said["tried"].items() if how == "worked"] == []
     assert said["found"] == [password("alpha")]  # (its own way out's)
     refused = dlui.leaks("alpha", "bravo")
-    assert refused and all("killswitch: refused" in line for line in refused), refused
+    assert refused and all("Killswitch: blocked" in line for line in refused), refused

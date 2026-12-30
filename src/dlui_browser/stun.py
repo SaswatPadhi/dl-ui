@@ -130,7 +130,7 @@ async def serve(
         try:
             sock = _listener(port)
         except OSError as exc:  # (a port under 1024, where the container may not have those)
-            log.warning("no address server on port %d: %s", port, exc.strerror)
+            log.warning("No address server on port %d: %s", port, exc.strerror)
             continue
         await loop.create_datagram_endpoint(lambda: _Server(whose), sock=sock)
         had.append(port)

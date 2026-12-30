@@ -58,7 +58,7 @@ class CutShort(logging.Filter):
     def filter(self, record: logging.LogRecord) -> bool:
         if record.exc_info and str(record.exc_info[1]) in self.SAID:
             record.levelno, record.levelname = logging.WARNING, "WARNING"
-            record.msg, record.args = "An answer was cut short: its file ended early", ()
+            record.msg, record.args = "Response cut short: the file ended early", ()
             record.exc_info = None
         return True
 

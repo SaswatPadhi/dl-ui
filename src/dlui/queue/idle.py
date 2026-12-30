@@ -167,7 +167,7 @@ class Idle:
                 if await self._turn():
                     self._woken.set()
             except Exception:  # (the database, say: in a while)
-                log.exception("couldn't look for pictures to fetch")
+                log.exception("Failed to find thumbnails to fetch")
                 await asyncio.sleep(60)
                 self._woken.set()
 
@@ -251,8 +251,10 @@ class Idle:
         if how == GONE:
             self._expired[job_id] = has.listed
             has.left.clear()
-            log.info("job %s: no more of its pictures: their links have expired", job_id)
+            log.info("Job %s: no more thumbnails: their links have expired", job_id)
         else:
             long = min(2 * self._resting.get(site, (0.0, REST[0] / 2))[1], REST[1])
             self._resting[site] = time.monotonic() + long, long
-            log.info("no pictures from %s for %.0f min: it turns them down", site[1], long / 60)
+            log.info(
+                "No thumbnails from %s for %.0f min: the site refuses them", site[1], long / 60
+            )

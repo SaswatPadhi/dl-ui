@@ -328,12 +328,14 @@ class Archives:
         except unpack.Unreadable as exc:
             archive.error = str(exc)
             if files.growing:
-                archive.error = "Its list of files isn't downloaded yet"
+                archive.error = "The archive's file list is not downloaded yet"
             elif missing := files.missing or _unending(files):
                 archive.error = f"{missing} is missing"
             return archive
         except TimeoutError:
-            raise UserError("Too much is being unpacked just now", 503) from None
+            raise UserError(
+                "Too many archives are being unpacked: try again shortly", 503
+            ) from None
         if listing.cut and not files.growing:
             archive.missing = archive.missing or _unending(files)
         locked = any(one.locked for one in listing.files)
@@ -351,7 +353,7 @@ class Archives:
     async def unlock(self, rel: str, password: str) -> bool:
         """An archive's password, given: whether it's the right one."""
         if not (found := await self.at(rel)):
-            raise UserError("No such archive", 404)
+            raise UserError("Archive not found", 404)
         archive, _ = found
         if not archive.locked:
             return True
@@ -359,7 +361,7 @@ class Archives:
             if archive.listing.files:  # (its list isn't locked: its files are)
                 there = [one for one in archive.listing.files if not archive.later(one)]
                 if archive.files.growing and not any(one.locked and one.size for one in there):
-                    raise UserError("Nothing in it is downloaded yet", 409)
+                    raise UserError("Nothing in this archive is downloaded yet", 409)
                 if not await self.unpacking.opens(archive.files, there, password):
                     return False
             else:
@@ -369,7 +371,9 @@ class Archives:
         except unpack.Unreadable as exc:
             raise UserError(str(exc)) from None
         except TimeoutError:
-            raise UserError("Too much is being unpacked just now", 503) from None
+            raise UserError(
+                "Too many archives are being unpacked: try again shortly", 503
+            ) from None
         archive.password, archive.locked = password, False
         archive.top = await asyncio.to_thread(tree, archive.listing)
         files = archive.files
@@ -407,13 +411,13 @@ class Archives:
             return None
         archive, inner = found
         if archive.locked:
-            raise UserError("This archive has a password", 403)
+            raise UserError("This archive is password-protected", 403)
         if not (one := archive.file(inner)):
             return None
         if archive.later(one):
             raise UserError("Not downloaded yet", 409)
         if not one.unpacks:
-            raise UserError(f"This file takes {_gb(one.needs)} of memory to unpack", 413)
+            raise UserError(f"Unpacking this file needs {_gb(one.needs)} of memory", 413)
         return Inside(self, archive, one, rel)
 
 
@@ -530,7 +534,7 @@ class Inside:
         """Where FFmpeg reads it, while in the block: the relay's."""
         archive, one = self.archive, self.one
         if one.tight:
-            raise OSError("it unpacks to far more than it is")
+            raise OSError("the archive unpacks to far more than its size")
         source = await archive.unpacking.source(archive.files, one, archive.password, idle=True)
         if not source.quick and one.size > _ALL_OF_IT:
             source = _Start(source, _STARTS)
@@ -673,7 +677,7 @@ class _Pass:
                     del self.wanted[one.n]
 
     async def _go(self) -> None:
-        archive, why = self.archive, "what unpacks it was stopped"
+        archive, why = self.archive, "unpacking was stopped"
         try:
             for one in self._coming:
                 self.at = one.n

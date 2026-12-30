@@ -77,7 +77,7 @@ def test_socks5_profiles_become_socks5h(settings, registry, caplog):
         profiles = c.get("/api/proxies").json()["profiles"]
     urls = {p["name"]: p["url"] for p in profiles if p["id"] != "direct"}
     assert urls == {"Old": "socks5h://u:••••@10.0.0.2:9050", "Web": "http://10.0.0.3:3128"}
-    assert "'Old' is socks5h:// now" in caplog.text
+    assert "'Old' changed to socks5h://" in caplog.text
 
 
 def test_sites_named_by_yt_dlp_are_named_again(settings, registry):

@@ -85,7 +85,7 @@ async def _hear(
         try:
             said(json.loads(line))
         except ValueError:
-            log.warning("%s: its way out said what isn't JSON", what)
+            log.warning("%s: the relay sent invalid JSON", what)
     if why := redact((await errors).decode("utf-8", "replace")).strip():
-        log.warning("%s: its way out: %s", what, why.splitlines()[-1])
+        log.warning("%s: relay: %s", what, why.splitlines()[-1])
     return await proc.wait()

@@ -37,7 +37,7 @@ class Knows(Dummy):
     ) -> list[Item] | None:
         note_route(ctx, f"asked {self.id}")
         if options["fail"]:
-            raise UserError(f"Couldn't list the files: {options['fail']}")
+            raise UserError(f"Could not list the files: {options['fail']}")
         return await super().list_items(url, options, ctx, run, found) if options["files"] else []
 
 
@@ -86,7 +86,7 @@ def test_the_next_tool_that_finds_something_takes_a_link_over(client, tmp_path, 
     assert (job["status"], job["attempts"]) == (("paused", 0) if paused else ("completed", 1))
     assert asked(client, job) == ["gallerydl", "ytdlp", "cyberdl", "cyberdl"]
     log = client.get(f"/api/jobs/{job['id']}/log").text
-    assert "[dl-ui] No files found: cyberdl takes it over" in log
+    assert "[dl-ui] No files found: handing over to cyberdl" in log
 
 
 def test_a_link_that_none_finds_anything_at_stays_with_the_first(client):

@@ -68,12 +68,12 @@ class Hunches:
             )
         except Unsuited as exc:
             if other := await self.fall_back(job.id, downloader, str(exc), exc.kind):
-                said = f"{exc}: {other.name} takes it over"
+                said = f"{exc}: handing over to {other.name}"
                 return other
             now = await self.manager.get_job(job.id)
             if now.tool != downloader.id:  # (taken over meanwhile)
                 return self.registry.find(now.tool)
-            said = f"{exc}; another download of the link has the tool that would take it over"
+            said = f"{exc}; another download of this link already uses the fallback tool"
             raise Unsuited(said) from None
         else:
             if found:
@@ -153,7 +153,7 @@ class Hunches:
         except (UserError, Unsuited):
             return False
         except Exception:
-            log.exception("job %s: %s couldn't be asked about its link", job.id, tool.name)
+            log.exception("Job %s: could not query %s about the link", job.id, tool.name)
             return False
 
     async def fall_back(
@@ -205,7 +205,7 @@ class Hunches:
             if run:
                 run.state.title = job.title
             await self.store.save_items(job_id, [])
-        log.info("job %s: %s: %s takes it over", job_id, why, other.name)
+        log.info("Job %s: %s: handing over to %s", job_id, why, other.name)
         with contextlib.suppress(JobError):  # (as it is now: paused meanwhile, say)
             self.manager.publish(await self.manager.get_job(job_id))
         return other

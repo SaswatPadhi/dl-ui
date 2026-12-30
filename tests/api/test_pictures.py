@@ -332,7 +332,7 @@ def test_video_frame_thumbnail_fallback(client, file_server, settings, monkeypat
     wait_listed(client, quota_job["id"])
     # Its pictures fetched ahead of time, done: not just not begun yet (an ask while that one's
     # fetch is under way is answered by it, which grabs no frame over the quota)
-    wait_until(lambda: f"job {quota_job['id']}: pictures and previews" in caplog.text)
+    wait_until(lambda: f"Job {quota_job['id']}: prefetched thumbnails and previews" in caplog.text)
     assert "mega.mp4" not in sources  # prefetch did NOT pull video frame over quota
     assert client.get(f"/api/jobs/{quota_job['id']}/items").json()[0]["thumb"] is not None
     # On-demand request DOES grab the frame
@@ -530,7 +530,9 @@ def test_pictures_ahead_of_time_arent_whole_files(client, file_server, settings,
         body["options"] = {**options, "whole": whole}
         ids[name] = client.post("/api/jobs", json=body).json()[0]["id"]
     for _ in range(200):
-        if all(f"job {id}: pictures and previews" in caplog.text for id in ids.values()):
+        if all(
+            f"Job {id}: prefetched thumbnails and previews" in caplog.text for id in ids.values()
+        ):
             break
         time.sleep(0.05)
     else:

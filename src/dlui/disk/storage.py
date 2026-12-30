@@ -70,8 +70,8 @@ def anonymous_volumes(settings: Settings) -> list[str]:
         if (mount := anonymous_volume(path)) and mount[0] not in found:
             found[mount[0]] = mount[1]
             log.warning(
-                "%s is on an anonymous volume (%s), as nothing is mounted there: mount "
-                "a folder of yours (or a named volume) there to keep what's in it",
+                "%s is on an anonymous volume (%s) because nothing is mounted there: mount a "
+                "folder or a named volume there to keep its contents",
                 mount[0],
                 mount[1],
             )
@@ -83,10 +83,10 @@ def problem(settings: Settings) -> str | None:
     pauses for it, and resumes by itself once it's solved."""
     target, min_free = settings.download_dir, settings.min_free_gb
     if not target.is_dir():
-        return f"{target} doesn't exist. Is its volume mounted?"
+        return f"{target} does not exist. Is its volume mounted?"
     if not os.access(target, os.W_OK | os.X_OK):
         return (
-            f"Can't write to {target}. Check the folder's owner and permissions "
+            f"Cannot write to {target}. Check the folder's owner and permissions "
             "(or DOCKER_UID/DOCKER_GID)."
         )
     with contextlib.suppress(OSError):

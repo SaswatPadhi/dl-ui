@@ -83,7 +83,7 @@ def draw(processors: int, chance: random.Random | None = None) -> Desktop:
         desktop, share = _drawn(table, processors, chance)
         if share >= RARE:
             return desktop
-    raise ValueError("no desktop in its table is common enough")
+    raise ValueError("no desktop profile is common enough")
 
 
 def _drawn(table: dict, processors: int, chance: random.Random) -> tuple[Desktop, float]:

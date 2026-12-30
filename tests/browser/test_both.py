@@ -155,7 +155,7 @@ def test_from_a_link_to_its_file(client, settings, container, host):
         assert file["Cookie"] == "session=its-own"
         assert file["Referer"] == "http://media.test/stand/a/part1.rar.html"
         assert {(kind, name) for kind, name, _ in proxy.connections} == {("domain", "media.test")}
-        assert "-> media.test" in log and "pressed: download" in log and "its-own" not in log
+        assert "-> media.test" in log and "clicked: download" in log and "its-own" not in log
 
         # The host's wait, then a link it has nothing for
         until(client, other, lambda now: (now["solve"] or {}).get("state") == "wait")

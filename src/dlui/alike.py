@@ -110,25 +110,27 @@ class Rules:
         counts += (self.picture_apart, self.frame_apart)
         shares = (self.overall, self.weight, self.named, self.visual, self.crop)
         if any(isinstance(n, bool) or not isinstance(n, int) for n in counts):
-            raise ValueError("Counts are whole numbers")
+            raise ValueError("Counts must be whole numbers")
         if any(isinstance(n, bool) or not isinstance(n, int | float) for n in shares):
-            raise ValueError("Shares are numbers")
+            raise ValueError("Weights must be numbers")
         if not (isinstance(self.shapes, bool) and isinstance(self.lengths, bool)):
-            raise ValueError("Shapes and lengths count, or not")
+            raise ValueError("Aspect ratio and video length must be on or off")
         if not (1 <= self.fingerprints <= 8 and 1 <= self.checksums <= 8):
-            raise ValueError("1 to 8 fingerprints, and checksums, at once")
+            raise ValueError("Fingerprints and checksums: 1 to 8 at once")
         if not all(
             math.isfinite(s) and 0.5 <= s <= 1 for s in (self.overall, self.named, self.visual)
         ):
-            raise ValueError("Thresholds from 50% to 100%")
+            raise ValueError("Thresholds must be 50% to 100%")
         if not 5 <= self.named_most <= 100:
-            raise ValueError("5 to 100 matches by their names alone, at most")
+            raise ValueError("Max. name-only matches must be 5 to 100")
         if not (math.isfinite(self.weight) and 0 <= self.weight <= 1):
-            raise ValueError("What they look like counts 0% to 100%")
+            raise ValueError("Appearance weight must be 0% to 100%")
         if not (math.isfinite(self.crop) and 0 <= self.crop <= 0.2):
-            raise ValueError("A thumbnail's shape, 0% to 20% off at most")
+            raise ValueError("Cropped thumbnail cutoff must be 0% to 20%")
         if not (0 <= self.picture_apart <= 10 and 0 <= self.frame_apart <= 6):
-            raise ValueError("Pictures 0 to 10 bits apart, and frames 0 to 6")
+            raise ValueError(
+                "Image search radius must be 0 to 10 bits, and video frame tolerance 0 to 6"
+            )
 
     def public(self) -> dict[str, Any]:
         return asdict(self)
@@ -150,7 +152,7 @@ class Rules:
             try:
                 rules = rules.changed({name: value})
             except (TypeError, ValueError):  # (an older dl-ui's, or not one)
-                log.warning("Settings' duplicates: %s isn't %r, as saved", name, value)
+                log.warning("Duplicates settings: invalid saved value %r for %s", value, name)
         return rules
 
     def matching(self) -> tuple[Any, ...]:

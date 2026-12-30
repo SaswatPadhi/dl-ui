@@ -73,7 +73,7 @@ class Screen:
         until = time.monotonic() + wait
         while (window := self._window()) is None:
             if time.monotonic() > until:
-                raise TimeoutError("Firefox showed no window")
+                raise TimeoutError("Firefox did not show a window")
             await asyncio.sleep(0.05)
         x, y, width, height = desktop.window
         window.configure(x=x, y=y, width=width, height=height)

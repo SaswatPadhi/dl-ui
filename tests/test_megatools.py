@@ -231,10 +231,10 @@ def test_over_the_transfer_quota(client, settings, mega):
     why = {item["name"]: item["failed"] for item in items(client, job)}
     assert why == {
         "a.bin": None,
-        "b.bin": "Over MEGA's transfer quota",
-        "c.bin": "Over MEGA's transfer quota",
+        "b.bin": "MEGA transfer quota exceeded",
+        "c.bin": "MEGA transfer quota exceeded",
     }
-    assert "over MEGA's transfer quota: its files are tried again in 1264 s" in log(client, job)
+    assert "MEGA transfer quota exceeded: retrying the files in 1264 s" in log(client, job)
     # Not a try of theirs: tried again when it comes, as often (the retries of other failures,
     # as Settings has them, run out)
     kept = (settings.jobs_dir / job["id"] / "failed.tsv").read_text()

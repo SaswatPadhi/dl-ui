@@ -83,7 +83,7 @@ async def whole(root: Path, rel: str) -> str | None:
             stderr=asyncio.subprocess.DEVNULL,
         )
     except OSError as exc:  # (gone meanwhile, or a link out of the downloads now, say)
-        log.debug("couldn't read %s whole: %s", rel, exc)
+        log.debug("Could not read all of %s: %s", rel, exc)
         return None
     try:
         out, _ = await proc.communicate()

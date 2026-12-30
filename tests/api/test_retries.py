@@ -411,7 +411,7 @@ def test_files_that_are_gone(client):
     done = wait_job(client, job["id"])
     assert (done["status"], done["listing"]["gone"]) == ("failed", 1)
     log = client.get(f"/api/jobs/{job['id']}/log").text
-    assert log.count("=== attempt") == 2
+    assert log.count("=== Attempt") == 2
 
     # Without a listing as well: listed later, the picker knows.
     job = add(client, "https://a.b/h", files="x,y", gone="x")

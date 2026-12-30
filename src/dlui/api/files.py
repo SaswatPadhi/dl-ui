@@ -85,10 +85,10 @@ async def list_folder(
     if needle:
         found = await asyncio.to_thread(browse.search, base, path, needle, finished, *shown)
         if found is None:
-            raise HTTPException(404, "No such folder")
+            raise HTTPException(404, "Folder not found")
         entries, more = found
     elif (entries := await asyncio.to_thread(browse.folder, base, path, finished, *shown)) is None:
-        raise HTTPException(404, "No such folder")
+        raise HTTPException(404, "Folder not found")
     svc.trash.warm()  # (ahead of a deletion)
     rel = "/".join(Path(path).parts)
     sizes = svc.totals.get()
@@ -151,16 +151,16 @@ async def get_download_thumb(path: str, svc: Svc) -> Response:
     (as ``GET /files`` names it: it changes with the file)."""
     if one := await svc.archives.file(path):
         if one.kind not in SHOWN:
-            raise HTTPException(404, "No picture of this file")
+            raise HTTPException(404, "No thumbnail for this file")
         if one.private:  # (its archive has a password: nothing of it is left on the disk)
             if not (picture := await svc.peeks.shrunk(one, _key(path, one))):
-                raise HTTPException(404, "No picture of this file")
+                raise HTTPException(404, "No thumbnail for this file")
             return Response(picture, media_type="image/webp", headers=_ONCE)
         made = await svc.peeks.pictured(one, _key(path, one))
     else:
         made = await svc.peeks.picture(path)
     if not made:
-        raise HTTPException(404, "No picture of this file")
+        raise HTTPException(404, "No thumbnail for this file")
     return await kept(made, svc, "image/webp")
 
 
@@ -182,16 +182,16 @@ async def get_download_clip(
     from the file as it's first asked for; 404 for none, 503 if it couldn't be cut in time (no
     CPU to spare, as downloads run): asked for again. Clients add ``?v=<preview>``."""
     if n >= (count := len(previews.chosen.clip_places)):
-        raise HTTPException(422, f"A video has {count} clips")
+        raise HTTPException(422, f"Clip number out of range: a video has {count} clips")
     try:
         if one := await svc.archives.file(path):
             made = await svc.peeks.clip_of(one, _key(path, one), n)
         else:
             made = await svc.peeks.clip(path, n)
     except TimeoutError:
-        raise HTTPException(503, "Couldn't cut this clip just now") from None
+        raise HTTPException(503, "Could not cut this clip: try again later") from None
     if not made:
-        raise HTTPException(404, "No such clip")
+        raise HTTPException(404, "Clip not found")
     return await kept(made, svc, "video/mp4")
 
 
@@ -211,7 +211,7 @@ async def get_download(path: str, request: Request, svc: Svc, size: Size = None)
             return await shown(*found, PurePosixPath(at).name, cache, request, size, coming)
         if one := await svc.archives.file(at):
             return await inside(one, request)
-    raise HTTPException(404, "No such file")
+    raise HTTPException(404, "File not found")
 
 
 @router.delete("/files/{path:path}")

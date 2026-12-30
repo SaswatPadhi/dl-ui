@@ -114,7 +114,7 @@ async def create_token(body: TokenCreate, svc: Svc) -> dict[str, Any]:
 @router.delete("/auth/tokens/{token_id}", status_code=204, dependencies=[SessionOnly])
 async def revoke_token(token_id: str, svc: Svc) -> None:
     if not await svc.auth.revoke_token(token_id):
-        raise HTTPException(404, "No such token")
+        raise HTTPException(404, "Token not found")
 
 
 @router.get("/auth/sessions", dependencies=[SessionOnly])
@@ -129,7 +129,7 @@ async def list_sessions(request: Request, svc: Svc) -> list[dict[str, Any]]:
 async def end_session(session_id: str, svc: Svc) -> None:
     """Sign a browser out (this one too, if it's this one's id)."""
     if not await svc.auth.end_sessions(session_id):
-        raise HTTPException(404, "No such sign-in")
+        raise HTTPException(404, "Sign-in not found")
 
 
 @router.delete("/auth/sessions", dependencies=[SessionOnly])

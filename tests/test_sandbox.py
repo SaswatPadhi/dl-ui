@@ -909,7 +909,7 @@ def test_dl_ui_starts_only_where_the_jail_works(monkeypatch):
     folders the tools write."""
     monkeypatch.setattr(sandbox, "_checked", False)
     monkeypatch.setattr(sandbox, "JAILER", Path(__file__).with_name("no-such-jailer.py"))
-    with pytest.raises(RuntimeError, match="jail doesn't work here"):
+    with pytest.raises(RuntimeError, match="jail does not work here"):
         asyncio.run(sandbox.check())
     monkeypatch.undo()
     monkeypatch.setattr(sandbox, "_checked", False)
@@ -1029,8 +1029,8 @@ def test_a_tool_that_goes_around_its_proxy_is_stopped(client, monkeypatch):
     done = wait_job(client, job["id"])
     assert done["status"] == "failed" and done["attempts"] == 1
     refusal = f"a connection to 127.0.0.1:{elsewhere.port} (python"
-    assert done["error"].startswith(f"The killswitch refused {refusal}")
-    assert f"[killswitch] refused {refusal}" in client.get(f"/api/jobs/{job['id']}/log").text
+    assert done["error"].startswith(f"Killswitch blocked {refusal}")
+    assert f"[killswitch] blocked {refusal}" in client.get(f"/api/jobs/{job['id']}/log").text
     assert elsewhere.taken == 0
     direct = client.post("/api/jobs", json={**body, "url": "https://a.b/y", "proxy": "direct"})
     done = wait_job(client, direct.json()[0]["id"])
@@ -1068,7 +1068,7 @@ def test_a_name_that_dns_blocks_is_a_server_thats_down(client):
     for at in ("[::]:443", "0.0.0.0:443"):  # (the first where there's IPv6 alone)
         job, log = ended(f"?{at}")
         assert job["status"] == "completed", log
-    assert "[killswitch] refused a connection to 0.0.0.0:443 (python" in log
+    assert "[killswitch] blocked a connection to 0.0.0.0:443 (python" in log
     job, log = ended("0.0.0.0:443")
     assert (job["status"], job["attempts"]) == ("queued", 1), log
     job, log = ended("?0.0.0.0:443", via=res.json()["id"])
@@ -1095,7 +1095,7 @@ def test_what_a_listing_was_refused_is_in_its_jobs_log(client, monkeypatch):
     job = client.post("/api/jobs", json=body).json()[0]
     wait_listed(client, job["id"])
     log = client.get(f"/api/jobs/{job['id']}/log").text
-    assert f"[killswitch] refused a connection to 127.0.0.1:{elsewhere.port} (python" in log
+    assert f"[killswitch] blocked a connection to 127.0.0.1:{elsewhere.port} (python" in log
     assert elsewhere.taken == 0
     proxy.close()
     elsewhere.close()

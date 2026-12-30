@@ -197,6 +197,6 @@ browser.tabs.query({}).then(([tab]) => {
     }
     tell({ ready: true });
   } catch (error) {
-    tell({ broken: `the recipe has a pattern that isn't one: ${error.message}` });
+    tell({ broken: `the recipe has an invalid pattern: ${error.message}` });
   }
 });

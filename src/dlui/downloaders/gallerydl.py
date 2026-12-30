@@ -166,7 +166,8 @@ class GalleryDl(Downloader):
             "Password",
             "text",
             "",
-            help="A protected folder's or album's (Gofile, Koofr, Filester, Chevereto sites)",
+            help="For password-protected folders or albums (Gofile, Koofr, Filester, Chevereto "
+            "sites)",
             advanced=True,
             per_link=True,
             secret=True,
@@ -182,7 +183,7 @@ class GalleryDl(Downloader):
         return 80 if gallerydl_category(url) else 0
 
     def refuses(self, url: str) -> str | None:
-        return None if is_web_url(url) else "gallery-dl takes http(s) links"
+        return None if is_web_url(url) else "gallery-dl only supports http(s) links"
 
     def knows_site(self, url: str) -> bool:
         return gallerydl_category(url) is not None

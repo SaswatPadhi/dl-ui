@@ -159,6 +159,6 @@ async def page(job_id: str, svc: Svc) -> Response:
         return out.getvalue()
 
     if (data := await asyncio.to_thread(packed)) is None:
-        raise HTTPException(404, "No page of its was kept")
+        raise HTTPException(404, "No saved page for this download")
     named = f'attachment; filename="dl-ui-page-{job_id}.zip"'
     return Response(data, media_type="application/zip", headers={"Content-Disposition": named})

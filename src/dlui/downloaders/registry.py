@@ -171,5 +171,5 @@ def default_registry() -> Registry:
         try:
             registry.add(ep.load()())
         except Exception:
-            log.exception("could not load downloader plugin %s", ep.name)
+            log.exception("Could not load downloader plugin %s", ep.name)
     return registry

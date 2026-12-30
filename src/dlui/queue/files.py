@@ -129,10 +129,10 @@ class Files:
                 )
                 back = [item for item in back if item.size in (None, sizes[item.idx])]
             if gone:
-                log.info("job %s: %d downloaded file(s) deleted", job_id, len(gone))
+                log.info("Job %s: deleted %d downloaded file(s)", job_id, len(gone))
                 await self.store.mark_deleted(job_id, [item.idx for item in gone])
             if back:
-                log.info("job %s: %d deleted file(s) back", job_id, len(back))
+                log.info("Job %s: restored %d deleted file(s)", job_id, len(back))
                 await self.store.mark_back(job_id, [item.idx for item in back])
             if gone or back:
                 # (its listing alone: the job may have changed, or been removed, meanwhile)
@@ -207,10 +207,10 @@ class Files:
         item = await self.store.get_item(job_id, idx)
         tool = self.registry.find(job.tool)
         if not (item and item.done and tool):
-            raise JobError("This file isn't downloaded", 404)
+            raise JobError("This file is not downloaded", 404)
         ctx = self.commands.on_disk(job)
         if not (path := await asyncio.to_thread(downloaded_path, tool, ctx, item)):
-            raise JobError("This file isn't there anymore", 404)
+            raise JobError("This file no longer exists", 404)
         return path
 
     async def downloading(self, job_id: str, idx: int) -> Downloading | None:
@@ -238,7 +238,7 @@ class Files:
         else:
             path = await self.downloaded(job_id, idx)
         if (at := downloads_path(str(path), self.settings.download_dir)) is None:
-            raise JobError("This file isn't in the download folder", 404)
+            raise JobError("This file is not in the download folder", 404)
         return at
 
     async def changed(self, job_id: str) -> None:

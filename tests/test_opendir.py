@@ -215,7 +215,7 @@ def test_a_web_page_at_a_folders_link_goes_to_yt_dlp(client, settings, file_serv
     )
     assert list(settings.download_dir.rglob("*.mp4")), list(settings.download_dir.rglob("*"))
     log = client.get(f"/api/jobs/{job['id']}/log").text
-    assert "Not an open directory: Not a folder's listing: a web page: yt-dlp takes it over" in log
+    assert "Not an open directory: Not a folder listing: a web page: handing over to yt-dlp" in log
 
 
 def test_a_paused_web_page_at_a_folders_link_is_listed_by_yt_dlp(client, file_server):
@@ -232,7 +232,7 @@ def test_a_web_page_picked_by_hand_isnt_an_open_directory(client, file_server):
     job = queue(client, file_server.url("/blog/"))
     done = wait_job(client, job["id"], timeout=30)
     assert (done["status"], done["tool"], done["retry_at"]) == ("failed", "opendir", None)
-    assert done["error"] == "Not an open directory: Not a folder's listing: a web page"
+    assert done["error"] == "Not an open directory: Not a folder listing: a web page"
 
 
 def test_an_open_directory_through_a_proxy(client, settings, file_server, socks_proxy):
@@ -420,7 +420,7 @@ def test_an_s3_bucket(client, settings, file_server):
     assert (top / "photos" / "a.png").read_bytes() == listings.content("picture:green")
     assert not list(settings.download_dir.rglob("evil.txt"))
     log = client.get(f"/api/jobs/{job['id']}/log").text
-    assert "/s3/x/../evil.txt: left out: its name can't be saved" in log
+    assert "/s3/x/../evil.txt: skipped: file name cannot be saved" in log
 
 
 @pytest.mark.parametrize(
@@ -501,7 +501,7 @@ def test_only_a_downloaded_pictures_or_videos_picture_is_made(
     other = queue(client, file_server.url("/od/nginx/sub/deep/"))
     for job in (pics, other):
         assert wait_job(client, job["id"], timeout=60)["status"] == "completed"
-        said = f"job {job['id']}: pictures and previews"
+        said = f"Job {job['id']}: prefetched thumbnails and previews"
         before = caplog.text.count(said)
         client.post(f"/api/jobs/{job['id']}/refresh")  # (listed again: then those ahead)
         for _ in range(600):
@@ -586,10 +586,10 @@ def test_a_listings_limits(tmp_path, file_server, limits, files, cut):
 
 def test_what_isnt_a_listing_or_isnt_there(tmp_path, file_server):
     assert _crawl(tmp_path, file_server.url("/blog/"))[1] == [
-        {"not_listing": "Not a folder's listing: a web page"}
+        {"not_listing": "Not a folder listing: a web page"}
     ]
     assert _crawl(tmp_path, file_server.url("/files/a.zip"))[1][0]["not_listing"].startswith(
-        "Not a folder's listing: a file"
+        "Not a folder listing: a file"
     )
     code, said = _crawl(tmp_path, file_server.url("/od/nginx/missing/"))
     assert (code, said) == (4, [{"error": "The requested URL returned error: 404", "status": 404}])
@@ -729,6 +729,6 @@ def test_a_file_where_a_folder_goes(client, settings, file_server):
     waits = wait_retry(client, job["id"], timeout=60)
     assert waits["status"] == "queued" and waits["error"] is None, waits
     marks = {item["name"]: item for item in items(client, job["id"])}
-    assert marks["pics/red.png"]["failed"].startswith("Couldn't make its folder")
+    assert marks["pics/red.png"]["failed"].startswith("Could not create the folder")
     assert marks["a b.txt"]["done"] and marks["sub/v.mp4"]["done"]
     assert (top / "pics").read_bytes() == b"not a folder"

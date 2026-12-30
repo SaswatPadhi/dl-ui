@@ -39,18 +39,18 @@ def zip_list(data: bytes, start: int, total: int) -> Listing:
     while end >= 0 and end + 22 + int.from_bytes(data[end + 20 : end + 22], "little") != len(data):
         end = data.rfind(b"PK\x05\x06", 0, end)  # (in its comment: not where the file ends)
     if end < 0 or start + len(data) != total:
-        raise Damaged("no end of a zip's list")
+        raise Damaged("no end of central directory record")
     count = int.from_bytes(data[end + 10 : end + 12], "little")
     size = int.from_bytes(data[end + 12 : end + 16], "little")
     before = end
     if end >= 76 and data[end - 20 : end - 16] == b"PK\x06\x07":  # a Zip64's: its record says
         record = end - 76
         if data[record : record + 4] != b"PK\x06\x06":
-            raise Damaged("no Zip64 end of its list")
+            raise Damaged("no Zip64 end of central directory record")
         count, size = struct.unpack_from("<QQ", data, record + 32)
         before = record
     if size > before:
-        raise Damaged("not all of a zip's list is there")
+        raise Damaged("incomplete central directory")
     listing = Listing([])
     at, read = before - size, 0
     while at + 46 <= before and data[at : at + 4] == b"PK\x01\x02":
@@ -302,7 +302,7 @@ def _volume(volume: Volume) -> _Found:
     next one its quick open block has, if any."""
     pieces = _Pieces(volume)
     if (volume.head[:8] if len(volume.head) >= 8 else b"") != RAR5:
-        raise Damaged("not a RAR 5's")
+        raise Damaged("not a RAR 5 archive")
     main = _header(pieces, 8)
     if main is None or main.kind not in (1, 4):
         raise Damaged("no RAR 5 main header")

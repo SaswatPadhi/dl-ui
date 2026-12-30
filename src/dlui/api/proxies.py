@@ -43,7 +43,7 @@ async def resolve_proxy_id(svc: Services, proxy: str | None) -> str:
     if proxy is None:
         proxy = await default_proxy_id(svc)
         if proxy != DIRECT_ID and not await svc.store.get_proxy(proxy):
-            raise HTTPException(409, "The default proxy profile is gone: choose another")
+            raise HTTPException(409, "The default proxy profile no longer exists: choose another")
         return proxy
     if proxy == DIRECT_ID or await svc.store.get_proxy(proxy):
         return proxy
@@ -53,7 +53,7 @@ async def resolve_proxy_id(svc: Services, proxy: str | None) -> str:
 async def saved_proxy(svc: Services, proxy_id: str) -> ProxyProfile:
     if profile := await svc.store.get_proxy(proxy_id):
         return profile
-    raise HTTPException(404, "No such proxy profile")
+    raise HTTPException(404, "Proxy profile not found")
 
 
 def limits(svc: Services, profile_id: str) -> dict[str, Any]:
@@ -118,7 +118,9 @@ async def update_proxy(proxy_id: str, body: ProxyIn, svc: Svc) -> dict[str, Any]
 async def delete_proxy(proxy_id: str, svc: Svc) -> None:
     profile = await saved_proxy(svc, proxy_id)
     if await default_proxy_id(svc) == proxy_id:  # new downloads would go Direct instead
-        raise HTTPException(409, "It's the default profile: make another one the default first")
+        raise HTTPException(
+            409, "Cannot delete the default profile: make another profile the default first"
+        )
     if in_use := await svc.store.jobs_using_proxy(proxy_id):
         jobs = "1 unfinished job uses" if in_use == 1 else f"{in_use} unfinished jobs use"
         them = "it" if in_use == 1 else "them"

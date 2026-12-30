@@ -74,7 +74,7 @@ async def get_trash_thumb(trash_id: TrashId, svc: Svc, path: str = "") -> FileRe
     was, if that was made; 404 for a file that has none. Clients add ``?v=<thumb>``."""
     found = await svc.trash.held_file(trash_id, path)
     if not found or not (made := await svc.peeks.picture_of(*found)):
-        raise HTTPException(404, "No picture of this file")
+        raise HTTPException(404, "No thumbnail for this file")
     return await kept(made, svc, "image/webp")
 
 

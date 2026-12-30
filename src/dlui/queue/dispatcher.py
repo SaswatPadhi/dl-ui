@@ -95,7 +95,7 @@ class Dispatcher:
         itself, once a problem's solved). Only held by hand is it so after a restart: storage is
         checked again then (and the disk may be full)."""
         if problem and self.manager.active:
-            log.warning("paused %d download(s): %s", len(self.manager.active), problem)
+            log.warning("Paused %d download(s): %s", len(self.manager.active), problem)
         self.paused, self.reason = True, problem
         self._resumed.clear()
         stop_fetching(None, wholes=True)  # pictures that are files themselves: their downloads
@@ -156,7 +156,7 @@ class Dispatcher:
             except asyncio.CancelledError:
                 raise
             except Exception:
-                log.exception("dispatcher error")
+                log.exception("Dispatcher error")
                 failures += 1
                 await asyncio.sleep(min(2**failures, 60))
 
@@ -170,7 +170,7 @@ class Dispatcher:
     def _ended(self, task: asyncio.Task) -> None:
         self._running.discard(task)
         if not task.cancelled() and (exc := task.exception()):
-            log.error("running a job failed", exc_info=exc)
+            log.error("Failed to run a job", exc_info=exc)
 
     async def _claim(self) -> Job | None:
         """Claim the next job that is due, if a slot is free for it: overall and on its

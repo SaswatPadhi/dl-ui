@@ -115,11 +115,11 @@ async def asked(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> t
         host = (await reader.readexactly((await reader.readexactly(1))[0])).decode("latin-1")
     else:
         answer(writer, STRANGE)
-        raise ConnectionError("no kind of address there is")
+        raise ConnectionError("unknown address type")
     port = struct.unpack("!H", await reader.readexactly(2))[0]
     if version != 5 or command != 1:
         answer(writer, UNKNOWN)
-        raise ConnectionError("not a connection")
+        raise ConnectionError("not a CONNECT request")
     return host, port
 
 
@@ -135,7 +135,7 @@ async def to_proxy(host: str | None, port: int | None, **how: ssl.SSLContext | N
         return await asyncio.open_connection(host, port, **how)
     except OSError as exc:
         why = exc.strerror or str(exc)
-        raise Unreached(FAILED, f"the proxy can't be reached ({why})") from None
+        raise Unreached(FAILED, f"cannot reach the proxy ({why})") from None
 
 
 async def straight(host: str, port: int) -> Streams:
@@ -156,13 +156,13 @@ def through_socks(proxy: str) -> Callable[[str, int], Awaitable[Streams]]:
                 sign_in = bytes([1, len(user)]) + user + bytes([len(password)]) + password
                 writer.write(sign_in)
                 if (await reader.readexactly(2))[1]:
-                    raise Unreached(FAILED, "the proxy turned down its user or password")
+                    raise Unreached(FAILED, "the proxy rejected the username or password")
             elif method:
-                raise Unreached(FAILED, "the proxy wants another sign-in")
+                raise Unreached(FAILED, "the proxy requires another authentication method")
             writer.write(b"\x05\x01\x00" + address(host) + struct.pack("!H", port))
             _, code, _, kind = await reader.readexactly(4)
             if code:
-                raise Unreached(code, f"the proxy couldn't reach it (SOCKS error {code})")
+                raise Unreached(code, f"the proxy could not reach the host (SOCKS error {code})")
             size = {1: 4, 4: 16}.get(kind) or (await reader.readexactly(1))[0]
             await reader.readexactly(size + 2)
         except BaseException:
@@ -206,7 +206,7 @@ def through_http(proxy: str) -> Callable[[str, int], Awaitable[Streams]]:
             status = int(head.split(None, 2)[1])
             if status // 100 != 2:
                 code = UNREACHABLE if status in (502, 503, 504) else FAILED
-                raise Unreached(code, f"the proxy couldn't reach it (HTTP {status})")
+                raise Unreached(code, f"the proxy could not reach the host (HTTP {status})")
         except BaseException:
             writer.close()
             raise
@@ -251,11 +251,11 @@ class Relay:
 
     async def reach(self, text: str, port: int) -> Streams:
         if (host := known(text)) is None:
-            self.say("failed", ascii(text), why=(why := "that isn't a host"))
+            self.say("failed", ascii(text), why=(why := "not a valid host"))
             raise Unreached(FAILED, why)
         if own(host):
             self.say("own", host)
-            raise Unreached(FORBIDDEN, "Firefox's own")
+            raise Unreached(FORBIDDEN, "Firefox's own service")
         if local(host) and host not in self.mine:
             raise Unreached(REFUSED, "a local address")
         self.say("host", host)

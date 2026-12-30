@@ -68,8 +68,8 @@ _DAMAGED = "MAC mismatch"  # (its bytes aren't those that its link's checksum is
 _MEANS = {
     "ENOENT": "not on MEGA: removed, or the link is wrong",
     "EBLOCKED": "taken down by MEGA",
-    "EOVERQUOTA": "over MEGA's transfer quota",
-    "ETEMPUNAVAIL": "MEGA can't send it just now",
+    "EOVERQUOTA": "MEGA transfer quota exceeded",
+    "ETEMPUNAVAIL": "MEGA cannot send it right now",
     "EKEY": "the link's key is wrong",
 }
 # A line of a config file (GLib's key file) that starts a group: its name
@@ -133,7 +133,7 @@ class Megatools(Downloader):
     def refuses(self, url: str) -> str | None:
         if link_kind(url):
             return None
-        return "megatools takes links to MEGA's files, folders and collections: not this one"
+        return "megatools only supports links to MEGA files, folders and collections"
 
     def lists_first(self, url: str) -> bool:
         """A collection's: megatools can't read one, so dl-ui lists it, and names each of its
@@ -333,7 +333,7 @@ class Megatools(Downloader):
         link = mega.link(ctx.url)
         key = _key(item) or (link.key if link and link.kind == "file" else None)
         if not (link and key):
-            raise OSError("not a file MEGA could be asked about")
+            raise OSError("not a MEGA file")
         reply = mega.answer(await run(mega.argv(ctx, link, mega.download(link, item.key))))
         return mega.media(reply, key)
 
@@ -391,8 +391,8 @@ class Megatools(Downloader):
             state.update(wait_until=mega.quota_until(wait))
             state.step("Over quota")
             seconds = mega.QUOTA_WAIT if wait is None else wait + mega.QUOTA_MARGIN
-            when = f"in {seconds} s" + (" (MEGA didn't say when)" if wait is None else "")
-            return f"[megatools] over MEGA's transfer quota: its files are tried again {when}"
+            when = f"in {seconds} s" + (" (MEGA gave no time)" if wait is None else "")
+            return f"[megatools] MEGA transfer quota exceeded: retrying the files {when}"
         if "failed" in note:  # (megatools' error follows)
             state.failed += 1
             why = note.get("why") or ""
@@ -421,7 +421,7 @@ class Megatools(Downloader):
             state.set_title(note["path"].split("/", 1)[0])
         if "present" in note:
             state.update(files_skipped=state.stats.get("files_skipped", 0) + 1)
-            text = f"[megatools] {note['path']} is there already"
+            text = f"[megatools] {note['path']} already exists"
         else:
             size = size_in(path, ctx.download_dir) or 0
             state.notes["saved"] = state.notes.get("saved", 0) + size
@@ -488,7 +488,7 @@ async def _known(
     try:
         nodes = mega.nodes(link, mega.answer(await run(command)))
     except (UserError, OSError) as exc:
-        log.warning("no pictures of %s's files for now: %s", link.handle, exc)
+        log.warning("No thumbnails for the files of %s yet: %s", link.handle, exc)
         return
     for item in items:
         if node := nodes.get(item.key):
@@ -506,9 +506,9 @@ async def _album(
     try:
         return mega.album(link, mega.answer(await run(command)))
     except mega.Gone as exc:
-        raise UserError(f"MEGA's collection: {exc}") from None
+        raise UserError(f"MEGA collection: {exc}") from None
     except OSError as exc:  # (MEGA didn't answer, or turned it down just now)
-        raise UserError(f"MEGA's collection couldn't be read just now: {exc}") from None
+        raise UserError(f"Could not read the MEGA collection: {exc}") from None
 
 
 def _album_items(album: mega.Album, link: mega.Link, folder: Path) -> list[Item]:

@@ -682,7 +682,7 @@ class Flow:
                 finally:
                     if self._pipe is not None:
                         loop.remove_reader(self._pipe)
-        raise OSError("what unpacks it was stopped")
+        raise OSError("unpacking was stopped")
 
     def done(self) -> None:
         """Not read for now."""
@@ -713,7 +713,7 @@ def _ended_well(code: int) -> None:
     """What ended before all of a file came: at what's damaged of it, or an OSError, if it was
     stopped, or had no memory left."""
     if code < 0 or code == _NO_MEMORY:
-        raise OSError("what unpacks it was stopped")
+        raise OSError("unpacking was stopped")
 
 
 def _wake(waiting: asyncio.Future[None]) -> None:
@@ -916,7 +916,7 @@ class Unpacking:
         """7-Zip, given a password on its input. In one thread, or it takes gigabytes to unpack
         what needs a few megabytes; its names are names (no "*" in them)."""
         if not (found := shutil.which(BINARY)):
-            raise Unreadable("Archives can't be opened here: 7-Zip isn't installed")
+            raise Unreadable("Cannot open archives: 7-Zip is not installed")
         argv = [found, args[0], "-mmt1", "-spd", "-scsUTF-16LE", *args[1:]]
         proc = await self._start(argv, files, what, needs, idle, stdout=stdout)
         assert proc.stdin
@@ -977,7 +977,7 @@ class Unpacking:
         """There being that much memory left: those that nothing reads stopped, the longest
         unused first, then others waited for. A TimeoutError if they take too long."""
         if needs > _MEMORY:
-            raise Unreadable("It takes more memory to unpack than dl-ui gives it")
+            raise Unreadable("Unpacking needs more memory than dl-ui allows")
         async with asyncio.timeout(_WAITS):
             while (short := self.taken + needs - _MEMORY) > 0:
                 for one in self.kept:
@@ -1006,7 +1006,7 @@ async def _list_read(proc: asyncio.subprocess.Process) -> Listing:
                 _kill(proc)
             code, said = await proc.wait(), await errors
     except TimeoutError:
-        raise Unreadable("This archive takes too long to list") from None
+        raise Unreadable("Listing this archive takes too long") from None
     finally:
         errors.cancel()
         _kill(proc)
@@ -1015,7 +1015,7 @@ async def _list_read(proc: asyncio.subprocess.Process) -> Listing:
         if b"password" in reading.start + said:
             raise Locked
         if code:
-            raise Unreadable("This archive can't be opened")
+            raise Unreadable("Cannot open this archive")
     listing.cut = bool(code) and not listing.more
     return listing
 

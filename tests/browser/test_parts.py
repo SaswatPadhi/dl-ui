@@ -105,15 +105,18 @@ def test_a_profiles_browser_has_no_link_nor_recipe():
         ({"exit": "Amsterdam"}, "exit"),
         ({"recipe": None}, "recipe"),
         ({"recipe": {**SCRIPTED, "pages": ""}}, "pages"),
-        ({"recipe": {**SCRIPTED, "script": "alert(1)"}}, "doesn't know: script"),
+        ({"recipe": {**SCRIPTED, "script": "alert(1)"}}, "has unknown keys: script"),
         ({"recipe": {**SCRIPTED, "captcha": {"within": -1}}}, "within"),
         ({"recipe": {**SCRIPTED, "captcha": {"within": True}}}, "within"),
         ({"recipe": {**SCRIPTED, "captcha": {"within": float("inf")}}}, "within"),
         (
             {"recipe": {**SCRIPTED, "steps": [{"name": "first"}]}},
-            r"step 1 \(first\) does one thing",
+            r"step 1 \(first\) must have exactly one action",
         ),
-        ({"recipe": {**SCRIPTED, "steps": [{"press": "a", "gone": "b"}]}}, "step 1 does one thing"),
+        (
+            {"recipe": {**SCRIPTED, "steps": [{"press": "a", "gone": "b"}]}},
+            "step 1 must have exactly one action",
+        ),
         ({"recipe": {**SCRIPTED, "steps": [{"press": 1}]}}, "step 1: press"),
     ],
 )
@@ -564,14 +567,14 @@ async def test_a_run_the_recipe_gets_stuck_in_is_held_for_the_users_hand_on_its_
     following = asyncio.create_task(one._follow())
     heard = one.browser.heard.put_nowait
     heard({"page": {"address": "https://media.test/file/abc", "title": "part1.rar"}})
-    heard({"stuck": "free: something is in its way", "html": "<p>A wall</p>"})
+    heard({"stuck": "free: another element covers it", "html": "<p>A wall</p>"})
     for _ in range(500):
         if said:
             break
         await asyncio.sleep(0.01)
     (stuck,) = said
     assert stuck["say"] == "stuck" and stuck["run"] == "a1" and "how" not in stuck
-    assert (stuck["why"], stuck["html"]) == ("free: something is in its way", "<p>A wall</p>")
+    assert (stuck["why"], stuck["html"]) == ("free: another element covers it", "<p>A wall</p>")
     assert stuck["page"]["address"] == "https://media.test/file/abc"
     assert base64.b64decode(stuck["picture"]).startswith(b"\x89PNG")
     await asyncio.sleep(0.1)  # (past its silence)
@@ -637,10 +640,10 @@ async def test_a_profiles_browser_is_the_users_and_its_address_bar_the_first_of_
 
 async def test_a_run_not_held_has_failed_as_its_recipe_gets_stuck():
     one, _, said = held(hold=False)
-    one.browser.heard.put_nowait({"stuck": "nothing on this page was a step", "html": "<p>"})
+    one.browser.heard.put_nowait({"stuck": "no recipe step matched this page", "html": "<p>"})
     ended = await one._follow()
     assert (ended["how"], ended["html"]) == ("failed", "<p>") and said == []
-    assert ended["why"] == "nothing on this page was a step"
+    assert ended["why"] == "no recipe step matched this page"
 
 
 def test_what_the_user_does_to_a_run_they_took_over():

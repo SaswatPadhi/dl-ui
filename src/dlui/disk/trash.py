@@ -71,15 +71,15 @@ def _folder_of(folder: str, files: dict[str, str]) -> str | None:
 def _refused(exc: OSError) -> UserError:
     """Why a file or folder couldn't be moved, in the words the page shows."""
     reasons = {
-        errno.EXDEV: (409, "It's on another drive than the trash (in the downloads' top)"),
-        errno.EBUSY: (409, "Another drive is mounted in it: it can't go to the trash"),
-        errno.ENOENT: (404, "It isn't there anymore"),
-        errno.ELOOP: (409, "A link is on its way: dl-ui goes through none there"),
-        errno.EACCES: (403, "dl-ui isn't allowed to move it: check its folder's permissions"),
-        errno.EPERM: (403, "dl-ui isn't allowed to move it: check its folder's permissions"),
-        errno.ENOSPC: (507, "No space is left to note where it goes"),
+        errno.EXDEV: (409, "On a different drive from the trash (at the top of Downloads)"),
+        errno.EBUSY: (409, "Contains a mounted drive, so it cannot be moved to the trash"),
+        errno.ENOENT: (404, "No longer exists"),
+        errno.ELOOP: (409, "The path contains a symbolic link, which dl-ui does not follow"),
+        errno.EACCES: (403, "Permission denied: check the folder's permissions"),
+        errno.EPERM: (403, "Permission denied: check the folder's permissions"),
+        errno.ENOSPC: (507, "No space left to record where it goes"),
     }
-    status, message = reasons.get(exc.errno or 0, (500, f"Couldn't move it: {exc.strerror}"))
+    status, message = reasons.get(exc.errno or 0, (500, f"Could not move: {exc.strerror}"))
     return UserError(message, status)
 
 
@@ -146,16 +146,16 @@ class Trash:
         that itself; see trash_fs.held_in), and where it was in the downloads."""
         entry = await self.store.get_trash(trash_id)
         if not entry or not entry["folder"]:
-            raise UserError("No such folder in the trash", 404)
+            raise UserError("Folder not found in the trash", 404)
         try:
             parts = trash_fs.split(inner) if inner else ()
         except ValueError:
-            raise UserError("No such folder in the trash", 404) from None
+            raise UserError("Folder not found in the trash", 404) from None
         name = PurePosixPath(entry["path"]).name
         sized = self._sized.setdefault(trash_id, {})
         found = await asyncio.to_thread(trash_fs.held_in, self.base, trash_id, name, parts, sized)
         if found is None:
-            raise UserError("No such folder in the trash", 404)
+            raise UserError("Folder not found in the trash", 404)
         return "/".join((entry["path"], *parts)), found
 
     async def held_file(self, trash_id: str, inner: str) -> tuple[Path, str, os.stat_result] | None:
@@ -275,7 +275,7 @@ class Trash:
         try:
             real, name, folder = await asyncio.to_thread(trash_fs.named, base, rel)
         except (ValueError, FileNotFoundError):
-            raise UserError("No such file or folder", 404) from None
+            raise UserError("File or folder not found", 404) from None
         except OSError as exc:
             raise _refused(exc) from exc
         path = (real / name).relative_to(base).as_posix()
@@ -295,7 +295,7 @@ class Trash:
                 except OSError as exc:
                     raise _refused(exc) from exc
                 if kept and not other:
-                    raise UserError("It's still being downloaded", 409)
+                    raise UserError("Still downloading", 409)
             taken = await self._taken(path, folder)
             if kept:  # (a file a job has downloaded, being written again: it stays theirs too)
                 there = {f"{up}/{each}" if up else each for each in kept}
@@ -316,7 +316,7 @@ class Trash:
                 raise
             await self.store.trash_items(trash_id, taken)
             self._changed(job_id for job_id, _, _ in taken)
-        log.info("moved %s to the trash (%s)", path, trash_id)
+        log.info("Moved %s to the trash (%s)", path, trash_id)
         for job_id in {job_id for job_id, _, _ in taken}:
             await self.manager.files.changed(job_id)
         self._count(trash_id, name)
@@ -333,7 +333,7 @@ class Trash:
                 raise
             found = writing[0]
         if (at := browse.downloads_path(str(found), self.settings.download_dir)) is None:
-            raise UserError("This file isn't in the downloads", 404)
+            raise UserError("This file is not in Downloads", 404)
         return await self.delete(at)
 
     async def delete_folder(self, job_id: str, folder: str) -> dict[str, Any]:
@@ -349,7 +349,7 @@ class Trash:
         job = await self.manager.get_job(job_id)
         items = [i for i in await self.store.list_items(job_id) if i.name.startswith(f"{folder}/")]
         if not items:
-            raise UserError("No such folder", 404)
+            raise UserError("Folder not found", 404)
         done = {item.idx: item for item in items if item.done}
         paths = {
             idx: at
@@ -358,7 +358,7 @@ class Trash:
             if idx in done
         }
         if not paths:
-            raise UserError("Nothing of it is in the downloads", 404)
+            raise UserError("None of it is in Downloads", 404)
         at = _folder_of(folder, {done[idx].name: path for idx, path in paths.items()})
         unchosen = await self.manager.choosing.unchoose(job_id, [item.idx for item in items])
         entries: list[dict[str, Any]] = []
@@ -395,7 +395,7 @@ class Trash:
         downloaded again, and chosen, where they're back. Where it went."""
         async with self._lock:
             if not (entry := await self.store.get_trash(trash_id)):
-                raise UserError("It isn't in the trash", 404)
+                raise UserError("Not in the trash", 404)
             try:
                 went = await asyncio.to_thread(
                     trash_fs.put_back, self.base, trash_id, entry["path"]
@@ -403,7 +403,7 @@ class Trash:
             except (ValueError, FileNotFoundError):
                 await self.store.delete_trash(trash_id)  # (deleted by hand)
                 await self._publish()
-                raise UserError("It isn't in the trash anymore", 404) from None
+                raise UserError("No longer in the trash", 404) from None
             except OSError as exc:
                 raise _refused(exc) from exc
             items = await self.store.in_trash(trash_id)
@@ -418,7 +418,7 @@ class Trash:
             await self.store.delete_trash(trash_id)
             self._sized.pop(trash_id, None)
             self._changed(job_id for job_id, _, _ in items)
-        log.info("put %s back from the trash, as %s", entry["path"], went)
+        log.info("Restored %s from the trash as %s", entry["path"], went)
         for job_id in {job_id for job_id, _, _ in items}:
             await self.manager.files.changed(job_id)
         await self._publish()
@@ -434,7 +434,7 @@ class Trash:
         failed: list[dict[str, Any]] = []
         async with self._lock:
             if not (entry := await self.store.get_trash(trash_id)) or not entry["folder"]:
-                raise UserError("No such folder in the trash", 404)
+                raise UserError("Folder not found in the trash", 404)
             back: list[str] = []
             for inner in dict.fromkeys(map(trash_fs.cleaned, paths)):
                 try:
@@ -442,7 +442,7 @@ class Trash:
                         trash_fs.put_part_back, self.base, trash_id, entry["path"], inner
                     )
                 except (ValueError, FileNotFoundError):
-                    failed.append({"path": inner, "status": 404, "error": "It isn't in the trash"})
+                    failed.append({"path": inner, "status": 404, "error": "Not in the trash"})
                 except OSError as exc:
                     why = _refused(exc)
                     failed.append({"path": inner, "status": why.status, "error": str(why)})
@@ -467,7 +467,7 @@ class Trash:
         for job_id in {job_id for job_id, _, _ in items}:
             await self.manager.files.changed(job_id)
         if restored:
-            log.info("put %d of %s back from the trash", len(restored), entry["path"])
+            log.info("Restored %d items of %s from the trash", len(restored), entry["path"])
         await self._publish()
         return {"restored": restored, "failed": failed}
 
@@ -480,7 +480,7 @@ class Trash:
         failed: list[dict[str, Any]] = []
         async with self._lock:
             if not (entry := await self.store.get_trash(trash_id)) or not entry["folder"]:
-                raise UserError("No such folder in the trash", 404)
+                raise UserError("Folder not found in the trash", 404)
             name, gone = PurePosixPath(entry["path"]).name, []
             kept: dict[str, tuple[int, str]] = {}  # (what's kept of them: deleted with them)
             for inner in dict.fromkeys(map(trash_fs.cleaned, paths)):
@@ -488,7 +488,7 @@ class Trash:
                     held = await self._kept_of(trash_id, entry["path"], inner)
                     await asyncio.to_thread(trash_fs.destroy_part, self.base, trash_id, name, inner)
                 except (ValueError, FileNotFoundError):
-                    failed.append({"path": inner, "status": 404, "error": "It isn't in the trash"})
+                    failed.append({"path": inner, "status": 404, "error": "Not in the trash"})
                 except OSError as exc:
                     why = _refused(exc)
                     failed.append({"path": inner, "status": why.status, "error": str(why)})
@@ -507,7 +507,7 @@ class Trash:
         for job_id in {job_id for job_id, _, _ in items}:
             await self.manager.files.changed(job_id)
         if purged:
-            log.info("purged %d of %s (%s)", purged, entry["path"], trash_id)
+            log.info("Purged %d items of %s (%s)", purged, entry["path"], trash_id)
         await self._publish()
         return {"purged": purged, "failed": failed}
 
@@ -537,7 +537,7 @@ class Trash:
                         trash_fs.put_one_back, self.base, trash_id, entry["path"], path
                     )
                 except (OSError, ValueError) as exc:
-                    log.warning("couldn't put %s back from the trash: %s", path, exc)
+                    log.warning("Could not restore %s from the trash: %s", path, exc)
                     there = False
                 (back if there else gone).append((job_id, idx))
                 if entry:
@@ -556,7 +556,7 @@ class Trash:
         """Purge an entry; the jobs' files in it are deleted (not downloaded, nor chosen)."""
         async with self._lock:
             if not (entry := await self.store.get_trash(trash_id)):
-                raise UserError("It isn't in the trash", 404)
+                raise UserError("Not in the trash", 404)
             items = await self._destroy(entry)
         for job_id in {job_id for job_id, _, _ in items}:
             await self.manager.files.changed(job_id)
@@ -573,7 +573,7 @@ class Trash:
         await self.store.purged_items(items)
         await self.store.delete_trash(entry["id"])
         self._sized.pop(entry["id"], None)
-        log.info("purged %s (%s)", entry["path"], entry["id"])
+        log.info("Purged %s (%s)", entry["path"], entry["id"])
         return items
 
     async def _kept_of(
@@ -588,7 +588,7 @@ class Trash:
                 trash_fs.files_in, self.base, trash_id, name, inner, peeks.kept_of
             )
         except OSError as exc:  # (what's kept of them goes as nothing explains it, then)
-            log.warning("couldn't look through %s in the trash: %s", at, exc)
+            log.warning("Could not read %s in the trash: %s", at, exc)
             return {}
         return {"/".join(filter(None, (at, rel))): about for rel, about in found.items()}
 
@@ -628,13 +628,13 @@ class Trash:
                     try:
                         items += await self._destroy(entry)
                     except UserError as exc:
-                        log.warning("couldn't empty %s from the trash: %s", entry["path"], exc)
+                        log.warning("Could not purge %s from the trash: %s", entry["path"], exc)
             for name, changed in held.items():
                 if name not in known and changed <= long_ago.timestamp():
                     try:
                         await asyncio.to_thread(trash_fs.destroy, self.base, name)
                     except OSError as exc:
-                        log.warning("couldn't empty %s from the trash: %s", name, exc)
+                        log.warning("Could not purge %s from the trash: %s", name, exc)
             unsized = [e for e in await self.store.trash_entries() if e["size"] is None]
         for job_id in {job_id for job_id, _, _ in items}:
             await self.manager.files.changed(job_id)
@@ -647,5 +647,5 @@ class Trash:
             try:
                 await self.purge()
             except Exception:  # a disk that's gone, say: next time
-                log.exception("couldn't empty the trash of what's been there long enough")
+                log.exception("Failed to purge expired items from the trash")
             await asyncio.sleep(PURGE_INTERVAL)

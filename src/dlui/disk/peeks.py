@@ -199,7 +199,7 @@ class Peeks:
         except OSError as exc:  # (the disk, say, or no CPU to spare in time: maybe next time)
             if not shown:
                 raise
-            log.warning("no picture of %s for now: %s", one.name, exc)
+            log.warning("No thumbnail for %s yet: %s", one.name, exc)
             return None
 
     async def clips(self, rel: str) -> int:
@@ -271,7 +271,7 @@ class Peeks:
                 if picture := await one.shrunk():
                     return picture
         except OSError as exc:
-            log.warning("no picture of %s for now: %s", one.name, exc)
+            log.warning("No thumbnail for %s yet: %s", one.name, exc)
             return None
         self._unpictured.add(key)
         return None
@@ -300,7 +300,7 @@ class Peeks:
         except TimeoutError:  # (no CPU to spare for it in time, as downloads run: next time)
             raise
         except OSError as exc:  # (not one FFmpeg reads)
-            log.warning("couldn't tell how long %s is: %s", one.name, exc)
+            log.warning("Could not get the duration of %s: %s", one.name, exc)
             seconds = None
         self._lengths[key] = seconds
         with contextlib.suppress(OSError):
@@ -321,16 +321,16 @@ class Peeks:
                 async with one.url() as url:
                     cut = await previews.cut(url, at[n], path, self.root)
             except TimeoutError as exc:  # (no CPU to spare for it in time, as downloads run)
-                log.warning("no clip %d of %s for now: %s", n + 1, one.name, exc)
+                log.warning("No clip %d for %s yet: %s", n + 1, one.name, exc)
                 raise
             except OSError as exc:
-                log.warning("couldn't cut clip %d of %s: %s", n + 1, one.name, exc)
+                log.warning("Could not cut clip %d of %s: %s", n + 1, one.name, exc)
                 return None
         if not cut:
             return None
         self._clips.setdefault(path.stem.rpartition("-")[0], set()).add(n)  # (its clips_id)
         if not one.packed:  # (compared with other files': one in an archive isn't)
-            thumbs.frames_later(path, self.root, at[n], f"{one.name} · clip {n + 1}")
+            thumbs.frames_later(path, self.root, at[n], f"{one.name} · Clip {n + 1}")
         else:
             safefs.unlink(path.with_suffix(".gray"), self.root)
         return path

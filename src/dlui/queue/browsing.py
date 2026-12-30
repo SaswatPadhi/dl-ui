@@ -51,14 +51,14 @@ class Browsing:
             if browser.problem:
                 raise JobError(browser.problem, 503)
             if not (browser.hello or {}).get("browse"):
-                raise JobError("dl-ui's browser can't open one: update its image")
+                raise JobError("dl-ui's browser cannot open a browser window: update its image")
             direct = profile_id == DIRECT_ID
             proxy = None if direct else await self.manager.store.get_proxy(profile_id)
             if not direct and proxy is None:
                 raise JobError(f"Proxy profile {profile_id!r} no longer exists", 404)
             await self._close()
             if len(browser.sessions) >= browser.room:
-                raise JobError("All of dl-ui's browsers are in use: try again once one has closed")
+                raise JobError("All of dl-ui's browsers are in use: try again when one closes")
             self.profile, self._told = profile_id, asyncio.Event()
             self._task = asyncio.create_task(self._run(proxy))
 
@@ -80,17 +80,17 @@ class Browsing:
         it (its way out looked up first)."""
         told = self._told
         if self.profile != profile_id or self._task is None:
-            raise JobError("Its browser isn't open", 404)
+            raise JobError("The browser is not open", 404)
         await told.wait()
         if self.profile != profile_id or not (session := self.session) or session.ended.is_set():
-            raise JobError("Its browser has closed", 404)
+            raise JobError("The browser has closed", 404)
         return session
 
     async def hand(self, profile_id: str, did: Sequence[tuple[Any, ...]]) -> None:
         """The user's hand on its screen, as it came (``played``)."""
         session = self.session
         if self.profile != profile_id or session is None or session.ended.is_set():
-            raise JobError("Its browser isn't open", 409)
+            raise JobError("The browser is not open", 409)
         async with self._hand:
             await played(did, lambda: None if session.ended.is_set() else session)
 
@@ -115,7 +115,7 @@ class Browsing:
             ):
                 self.session = session
                 self._told.set()
-                log.info("a browser through %s is open", via)
+                log.info("Browser via %s opened", via)
                 seen = time.monotonic()
                 while True:
                     said = asyncio.create_task(session.next())
@@ -130,23 +130,23 @@ class Browsing:
                         message = said.result()
                         if message.get("say") == "ended":
                             why = words(message.get("why")) or message.get("how")
-                            log.warning("the browser through %s ended by itself: %s", via, why)
+                            log.warning("Browser via %s exited unexpectedly: %s", via, why)
                             return
                         if message.get("say") == "fields":
                             session.type_at(boxes(message.get("boxes")))
                     if way.done():
-                        log.warning("the browser through %s is closed: its way out ended", via)
+                        log.warning("Browser via %s closed: its relay ended", via)
                         return
                     if session.screen is not None:
                         seen = time.monotonic()
                     elif time.monotonic() - seen > UNSEEN:
-                        log.info("the browser through %s is closed: no window shows it", via)
+                        log.info("Browser via %s closed: no window is showing it", via)
                         return
         except asyncio.CancelledError:
-            log.info("the browser through %s is closed", via)
+            log.info("Browser via %s closed", via)
             raise
         except (OSError, UserError) as exc:
-            log.warning("no browser could be opened through %s: %s", via, exc)
+            log.warning("Could not open a browser via %s: %s", via, exc)
         finally:
             self.session = None
             self._told.set()

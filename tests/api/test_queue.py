@@ -380,6 +380,6 @@ def test_unwritable_downloads_pause_the_queue(settings, registry):
                 if (queue_state := c.get("/api/state").json()["queue"])["paused"]:
                     break
                 time.sleep(0.1)
-            assert "Can't write" in queue_state["reason"]
+            assert "Cannot write" in queue_state["reason"]
     finally:
         settings.download_dir.chmod(0o700)

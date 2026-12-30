@@ -267,7 +267,7 @@ class Solving:
             try:
                 await self._line_up()
             except Exception:
-                log.exception("couldn't tell whose turn it is at the file hosts")
+                log.exception("Failed to determine whose turn it is at the file hosts")
                 await asyncio.sleep(1)
 
     async def _line_up(self) -> None:
@@ -413,7 +413,7 @@ class Solving:
             await self._look()
             if not (there := there | {*self._told} & {*ids}):
                 self._can_solve()
-                raise JobError("There's no captcha to solve for it now")
+                raise JobError("No captcha to solve for this download now")
         return [i for i in ids if i in there]
 
     def _can_solve(self) -> None:
@@ -421,7 +421,7 @@ class Solving:
         if self.browser.problem:
             raise JobError(self.browser.problem, 503)
         if self.manager.dispatcher.paused:
-            raise JobError("The queue is held: resume it first")
+            raise JobError("The queue is paused: resume it first")
 
     def _come_to(self, job_id: str) -> Going:
         """The user's at a job's browser: it stays open for them."""
@@ -469,16 +469,16 @@ class Solving:
         """A job's browser, for a page to watch its screen: while it's open, if it can be."""
         going = self._going.get(job_id)
         if not going or not going.session or going.session.ended.is_set():
-            raise JobError("Its browser isn't open")
+            raise JobError("The browser is not open")
         if not going.session.watchable:
-            raise JobError("dl-ui's browser can't show its screen: update its image")
+            raise JobError("dl-ui's browser cannot show its screen: update its image")
         return going.session
 
     def picture(self, job_id: str) -> Captcha:
         """A job's captcha, as it looks now."""
         if (going := self._going.get(job_id)) and (captcha := going.captcha):
             return captcha
-        raise JobError("There's no captcha to see now", 404)
+        raise JobError("No captcha to show now", 404)
 
     async def touch(self, job_id: str, points: Sequence[Sequence[float]]) -> None:
         """The user's finger on its picture: where it was, whether it was down, and the
@@ -494,7 +494,7 @@ class Solving:
     async def write(self, job_id: str, text: str) -> None:
         """What they typed for it, in the field they tapped."""
         if not self.picture(job_id).typing:
-            raise JobError("This captcha has nothing to type in")
+            raise JobError("This captcha has no text field")
         going = self._come_to(job_id)
         async with going.hand:
             if going.session:
@@ -505,7 +505,7 @@ class Solving:
         wait for them starts over."""
         going = self._going.get(job_id)
         if not going or not going.session or not going.held():
-            raise JobError("Its browser isn't waiting for you", 409)
+            raise JobError("The browser is not waiting for you", 409)
         alone = going.alone
         going.take()
         going.at("stuck", going.holds)
@@ -546,8 +546,8 @@ class Solving:
                 if why:
                     going.say(why)
         except OSError as exc:
-            log.warning("job %s's browser couldn't be opened: %s", job.id, exc)
-            outcome = self._failed(f"no browser could be opened for it ({exc.strerror or exc})")
+            log.warning("Job %s: could not open its browser: %s", job.id, exc)
+            outcome = self._failed(f"could not open a browser ({exc.strerror or exc})")
         self._begun.discard(job.id)  # (there's room for another's)
         self._due.set()
         run.show(None)
@@ -569,17 +569,17 @@ class Solving:
         via = run.ctx.proxy.name if run.ctx.proxy else "Direct"
         log_path = self.settings.logs_dir / f"{run.job.id}.log"
         with log_path.open("a", encoding="utf-8", buffering=1) as out:  # (each line as it comes)
-            what = "its host's pages, by itself" if alone else "solving its captcha"
-            out.write(f"\n=== {what} · {now()} · {host.name} · via {via}\n")
+            what = "Host pages (automatic)" if alone else "Solving the captcha"
+            out.write(f"\n=== {what} · {now()} · {host.name} · Via {via}\n")
             going = self._going[run.job.id] = Going(host, out, alone=alone, solved=alone)
             try:
                 yield going
             except BaseException as exc:
                 why = str(exc) or type(exc).__name__
-                out.write(f"=== ended · {now()} · {redact(why)}\n")
+                out.write(f"=== Ended · {now()} · {redact(why)}\n")
                 raise
             else:
-                out.write(f"=== exit code 0 · {now()}\n")
+                out.write(f"=== Exit code 0 · {now()}\n")
             finally:
                 going.stay()
 
@@ -611,7 +611,7 @@ class Solving:
             return {"how": "stopped"}
         exit_ = looking.result()
         known = [exit_.get("ip"), exit_.get("timezone")]
-        going.say(f"from {', '.join(filter(None, known)) or 'an address that is not known'}")
+        going.say(f"from {', '.join(filter(None, known)) or 'an unknown address'}")
         name = new_name()
         what = f"job {run.job.id}'s browser"
 
@@ -622,7 +622,7 @@ class Solving:
             elif host := said.get("failed"):
                 going.say(f"-> {host}: {said.get('why')}")
             elif host := said.get("own"):
-                going.say(f"-> {host}: Firefox's own, turned down")
+                going.say(f"-> {host}: Firefox's own service, blocked")
 
         relay = self.settings.browser_dir / f"{name}.sock"
         order = {
@@ -657,11 +657,11 @@ class Solving:
                             return message
                         self._follow(run, going, message)
                     elif way.done():
-                        return {"how": "failed", "why": "its way out ended"}
+                        return {"how": "failed", "why": "the relay ended"}
                     elif any(task.done() for task in told):
                         return {"how": "stopped"}
                     elif going.stuck is not None and going.held() == 0:
-                        going.say("nobody took it over in time")
+                        going.say("nobody took over in time")
                         kept = ("why", "page", "picture", "html")
                         return {"how": "failed", **{key: going.stuck.get(key) for key in kept}}
             finally:
@@ -678,10 +678,10 @@ class Solving:
             run.show(run.state.stats.get("stage"), words(said.get("text"), 300))
         elif what == "pressed":
             going.steps.append(step := words(said.get("step"), 100) or "?")
-            going.say(f"pressed: {step}")
+            going.say(f"clicked: {step}")
         elif what == "wait" and (seconds := number(said.get("seconds"))):
             going.solved = going.solved or said.get("alone") is True
-            going.say(f"its host has it wait {seconds:.0f} s")
+            going.say(f"the host requires a {seconds:.0f} s wait")
             self._show(run, going, "countdown", seconds)
         elif what == "captcha":
             captcha, asking = going.captcha, going.phase == "captcha"
@@ -690,19 +690,21 @@ class Solving:
             line = (going.host.id, run.job.proxy_id)
             (self._asked.add if captcha else self._asked.discard)(line)
             if captcha and not asking:
-                size = f"{captcha.width} by {captcha.height}"
-                going.say(f"a captcha to solve ({size})")
+                size = f"{captcha.width}×{captcha.height}"
+                going.say(f"captcha to solve ({size})")
                 left = captcha.until and captcha.until - time.time()
                 self._show(run, going, "captcha", left)
             elif captcha:
                 self.manager.publish(run.job)
             elif asking:
-                going.say("solved, or gone")
+                going.say("captcha solved or gone")
                 self._show(run, going, "sent")
         elif what == "stuck":  # (its recipe is: the user's to take it over, if they come)
             going.stuck, going.holds = said, FileHost.waits(run.job.options)
             going.stay()
-            waits = f"; it waits {going.holds / 60:.0f} min for you" if going.holds else ""
+            waits = (
+                f"; waiting {going.holds / 60:.0f} min for you to take over" if going.holds else ""
+            )
             going.say(f"stuck: {words(said.get('why')) or '?'}{waits}")
             self._show(run, going, "stuck", going.holds)
         elif what == "fields" and going.session:
@@ -728,7 +730,7 @@ class Solving:
         ctx, tool = run.ctx, run.tool
         assert ctx and tool
         if run.told_to_stop.is_set():  # (how it ends is the run's to say)
-            return Outcome(ok=False, again=True), "stopped by dl-ui"
+            return Outcome(ok=False, again=True), "Stopped by dl-ui"
         if how == "link" or (how == "limit" and not going.asking):
             self._asked.discard((host.id, profile))  # (it goes on without the user again)
         if how == "link":
@@ -738,40 +740,40 @@ class Solving:
             await asyncio.to_thread(FileHost.keep_link, ctx, found, curl)
             self._solved.add(run.job.id)
             run.state.stats.pop("page", None)
-            asked = " (which it has been asked for already)" if found["asked"] else ""
+            asked = " (already requested)" if found["asked"] else ""
             if host.between:
                 await self._note_wait(host, profile, host.between)
-            return None, f"it leads to {re.sub(r'[?#].*', '…', found['url'])}{asked}"
+            return None, f"the link leads to {re.sub(r'[?#].*', '…', found['url'])}{asked}"
         text = words(ended.get("text"))
         if how == "limit":
             seconds = number(ended.get("seconds")) or UNTOLD
             until = await self._note_wait(host, profile, seconds)
-            return AGAIN, f"not now: “{text}” (till {until})"
+            return AGAIN, f"not available now: “{text}” (until {until})"
         if how in ("gone", "refused"):
             error = f"{host.name}: {text or how}"
             return Outcome(ok=False, error=error, permanent=True), error
         if how == "late":  # (nobody's there: no more of them are asked for)
             if not going.alone:
                 self._told.clear()
-            self._why[run.job.id] = "its captcha wasn't answered in time"
-            return AGAIN, "it wasn't answered in time: nothing was sent"
+            self._why[run.job.id] = "the captcha was not answered in time"
+            return AGAIN, "not answered in time: nothing was sent"
         if how == "stopped":
             nobody = "nobody was there to solve it: " if going.alone else ""
             return AGAIN, f"{nobody}closed, nothing was sent"
         if how == "lost":
-            gone = "dl-ui's browser went away"
+            gone = "dl-ui's browser disconnected"
             if going.alone:  # (tried again, as others are)
                 return Outcome(ok=False, error=gone), gone
             self._why[run.job.id] = gone
             return AGAIN, gone
-        why = words(ended.get("why")) or "the browser failed, without a word"
+        why = words(ended.get("why")) or "the browser failed without an error message"
         if kept := await asyncio.to_thread(self._keep_page, run.job, going, ended, why):
             run.state.update(page=True)
-        return self._failed(why), "the page it was at is kept" if kept else None
+        return self._failed(why), "the last page was saved" if kept else None
 
     @staticmethod
     def _failed(why: str) -> Outcome:
-        return Outcome(ok=False, error=f"Its page: {why}", permanent=True)
+        return Outcome(ok=False, error=f"Host page: {why}", permanent=True)
 
     def _keep_page(self, job: Job, going: Going, ended: dict[str, Any], why: str) -> bool:
         """The page the browser gave up on, in the job's folder. Whether there was one."""

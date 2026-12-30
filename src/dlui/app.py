@@ -226,7 +226,7 @@ def create_app(settings: Settings | None = None, registry: Registry | None = Non
             lock.close()
             raise ConfigError(f"Another dl-ui is using {settings.config_dir}") from None
         except OSError as exc:  # a file system without locks: go on without one
-            log.warning("couldn't lock %s: %s", lock.name, exc)
+            log.warning("Could not lock %s: %s", lock.name, exc)
         db = Database(settings.db_path)
         await db.connect()
         store = Store(db)
@@ -234,14 +234,14 @@ def create_app(settings: Settings | None = None, registry: Registry | None = Non
         manager = JobManager(settings, store, registry, bus)
         auth.db = db
         if ended := await auth.sign_out_if_changed():
-            log.warning("The username or password changed: signed out %d session(s)", ended)
+            log.warning("Username or password changed: signed out %d session(s)", ended)
         for profile in await store.list_proxies():
             now = replace(profile, url=remote_dns(profile.url))
             if now != profile:
                 await store.update_proxy(now)
                 log.warning(
-                    "Proxy profile %r is socks5h:// now: socks5:// looked up host names here, "
-                    "around the proxy",
+                    "Proxy profile %r changed to socks5h://: socks5:// resolved host names "
+                    "locally, bypassing the proxy",
                     profile.name,
                 )
             await store.name_via(now.id, cache_key(now))  # (of files listed before 3.8)
@@ -287,7 +287,7 @@ def create_app(settings: Settings | None = None, registry: Registry | None = Non
             background.add(task)
             task.add_done_callback(background.discard)
         if not settings.auth_enabled:
-            log.warning("Authentication is off (DLUI_AUTH=none); keep dl-ui on a private network")
+            log.warning("Authentication is off (DLUI_AUTH=none): keep dl-ui on a private network")
         try:
             yield
         finally:
@@ -329,8 +329,8 @@ def create_app(settings: Settings | None = None, registry: Registry | None = Non
     @app.exception_handler(sqlite3.OperationalError)
     async def database_error(_: Request, exc: sqlite3.OperationalError) -> JSONResponse:
         # e.g. "database or disk is full": the request may work again later
-        log.error("database error: %s", exc)
-        detail = f"Couldn't use the database in {settings.config_dir}: {exc}"
+        log.error("Database error: %s", exc)
+        detail = f"Cannot use the database in {settings.config_dir}: {exc}"
         return JSONResponse({"detail": detail}, status_code=503)
 
     # Lists of files (a channel's thousands), logs and the page's scripts, smaller: not the

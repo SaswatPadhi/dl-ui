@@ -187,7 +187,7 @@ def test_a_sites_tasks_are_together(browser):
     line = {"kind": "download", "waiting": 0}
     line["tasks"] = [{"id": "line", "what": "", "began": None}]
     jobs = [
-        job(0, "a.b", line, group("clips", "00.bin · clip 2")),
+        job(0, "a.b", line, group("clips", "00.bin · Clip 2")),
         job(1, "c.d", group("files", "1,240 found")),
         job(2, "a.b", group("download", "02.bin · 38%"), group("pictures", "x.jpg", waiting=4)),
         job(3, "c.d", group("download", "y.jpg · 40%")),
@@ -209,7 +209,7 @@ def test_a_sites_tasks_are_together(browser):
             "a.b | Downloads | 02.bin | 38%",
             "a.b | Downloads | 00.bin | ",
             "a.b | Thumbnails | x.jpg | 02.bin",
-            "a.b | Previews | 00.bin | clip 2",
+            "a.b | Previews | 00.bin | Clip 2",
             "c.d | Downloads | 03.bin | y.jpg · 40%",
             "c.d | File lists | 01.bin | 1,240 found",
         ]

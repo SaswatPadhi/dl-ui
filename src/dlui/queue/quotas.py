@@ -58,7 +58,7 @@ class Quotas:
             return
         self._until = self.used_up() | {profile_id: until}
         await self.store.set_setting("mega_quota", json.dumps(self._until))
-        log.info("MEGA's transfer quota is used up on profile %s until %s", profile_id, until)
+        log.info("MEGA transfer quota used up on profile %s until %s", profile_id, until)
         await self._republish(profile_id)
 
     async def check(self, profile_id: str) -> str | None:
@@ -88,7 +88,7 @@ class Quotas:
                 await self.note(profile_id, until := mega.quota_until(exc.wait))
                 return until
             except (OSError, UserError) as exc:  # (it couldn't tell: as it was)
-                raise JobError(f"Couldn't ask MEGA: {exc}", 502) from exc
+                raise JobError(f"Could not query MEGA: {exc}", 502) from exc
             break
         await self.clear(profile_id)
         return None

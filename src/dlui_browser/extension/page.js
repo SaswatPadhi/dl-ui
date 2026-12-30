@@ -239,7 +239,7 @@
         return;
       }
     } // (else something was over it: an ad, gone with that click)
-    stuck(`${step.name}: something is in its way`);
+    stuck(`${step.name}: another element covers it`);
   }
 
   const mayPress = ({ pressed }) =>
@@ -286,7 +286,7 @@
     if (parts) busy = last = Date.now();
     const waiting = parts || Date.now() < last + CALM || coming();
     for (const step of steps) if (await apply(step, waiting)) return;
-    if (Date.now() > Math.max(busy, until) + PATIENCE) stuck("nothing on this page was a step");
+    if (Date.now() > Math.max(busy, until) + PATIENCE) stuck("no recipe step matched this page");
   }
 
   /** Given up on, with the page as it is: a recipe is mended by it. The user's from then on. */

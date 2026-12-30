@@ -401,17 +401,17 @@ def test_an_archive_that_cant_be_opened_says_why(client, settings, file_server, 
     items = [served(file_server, tmp_path / name) for name in named]
     items += [served(file_server, split, sized=False), served(file_server, split, "p.7z.002")]
     job = seeded(client, *items)
-    assert why(client, job, 0) == "a tar has no list of its files"
+    assert why(client, job, 0) == "tar archives have no file list"
     assert not asked(file_server, "t.tar")
-    assert why(client, job, 1) == "a tar has no list of its files"
-    assert why(client, job, 2) == "a RAR 4 has no list of its files"
+    assert why(client, job, 1) == "tar archives have no file list"
+    assert why(client, job, 2) == "RAR 4 archives have no file list"
     assert why(client, job, 4) == why(client, job, 5) == "v.part2.rar is missing"
-    assert why(client, job, 6) == why(client, job, 7) == "the sizes of its parts aren't known yet"
+    assert why(client, job, 6) == why(client, job, 7) == "part sizes are not known yet"
     client.put("/api/settings", json={"previews": {"ends_most": 1}})
-    assert why(client, job, 3) == "its list is over 1 MB (Settings: File ends' Max)"
+    assert why(client, job, 3) == "file list exceeds 1 MB (Settings: File ends, Max.)"
     client.put("/api/settings", json={"previews": {"ends_most": 5}})
     assert len(inside(client, job, 3)["entries"]) == 30_000
     file_server.given["/given/whole.zip"] = (tmp_path / "many.zip").read_bytes()
     whole = Item("whole", "whole.zip", url=file_server.url("/given/whole.zip?noranges=1"))
     other = seeded(client, whole, tool="gallerydl", job_id="inside1")  # (its link as it is)
-    assert why(client, other, 0) == "its server sends all of a file, not a part"
+    assert why(client, other, 0) == "the server does not support partial downloads"

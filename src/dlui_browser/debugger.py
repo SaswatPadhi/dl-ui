@@ -44,7 +44,7 @@ async def bar(socket: str) -> list[int]:
     """Where Firefox's address bar is, on its window: x, y, width and height."""
     sides = await evaluated(socket, BAR)
     if not (isinstance(sides, list) and len(sides) == 4 and all(type(s) is int for s in sides)):
-        raise RuntimeError(f"Firefox's address bar isn't anywhere: {str(sides)[:100]}")
+        raise RuntimeError(f"Firefox's address bar was not found: {str(sides)[:100]}")
     return sides
 
 
@@ -57,14 +57,14 @@ async def evaluated(socket: str, script: str) -> object:
         await firefox.heard()  # (its greeting)
         main = await firefox.ask("root", "getProcess", id=0)
         if "error" in main:
-            raise RuntimeError(f"Firefox didn't open its main process: {str(main)[:300]}")
+            raise RuntimeError(f"Firefox did not open its main process: {str(main)[:300]}")
         target = await firefox.ask(main["processDescriptor"]["actor"], "getTarget")
         console = target["process"]["consoleActor"]
         asked = await firefox.ask(console, "evaluateJSAsync", text=script)
         while (said := await firefox.heard()).get("resultID") != asked["resultID"]:
             pass  # (news of its own)
         if said.get("exception") or not isinstance(said.get("result"), str):
-            raise RuntimeError(f"Firefox's own window couldn't be read: {str(said)[:300]}")
+            raise RuntimeError(f"Could not read Firefox's window: {str(said)[:300]}")
         return json.loads(said["result"])
     finally:
         writer.close()
@@ -79,7 +79,7 @@ async def install(socket: str, extension: Path, wait: float) -> None:
             break
         except OSError:
             if time.monotonic() > until:
-                raise TimeoutError("Firefox opened no debugging socket") from None
+                raise TimeoutError("Firefox did not open a debugging socket") from None
             await asyncio.sleep(0.05)
     try:
         firefox = Debugger(reader, writer)
@@ -92,6 +92,6 @@ async def install(socket: str, extension: Path, wait: float) -> None:
             openDevTools=False,
         )
         if "error" in answer:
-            raise RuntimeError(f"Firefox didn't take the extension: {str(answer)[:300]}")
+            raise RuntimeError(f"Firefox rejected the extension: {str(answer)[:300]}")
     finally:
         writer.close()

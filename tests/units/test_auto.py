@@ -280,7 +280,7 @@ def test_sites_as_auto_keeps_them(text, written):
     ],
 )
 def test_lines_that_arent_sites(text):
-    with pytest.raises(ValueError, match="Not a site's domain"):
+    with pytest.raises(ValueError, match="Not a domain"):
         domain(text)
 
 
@@ -296,7 +296,7 @@ def test_autos_preference_made_and_kept():
     for order, sites, why in (
         (["curl"], None, "not 'curl'"),
         (None, {"x.com": "megatools"}, "not 'megatools'"),
-        (None, {"nowhere": "curl"}, "Not a site's domain"),
+        (None, {"nowhere": "curl"}, "Not a domain"),
         (None, {f"{n}.com": "curl" for n in range(1001)}, "At most 1000"),
     ):
         with pytest.raises(ValueError, match=why):

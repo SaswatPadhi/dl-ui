@@ -229,7 +229,7 @@ async def test_ytdlp_downloads_a_password_links_videos_from_its_listing_without_
     chosen = json.loads((c.job_dir / "chosen.json").read_text())  # (listed by an older dl-ui)
     assert set(said(chosen)) == {"url"} and chosen["entries"][1]["url"] == "https://files.test/on"
     (c.job_dir / "listed.json").unlink()
-    with pytest.raises(UserError, match="weren't listed"):
+    with pytest.raises(UserError, match="were not listed"):
         YT.build_command(link, YT.validate({}), c)
 
 

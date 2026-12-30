@@ -195,7 +195,7 @@ def test_a_file_an_ftp_server_no_longer_has(client, settings, served):
             i["name"]: (i["done"], i["gone"])
             for i in client.get(f"/api/jobs/{job['id']}/items").json()
         }
-        why = "Removed, or not allowed (FTP 550)"
+        why = "Removed or not accessible (FTP 550)"
         assert marks == {"c.bin": (False, why), "deep/d.bin": (True, None)}
 
 
@@ -243,7 +243,7 @@ def test_curl_takes_an_ftp_servers_file(client, settings, served):
         assert (top / "pub" / "sub" / "deep" / "d.bin").read_bytes() == PUB["sub/deep/d.bin"]
         assert [d["resumable"] for d in done[:2]] == [True, True]  # (by their names)
         assert "A file" in log(client, jobs[1])
-        assert "A folder, not a file: open-dir takes it over" in log(client, jobs[2])
+        assert "A folder, not a file: handing over to open-dir" in log(client, jobs[2])
 
 
 def test_ftp_data_comes_passive_whatever_curls_config_says(client, settings, served):

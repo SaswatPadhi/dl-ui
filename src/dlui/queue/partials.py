@@ -46,7 +46,7 @@ def _hide(path: str, root: Path, hidden: str | None = None) -> str | None:
                 name = f"{HELD}{secrets.token_hex(6)}"
                 safefs.rename_new(at, file.name, at, name)
     except (OSError, ValueError):  # (gone, or out of the downloads, say)
-        log.debug("couldn't hold %s", path, exc_info=True)
+        log.debug("Could not set aside %s", path, exc_info=True)
         return None
     return str(file.parent / name)
 
@@ -65,7 +65,7 @@ def _unhide(hidden: str, path: str, root: Path) -> tuple[int, int] | bool:
     except OSError as exc:
         if exc.errno in safefs.UNREACHABLE:
             return True
-        log.warning("couldn't put %s back: %s", path, exc)
+        log.warning("Could not restore %s: %s", path, exc)
         return False
     except ValueError:  # (out of the downloads: never held there)
         return True
@@ -80,7 +80,7 @@ def _drop_held(hidden: str, root: Path) -> None:
         if info is not None and stat.S_ISREG(info.st_mode):
             safefs.unlink(Path(hidden), root, safefs.LINKS)
     except (OSError, ValueError):
-        log.debug("couldn't delete %s", hidden, exc_info=True)
+        log.debug("Could not delete %s", hidden, exc_info=True)
 
 
 class Partials:
@@ -134,7 +134,7 @@ class Partials:
                     tool.leftovers, self.commands.on_disk(job), undone, job.stats
                 )
             except Exception:  # a tool that's gone, a disk that isn't there: nothing to tidy
-                log.debug("tidying up after job %s failed", job.id, exc_info=True)
+                log.debug("Failed to clean up after job %s", job.id, exc_info=True)
                 continue
             if not left:
                 continue
@@ -144,7 +144,9 @@ class Partials:
                     busy.update(run.state.stats.get("downloading") or ())
             if kept := [key for key in left if key in busy]:
                 log.info(
-                    "job %s: partial files of %d kept: another job has them", job.id, len(kept)
+                    "Job %s: kept partial files of %d file(s): another job uses them",
+                    job.id,
+                    len(kept),
                 )
             mine = [path for key, paths in left.items() if key not in busy for path in paths]
             if job.status == COMPLETED:
@@ -154,7 +156,7 @@ class Partials:
         if finished:
             root = self.settings.download_dir
             await asyncio.to_thread(lambda: [_drop_held(path, root) for path in finished])
-            log.info("removed finished downloads: %d partial file(s) deleted", len(finished))
+            log.info("Removed finished downloads: deleted %d partial file(s)", len(finished))
         if doomed:
             await self._hold(doomed)
 
@@ -177,7 +179,7 @@ class Partials:
             await asyncio.to_thread(lambda: [_drop_held(row["hidden"], root) for row in before])
             await self.store.hold(held)
         if held:
-            log.info("removed downloads: %d partial file(s) held", len(held))
+            log.info("Removed downloads: set aside %d partial file(s)", len(held))
 
     async def put_back(
         self, job: Job, downloader: Downloader, state: JobState
@@ -204,7 +206,9 @@ class Partials:
             known = downloader.adopt(job.url, job.options, paths, dict(state.stats))
             if known:
                 state.update(**known)
-            log.info("job %s: %d partial file(s) of a removed download put back", job.id, len(back))
+            log.info(
+                "Job %s: restored %d partial file(s) from a removed download", job.id, len(back)
+            )
         return back
 
     async def hide_again(self, back: list[tuple[str, int, int]]) -> None:
@@ -246,12 +250,12 @@ class Partials:
                 return
             await asyncio.to_thread(lambda: [_drop_held(row["hidden"], root) for row in old])
             await self.store.unhold(row["path"] for row in old)
-        log.info("%d partial file(s) held for %d days deleted", len(old), HOLD // 86400)
+        log.info("Deleted %d partial file(s) set aside for %d days", len(old), HOLD // 86400)
 
     async def purge_hourly(self) -> None:
         while True:
             try:
                 await self.purge()
             except Exception:  # a disk that's gone, say: next time
-                log.exception("couldn't delete the partial files held long enough")
+                log.exception("Failed to delete expired partial files")
             await asyncio.sleep(HOLD_INTERVAL)

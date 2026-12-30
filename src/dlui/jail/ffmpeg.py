@@ -56,8 +56,8 @@ def main() -> None:
     if os.environ.get("ALL_PROXY") and (url := around(args, proxy)):
         where = urlsplit(url)
         sys.exit(
-            f"dl-ui: FFmpeg would fetch {where.scheme}://{where.hostname or '…'} around "
-            "the proxy profile, so it doesn't"
+            f"dl-ui: FFmpeg would fetch {where.scheme}://{where.hostname or '…'} bypassing "
+            "the proxy profile; blocked"
         )
     here = os.path.dirname(os.path.abspath(sys.argv[0]))
     path = os.environ.get("PATH", "").split(os.pathsep)

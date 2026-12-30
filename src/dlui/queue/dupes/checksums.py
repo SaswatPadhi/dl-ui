@@ -155,7 +155,7 @@ class Checksums:
         else:
             work = asyncio.to_thread(sums.partial, root, path, about[0])
         made = await self.copies.fingerprints.hashing(
-            FOLDER, f"{path.rpartition('/')[2]} · checksum", work
+            FOLDER, f"{path.rpartition('/')[2]} · Checksum", work
         )
         if self.copies.folder.files.get(path) != about:  # (changed meanwhile)
             return
@@ -170,7 +170,7 @@ class Checksums:
         try:
             await asyncio.to_thread(sums.keep, kept, root, part, full)
         except OSError as exc:  # (a full disk, say)
-            log.debug("couldn't keep the checksum of %s: %s", path, exc)
+            log.debug("Could not save the checksum of %s: %s", path, exc)
             self._unsummable.add(path)
             self.recount()
             return

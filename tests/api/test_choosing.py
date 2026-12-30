@@ -268,9 +268,9 @@ def test_a_paused_jobs_files_asked_for_now_at_once(client, settings):
     ]
     # Downloaded already: none left to ask for (one alone: as it says)
     res = client.post(f"{jobs}/now", json={"items": [1, 2]})
-    assert res.status_code == 409 and "downloaded already" in res.json()["detail"]
+    assert res.status_code == 409 and "already downloaded" in res.json()["detail"]
     assert client.post(f"{jobs}/now", json={"items": [1]}).json()["detail"] == (
-        "That file is downloaded already"
+        "That file is already downloaded"
     )
     # Those that are left of a folder's: e alone
     client.post(f"{jobs}/now", json={"items": [3, 4]})

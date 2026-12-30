@@ -87,13 +87,13 @@ def test_hashing_shows_among_the_running_tasks(settings, registry, file_server, 
         for n in range(2):
             assert client.get(f"/api/jobs/{job}/items/0/preview/{n}").status_code == 200
         assert client.get("/api/clips/0/x/v.mp4").status_code == 200
-        mine, folder, clip = ("direct", job), (":server", "downloads"), "v.mp4 · clip 1"
+        mine, folder, clip = ("direct", job), (":server", "downloads"), "v.mp4 · Clip 1"
         name = client.get(f"/api/jobs/{job}/items").json()[0]["name"]
         wait_until(lambda: len(making_now()[0]) == 1)
         [made] = making_now()[0]
         assert made in {"0.jpg", "1.jpg", "2.jpg"}  # (then the others, and then the video)
         assert making_now()[1] == 3
-        clips = [f"{name} · clip {n}" for n in (1, 2)]
+        clips = [f"{name} · Clip {n}" for n in (1, 2)]
         assert hashing() == {mine: (clips, 0), folder: ([clip], 0)}
         assert list(hashing()) == [folder, mine]  # (dl-ui's own first)
 
@@ -285,7 +285,7 @@ def test_the_download_folders_files_of_the_same_bytes_are_exact_copies(
         ]
         name = held[0].rpartition("/")[2]
         assert ([t["what"] for t in folder_shown["tasks"]], folder_shown["waiting"]) == (
-            [f"{name} · checksum"],
+            [f"{name} · Checksum"],
             2,
         )
         gates[-1].set()

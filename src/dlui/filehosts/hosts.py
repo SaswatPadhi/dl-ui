@@ -140,7 +140,7 @@ class Hosts:
         made, wrong = _read(files)
         for id_, why in wrong.items():
             if wrong != self.wrong:
-                log.warning("%s isn't a recipe: %s", files[id_][0], why)
+                log.warning("Invalid recipe %s: %s", files[id_][0], why)
         self._all, self.wrong, self.plugins, self._files = made, wrong, sorted(files), files
 
     def of(self, url: str) -> Host | None:

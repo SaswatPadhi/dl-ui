@@ -54,7 +54,7 @@ class Browser:
         self.folder = folder
         self.changed = changed  # told as it comes, or goes
         self.hello: dict[str, Any] | None = None  # what it said first; None: it isn't there
-        self.off: str | None = "dl-ui hasn't started"  # why there can't be one; None: there can
+        self.off: str | None = "dl-ui has not started"  # why there can't be one; None: there can
         self.sessions: dict[str, Session] = {}
         self._server: asyncio.Server | None = None
         self._writer: asyncio.StreamWriter | None = None
@@ -75,9 +75,9 @@ class Browser:
         if platform.machine() not in _MACHINES:
             return "dl-ui's browser needs an Intel or AMD processor"
         if not self.folder.is_dir():
-            return "dl-ui's browser isn't set up"
+            return "dl-ui's browser is not set up"
         if not os.access(self.folder, os.W_OK):
-            return f"dl-ui can't write to {self.folder}, which it shares with its browser"
+            return f"dl-ui cannot write to {self.folder}, which it shares with its browser"
         for left in self.folder.glob("*.sock"):
             with contextlib.suppress(OSError):
                 left.unlink()
@@ -100,7 +100,7 @@ class Browser:
         if self.off:
             return self.off
         if self.hello is None:
-            return "dl-ui's browser isn't running"
+            return "dl-ui's browser is not running"
         if self.hello["protocol"] not in PROTOCOLS:
             old, new = "dl-ui's browser", "dl-ui"
             if self.hello["protocol"] > PROTOCOLS[-1]:
@@ -146,7 +146,7 @@ class Browser:
         hello = _hello(json.loads(line))
         self.hello, self._writer = hello, writer
         log.info(
-            "dl-ui's browser is there: Firefox %s, room for %d at once%s",
+            "dl-ui's browser connected: Firefox %s, capacity %d%s",
             *(hello["firefox"], hello["room"], f" ({why})" if (why := self.problem) else ""),
         )
         self.changed()
@@ -159,7 +159,7 @@ class Browser:
             self.hello = self._writer = None
             for session in self.sessions.values():
                 session.heard({"say": "ended", "how": "lost"})
-            log.info("dl-ui's browser went away")
+            log.info("dl-ui's browser disconnected")
             self.changed()
 
     def say(self, **message: Any) -> bool:
@@ -302,7 +302,7 @@ class Session:
 
 def _hello(said: Any) -> dict[str, Any]:
     if not isinstance(said, dict) or said.get("say") != "hello":
-        raise ValueError("it didn't say hello")
+        raise ValueError("the browser did not send a hello message")
     curl = said.get("curl") if isinstance(said.get("curl"), dict) else {}
     room = said.get("room")
     return {

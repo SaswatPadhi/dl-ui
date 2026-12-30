@@ -145,7 +145,7 @@ function updateProfile(el, group) {
   draw(el.querySelector(".task-name"), chipOf(group.profile));
   const all = group.part ? "all shown" : "all"; // (what's hidden goes on)
   el.classList.toggle("part", group.part);
-  label(el, group.profile === SERVER ? `Stop ${all} of the server's` : `Stop ${all} via “${profile(group.profile).name}”`);
+  label(el, group.profile === SERVER ? `Stop ${all} server tasks` : `Stop ${all} via “${profile(group.profile).name}”`);
   const groups = group.hosts.flatMap((host) => host.groups);
   stoppable(el, groups);
   draw(el.querySelector(".task-meta"), line({ jobs: group.hosts.reduce((n, host) => n + host.jobs, 0), ...counts(groups) }));
@@ -168,7 +168,7 @@ function makeHost(host) {
 function updateHost(el, host) {
   const all = host.part ? "all shown" : "all";
   el.classList.toggle("part", host.part);
-  label(el, host.own ? `Stop ${all} of “${OWN[host.own]}”` : `Stop ${all} from “${host.site}”`);
+  label(el, host.own ? `Stop ${all} “${OWN[host.own]}” tasks` : `Stop ${all} tasks for “${host.site}”`);
   const tools = el.querySelector(":scope > details > summary > .task-tools");
   if (tools) draw(tools, host.tools.map((tool) => toolBadge(tool, true, cut)).join(""));
   stoppable(el, host.groups);
@@ -194,7 +194,7 @@ function updateGroup(el, group) {
 }
 
 /** How far a task is, at the end of what it's on: never cut short. */
-const FAR = / · (\d+%|clip \d+)$/;
+const FAR = / · (\d+%|Clip \d+)$/;
 
 function makeTask(kind, task) {
   const part = (cls) => `<span class="${cls}">${cut("")}<span class="task-far"></span></span>`;

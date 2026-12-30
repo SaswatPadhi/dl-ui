@@ -138,7 +138,7 @@ class Writing:
         job_id = self.run.job.id
         with contextlib.suppress(OSError):
             await asyncio.to_thread(self.commands.log_line, job_id, f"{why}: no longer chosen")
-        log.info("job %s: %s", job_id, why)
+        log.info("Job %s: %s", job_id, why)
         if None in idxs:
             with contextlib.suppress(JobError):
                 await self.manager.cancel(job_id)
@@ -155,5 +155,7 @@ class Writing:
         deadline = time.monotonic() + STOP_WAIT
         while self.run.tool_running and self.run.runs == ran:
             if time.monotonic() > deadline:
-                raise UserError("Its download didn't stop writing it: try again in a moment", 409)
+                raise UserError(
+                    "The download is still writing this file: try again in a moment", 409
+                )
             await asyncio.sleep(0.05)

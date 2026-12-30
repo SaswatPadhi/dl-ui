@@ -168,7 +168,7 @@ class Folder:
             try:
                 await self._walk()
             except Exception:  # (a bug: logged; walked again, later)
-                log.exception("couldn't compare the download folder's files")
+                log.exception("Failed to compare the files in Downloads")
             self.walked = True  # (or it isn't there)
             with contextlib.suppress(TimeoutError):
                 await asyncio.wait_for(self._walk_soon.wait(), WALK_EVERY)
@@ -217,7 +217,7 @@ class Folder:
             try:
                 await self._sweep()
             except OSError as exc:  # (the trash couldn't be read, say: what's in it is kept)
-                log.warning("couldn't delete what's kept of files no longer there: %s", exc)
+                log.warning("Could not delete stored data for files that no longer exist: %s", exc)
 
     async def _drop(self, stale: Mapping[str, tuple[int, str]]) -> None:
         """What's kept of these files (by path: their size and time, as they were) deleted, but
@@ -378,11 +378,11 @@ class Folder:
             for n in range(await self.peeks.clips(path)):
                 await self.manager.pictures.unviewed()
                 cut = self.peeks.clip(path, n, shown=False)
-                if not await doing(f"{what} · clip {n + 1}", cut, kind=CLIPS):
+                if not await doing(f"{what} · Clip {n + 1}", cut, kind=CLIPS):
                     self._unmakeable.add(name)
                     return
         except OSError as exc:  # (no CPU to spare for it in time, say: as it's walked again)
-            log.debug("couldn't make the picture or clips of %s: %s", path, exc)
+            log.debug("Could not make the thumbnail or clips of %s: %s", path, exc)
             self._unmade_yet[path] = name, lacks
         finally:
             self.making.discard(name)

@@ -64,11 +64,11 @@ async def _key(svc: Services, ref: Ref) -> str:
     if ref.path is not None:
         parts = PurePosixPath(ref.path).parts
         if not parts or any(part in ("..", "/") for part in parts):
-            raise HTTPException(404, "No such file")
+            raise HTTPException(404, "File not found")
         return "p:" + "/".join(parts)
     item = await svc.manager.store.get_item(ref.job, ref.idx)
     if item is None:
-        raise HTTPException(404, "No such file")
+        raise HTTPException(404, "File not found")
     return key_of(ref.job, item)
 
 
@@ -186,11 +186,11 @@ async def get_dupes(
     key = await _key(svc, ref)
     copies = svc.manager.copies
     if (own := copies.index.prints.get(key)) is None:
-        raise HTTPException(404, "Not a picture or a video compared")
+        raise HTTPException(404, "Not a compared image or video")
     entries = _Entries(svc)
     file = await (entries.of_path(key[2:]) if ref.path is not None else entries.of_job(job, idx))
     if file is None:
-        raise HTTPException(404, "No such file")
+        raise HTTPException(404, "File not found")
     alike = copies.copies_of(key)
     whose = {k: copies.jobs_of(k) for k in (key, *alike)}
     tools = await svc.manager.store.tools_of({job for jobs in whose.values() for job in jobs})
@@ -288,7 +288,7 @@ async def keep_ready(svc: Services) -> None:
             try:
                 await asyncio.shield(_again(svc))
             except Exception:  # (a bug: logged, and tried again)
-                log.exception("couldn't list the duplicates")
+                log.exception("Failed to list duplicates")
 
 
 def _again(svc: Services) -> asyncio.Task[_Sets]:
@@ -353,7 +353,7 @@ async def _where(svc: Services, ref: Ref) -> tuple[str | None, str | None, int |
         return "/".join(PurePosixPath(ref.path).parts), None, None, PurePosixPath(ref.path).name
     item = await svc.manager.store.get_item(ref.job, ref.idx)
     if item is None:
-        raise UserError("This file isn't there anymore", 404)
+        raise UserError("This file no longer exists", 404)
     name = Path(item.name).name
     return (item.path if item.done and item.path else None), ref.job, ref.idx, name
 
@@ -430,15 +430,15 @@ async def trash_extras(body: SetsIn, svc: Svc) -> dict[str, Any]:
         for ref in one.copies:
             name = ref.path or f"{ref.job}:{ref.idx}"
             if (found := await _there(svc, ref)) is None:
-                failed[name] = "This file isn't there anymore"
+                failed[name] = "This file no longer exists"
                 continue
             key, here = found
             if key in stay:
                 continue
             if stays is None:
-                failed[name] = "The item that stays isn't there anymore"
+                failed[name] = "The item to keep no longer exists"
             elif here and not stays[1]:
-                failed[name] = "The item that stays isn't downloaded yet"
+                failed[name] = "The item to keep is not downloaded yet"
             else:
                 going[key] = ref
     answer = await _gone(svc, going.values())

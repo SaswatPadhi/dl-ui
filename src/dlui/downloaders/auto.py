@@ -70,7 +70,7 @@ def domain(text: str) -> str:
     except UnicodeError:
         found = ""
     if not _DOMAIN.fullmatch(found):
-        raise ValueError(f"Not a site's domain: {text.strip()!r}")
+        raise ValueError(f"Not a domain: {text.strip()!r}")
     return found
 
 
@@ -99,11 +99,13 @@ class Preference:
         default. ValueError for a tool, or a site, that isn't one."""
         order = tuple(dict.fromkeys(TOOLS if priority is None else priority))
         if wrong := [tool for tool in order if tool not in TOOLS]:
-            raise ValueError(f"Auto has an order of {', '.join(TOOLS)}, not {wrong[0]!r}")
+            raise ValueError(f"Priority must list only {', '.join(TOOLS)}, not {wrong[0]!r}")
         if len(sites := exceptions or {}) > MAX_EXCEPTIONS:
-            raise ValueError(f"At most {MAX_EXCEPTIONS} sites")
+            raise ValueError(f"At most {MAX_EXCEPTIONS} exceptions")
         if wrong := [tool for tool in sites.values() if tool not in ANY]:
-            raise ValueError(f"A site can have one of {', '.join(ANY)}, not {wrong[0]!r}")
+            raise ValueError(
+                f"An exception's tool must be one of {', '.join(ANY)}, not {wrong[0]!r}"
+            )
         rest = (tool for tool in TOOLS if tool not in order)
         return cls((*order, *rest), {domain(site): tool for site, tool in sites.items()})
 
@@ -113,7 +115,7 @@ class Preference:
         try:
             return cls.made(json.loads(priority or "null"), json.loads(exceptions or "null"))
         except (ValueError, TypeError, AttributeError):
-            log.warning("Auto's preference in the settings isn't one: the default instead")
+            log.warning("Invalid Auto settings: using the defaults")
             return cls()
 
     def kept(self) -> dict[str, str]:

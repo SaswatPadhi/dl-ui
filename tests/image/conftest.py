@@ -160,7 +160,7 @@ class DlUi:
         log = docker("logs", NAME)[self._read :]
         self._read += len(log)
         found = [f"a packet to {to}:{port} ({kind})" for kind, to, port in sorted(stray)]
-        found += [line for line in log.splitlines() if "killswitch" in line]
+        found += [line for line in log.splitlines() if "killswitch" in line.lower()]
         found += [f"in its log: {secret}" for secret in {*UNSAID.findall(log)}]
         return found + self.world.told()
 

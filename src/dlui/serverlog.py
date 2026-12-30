@@ -11,7 +11,7 @@ from datetime import UTC, datetime
 from typing import Any
 
 SIZE = 5000  # lines kept
-_JOB = re.compile(r"\bjob ([0-9a-f]{8,16})\b")  # a job named in a line, by its id
+_JOB = re.compile(r"\b[Jj]ob ([0-9a-f]{8,16})\b")  # a job named in a line, by its id
 
 
 class ServerLog(logging.Handler):

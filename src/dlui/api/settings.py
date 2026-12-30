@@ -123,7 +123,7 @@ async def update_settings(body: SettingsIn, svc: Svc) -> dict[str, Any]:
         every = body.retries.every if "every" in given else every
         if "every" in given and every not in runs.RETRY_WAITS:
             waits = ", ".join(map(str, runs.RETRY_WAITS))
-            raise HTTPException(422, f"Retries are one of {waits} s apart")
+            raise HTTPException(422, f"Retry interval must be one of {waits} s")
         retries = (most, every)
     if body.duplicates is not None:
         changes = body.duplicates.model_dump(exclude_unset=True, exclude={"reset"})

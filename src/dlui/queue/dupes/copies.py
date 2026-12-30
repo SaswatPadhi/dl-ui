@@ -146,7 +146,7 @@ class Copies:
             try:
                 await asyncio.wait_for(self._keep(), STOPPING)
             except Exception as exc:  # (compared again, then, as dl-ui starts)
-                log.warning("couldn't keep the files compared: %s", exc or "no time left")
+                log.warning("Could not save the comparison results: %s", exc or "timed out")
 
     def _comparing(self) -> contextlib.AbstractContextManager[Task]:
         """All files compared: among the running tasks, if that takes long."""
@@ -254,7 +254,7 @@ class Copies:
             try:
                 await self._keep()
             except Exception:  # (a full disk, say)
-                log.exception("couldn't keep the files compared")
+                log.exception("Could not save the comparison results")
 
     async def _keep(self) -> None:
         """Keep the files changed since they were kept, a part at a time: till all are, what's kept
@@ -400,7 +400,7 @@ class Copies:
         try:
             await self._gather(job_id)
         except Exception:  # (gone meanwhile, say: removed)
-            log.debug("couldn't gather job %s's files to compare", job_id, exc_info=True)
+            log.debug("Failed to collect the files of job %s for comparison", job_id, exc_info=True)
 
     # --- gathering -----------------------------------------------------------------------------
 

@@ -148,9 +148,9 @@ class Lookup:
             self.tasks.waiting[job_id, SIZES] = lambda: len(self._parts)
             if self._parts or self.feed:
                 if self.feed:
-                    log.info("job %s: looking up the sizes of its files as they're found", job_id)
+                    log.info("Job %s: looking up file sizes as files are found", job_id)
                 else:
-                    log.info("job %s: looking up the sizes of %d files", job_id, len(self._items))
+                    log.info("Job %s: looking up the sizes of %d files", job_id, len(self._items))
                 at_once = self.downloader.details_at_once or turns.at_once(job.proxy_id)
                 workers = [
                     asyncio.create_task(self._turns(job, ctx))
@@ -162,7 +162,7 @@ class Lookup:
                     for worker in workers:
                         worker.cancel()
                 log.info(
-                    "job %s: sizes of %d of %d files found in %.0f s",
+                    "Job %s: sizes of %d of %d files found in %.0f s",
                     job_id,
                     self._sized,
                     len(self._items),
@@ -173,7 +173,7 @@ class Lookup:
         except JobError:
             return  # the job is gone, or its proxy: try again when it's paused again
         except Exception:
-            log.exception("looking up sizes for job %s failed", job_id)
+            log.exception("Failed to look up sizes for job %s", job_id)
         finally:
             done_by(self.listings.looking_up, job_id, self)
         with contextlib.suppress(JobError):
@@ -278,16 +278,16 @@ class Lookup:
             )
             if stop.is_set():  # it stopped answering: the rest of them too, later
                 again += [item for item in files if item.idx not in answered]
-                why = f"no answer for {streak} files in a row: the rest later"
+                why = f"No response for {streak} files in a row: the rest later"
             else:
                 why = ""
             got = len(files) - len(again)
-            later = f", {len(again):,} to ask again later" if again else ""
+            later = f", {len(again):,} to retry later" if again else ""
             logged.append(f"[dl-ui] sizes found: {got:,} of {len(files):,}{later}")
             if why:
-                logged.append(f"=== ended · {now()} · {why}")
+                logged.append(f"=== Ended · {now()} · {why}")
             else:
-                logged.append(f"=== exit code {code} · {now()}")
+                logged.append(f"=== Exit code {code} · {now()}")
         return again
 
     def _answered(self, part: _Part, unanswered: list[Item]) -> None:
@@ -302,7 +302,7 @@ class Lookup:
             return
         if part.asked + 1 >= LOOKUP_TRIES:
             log.warning(
-                "job %s: no answer about %d files, asked %d times: left without sizes",
+                "Job %s: no response for %d files after %d attempts: sizes left unknown",
                 self.job_id,
                 len(unanswered),
                 LOOKUP_TRIES,
@@ -311,14 +311,12 @@ class Lookup:
         later = max(self._calm, time.monotonic() + LOOKUP_PAUSE[0])
         self._parts.append(_Part(part.span, unanswered, part.asked + 1, later))
         log.info(
-            "job %s: no answer about %d of %d files: asking again in %.0f s%s",
+            "Job %s: no response for %d of %d files: retrying in %.0f s%s",
             self.job_id,
             len(unanswered),
             len(part.files),
             later - time.monotonic(),
-            f" (its lookup pauses for {self._pause:.0f} s)"
-            if self._calm > time.monotonic()
-            else "",
+            f" (lookups paused for {self._pause:.0f} s)" if self._calm > time.monotonic() else "",
         )
 
     async def _save(self, **extra: Any) -> None:

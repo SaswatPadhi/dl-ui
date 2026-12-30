@@ -227,7 +227,7 @@ async def get_preview(
     another, they preview the video. A short video has one; 404 for none. Clients add
     ``?v=<preview>``: it changes with the file, and with Settings' clips."""
     if n >= (count := len(previews.chosen.clip_places)):
-        raise HTTPException(422, f"A video has {count} clips")
+        raise HTTPException(422, f"Clip number out of range: a video has {count} clips")
     return await kept(await svc.manager.pictures.preview(job_id, idx, n), svc, "video/mp4")
 
 
@@ -253,7 +253,7 @@ async def get_file(
     try:  # (in the downloads alone, whatever a link on its way points to by now)
         fd, info, _ = await asyncio.to_thread(safefs.served, path, svc.settings.download_dir)
     except FileNotFoundError:
-        raise HTTPException(404, "This file isn't there anymore") from None
+        raise HTTPException(404, "This file no longer exists") from None
     return await shown(fd, info, name, cache, request, size, coming)
 
 

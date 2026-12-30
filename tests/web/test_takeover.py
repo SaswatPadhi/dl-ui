@@ -35,7 +35,7 @@ class Stuck:
 
     def script(self, visit: Visit) -> None:
         page = {"address": visit.order["link"], "title": "a.rar", "status": 200}
-        why = "free: something is in its way"
+        why = "free: another element covers it"
         visit.say("stuck", why=why, page=page, picture=PICTURE, html="<p>")
         if self.fields:
             visit.say("fields", boxes=self.fields)

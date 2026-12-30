@@ -197,7 +197,7 @@ async def stop_tasks(body: TasksStop, svc: Svc) -> list[dict[str, Any]]:
     elif body.profile:
         await svc.manager.tasks.stop_profile(body.profile, body.kind, body.site)
     else:
-        raise HTTPException(422, "Say what to stop: a job, or a proxy profile")
+        raise HTTPException(422, "Specify a job or a proxy profile to stop")
     return await svc.manager.tasks.shown()
 
 

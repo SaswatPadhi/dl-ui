@@ -128,9 +128,9 @@ class Watcher:
             asyncio.get_running_loop().add_reader(self._fd, self._readable)
         except OSError as exc:
             self._fd = None
-            self._blind(f"inotify isn't there here ({exc.strerror})")
+            self._blind(f"inotify is unavailable ({exc.strerror})")
         if kind := await asyncio.to_thread(_remote, self.root):
-            self._blind(f"the downloads are on {kind}, which another machine may change")
+            self._blind(f"Downloads is on {kind}, which other machines may change")
         self._everything = True  # (what changed while dl-ui was stopped)
         self._wake.set()
         self._task = asyncio.create_task(self._work())
@@ -156,7 +156,7 @@ class Watcher:
     def _blind(self, why: str) -> None:
         """Some changes go unseen: all of the files looked at every SWEEP s from now on."""
         if self._sweeper is None:
-            log.info("the downloads' files are checked every %d s: %s", SWEEP, why)
+            log.info("Checking Downloads for changes every %d s: %s", SWEEP, why)
             self.blind = why
             self._sweeper = asyncio.create_task(self._sweep())
 
@@ -179,7 +179,7 @@ class Watcher:
                 try:
                     jobs = {job.id for job in await self.manager.list_jobs()}
                 except Exception:
-                    log.exception("couldn't list the jobs to check their files")
+                    log.exception("Failed to list jobs for checking their files")
                     jobs = set()
                 self._due |= jobs | (self._of.keys() - jobs)  # (those gone: forgotten)
                 self._watch(list(self._uses))  # (those that weren't there: back now?)
@@ -198,7 +198,7 @@ class Watcher:
                 try:
                     paths = await self.manager.files.reconcile(job_id, check=check)
                 except Exception:
-                    log.exception("couldn't check job %s's files", job_id)
+                    log.exception("Failed to check the files of job %s", job_id)
                     continue
                 self._set(job_id, paths or set())
                 if paths is None:
@@ -259,7 +259,7 @@ class Watcher:
             except OSError as exc:
                 if exc.errno == errno.ENOSPC:
                     self._full = True
-                    self._blind("inotify's watches ran out (fs.inotify.max_user_watches)")
+                    self._blind("out of inotify watches (fs.inotify.max_user_watches)")
                     return
                 continue  # (not there now)
             self._wd_of[folder] = wd
@@ -289,7 +289,7 @@ class Watcher:
             except BlockingIOError:
                 return
             except OSError:
-                log.exception("couldn't read what changed in the downloads")
+                log.exception("Failed to read changes in Downloads")
                 return
             at = 0
             while at + _EVENT.size <= len(data):
@@ -310,15 +310,15 @@ class Watcher:
             if self._wd_of.get(folder) == wd:
                 del self._wd_of[folder]
             if not folder and folder in self._uses:  # (the downloads' own: watched again, once
-                self._blind("the downloads went away")  # they're back)
+                self._blind("the Downloads folder disappeared")  # they're back)
             return
         if mask & (IN_DELETE_SELF | IN_MOVE_SELF | IN_UNMOUNT):
             if mask & IN_MOVE_SELF:  # (its watches went with it: no longer this folder's)
                 self._unwatch_in(folder)
             if mask & IN_UNMOUNT:
-                self._blind("a drive in the downloads was unmounted")
+                self._blind("a drive inside Downloads was unmounted")
             elif not folder:  # (the downloads' own: watched again once they're back)
-                self._blind("the downloads went away")
+                self._blind("the Downloads folder disappeared")
             self._check_in(folder)
             return
         path = f"{folder}/{name}" if folder else name

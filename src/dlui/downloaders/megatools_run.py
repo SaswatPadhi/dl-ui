@@ -86,8 +86,8 @@ _FILE_THERE = re.compile(r"^File already exists: (/.*)$")  # (a file of a collec
 # A megatools without dl-ui's change to it, given a collection's file
 _UNKNOWN = re.compile(r"^ERROR: Skipping invalid Mega download link: ")
 NO_COLLECTIONS = (
-    "ERROR: This megatools can't download MEGA's collections: build it with dl-ui's changes to "
-    "it (scripts/megatools/build.sh)"
+    "ERROR: This megatools cannot download MEGA collections: build it with dl-ui's patches "
+    "(scripts/megatools/build.sh)"
 )
 _PROGRESS = re.compile(r": \d{1,3}\.\d\d% - ")  # "<name>: 12.34% - ..."
 # It tries a part of a file again by itself, sooner or later (for hours, over the quota)
@@ -97,7 +97,7 @@ AGAIN = re.compile(r"^WARNING: chunk download failed \((?P<why>.*)\), re-trying 
 # API's answer (EOVERQUOTA); or, without that change, its warning as it tries again (AGAIN)
 OVER = re.compile(r"\bover quota\b|\bEOVERQUOTA\b", re.I)
 _WAIT = re.compile(r"\bwait (\d+) s\b")
-OVER_QUOTA = "Over MEGA's transfer quota"
+OVER_QUOTA = "MEGA transfer quota exceeded"
 ATTEMPTS = 3  # reads of a folder that changes as it's read
 
 

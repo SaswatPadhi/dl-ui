@@ -49,8 +49,8 @@ def test_waiting_jobs_find_their_titles(settings, registry):
             time.sleep(0.05)
         assert job["title"] == "My channel"
         logged = c.get(f"/api/jobs/{titled['id']}/log").text
-        assert "=== finding the title" in logged and "\nMy channel\n" in logged  # (whole)
-        assert "\n[dl-ui] title: My channel\n=== exit code 0 · " in logged
+        assert "=== Finding the title" in logged and "\nMy channel\n" in logged  # (whole)
+        assert "\n[dl-ui] title: My channel\n=== Exit code 0 · " in logged
         for _ in range(100):  # then the other one's turn: it fails, and keeps showing its link
             if "Not Found" in c.get(f"/api/jobs/{failing['id']}/log").text:
                 break
@@ -287,14 +287,14 @@ def test_add_paused_choose_files_and_resume(client, settings):
         "looked_up": True,
     }
     log = client.get(f"/api/jobs/{job['id']}/log").text  # what its listing found
-    assert re.search(r"\n\[dl-ui\] 3 files listed\n=== exit code 0 · ", log)
+    assert re.search(r"\n\[dl-ui\] 3 files listed\n=== Exit code 0 · ", log)
     items = client.get(f"/api/jobs/{job['id']}/items").json()
     assert [(i["idx"], i["name"], i["selected"], i["done"]) for i in items] == [
         (0, "a.bin", True, False),
         (1, "b.bin", True, False),
         (2, "c.bin", True, False),
     ]
-    assert "listing files" in client.get(f"/api/jobs/{job['id']}/log").text
+    assert "Listing files" in client.get(f"/api/jobs/{job['id']}/log").text
 
     res = client.put(f"/api/jobs/{job['id']}/items", json={"selected": [0, 2]})
     assert res.json()["listing"]["selected"] == 2
@@ -461,11 +461,11 @@ def test_a_downloads_own_options(client, tmp_path):
     assert client.patch(url, json={"options": listed}).status_code == 200
     wait_until(lambda: "4 files listed again" in client.get(f"{url}/log").text)
     time.sleep(0.5)  # (by now, a tool stopped to run again would have)
-    assert client.get(f"{url}/log").text.count("=== attempt") == 1
+    assert client.get(f"{url}/log").text.count("=== Attempt") == 1
     faster = client.patch(url, json={"options": {**listed, "delay": "0.01"}})
     assert (faster.status_code, faster.json()["options"]["delay"]) == (200, "0.01")
     assert wait_job(client, running["id"])["status"] == "completed"
-    assert client.get(f"{url}/log").text.count("=== attempt") == 2
+    assert client.get(f"{url}/log").text.count("=== Attempt") == 2
 
 
 class _Secretive(Dummy):
@@ -569,16 +569,16 @@ def test_each_run_in_the_log_says_when_it_began_and_ended(client, monkeypatch):
     text = client.get(f"/api/jobs/{job_id}/log").text
     assert not re.search(r"^(time\.sleep|print\(|delay, busy)", text, re.M)  # (one line each)
     for line in text.splitlines():
-        if line.startswith("=== ") and not re.match("=== (exit code|ended) ", line):
+        if line.startswith("=== ") and not re.match("=== (Exit code|Ended) ", line):
             runs.append([line])
         elif line.strip():
             runs[-1].append(line)
-    heads = ["listing files"] + ["looking up sizes"] * 3 + ["attempt 1"]
+    heads = ["Listing files"] + ["Looking up sizes"] * 3 + ["Attempt 1"]
     assert [run[0].split(" · ")[0].removeprefix("=== ") for run in runs] == heads
     at = r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\+00:00"
     for run in runs:
-        assert re.match(rf"=== [a-z1 ]+ · {at}", run[0]) and run[1].startswith("$ ")
-        assert re.fullmatch(rf"=== exit code 0 · {at}", run[-1])
+        assert re.match(rf"=== [A-Za-z1 ]+ · {at}", run[0]) and run[1].startswith("$ ")
+        assert re.fullmatch(rf"=== Exit code 0 · {at}", run[-1])
         assert sum(line.startswith("=== ") for line in run) == 2  # (its own lines alone)
 
 
@@ -732,7 +732,7 @@ def test_a_new_speed_limit_restarts_running_downloads(client, tmp_path):
     client.put("/api/settings", json={"speed_limit": "50M"})
     assert wait_job(client, job["id"])["status"] == "completed"
     log = client.get(f"/api/jobs/{job['id']}/log").text
-    assert (log.count("=== attempt"), log.count("· at most 50MB/s")) == (2, 1)
+    assert (log.count("=== Attempt"), log.count("· At most 50MB/s")) == (2, 1)
 
 
 def test_speed_limits_the_tools_take(settings, registry):

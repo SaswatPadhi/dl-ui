@@ -294,7 +294,7 @@ def test_a_page_that_no_step_is_for_is_sent_back(half, hosts):
     ):
         for one, path in ((run, "new"), (other, "huge")):
             ended = one.next("ended", timeout=90)
-            assert ended["how"] == "failed" and "nothing on this page was a step" in ended["why"]
+            assert ended["how"] == "failed" and "no recipe step matched this page" in ended["why"]
             page = {"address": f"https://media.test/{path}", "title": "part1.rar", "status": 200}
             assert ended["page"] == page
             assert "<p>We have a new design</p>" in ended["html"]
@@ -343,7 +343,7 @@ def test_a_run_its_recipe_gets_stuck_in_is_held_and_taken_over_to_its_file(half,
         desktop = run.next("opened")["desktop"]
         places = found(hosts, "at")
         stuck = run.next("stuck", timeout=60)
-        assert stuck["why"] == "free: something is in its way"
+        assert stuck["why"] == "free: another element covers it"
         page = {"address": "https://media.test/held", "title": "part1.rar", "status": 200}
         assert stuck["page"] == page and "Accept all" in stuck["html"]
         assert Image.open(io.BytesIO(base64.b64decode(stuck["picture"]))).size[0] >= 1366
@@ -464,10 +464,10 @@ def test_what_goes_wrong_is_said(half, hosts):
     """A host that can't be reached; a recipe that isn't one; what isn't a link; a browser that
     ends by itself."""
     with half.run("https://nowhere.test/a", SCRIPTED, hosts.port) as run:
-        assert "can't be reached" in run.next("ended")["why"]
+        assert "cannot be reached" in run.next("ended")["why"]
     broken = {**SCRIPTED, "file": ["("]}
     with half.run("https://media.test/new", broken, hosts.port) as run:
-        assert "a pattern that isn't one" in run.next("ended")["why"]
+        assert "an invalid pattern" in run.next("ended")["why"]
     with half.run("https://media.test/new", {"steps": []}, hosts.port) as run:
         assert "pages" in run.next("ended")["why"]
     with half.run("file:///etc/passwd", SCRIPTED, hosts.port) as run:
@@ -479,7 +479,7 @@ def test_what_goes_wrong_is_said(half, hosts):
             "for f in p.Path('/proc').glob('[0-9]*/comm'):\n"
             "    if f.read_text() == 'Xvfb\\n': os.kill(int(f.parts[2]), 9)"
         )
-        assert "ended by itself" in run.next("ended", timeout=20)["why"]
+        assert "exited unexpectedly" in run.next("ended", timeout=20)["why"]
 
 
 def test_dl_ui_goes_away_and_comes_back(half, hosts):

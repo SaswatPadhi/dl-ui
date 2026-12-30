@@ -85,8 +85,8 @@ _REFUSED = re.compile(r"returned error: (\d{3})")  # curl's, with --fail
 _TIME_LEFT = "x-mega-time-left: "
 _SAYS_TIME_LEFT = ["-w", f"%{{stderr}}\n{_TIME_LEFT}%header{{x-mega-time-left}}\n"]
 _LEFT = re.compile(rf"^{_TIME_LEFT}(\d*)\s*$", re.M)
-_WHOLE = "the video's server sends all of it, not a part: FFmpeg couldn't seek in it"
-_NO_REST = "the video's FTP server sends no part of it (REST): FFmpeg couldn't seek in it"
+_WHOLE = "the video server does not support partial requests, so FFmpeg cannot seek"
+_NO_REST = "the video's FTP server does not support REST, so FFmpeg cannot seek"
 # A video whose clips are given up on, for good (its tool finds no video in it, or its server
 # sends all of it): ``<preview_id>.noclips``, kept with them. An older dl-ui's (``.none``) is
 # asked again, as it may have been for a failure for now.
@@ -159,22 +159,22 @@ class Choice:
     def __post_init__(self) -> None:
         """Raises ValueError if it isn't one Settings offers."""
         if not 0 <= self.prefetch <= 500:
-            raise ValueError("Prefetch 0 to 500 files of each order")
+            raise ValueError("Prefetch must be 0 to 500 files per sort order")
         if not (1 <= self.pictures_at_once <= 16 and 1 <= self.clips_at_once <= 8):
-            raise ValueError("1 to 16 pictures, and 1 to 8 clips, at once")
+            raise ValueError("Load at once: 1 to 16 images and 1 to 8 videos")
         if not 1 <= self.clip_seconds <= 10:
-            raise ValueError("Clips of 1 to 10 seconds")
+            raise ValueError("Clip length must be 1 to 10 seconds")
         places = self.clip_places
         if not 1 <= len(places) <= MOST_CLIPS:
-            raise ValueError(f"1 to {MOST_CLIPS} clips")
+            raise ValueError(f"Number of clips must be 1 to {MOST_CLIPS}")
         if not all(math.isfinite(at) and 0 <= at < 1 for at in places):
-            raise ValueError("Clips' places are fractions of a video: from 0 to under 1")
+            raise ValueError("Clip positions must be from 0 to under 1")
         if list(places) != sorted(set(places)):
-            raise ValueError("Clips' places go in order, each once")
+            raise ValueError("Clip positions must be in ascending order, without repeats")
         if not (math.isfinite(self.sleep) and 0 <= self.sleep <= 10):
-            raise ValueError("Sleep 0 to 10 seconds between requests")
+            raise ValueError("Request delay must be 0 to 10 seconds")
         if not 1 <= self.ends_most <= 50:
-            raise ValueError("Files' ends of 1 to 50 MB")
+            raise ValueError("File ends must be 1 to 50 MB")
 
     @property
     def clips_ahead(self) -> bool:
@@ -191,10 +191,10 @@ class Choice:
         count = changes.pop("clip_count", None)
         if count is not None and "clip_places" not in changes:
             if not 1 <= count <= MOST_CLIPS:
-                raise ValueError(f"1 to {MOST_CLIPS} clips")
+                raise ValueError(f"Number of clips must be 1 to {MOST_CLIPS}")
             changes["clip_places"] = spread(count)
         elif count is not None and count != len(changes["clip_places"]):
-            raise ValueError("As many clips as places for them")
+            raise ValueError("The number of clips must match the number of positions")
         if "clip_places" in changes:  # (to the tenth of a percent)
             changes["clip_places"] = tuple(round(float(at), 3) for at in changes["clip_places"])
         return replace(self, **changes)
@@ -215,7 +215,7 @@ class Choice:
             try:
                 choice = choice.changed({name: value})
             except (TypeError, ValueError):  # (an older dl-ui's, or not one)
-                log.warning("Settings' previews: %s isn't %r, as saved", name, value)
+                log.warning("Previews settings: invalid saved value %r for %s", value, name)
         return choice
 
 
@@ -574,7 +574,7 @@ async def fetch_part(
         at = max(0, total - part.last) if part.start is None and part.last else part.start or 0
         end = (part.stop or total) - 1
         if not 0 <= at <= end < total or end - at + 1 > most:
-            raise OSError(f"MEGA's file has no such part, of at most {most} bytes")
+            raise OSError(f"the MEGA file has no such part (max. {most} bytes)")
         plain = _Decrypted(media.ctr, at)
         url = f"{media.url}/{plain.first}-{end}"
         proc = await _curl(media, ctx, *wait, *_SAYS_TIME_LEFT, url=url)
@@ -583,7 +583,7 @@ async def fetch_part(
             raise _why(proc.returncode, err)
         data = plain(data)
         if len(data) != end - at + 1:
-            raise OSError("MEGA sent the file's part cut short")
+            raise OSError("MEGA sent an incomplete part of the file")
         return data, at, total
     if part.start is None:
         wanted = f"-{part.last}"
@@ -598,16 +598,18 @@ async def fetch_part(
     lines = [line for line in err.decode("latin-1").splitlines() if line.startswith(said)]
     status, _, told = lines[-1][len(said) :].strip().partition(" ") if lines else ("", "", "")
     if proc.returncode == _TOO_BIG and status == "200":  # (all of it, more than was asked for)
-        raise Unseekable("the file's server sends all of it, not a part")
+        raise Unseekable("the server does not support partial requests")
     if proc.returncode:
         raise _why(proc.returncode, err)
     answer = _PART.fullmatch(told.strip()) if status == "206" else None
     if not answer:  # (all of it: 200)
-        raise Unseekable("the file's server sends all of it, not a part")
+        raise Unseekable("the server does not support partial requests")
     first, last, total = (int(n) for n in answer.groups())
     asked = first == part.start if part.start is not None else last == total - 1
     if not asked or last - first + 1 != len(data) or last >= total:
-        raise OSError(f"the file's server sent bytes {first}-{last}/{total}, not those asked for")
+        raise OSError(
+            f"the server sent bytes {first}-{last}/{total} instead of the requested range"
+        )
     return data, first, total
 
 
@@ -621,7 +623,7 @@ async def _all(proc: asyncio.subprocess.Process, most: int) -> tuple[bytes, byte
         while chunk := await stdout.read(1 << 16):
             data += chunk
             if len(data) > most:
-                raise OSError(f"the file's server sent more than {most} bytes")
+                raise OSError(f"the server sent more than {most} bytes")
         return bytes(data)
 
     try:
@@ -670,7 +672,7 @@ async def _size(media: Media, ctx: RunContext) -> int:
     if media.url.startswith(("ftp://", "ftps://")) and (size := _FTP_SIZE.search(last)):
         return int(size[1])
     if (kind := _TYPE.search(last)) and kind[1].lower().startswith(_PAGES):
-        raise Refused(f"the video's server answered a page ({kind[1]}), not the video", 200)
+        raise Refused(f"the video server returned a page ({kind[1]}) instead of the video", 200)
     raise Unseekable(_WHOLE)
 
 
@@ -687,14 +689,14 @@ def _why(code: int, err: bytes) -> OSError:
         status = int(refused[1])
         if status == 509 and left:  # (MEGA's: said only where it asked how long)
             return OverQuota(
-                f"the video's server answered {status}: over MEGA's transfer quota",
+                f"the video server returned {status}: MEGA transfer quota exceeded",
                 int(left[1]) if left[1] else None,
             )
-        answer = f"the video's server answered {status}"
+        answer = f"the video server returned {status}"
         with contextlib.suppress(ValueError):  # (one of its own: no name)
             answer = f"{answer} {HTTPStatus(status).phrase}"
         return Refused(answer, status)
-    return OSError(f"couldn't fetch the video: {error or f'curl failed ({code})'}")
+    return OSError(f"could not fetch the video: {error or f'curl failed ({code})'}")
 
 
 async def _run(
@@ -755,7 +757,7 @@ async def length(url: str, root: Path) -> float | None:
             return float(out)
         if not err:  # "N/A", and nothing went wrong
             return None
-    raise OSError(f"ffprobe couldn't read the video: {err}")
+    raise OSError(f"FFmpeg could not read the video: {err}")
 
 
 async def dimensions(url: str, root: Path) -> dict[str, int]:
@@ -766,7 +768,7 @@ async def dimensions(url: str, root: Path) -> dict[str, int]:
     args = ["-v", "error", *_only(url), "-select_streams", "v:0", "-show_entries", shown]
     code, out, err = await _run("ffprobe", *args, "-of", "json", url, url=url, root=root)
     if code:
-        raise OSError(f"ffprobe couldn't read the video: {err}")
+        raise OSError(f"FFmpeg could not read the video: {err}")
     with contextlib.suppress(ValueError, TypeError, KeyError, IndexError, AttributeError):
         stream = json.loads(out)["streams"][0]
         width, height = int(stream["width"]), int(stream["height"])
@@ -836,7 +838,7 @@ async def cut(url: str, start: float, path: Path, root: Path) -> bool:
     finally:
         safefs.unlink(part, root)
         safefs.unlink(gray, root)
-    raise OSError(f"FFmpeg couldn't cut a clip from {start}s: {err}")
+    raise OSError(f"FFmpeg could not cut a clip at {start} s: {err}")
 
 
 async def grays(clip: Path, root: Path) -> bool:
@@ -859,7 +861,7 @@ async def grays(clip: Path, root: Path) -> bool:
             return False
     finally:
         safefs.unlink(gray, root)
-    raise OSError(f"FFmpeg couldn't read the frames of {clip.name}: {err}")
+    raise OSError(f"FFmpeg could not read the frames of {clip.name}: {err}")
 
 
 def keep_frames(clip: Path, root: Path, start: float) -> bool:

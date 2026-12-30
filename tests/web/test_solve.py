@@ -575,7 +575,7 @@ def test_closed_elsewhere_or_too_late(solving: Solving) -> None:
     until(page, "() => document.querySelector('#solve-title').textContent === 'b.rar'")
     assert page.locator(".toast").count() == 0
     late.set()
-    page.locator(".toast", has_text="b.rar: its captcha wasn't answered in time").wait_for()
+    page.locator(".toast", has_text="b.rar: the captcha was not answered in time").wait_for()
     until(page, f"() => !({OPEN})()")
 
 

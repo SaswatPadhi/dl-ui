@@ -40,7 +40,7 @@ _FELL_BACK: dict[str, Any] = {"state": "fell back"}
 RELIST_AFTER = 3600.0
 # Why a file that was listed through another profile isn't to be had, where its list through its
 # job's own doesn't have it: the only links to it were given to the other
-UNLISTED = "Not in its list, as this profile gets it"
+UNLISTED = "Not in the listing for this proxy profile"
 
 
 class Listings:
@@ -113,11 +113,11 @@ class Listings:
             try:
                 jobs = [job for job in await self.manager.list_jobs() if self._due(job)]
             except Exception:  # e.g. the database, for now
-                log.exception("looking for jobs to list again failed")
+                log.exception("Failed to find jobs to list again")
                 continue
             jobs.sort(key=lambda job: job.listing.get("listed_at", ""))
             for job in jobs[: REFRESHES - len(self._refreshing)]:
-                log.info("job %s: listing its files again", job.id)
+                log.info("Job %s: listing its files again", job.id)
                 self.again(job, background=True)
 
     def _due(self, job: Job) -> bool:
@@ -155,7 +155,7 @@ class Listings:
         and pictures and clips fetched ahead of time, come after it."""
         job = await self.manager.get_job(job_id)
         if self.manager.one_file(job):
-            raise JobError("Its one file has nothing new to look for", 409)
+            raise JobError("A single-file download has no new files to check for", 409)
         if job.listing and job.listing["state"] == "ready" and job_id not in self._refreshing:
             self.stop(job_id, clips=False)  # (the sizes not found yet: after it)
             self.again(job)
@@ -168,7 +168,7 @@ class Listings:
         with contextlib.suppress(JobError):  # (removed meanwhile)
             job = await self.manager.get_job(job_id)
             if self.links_old(job):
-                log.info("job %s: a file's link was turned down: its files listed again", job_id)
+                log.info("Job %s: a file's link was refused: listing its files again", job_id)
                 self.stop(job_id, clips=False)  # (its sizes not found yet: after it)
                 self.again(job)
 
@@ -367,7 +367,7 @@ class Listings:
         if job_id in self.manager.active:
             return
         if job := await self.store.finish_waiting(job_id):
-            log.info("job %s: its files are all downloaded already: finished", job_id)
+            log.info("Job %s: all files already downloaded: finished", job_id)
             self.manager.publish(job)
 
     def _listed(self, job_id: str, listing: asyncio.Task | None) -> None:
@@ -416,9 +416,9 @@ class Listings:
         except JobError:  # (removed meanwhile)
             return None
         except Exception:  # (listed as before, then)
-            log.exception("job %s: its files couldn't be listed from disk", job_id)
+            log.exception("Job %s: could not list its files from disk", job_id)
             return None
-        log.info("job %s: %d files listed from disk", job_id, len(items))
+        log.info("Job %s: %d files listed from disk", job_id, len(items))
         listing = {"state": "ready", "listed_at": job.finished_at or now(), "looked_up": True}
         if left_out := job.stats.get("left_out"):  # (by its run: its next one lists it first)
             listing |= {"left_out": left_out, "again": True}
@@ -447,7 +447,7 @@ class Listings:
             _, ctx = await self.commands.context(job)
             again = " again" if refresh else ""
             log.info(
-                "job %s: listing its files%s with %s: %s",
+                "Job %s: listing files%s with %s: %s",
                 job_id,
                 again,
                 downloader.name,
@@ -539,7 +539,7 @@ class Listings:
                 await self.manager.set_title(job_id, title)
             took = time.monotonic() - began
             new = f", {len(added)} new," if refresh else ""
-            log.info("job %s: %d files listed%s%s in %.0f s", job_id, len(items), again, new, took)
+            log.info("Job %s: %d files listed%s%s in %.0f s", job_id, len(items), again, new, took)
             counts = await self.store.item_counts(job_id)
             said = f"{len(items):,} files listed{again}" + "".join(
                 f", {n:,} {of}"
@@ -558,12 +558,12 @@ class Listings:
             if not refresh:
                 other = await self.manager.hunches.not_listed(job_id, downloader, exc, held)
             if other:
-                said = f"{exc}: {other.name} takes it over"
+                said = f"{exc}: handing over to {other.name}"
                 return _FELL_BACK, None
             if isinstance(exc, UserError):
-                log.info("job %s: no files listed%s: %s", job_id, " again" * refresh, exc)
+                log.info("Job %s: no files listed%s: %s", job_id, " again" * refresh, exc)
             else:
-                log.exception("listing job %s failed", job_id)
+                log.exception("Failed to list job %s", job_id)
             # Listed again, it keeps its listing: a running job would get everything otherwise.
             return (None if refresh else {"state": "error", "error": str(exc)}), None
         finally:

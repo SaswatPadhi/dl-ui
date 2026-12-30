@@ -525,7 +525,7 @@ def test_ffmpeg_never_goes_around_a_profile(client, live, way, limited):
         parts = [path for path in live.requests if path.endswith(".ts")]
         if way == "socks5h":
             assert done["status"] == "failed"
-            assert "dl-ui: FFmpeg would fetch http://a.test around the proxy profile" in text
+            assert "dl-ui: FFmpeg would fetch http://a.test bypassing the proxy profile" in text
             assert parts == []
         else:
             assert done["status"] == "completed", text

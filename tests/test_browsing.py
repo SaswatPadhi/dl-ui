@@ -175,11 +175,15 @@ def test_why_one_ended_by_itself_is_logged(http, settings, caplog):  # noqa: F81
     """Its window can only close."""
 
     def script(visit: Visit) -> None:
-        visit.ends("failed", why="Firefox ended by itself")
+        visit.ends("failed", why="Firefox exited unexpectedly")
 
     with StandIn(settings.browser_dir, script):
         assert http.post("/api/proxies/direct/browser").status_code == 204
-        wait_until(lambda: "Direct ended by itself: Firefox ended by itself" in caplog.text)
+        wait_until(
+            lambda: (
+                "Browser via Direct exited unexpectedly: Firefox exited unexpectedly" in caplog.text
+            )
+        )
 
 
 def test_it_takes_a_downloads_browsers_place(client, settings, monkeypatch):  # noqa: F811

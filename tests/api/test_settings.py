@@ -259,7 +259,7 @@ def test_auto_picks_as_set(settings, registry):
             ({"exceptions": {"x.com": "auto"}}, "Input should be"),
             (
                 {"exceptions": {"x.com": "curl", "nowhere": "curl"}},
-                "Not a site's domain: 'nowhere'",
+                "Not a domain: 'nowhere'",
             ),
             ({"exceptions": {f"{n}.com": "curl" for n in range(1001)}}, "at most 1000"),
             ({"exceptions": ["x.com"]}, "valid dictionary"),

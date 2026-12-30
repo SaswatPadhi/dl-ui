@@ -66,7 +66,7 @@ class Titles:
                     other = await self.manager.hunches.ask_site(job, downloader)
                 except Exception as exc:  # e.g. removed meanwhile: its run asks, if it runs
                     if not isinstance(exc, UserError):
-                        log.exception("asking the site of job %s's link failed", job_id)
+                        log.exception("Failed to query the site of job %s", job_id)
                     return
         if other:
             if self.under_way.get(job_id) is me:
@@ -102,7 +102,7 @@ class Titles:
                     job = await self.manager.get_job(job_id)
                 except Exception as exc:  # e.g. the site refused: the run will say why
                     if not isinstance(exc, UserError):
-                        log.exception("finding the title of job %s failed", job_id)
+                        log.exception("Failed to find the title of job %s", job_id)
                     return
         if title and not job.title:
             await self.manager.set_title(job_id, title, publish=True)

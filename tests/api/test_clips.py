@@ -90,7 +90,7 @@ def test_a_clip_that_couldnt_be_cut_just_now_isnt_taken_for_none(client, monkeyp
     """The file picker takes a 404 for one past a video's last clip, so a clip that couldn't
     be cut just now is 503; nor is a length that couldn't be read taken for unknown (one
     clip, from the start): once the site answers, the video has its five clips."""
-    lengths = {"a": [OSError("ffprobe couldn't read the video: Connection refused"), 30.0]}
+    lengths = {"a": [OSError("FFmpeg could not read the video: Connection refused"), 30.0]}
     lengths["b"] = [5.0]  # short: one clip
 
     async def source(self, item, options, ctx, run):
@@ -163,8 +163,8 @@ def test_a_clip_whose_part_didnt_come_is_for_later(client, monkeypatch):
     as if the video ended there: its clip is for later (503), not none. Its link is found again
     if it may have expired (a 403), not for an answer for now alone (too many requests)."""
     failed = [  # (the last first)
-        previews.Refused("the video's server answered 403 Forbidden", 403),
-        previews.Refused("the video's server answered 429 Too Many Requests", 429),
+        previews.Refused("the video server returned 403 Forbidden", 403),
+        previews.Refused("the video server returned 429 Too Many Requests", 429),
     ]
     asked = []
 
@@ -222,7 +222,7 @@ def test_a_video_whose_listed_link_expired_has_its_files_listed_again(client, mo
 
     def check(self, url):
         if url.rsplit("?", 1)[1] in expired:
-            raise previews.Refused("the video's server answered 403 Forbidden", 403)
+            raise previews.Refused("the video server returned 403 Forbidden", 403)
 
     async def set_listing(self, job_id, listing):
         if len(listed) == 2 and not turned:  # (listed again, not saved yet: its old link,

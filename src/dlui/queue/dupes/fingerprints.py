@@ -57,7 +57,7 @@ class Crew:
     def _ended(self, task: asyncio.Task[Any]) -> None:
         self._doing.discard(task)
         if not task.cancelled() and (exc := task.exception()) is not None:
-            log.warning("couldn't fingerprint or checksum a file: %s", exc, exc_info=exc)
+            log.warning("Could not fingerprint or checksum a file: %s", exc, exc_info=exc)
         self._done.set()
 
     async def idle(self) -> None:
@@ -212,7 +212,7 @@ class Fingerprints:
         except TimeoutError:  # (no CPU to spare, as downloads run: as it's read again)
             return
         except OSError as exc:  # (not one FFmpeg reads: not again, till dl-ui starts again)
-            log.debug("couldn't fingerprint the frames of %s: %s", clip.name, exc)
+            log.debug("Could not fingerprint the frames of %s: %s", clip.name, exc)
             self.unframeable.add(clip)
 
     def waiting(self) -> list[Path]:

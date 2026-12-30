@@ -133,7 +133,7 @@ def test_speed_limits_in_either_case(tmp_path):
         opts = validate_options(tool.options, {"rate_limit": "5m"})
         assert opts["rate_limit"] == "5m"
         assert tool.validate({"rate_limit": "1024G"})["rate_limit"] == "1024G"
-        with pytest.raises(OptionError, match=r"Max speed: .* more than 1024G"):
+        with pytest.raises(OptionError, match=r"Max speed: .* cannot exceed 1024G"):
             tool.validate({"rate_limit": "99999999999999G"})  # (more than the tools take)
         # One an older dl-ui took: none
         url, old = MEGA_FILE if tool is MEGA else "https://a.b/c", "99999999999999G"

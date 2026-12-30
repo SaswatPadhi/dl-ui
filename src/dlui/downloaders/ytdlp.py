@@ -188,7 +188,7 @@ class YtDlp(Downloader):
         r"Unsupported URL|not a valid URL|video unavailable|video is (?:private|unavailable)"
         r"|private video|has been removed|members[- ]only|copyright|terminated"
         r"|not available in your country|confirm your age|Requested format is not available"
-        r"|File ?name too long|around the proxy profile",  # (glibc's words, or musl's)
+        r"|File ?name too long|bypassing the proxy profile",  # (glibc's words, or musl's)
         re.I,
     )
     options = (
@@ -233,7 +233,7 @@ class YtDlp(Downloader):
             "Metadata",
             "bool",
             True,
-            help="Its title, artist, date and chapters, in the file",
+            help="Title, artist, date and chapters, in the file",
             group="Embed",
         ),
         OptionSpec(
@@ -241,7 +241,7 @@ class YtDlp(Downloader):
             "Thumbnail",
             "bool",
             True,
-            help="Its picture, in the file (not in webm, which can't hold one)",
+            help="The thumbnail, in the file (not supported in webm)",
             group="Embed",
         ),
         OptionSpec(
@@ -260,7 +260,7 @@ class YtDlp(Downloader):
             "bool",
             True,
             advanced=True,
-            help="The site's own (YouTube's), for languages a video has no others in",
+            help="Auto-generated (YouTube), for languages with no other subtitles",
             show_if={"subtitles": (True,)},
         ),
         *(
@@ -270,7 +270,7 @@ class YtDlp(Downloader):
                 "bool",
                 False,
                 advanced=True,
-                help=f"Cut {what} out (YouTube's videos, as SponsorBlock has them)",
+                help=f"Remove {what} (YouTube videos, using SponsorBlock data)",
                 group="SponsorBlock",
             )
             for category, label, what in _CUTS
@@ -298,7 +298,7 @@ class YtDlp(Downloader):
         return 80  # (as others that know a site: ``Registry`` says which goes first)
 
     def refuses(self, url: str) -> str | None:
-        return None if is_web_url(url) else "yt-dlp takes http(s) links"
+        return None if is_web_url(url) else "yt-dlp only supports http(s) links"
 
     def knows_site(self, url: str) -> bool:
         return not is_direct_file_url(url) and site_name(url) is not None
@@ -1049,7 +1049,7 @@ def _listed(ctx: RunContext) -> list[str]:
     """Options that load all of a link's listing, as it's kept for its downloads (``_LISTED``)."""
     path = ctx.job_dir / _LISTED
     if not safefs.is_file(path, ctx.job_dir):  # (listed by an older dl-ui: listed anew by Retry)
-        raise UserError("Its files weren't listed")
+        raise UserError("The files were not listed")
     return [*_LOAD, str(path)]
 
 

@@ -299,7 +299,7 @@ def test_the_download_folders_delete_takes_whats_downloaded_alone(client, settin
         os.remove(gallery / name)
     for path in ("site/gallery", "site/gallery/2.jpg.part", "site/gallery/sub"):
         res = client.delete(f"/api/files/{path}")
-        assert (res.status_code, res.json()["detail"]) == (409, "It's still being downloaded"), path
+        assert (res.status_code, res.json()["detail"]) == (409, "Still downloading"), path
     assert held(gallery) == sorted(staying) and client.get("/api/trash").json()["count"] == 0
     # (several at once: the same, each)
     res = client.post("/api/files/delete", json={"paths": ["site/gallery", "site"]}).json()

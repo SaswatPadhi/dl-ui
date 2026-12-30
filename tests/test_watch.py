@@ -223,7 +223,7 @@ def test_a_file_being_downloaded_stays_as_the_downloads_go(client, settings, mon
     until(lambda: job["id"] in active and active[job["id"]].writing.noted and being.is_file())
     until(lambda: states(client, job["id"])["b"] == (True, True, False))
     res = client.delete(f"/api/files/dummy/{being.name}")
-    assert (res.status_code, res.json()["detail"]) == (409, "It's still being downloaded")
+    assert (res.status_code, res.json()["detail"]) == (409, "Still downloading")
     entry = client.delete("/api/files/dummy").json()
     assert held(root / ".trash" / entry["id"] / "dummy") == ["b.bin"]
     assert os.listdir(root / "dummy") == [being.name]

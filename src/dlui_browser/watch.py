@@ -186,7 +186,7 @@ class Watch:
             rows = min(TILE, y + h - at)
             pixels = self.root.get_image(left + x, top + at, w, rows, X.ZPixmap, 0xFFFFFFFF).data
             if len(pixels) != w * rows * 4:
-                raise ValueError(f"its display has other pixels ({len(pixels)} B for {w}x{rows})")
+                raise ValueError(f"unexpected pixel data size ({len(pixels)} B for {w}x{rows})")
             found |= changed(self.shadow, pixels, (x, at, w, rows), width, everything)
         return found
 
@@ -195,7 +195,7 @@ class Watch:
         try:
             reader, writer = await asyncio.open_unix_connection(path)
         except OSError as exc:  # (dl-ui has let go of it already)
-            log.info("its screen can't be sent: %s", exc)
+            log.info("Cannot send the screen: %s", exc)
             return
         try:
             await asyncio.to_thread(self.open)
@@ -213,7 +213,7 @@ class Watch:
                 if await reader.read(1) != GOT:  # (it has let go of it)
                     return
         except _GONE as exc:
-            log.info("its screen isn't sent any more: %s", exc)
+            log.info("Stopped sending the screen: %s", exc)
         finally:
             writer.close()
             await asyncio.to_thread(self.close)

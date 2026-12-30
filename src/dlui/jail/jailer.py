@@ -242,7 +242,7 @@ def program(
             if isinstance(ins[j], str):
                 ins[j] = labels[ins[j]] - n - 1
                 if not 0 <= ins[j] < 256:
-                    raise ValueError("jump out of reach")
+                    raise ValueError("jump target out of range")
     return [tuple(ins) for ins in out]
 
 
@@ -338,9 +338,9 @@ def main(argv: list[str]) -> int:
     try:
         spec = json.loads(argv[0])
         if platform.machine() not in ARCHES:
-            raise OSError(errno.ENOSYS, f"no jail on {platform.machine()}")
+            raise OSError(errno.ENOSYS, f"no jail for {platform.machine()}")
         if (abi := landlock_abi()) < MIN_ABI:
-            raise OSError(errno.ENOSYS, "Landlock is off, or older than Linux 5.19's")
+            raise OSError(errno.ENOSYS, "Landlock is disabled or older than Linux 5.19's")
         if _libc.prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0):
             raise OSError(ctypes.get_errno(), "no_new_privs")
         landlock(spec["read"], spec["write"], abi)
@@ -354,7 +354,7 @@ def main(argv: list[str]) -> int:
                 with contextlib.suppress(OSError):  # (the listing's own, gone)
                     os.set_inheritable(fd, False)
     except Exception as exc:  # never run the tool outside the jail
-        print(f"dl-ui: couldn't jail {command[0]}: {exc}", file=sys.stderr)
+        print(f"dl-ui: could not start {command[0]} in the jail: {exc}", file=sys.stderr)
         return 126
     if spec.get("idle"):
         idle()

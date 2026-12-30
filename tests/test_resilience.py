@@ -162,7 +162,7 @@ def test_tool_not_installed(client):
     job = wait_job(client, add(client, "missing")["id"])
     assert (job["status"], job["error"]) == ("failed", "no-such-tool-dlui is not installed")
     log = client.get(f"/api/jobs/{job['id']}/log").text
-    assert re.search(r"^=== ended · \S+ · no-such-tool-dlui is not installed$", log, re.M), log
+    assert re.search(r"^=== Ended · \S+ · no-such-tool-dlui is not installed$", log, re.M), log
 
 
 def test_tool_killed_by_a_signal_is_retried(client):
@@ -352,7 +352,7 @@ def test_failed_listings(client):
     empty = add(client, "listless", "https://a.b/2", paused=True, options={"files": "empty"})
     assert wait_listed(client, failed["id"])["listing"] == {
         "state": "error",
-        "error": "Couldn't list the files: Unable to list it",
+        "error": "Could not list the files: Unable to list it",
     }
     assert wait_listed(client, empty["id"])["listing"]["error"] == "No files found"
     # Resumed anyway, its files are listed first again (in vain: it says why), and the job
@@ -518,7 +518,7 @@ def test_missing_downloads_folder(settings, registry):
         settings.download_dir.rmdir()
         add(c, "dummy")
         assert (
-            paused(c)["reason"] == f"{settings.download_dir} doesn't exist. Is its volume mounted?"
+            paused(c)["reason"] == f"{settings.download_dir} does not exist. Is its volume mounted?"
         )
 
 
@@ -529,7 +529,7 @@ def test_an_unmounted_downloads_volume_is_never_made(settings, registry, monkeyp
     monkeypatch.setattr(dispatcher, "STORAGE_CHECK_INTERVAL", 0.2)
     with TestClient(create_app(settings, registry)) as c:
         job = add(c, "dummy")
-        assert paused(c)["reason"].endswith("doesn't exist. Is its volume mounted?")
+        assert paused(c)["reason"].endswith("does not exist. Is its volume mounted?")
         assert not settings.download_dir.exists()
         settings.download_dir.mkdir()  # mounted
         assert wait_job(c, job["id"])["status"] == "completed"
@@ -570,7 +570,7 @@ def test_one_job_per_link_and_tool_at_a_time(client):
     res = client.post(f"/api/jobs/{first['id']}/retry")  # the new one has the link now
     assert (res.status_code, res.json()["detail"]) == (
         409,
-        "This link is in the queue already, with the same tool",
+        "This link is already in the queue with the same tool",
     )
     assert client.post(f"/api/jobs/{first['id']}/pause").status_code == 409  # re-opening
     client.post(f"/api/jobs/{again['id']}/cancel")

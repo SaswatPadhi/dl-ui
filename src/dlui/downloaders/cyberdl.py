@@ -55,7 +55,8 @@ from dlui.proxies import scrubbed_env
 
 _START = Path(__file__).with_name("cyberdl_start.py")
 _CONFIG = "cyberdrop-dl"  # the user's settings and plugins, in /config
-_LOCKED = "Its files are behind a password"
+_LOCKED = "The files are password-protected"
+_WRONG = "Wrong password for these files"
 # Sites whose links it asks another service about, which is told them so (FxTwitter, TikWM, Arctic
 # Shift): only by the user's word, never as Auto's pick
 _ELSEWHERE = ("x.com", "twitter.com", "t.co", "tiktok.com", "reddit.com")
@@ -80,7 +81,7 @@ class Cyberdl(ListedFiles):
             "Password",
             "text",
             "",
-            help="A protected file's or folder's",
+            help="For password-protected files or folders",
             advanced=True,
             per_link=True,
             secret=True,
@@ -90,7 +91,8 @@ class Cyberdl(ListedFiles):
     lists_by = frozenset({"password"})
     # (what no retry changes: the link, its password, what's behind it, and what it can't do)
     permanent_errors = re.compile(
-        rf"{UNKNOWN}|{_LOCKED}|No files|{re.escape(ENDLESS)}|A web page came|Flaresolverr"
+        rf"{UNKNOWN}|{_LOCKED}|{_WRONG}|No files|{re.escape(ENDLESS)}|A web page instead"
+        r"|Flaresolverr"
     )
 
     def __init__(self) -> None:
@@ -118,7 +120,7 @@ class Cyberdl(ListedFiles):
         return True  # (a plugin's site isn't among those it says it knows)
 
     def refuses(self, url: str) -> str | None:
-        return None if is_web_url(url) else "cyberdrop-dl takes http(s) links"
+        return None if is_web_url(url) else "cyberdrop-dl only supports http(s) links"
 
     def taken(self, url: str, options: dict[str, Any]) -> tuple[str, dict[str, Any]]:
         """cyberdrop-dl takes a share's password in its link: here it's the option, which isn't
@@ -184,7 +186,7 @@ class Cyberdl(ListedFiles):
     def _run(self, options: dict[str, Any], ctx: RunContext, spec: dict[str, Any]) -> list[str]:
         """Its runner, which lists as it downloads too (``Fetch.again``): with what for."""
         if not (python := self._python()):
-            raise UserError("cyberdrop-dl isn't installed")
+            raise UserError("cyberdrop-dl is not installed")
         # (its link's credentials go to no server of its: none of its sites asks for them)
         url, password = without_credentials(ctx.url), options.get("password")
         if password:  # (as it takes them: in the link)
@@ -242,9 +244,9 @@ class Cyberdl(ListedFiles):
         if why := said.get("not_listing"):
             raise Unsuited(why)
         if (why := said.get("error")) and "password" in why.lower():
-            raise UserError(f"{_LOCKED}{', not the one given' if options.get('password') else ''}")
+            raise UserError(_WRONG if options.get("password") else _LOCKED)
         if why:
-            raise UserError(f"Couldn't list the files: {why}")
+            raise UserError(f"Could not list the files: {why}")
         if not _top(items):  # (each named from the folder they share: these from none)
             for item in items:
                 item.name = (item.data or {})["path"].partition("/")[2]

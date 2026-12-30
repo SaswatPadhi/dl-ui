@@ -58,7 +58,7 @@ class OpenDirectory(ListedFiles):
     tentative = True  # (Auto's, for a web link to a folder: yt-dlp's if it isn't a listing)
     # Not a listing, or not there, or web pages in its files' place: no retry changes that. (A 403
     # may: a server's rate limit.)
-    permanent_errors = re.compile(r"Not an open directory|Not a bucket's listing|A web page came")
+    permanent_errors = re.compile(r"Not an open directory|Not a bucket listing|A web page instead")
     options = (
         replace(RATE_LIMIT, follows=Curl.id),
         OptionSpec(
@@ -68,7 +68,7 @@ class OpenDirectory(ListedFiles):
             "20",
             choices=_choices(5, 10, 20, 50),
             advanced=True,
-            help="Folders below the link's that are listed, at most",
+            help="Max. folder depth below the link",
         ),
         OptionSpec(
             "files",
@@ -77,7 +77,7 @@ class OpenDirectory(ListedFiles):
             "100000",
             choices=_choices(10_000, 100_000, 250_000, 500_000),
             advanced=True,
-            help="Files listed, at most",
+            help="Max. files to list",
         ),
         OptionSpec(
             "folders",
@@ -86,7 +86,7 @@ class OpenDirectory(ListedFiles):
             "5000",
             choices=_choices(1000, 5000, 20_000, 50_000),
             advanced=True,
-            help="Folders listed, at most: a page each",
+            help="Max. folders to list (one page each)",
         ),
         FTP_TLS,
     )
@@ -114,7 +114,7 @@ class OpenDirectory(ListedFiles):
         return not is_direct_file_url(url)
 
     def refuses(self, url: str) -> str | None:
-        return None if canonical(url) else "An open directory is at an http(s) or ftp(s) link"
+        return None if canonical(url) else "Open directories need an http(s) or ftp(s) link"
 
     async def version(self) -> str | None:
         """Its own, while curl is there to download its files (else it isn't installed)."""
@@ -172,7 +172,7 @@ class OpenDirectory(ListedFiles):
         if listing.unsuited:
             raise Unsuited(f"Not an open directory: {listing.unsuited}")
         if listing.error:
-            raise UserError(f"Couldn't list the files: {listing.error}")
+            raise UserError(f"Could not list the files: {listing.error}")
         self.fell_short(ctx, listing.left_out, cut=listing.cut)
         return items
 

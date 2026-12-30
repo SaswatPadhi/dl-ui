@@ -222,7 +222,7 @@ async def _keep(
         safefs.create(path.with_suffix(".none"), root)
     except OSError as exc:  # the network, the server or the disk: maybe next time
         name = fetch.name if (fetch := _fetching.get(path)) else path.name
-        log.warning("no picture of job %s's %s for now: %s", path.parent.parent.name, name, exc)
+        log.warning("Job %s: no thumbnail for %s yet: %s", path.parent.parent.name, name, exc)
     return False
 
 
@@ -493,7 +493,7 @@ async def _frames(clip: Path, root: Path, start: float) -> None:
         if await asyncio.to_thread(previews.keep_frames, clip, root, start):
             tell(clip)
     except Exception:  # (a bug: its frames aren't known, for now)
-        log.exception("couldn't fingerprint the frames of %s", clip.name)
+        log.exception("Could not fingerprint the frames of %s", clip.name)
 
 
 def fingerprint(picture: Path, root: Path) -> Fingerprint | None:

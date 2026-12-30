@@ -198,7 +198,7 @@ class Jail:
         if not blocked:
             self.ways_out.append(text)
         if not self.quiet:
-            log.warning("killswitch: refused %s, from %s", text, self.what)
+            log.warning("Killswitch: blocked %s from %s", text, self.what)
         if self.refused and self.loop and not self.loop.is_closed():
             with contextlib.suppress(RuntimeError):  # (a loop shutting down)
                 self.loop.call_soon_threadsafe(self.refused, text)
@@ -349,7 +349,7 @@ class Broker:
                     elif events & (select.EPOLLHUP | select.EPOLLERR):  # nothing left in it
                         self._forget(listener)
         except BaseException:
-            log.exception("The tools' connection broker stopped: their connections fail")
+            log.exception("The tools' connection broker stopped: tool connections will fail")
             with self._lock:
                 self._broken = True
             for listener in list(self._jails):
@@ -376,7 +376,7 @@ class Broker:
             else:
                 self._connect(listener, jail, nid, pid, args)
         except Exception:
-            log.exception("killswitch: couldn't answer %s", jail.what)
+            log.exception("Killswitch: failed to answer %s", jail.what)
             self._reply(listener, nid, errno.EPERM)
 
     def _socket(self, listener: int, jail: Jail, nid: int, args: tuple) -> None:
@@ -414,7 +414,7 @@ class Broker:
         raw = _memory(listener, nid, pid, args[1], min(args[2] & 0xFFFFFFFF, 128))
         if raw is None:  # (gone, or its memory out of reach: refused, as it can't be asked)
             if _valid(listener, nid):
-                jail.refuse(f"a connection it couldn't be asked about ({_name(pid)})")
+                jail.refuse(f"a connection that could not be checked ({_name(pid)})")
             return self._reply(listener, nid, errno.EPERM)
         family = struct.unpack_from("=H", raw)[0] if len(raw) >= 2 else -1
         if family == socket.AF_UNIX:
@@ -479,7 +479,7 @@ class Broker:
                     error = errno.ETIMEDOUT
                 self._place(listener, nid, sock, tool_fd, flags, error)
             except Exception:
-                log.exception("killswitch: a blocking connection failed")
+                log.exception("Killswitch: a blocking connection failed")
                 self._reply(listener, nid, errno.EPERM)
 
     def _place(self, listener, nid, sock, tool_fd, flags, error: int) -> None:
@@ -829,9 +829,9 @@ async def check() -> None:
             wrong = [name for name in expected if found.get(name) != expected[name]]
             why = err.decode("utf-8", "replace").strip() or f"its probe {', '.join(wrong)}"
             raise RuntimeError(
-                f"The tools' jail doesn't work here ({why}). dl-ui needs Linux 6.0 or later, "
-                "with Landlock turned on (it's in most distributions' kernels; else the boot "
-                "option lsm=landlock,…), seccomp, and openat2 (Docker 20.10 or later lets "
-                "containers use it)."
+                f"The tools' jail does not work here ({why}). dl-ui needs Linux 6.0 or later "
+                "with Landlock enabled (most distributions' kernels have it; otherwise add the "
+                "boot option lsm=landlock,…), seccomp, and openat2 (available to containers "
+                "from Docker 20.10)."
             )
     _checked = True

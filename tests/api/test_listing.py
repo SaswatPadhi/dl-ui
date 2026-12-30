@@ -252,8 +252,8 @@ def test_listed_again_files_are_shown_then_new_ones_sizes_found(client, tmp_path
     wait_listed(client, job_id)
     sizes = {item["key"]: item["size"] for item in client.get(f"/api/jobs/{job_id}/items").json()}
     assert sizes == {"a": 1000, "b": None, "c": 1000}
-    lookup = client.get(f"/api/jobs/{job_id}/log").text.split("=== looking up sizes")[-1]
-    assert "' 0.5 '' c\n[dl-ui] sizes found: 1 of 1\n=== exit code 0 · " in lookup  # c's alone
+    lookup = client.get(f"/api/jobs/{job_id}/log").text.split("=== Looking up sizes")[-1]
+    assert "' 0.5 '' c\n[dl-ui] sizes found: 1 of 1\n=== Exit code 0 · " in lookup  # c's alone
 
 
 def test_listed_again_while_its_sizes_are_looked_up(client, tmp_path):
@@ -273,8 +273,8 @@ def test_listed_again_while_its_sizes_are_looked_up(client, tmp_path):
     listing = wait_listed(client, job_id)["listing"]
     assert (listing["total"], listing["size"]) == (7, 7000)
     log = client.get(f"/api/jobs/{job_id}/log").text
-    assert re.search(r"\n=== ended · \S+ · stopped by dl-ui\n", log)
-    assert re.search(r"' 0\.3 '' g ", log.split("=== looking up sizes")[-1])  # g first
+    assert re.search(r"\n=== Ended · \S+ · Stopped by dl-ui\n", log)
+    assert re.search(r"' 0\.3 '' g ", log.split("=== Looking up sizes")[-1])  # g first
 
 
 def test_listed_jobs_are_listed_again_now_and_then(settings, registry, monkeypatch, tmp_path):
@@ -412,7 +412,7 @@ def test_a_run_from_links_listed_a_while_ago_lists_them_again_first(client, monk
         client.post(f"/api/jobs/{job['id']}/resume")
         assert wait_job(client, job["id"])["status"] == "completed"
         log = client.get(f"/api/jobs/{job['id']}/log").text
-        assert log.rindex("=== listing files") < log.index("=== attempt 1")
+        assert log.rindex("=== Listing files") < log.index("=== Attempt 1")
         return listed.count(body["url"])
 
     monkeypatch.setattr(Dummy, "list_items", list_items)
@@ -480,7 +480,7 @@ def test_a_run_by_links_listed_through_another_profile_lists_them_again_first(
     client.post(f"/api/jobs/{job}/retry", json={"proxy": two})
     assert wait_job(client, job)["status"] == "failed"  # (for a, which it doesn't get)
     a, *others = client.get(f"/api/jobs/{job}/items").json()
-    assert "Not in its list" in a["gone"] and all(item["done"] for item in others)
+    assert a["gone"] == listings.UNLISTED and all(item["done"] for item in others)
     client.post(f"/api/jobs/{job}/retry", json={"proxy": one})  # (whose link it is)
     assert wait_job(client, job)["status"] == "completed"
     assert ways(job) == ["list 9003", "list 9002", "run 9002", "run 9003"]
@@ -500,7 +500,7 @@ def test_a_run_by_links_listed_through_another_profile_lists_them_again_first(
     client.post(f"/api/jobs/{job}/cancel")
     client.post(f"/api/jobs/{job}/retry", json={"proxy": two})
     wait_until(lambda: client.get(f"/api/jobs/{job}").json()["retry_at"])
-    assert "through its profile" in client.get(f"/api/jobs/{job}").json()["error"]
+    assert "through the job's proxy profile" in client.get(f"/api/jobs/{job}").json()["error"]
     assert ways(job) == ["list 9003"]
 
 

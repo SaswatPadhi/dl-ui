@@ -303,7 +303,7 @@ def test_a_file_too_slow(monkeypatch):
         (
             MEGA,
             "Download failed for /a/b.jpg: Data download failed: Server returned 509 "
-            "(over quota) (over MEGA's transfer quota)",
+            "(over quota) (MEGA transfer quota exceeded)",
             False,
         ),
         (MEGA, "Can't list '<link>': API call 'f' failed: Server returned error EAGAIN", False),

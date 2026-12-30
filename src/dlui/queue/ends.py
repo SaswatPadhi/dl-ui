@@ -129,7 +129,7 @@ class Ends:
         except OverQuota as exc:  # (its profile's MEGA downloads, clips and ends wait)
             await self.manager.quotas.note(job.proxy_id, mega.quota_until(exc.wait))
         except (OSError, ValueError, UserError) as exc:  # not fetched: its server refused, say
-            log.info("job %s: the end of %s isn't fetched: %s", job.id, redact(key), exc)
+            log.info("Job %s: could not fetch the end of %s: %s", job.id, redact(key), exc)
 
     async def _fetched(self, key: str) -> object:
         """Its end, fetched and kept if it's one Settings has, and needs one; ``_LATER`` if what
@@ -213,7 +213,7 @@ class Ends:
             safefs.unlink(end.path, self.root)
             return
         self.kept[key] = end
-        said = "job %s: the end of %s fetched, from byte %s of %s"
+        said = "Job %s: fetched the end of %s, from byte %s of %s"
         log.info(said, self.run.job.id, name, end.start, end.total)
 
     def _clear(self) -> None:

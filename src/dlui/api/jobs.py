@@ -159,7 +159,7 @@ async def create_jobs(body: JobCreate, svc: Svc) -> list[dict[str, Any]]:
         if body.proxy == "round-robin":
             turns.insert(0, DIRECT_ID)
         if not turns:
-            raise HTTPException(422, "There are no proxy profiles to take turns")
+            raise HTTPException(422, "No proxy profiles to use for round robin")
         proxy_ids = svc.manager.take_turns(turns, len(urls))
     else:
         proxy_ids = [await resolve_proxy_id(svc, body.proxy)] * len(urls)

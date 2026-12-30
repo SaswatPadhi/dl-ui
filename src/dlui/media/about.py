@@ -53,16 +53,16 @@ class _Parts:
 
     def __call__(self, at: int, size: int) -> bytes:
         if at < 0 or size < 0 or at + size > self.total:
-            raise _Bad("past its end")
+            raise _Bad("beyond the end of the file")
         for start, data in self.blocks:
             if start <= at and at + size <= start + len(data):
                 return data[at - start : at - start + size]
         if self.reads >= MOST_READS:
-            raise _Bad("read as much of it as may be")
+            raise _Bad("read limit reached")
         self.reads += 1
         data = self.read(at, min(max(size, HEAD), self.total - at))
         if len(data) < size:
-            raise _Bad("cut short")
+            raise _Bad("truncated")
         self.blocks.append((at, data))
         return data[:size]
 
@@ -352,7 +352,7 @@ def _bytes(data: bytes) -> Callable[[int, int], bytes]:
 
     def get(at: int, size: int) -> bytes:
         if at < 0 or size < 0 or at + size > len(data):
-            raise _Bad("past its end")
+            raise _Bad("beyond the end of the file")
         return data[at : at + size]
 
     return get

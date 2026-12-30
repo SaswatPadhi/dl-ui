@@ -80,15 +80,15 @@ class Run:
         except asyncio.CancelledError:
             ended = {"how": "stopped"}
         except (Wrong, RuntimeError, OSError) as exc:  # (a time-out is an OSError)
-            ended = {"how": "failed", "why": str(exc) or "it took too long"}
+            ended = {"how": "failed", "why": str(exc) or "timed out"}
         except Exception as exc:
-            log.exception("run %s", self.order.run)
+            log.exception("Run %s failed", self.order.run)
             ended = {"how": "failed", "why": f"{type(exc).__name__}: {exc}"}
         await self.unwatch()
         await asyncio.shield(self.browser.wipe())
         lasted = time.monotonic() - began
         how = f"{ended['how']} ({ended['why']})" if ended.get("why") else ended["how"]
-        log.info("run %s ended after %.0f s: %s", self.order.run, lasted, how)
+        log.info("Run %s ended after %.0f s: %s", self.order.run, lasted, how)
         self.say("ended", **ended)
 
     def stop(self) -> None:
@@ -128,7 +128,7 @@ class Run:
             except TimeoutError:
                 if self._captcha:
                     return {"how": "late"}
-                why = f"its host can't be reached ({lost})" if lost else "its page says nothing"
+                why = f"the host cannot be reached ({lost})" if lost else "the page is empty"
                 return self._failed(why)
             if self._stuck:
                 if (ended := self._yours(said)) is not None:
@@ -201,7 +201,7 @@ class Run:
 
     async def _press(self, spot: object) -> None:
         if not isinstance(spot, list) or len(spot) != 2:
-            raise Wrong("the extension said nowhere to press")
+            raise Wrong("the extension returned no position to click")
         width, height = self.browser.desktop.screen
         x, y = protocol.number(spot[0], width - 1), protocol.number(spot[1], height - 1)
         async with self._hands:

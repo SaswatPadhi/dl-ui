@@ -32,7 +32,7 @@ from typing import Any
 
 # What dl-ui puts in a listed file's ``extra_info``: why its link alone won't do
 MARK = "dlui"
-OWN = "it's downloaded in cyberdrop-dl's own way (a stream, or encrypted), not by a link"
+OWN = "cyberdrop-dl downloads this itself (a stream or encrypted file), not by a link"
 
 
 def log(text: str) -> None:
@@ -86,7 +86,7 @@ def links(spec: dict[str, Any]) -> None:
                 try:
                     await media_item.resolve()
                 except Exception as exc:
-                    media_item.extra_info[MARK] = f"its link couldn't be had: {exc}"
+                    media_item.extra_info[MARK] = f"could not get the file's link: {exc}"
             await was(self, media_item, streams, **kwargs | {"skip": True})
 
         return _download
@@ -175,7 +175,7 @@ def load(folder: str) -> None:
             spec.loader.exec_module(module)
         except Exception:
             del sys.modules[spec.name]
-            log(f"the plugin {path.name} failed:\n{traceback.format_exc()}")
+            log(f"Plugin {path.name} failed:\n{traceback.format_exc()}")
 
 
 # --- running it -----------------------------------------------------------------------------------
@@ -207,9 +207,12 @@ def main(argv: list[str]) -> None:
         try:
             change(spec)
         except (AttributeError, ImportError, KeyError) as exc:
-            log(f"this cyberdrop-dl isn't as dl-ui knows it ({change.__name__}: {exc!r})")
+            log(
+                "this cyberdrop-dl version is not compatible with dl-ui "
+                f"({change.__name__}: {exc!r})"
+            )
             if change is apart and spec["given"]:
-                sys.exit("it isn't given a cookies file: it might send any site all of it")
+                sys.exit("no cookies file given: it might send all cookies to any site")
     load(spec["plugins"])
 
     from cyberdrop_dl.__main__ import main as cyberdrop_dl

@@ -170,11 +170,11 @@ class Pictures:
         item = await self.store.get_item(job_id, idx)
         tool = self.registry.find(job.tool)
         if not item or not (item.thumb or item.done or (tool and tool.previews(item))):
-            raise JobError("No picture of this file", 404)
+            raise JobError("No thumbnail for this file", 404)
         job, ctx = await self._context(job)
         turn = self._turns_of(job_id, PICTURES)(lambda: rank)  # (before those prefetched)
         if not (path := await self._picture(job, tool, ctx, item, turn)):
-            raise JobError("Couldn't get a picture of this file", 404)
+            raise JobError("Could not get a thumbnail for this file", 404)
         return path
 
     async def _picture(
@@ -301,7 +301,7 @@ class Pictures:
             await asyncio.to_thread(makedirs, path.parent, root)
             await asyncio.to_thread(share)
         except OSError as exc:  # (a full disk, say)
-            log.debug("couldn't keep what's made of %s with its job's: %s", rel, exc)
+            log.debug("Could not copy the thumbnail and previews of %s to its job: %s", rel, exc)
             return False
         if under_way:  # (what a clip's frames look like: once it's known)
             under_way.task.add_done_callback(framed)
@@ -369,7 +369,7 @@ class Pictures:
             try:
                 await asyncio.to_thread(tool.note_done, ctx, [item.key])
             except OSError as exc:  # (a link where its record goes: its tool finds the file)
-                log.warning("job %s's %s: not in its tool's record: %s", job_id, item.name, exc)
+                log.warning("Job %s: %s is not in the tool's records: %s", job_id, item.name, exc)
             with contextlib.suppress(JobError):  # (removed meanwhile)
                 await self.manager.listings.recount(job_id)
 
@@ -383,7 +383,7 @@ class Pictures:
         job = await self.manager.get_job(job_id)
         item = await self.store.get_item(job_id, idx)
         if not item:
-            raise JobError("No such file", 404)
+            raise JobError("File not found", 404)
         if item.width and item.height and not item.done:
             return {"width": item.width, "height": item.height}
         if (kept := await asyncio.to_thread(self._known, job, item)) is not None:
@@ -469,7 +469,7 @@ class Pictures:
             await self.manager.quotas.note(job.proxy_id, mega.quota_until(exc.wait))
             return None
         except Exception as exc:  # (its server refused, say: looked at again next time)
-            log.info("job %s: nothing known yet of %s: %s", job.id, item.name, exc)
+            log.info("Job %s: no details yet for %s: %s", job.id, item.name, exc)
             return None
         if said is not None:
             await asyncio.to_thread(self._keep_known, job, item, said)
@@ -582,7 +582,7 @@ class Pictures:
         try:
             said = await previews.dimensions(url, root)
         except Exception as exc:  # (never its clip's: that's cut)
-            log.info("job %s: no size of %s yet: %s", job.id, item.name, exc)
+            log.info("Job %s: no size for %s yet: %s", job.id, item.name, exc)
             return
         await asyncio.to_thread(self._keep_known, job, item, dict(said))
 
@@ -595,7 +595,7 @@ class Pictures:
         item = await self.store.get_item(job_id, idx)
         tool = self.registry.find(job.tool)
         if not (item and tool and tool.previews(item)) or previews.spared(tool.quota, item.done):
-            raise JobError("No preview of this file", 404)
+            raise JobError("No preview for this file", 404)
         self._shown = job_id, idx
         job, ctx = await self._context(job)
         try:
@@ -603,9 +603,9 @@ class Pictures:
                 path = await self._clip(job, tool, ctx, item, n, shown=True)
         except ClipLater as exc:  # not none: the file picker plays the others meanwhile
             later = _retry_after(exc.until)  # (not asked for before then)
-            raise JobError("Couldn't cut this preview just now", 503, later) from exc
+            raise JobError("Could not cut this preview: try again later", 503, later) from exc
         if not path:
-            raise JobError("No preview of this file", 404)
+            raise JobError("No preview for this file", 404)
         return path
 
     async def _clip(
@@ -659,7 +659,7 @@ class Pictures:
             return 0 if self._shown == (job.id, item.idx) else 1
 
         me = asyncio.current_task()  # (a task of its own: _clip)
-        what = f"{item.name} · clip {n + 1}"
+        what = f"{item.name} · Clip {n + 1}"
         with self.tasks.doing(job.id, CLIPS, what, me.cancel if me else lambda: None) as task:
             async with self._turns_of(job.id, CLIPS)(first if shown else lambda: 2):
                 task.began = time.time()
@@ -685,7 +685,7 @@ class Pictures:
                     video = await self._source(job, tool, ctx, item, idle=not shown)
                     makedirs(folder, root)
                     if video is None:  # not one, for good
-                        log.info("no clips of job %s's %s: no video in it", job.id, item.name)
+                        log.info("Job %s: no clips for %s: it has no video", job.id, item.name)
                         safefs.create(folder / f"{preview_id(item)}{NO_CLIPS}", root)
                         return None
                     try:
@@ -710,7 +710,7 @@ class Pictures:
                                 await self.manager.listings.relist(job.id)
                         raise
                 except Unseekable as exc:  # none, for good: not asked for again and again
-                    log.info("no clips of job %s's %s: %s", job.id, item.name, exc)
+                    log.info("Job %s: no clips for %s: %s", job.id, item.name, exc)
                     safefs.create(folder / f"{preview_id(item)}{NO_CLIPS}", root)
                     return None
                 except OverQuota as exc:  # its profile's: its MEGA clips and downloads wait
@@ -720,9 +720,7 @@ class Pictures:
                 except ClipLater:
                     raise
                 except Exception as exc:  # the site refused, no download folder, no FFmpeg
-                    log.warning(
-                        "no clip %s of job %s's %s for now: %s", n + 1, job.id, item.name, exc
-                    )
+                    log.warning("Job %s: no clip %s for %s yet: %s", job.id, n + 1, item.name, exc)
                     raise ClipLater(str(exc)) from exc
 
     async def _source(
@@ -945,14 +943,14 @@ class Pictures:
             await self.tasks.stage(job_id, PICTURES, all_of(PICTURES, pictures, fetch))
             await self.tasks.stage(job_id, CLIPS, all_of(CLIPS, videos, cut))
             log.info(
-                "job %s: pictures and previews of the files shown first fetched ahead in %.0f s",
+                "Job %s: prefetched thumbnails and previews of the first files shown in %.0f s",
                 job_id,
                 time.monotonic() - began,
             )
         except JobError:  # the job is gone, or its proxy: when it's paused again
             pass
         except Exception:  # (the earlier stages are done)
-            log.exception("fetching pictures and clips of job %s failed", job_id)
+            log.exception("Failed to fetch thumbnails and clips for job %s", job_id)
         finally:
             done_by(self.prefetching, job_id, me)
 

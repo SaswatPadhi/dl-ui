@@ -78,7 +78,7 @@ _PAGE_STARTS = re.compile(
 )
 _PAGE_NAMES = frozenset("html htm xhtml xht shtml php asp aspx jsp cgi cfm do".split())
 PAGE_HEAD = 4096  # bytes of what came that say whether it's a page (``starts_page``)
-A_PAGE = "A web page came, not the file (its link may have expired, or need a sign-in)"
+A_PAGE = "A web page instead of the file (the link may have expired or need a sign-in)"
 
 # A listing's title or first heading, and the folder it names (which the URL's path ends with:
 # a reverse proxy may serve it under a prefix of its own). IIS: "host - /path/".
@@ -757,18 +757,18 @@ class Crawl:
             return 4
         root = canonical(first.effective or self.url)
         if not root:
-            say(error="Its link led away from http(s)")
+            say(error="The link redirected away from http(s)")
             return 4
         if bucket(first.body) is not None:
             return self.bucket(first, root)
         if not re.match(r"\s*(?:text/html|application/xhtml)", first.kind, re.I):
-            say(not_listing=f"Not a folder's listing: a file ({first.kind or 'of no type'})")
+            say(not_listing=f"Not a folder listing: a file ({first.kind or 'unknown type'})")
             return 3
         root = folder_of(root)
         page = Page(first.text())
         entries = listed(page, first.effective or self.url, root)
         if not listing(page, root, entries, first.effective):
-            say(not_listing="Not a folder's listing: a web page")
+            say(not_listing="Not a folder listing: a web page")
             return 3
         say(root=root)
         self.seen.add(root)
@@ -789,7 +789,7 @@ class Crawl:
             return 4
         entries, unread = ftp_listed(root, first.body, self.mlsd)
         if unread and not entries:
-            say(error="Its listing isn't one dl-ui reads (neither MLSD's nor as ls -l writes it)")
+            say(error="Unrecognized listing format (neither MLSD nor ls -l)")
             return 4
         say(root=root)
         self.seen.add(root)
@@ -814,7 +814,7 @@ class Crawl:
         if not any(r.code == 19 and r.status in _FTP_UNKNOWN for r in results):
             return results
         self.mlsd = False
-        log("MLSD isn't one of the server's commands: its listings by LIST")
+        log("The server does not support MLSD: listing with LIST")
         return self.curl.pages(urls, at_once)
 
     def take(self, folder: str, entries: list[Entry], depth: int) -> list[str]:
@@ -824,10 +824,10 @@ class Crawl:
             mark = hashlib.sha256(json.dumps(facts).encode()).hexdigest()
             above = [f for f in self.prints if folder.startswith(f) and f != folder]
             if any(self.prints[f] == mark for f in above):
-                self.skipped["listed as a folder above it (a link back)"] = (
-                    self.skipped.get("listed as a folder above it (a link back)", 0) + 1
+                self.skipped["listed as a parent folder (a link back)"] = (
+                    self.skipped.get("listed as a parent folder (a link back)", 0) + 1
                 )
-                log(f"{folder}: listed as a folder above it, a link back to it: not followed")
+                log(f"{folder}: links back to a parent folder: not followed")
                 return []
             self.prints[folder] = mark
         folders = []
@@ -883,15 +883,15 @@ class Crawl:
         if ftp(folder):
             entries, unread = ftp_listed(folder, result.body, self.mlsd)
             if unread and not entries:
-                self.skip(folder, "not a listing dl-ui reads")
+                self.skip(folder, "unrecognized listing format")
                 return []
             return self.take(folder, entries, depth)
         effective = canonical(result.effective) or folder
         if folder_of(effective) != folder:  # (redirected elsewhere)
-            self.skip(folder, "it led elsewhere", at=result.effective)
+            self.skip(folder, "redirected elsewhere", at=result.effective)
             return []
         if not re.match(r"\s*(?:text/html|application/xhtml)", result.kind, re.I):
-            self.skip(folder, f"a file ({result.kind or 'of no type'}), not a listing")
+            self.skip(folder, f"a file ({result.kind or 'unknown type'}), not a listing")
             return []
         page = Page(result.text())
         entries = listed(page, result.effective or folder, folder)
@@ -902,9 +902,11 @@ class Crawl:
 
     def unnamed(self, url: str) -> None:
         """A file whose path has a part that can't be a name (``local``): left out."""
-        self.skipped["its name can't be saved"] = self.skipped.get("its name can't be saved", 0) + 1
-        say(left="file", why="its name can't be saved")
-        log(f"{url}: left out: its name can't be saved (a slash, a control character, ..)")
+        self.skipped["file name cannot be saved"] = (
+            self.skipped.get("file name cannot be saved", 0) + 1
+        )
+        say(left="file", why="file name cannot be saved")
+        log(f"{url}: skipped: file name cannot be saved (a slash or a control character)")
 
     def skip(self, url: str, why: str, at: str = "", rest: bool = False) -> None:
         """A folder that isn't listed (``at``: where it led), or the ``rest`` of a bucket's
@@ -936,7 +938,7 @@ class Crawl:
                 self.pages_left -= 1
             if result.code or result.body is None or (page := bucket(result.body)) is None:
                 if not self.files:
-                    say(error=result.why() if result.code else "Not a bucket's listing")
+                    say(error=result.why() if result.code else "Not a bucket listing")
                     return 4
                 why = result.why() if result.code else "not a bucket's listing"
                 self.skip(url, why, rest=True)
@@ -1081,7 +1083,7 @@ class Get:
         """Where a file goes; None if it's there already, or can't be saved."""
         key, rel = asked["key"], asked.get("path") or ""
         if not safe_path(rel):
-            self.failed(key, "Not a name a file can have here")
+            self.failed(key, "Not a valid file name here")
             return None
         path = os.path.join(self.root, rel)
         tag = asked.get("tag") or self.tag
@@ -1099,7 +1101,7 @@ class Get:
                     os.unlink(part)
                 self.saved(key, candidate, there=True)
                 return None
-        self.failed(key, "No free name for it")
+        self.failed(key, "No free file name")
         return None
 
     def there(self, asked: dict[str, Any], size: int) -> bool:
@@ -1118,7 +1120,7 @@ class Get:
             try:
                 os.makedirs(os.path.dirname(file.path), exist_ok=True)
             except OSError as exc:  # (a file where a folder of its path goes, say)
-                self.failed(file.key, f"Couldn't make its folder: {exc.strerror}")
+                self.failed(file.key, f"Could not create the folder: {exc.strerror}")
                 continue
             made.append(file)
         if not (files := made):
@@ -1228,7 +1230,7 @@ class Get:
                 with open(file.part, "xb"):
                     pass
         except OSError as exc:
-            self.failed(file.key, f"Couldn't save it: {exc.strerror}")
+            self.failed(file.key, f"Could not save the file: {exc.strerror}")
             return False
         for n in range(1000):
             path = numbered(file.path, n) if n else file.path
@@ -1237,11 +1239,11 @@ class Get:
             except FileExistsError:
                 continue
             except OSError as exc:
-                self.failed(file.key, f"Couldn't save it: {exc.strerror}")
+                self.failed(file.key, f"Could not save the file: {exc.strerror}")
                 return False
             self.saved(file.key, path)
             return True
-        self.failed(file.key, "No free name for it")
+        self.failed(file.key, "No free file name")
         return False
 
     def saved(self, key: str, path: str, there: bool = False) -> None:

@@ -34,7 +34,7 @@ def test_sizes_are_looked_up_as_files_are_found(client, monkeypatch, tmp_path):
     listing = wait_listed(client, job["id"])["listing"]
     assert (listing["total"], listing["size"], listing["unsized"]) == (8, 8000, 0)
     log = client.get(f"/api/jobs/{job['id']}/log").text
-    assert log.count("looking up sizes") >= 2  # a part at a time, as they came
+    assert log.count("Looking up sizes") >= 2  # a part at a time, as they came
 
 
 def test_sizes_go_by_options_changed_as_files_are_found(client, monkeypatch, tmp_path):
@@ -63,7 +63,7 @@ def test_sizes_are_looked_up_after_listing(client):
     assert job["listing"]["size"] == 6000
     items = client.get(f"/api/jobs/{job['id']}/items").json()
     assert [i["size"] for i in items] == [1000, 2000, 3000]
-    assert "looking up sizes" in client.get(f"/api/jobs/{job['id']}/log").text
+    assert "Looking up sizes" in client.get(f"/api/jobs/{job['id']}/log").text
 
 
 def test_sizes_a_busy_server_didnt_give_are_asked_for_again(client, monkeypatch):
@@ -79,10 +79,10 @@ def test_sizes_a_busy_server_didnt_give_are_asked_for_again(client, monkeypatch)
     sizes = [item["size"] for item in client.get(f"/api/jobs/{job['id']}/items").json()]
     assert sizes == [1000, 2000, 3000]
     log = client.get(f"/api/jobs/{job['id']}/log").text
-    assert log.count("=== looking up sizes · ") == 1  # all three, then the busy ones again
-    again = log.split("=== looking up sizes again")[1]
-    assert re.search(r" bb,ccc bb ccc\n\[dl-ui\] sizes found: 2 of 2\n=== exit code 0", again)
-    assert "[dl-ui] sizes found: 1 of 3, 2 to ask again later" in log
+    assert log.count("=== Looking up sizes · ") == 1  # all three, then the busy ones again
+    again = log.split("=== Looking up sizes again")[1]
+    assert re.search(r" bb,ccc bb ccc\n\[dl-ui\] sizes found: 2 of 2\n=== Exit code 0", again)
+    assert "[dl-ui] sizes found: 1 of 3, 2 to retry later" in log
 
 
 def test_sizes_a_server_never_gives_are_left_after_a_few_tries(client, monkeypatch, caplog):
@@ -102,17 +102,19 @@ def test_sizes_a_server_never_gives_are_left_after_a_few_tries(client, monkeypat
     sizes = [item["size"] for item in client.get(f"/api/jobs/{job['id']}/items").json()]
     assert sizes == [1000, None, None, None, None]
     log = client.get(f"/api/jobs/{job['id']}/log").text
-    assert log.count("=== looking up sizes again") == lookups.LOOKUP_TRIES - 1
+    assert log.count("=== Looking up sizes again") == lookups.LOOKUP_TRIES - 1
     # (2 in a row stop it; a slow machine reads a line or two more before its tool stops)
-    stopped = re.findall(r"· no answer for (\d+) files in a row: the rest later", log)
+    stopped = re.findall(r"· No response for (\d+) files in a row: the rest later", log)
     assert len(stopped) == lookups.LOOKUP_TRIES and all(int(n) >= 2 for n in stopped)
-    again = log.split("=== looking up sizes again")[1]
-    assert re.search(r" bb ccc dddd eeeee\n\[dl-ui\] sizes found: 0 of 4, 4 to ask ", again)
+    again = log.split("=== Looking up sizes again")[1]
+    assert re.search(r" bb ccc dddd eeeee\n\[dl-ui\] sizes found: 0 of 4, 4 to retry ", again)
     said = client.get("/api/logs", params={"level": "INFO", "text": job["id"]}).json()["lines"]
-    assert [line["message"].split(": ", 1)[1] for line in said if "answer" in line["message"]] == [
-        "no answer about 4 of 5 files: asking again in 0 s (its lookup pauses for 0 s)",
-        "no answer about 4 of 4 files: asking again in 0 s (its lookup pauses for 0 s)",
-        "no answer about 4 files, asked 3 times: left without sizes",
+    assert [
+        line["message"].split(": ", 1)[1] for line in said if "response" in line["message"]
+    ] == [
+        "no response for 4 of 5 files: retrying in 0 s (lookups paused for 0 s)",
+        "no response for 4 of 4 files: retrying in 0 s (lookups paused for 0 s)",
+        "no response for 4 files after 3 attempts: sizes left unknown",
     ]
 
 
@@ -220,7 +222,7 @@ def test_each_profile_has_its_own_lookups(client, monkeypatch):
     options = {"files": "a,b,c,d,e", "look_up": True, "look_delay": "0.05"}
     body = {"url": "https://a.b/l", "tool": "dummy", "paused": True, "options": options}
     job_id = wait_listed(client, client.post("/api/jobs", json=body).json()[0]["id"])["id"]
-    assert client.get(f"/api/jobs/{job_id}/log").text.count("=== looking up sizes") == 3
+    assert client.get(f"/api/jobs/{job_id}/log").text.count("=== Looking up sizes") == 3
     assert manager.lookup_turns.of("direct").limit == 1
     client.put("/api/settings", json={"profile_lookups": {"direct": 3}})
     assert manager.lookup_turns.of("direct").limit == 3

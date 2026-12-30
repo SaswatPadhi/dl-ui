@@ -258,14 +258,14 @@ class Commands:
             if logged is None and (proc.returncode or jail.refusals):
                 logged = stack.enter_context(self.job_log(job_id, what, argv, began, held))
             if logged is not None:
-                logged += [f"[killswitch] refused {text}" for text in jail.refusals]
+                logged += [f"[killswitch] blocked {text}" for text in jail.refusals]
                 if shown and (said := out.decode("utf-8", "replace").strip()):
                     logged.append(redact("\n".join(said.splitlines()[:SHOWN_LINES])))
                 logged += [errors] if errors else []
-                logged.append(f"=== exit code {proc.returncode} · {now()}")
+                logged.append(f"=== Exit code {proc.returncode} · {now()}")
         if proc.returncode and out.strip() in (b"", b"null"):  # yt-dlp's -J: null, when it fails
             last = errors.splitlines()[-1] if errors else f"exit code {proc.returncode}"
-            raise UserError(f"Couldn't list the files: {last.removeprefix('ERROR: ')}")
+            raise UserError(f"Could not list the files: {last.removeprefix('ERROR: ')}")
         return out.decode("utf-8", "replace")
 
     @contextlib.contextmanager
@@ -287,8 +287,8 @@ class Commands:
         try:
             yield lines
         except BaseException as exc:
-            why = "stopped by dl-ui" if isinstance(exc, asyncio.CancelledError) else str(exc)
-            lines.append(f"=== ended · {now()} · {redact(why or type(exc).__name__)}")
+            why = "Stopped by dl-ui" if isinstance(exc, asyncio.CancelledError) else str(exc)
+            lines.append(f"=== Ended · {now()} · {redact(why or type(exc).__name__)}")
             raise
         finally:
             if held is None:
@@ -306,7 +306,9 @@ class Commands:
             lines.insert(end, f"[dl-ui] {said}")
         with (self.settings.logs_dir / f"{job_id}.log").open("a", encoding="utf-8") as log:
             for what, began, argv, lines in logged:
-                log.write(f"\n=== {what} · {began}\n$ {logged_command(argv)}\n")
+                log.write(
+                    f"\n=== {what[:1].upper()}{what[1:]} · {began}\n$ {logged_command(argv)}\n"
+                )
                 log.writelines(f"{line}\n" for line in lines)
 
     def log_line(self, job_id: str, line: str) -> None:
@@ -318,4 +320,4 @@ class Commands:
         """Why a job's try ended, where no run of its tool did (its tool isn't installed, say): in
         its log, where its card points (it says why no more)."""
         with (self.settings.logs_dir / f"{job_id}.log").open("a", encoding="utf-8") as log:
-            log.write(f"=== ended · {now()} · {redact(why)}\n")
+            log.write(f"=== Ended · {now()} · {redact(why)}\n")

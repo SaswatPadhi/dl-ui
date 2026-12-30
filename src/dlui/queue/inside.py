@@ -131,7 +131,7 @@ class Insides:
         for name in filter(None, inner.split("/")):
             folder = folder.folders.get(name) if folder else None
         if folder is None:
-            raise UserError("No such folder in this archive", 404)
+            raise UserError("Folder not found in this archive", 404)
         entries, more = await asyncio.to_thread(archives.entries, folder, needle, False)
         about: dict[str, Any] = {"name": opened.name}
         about |= {"cut": True} if opened.cut else {}
@@ -147,7 +147,7 @@ class Insides:
         if again or not (found := self._found.get((job_id, idx))):
             item = await self.store.get_item(job_id, idx)
             if item is None:
-                raise UserError("No such file", 404)
+                raise UserError("File not found", 404)
             found = _set(item, await self.store.list_items(job_id))
             self._found[(job_id, idx)] = found
             while len(self._found) > _FOUND:
@@ -244,7 +244,7 @@ class Insides:
                 await asyncio.to_thread(self._keep, job_id, found, {"cant": cant.why})
             raise
         except TimeoutError:
-            raise Cant("its list takes too long to fetch", lasting=False) from None
+            raise Cant("fetching the file list takes too long", lasting=False) from None
         files = [_kept_as(one) for one in listing.files]
         said = {"files": files, "cut": listing.cut, "more": listing.more, "missing": missing}
         await asyncio.to_thread(self._keep, job_id, found, said)
@@ -257,12 +257,12 @@ class Insides:
         job = await self.manager.get_job(job_id)
         tool = self.manager.registry.find(job.tool)
         if tool is None:
-            raise Cant(f"{job.tool} isn't here", lasting=False)
+            raise Cant(f"{job.tool} is not available", lasting=False)
         _, ctx = await self.manager.commands.context(job)
         if tool.quota and not previews.chosen.ends_quota:
-            raise Cant("Settings spare MEGA's quota (File ends: MEGA)", lasting=False)
+            raise Cant("MEGA is excluded in Settings (File ends: Include MEGA)", lasting=False)
         if tool.quota and self.manager.quotas.until(job.proxy_id):
-            raise Cant("MEGA's transfer quota is used up for now", lasting=False)
+            raise Cant("MEGA transfer quota is used up", lasting=False)
         reader = _Reader(self.manager, job.id, job.options, tool, ctx, found.parts)
         try:
             if found.how == "rar":
@@ -270,18 +270,18 @@ class Insides:
             return await _one(reader, found, self.unpacking)
         except OverQuota as exc:  # (its profile's MEGA downloads, clips and pictures wait)
             await self.manager.quotas.note(job.proxy_id, mega.quota_until(exc.wait))
-            raise Cant("MEGA's transfer quota is used up for now", lasting=False) from None
+            raise Cant("MEGA transfer quota is used up", lasting=False) from None
         except previews.Unseekable:
-            raise Cant("its server sends all of a file, not a part", lasting=False) from None
+            raise Cant("the server does not support partial downloads", lasting=False) from None
         except (lists.Locked, unpack.Locked):
-            raise Cant("its list of files has a password") from None
+            raise Cant("the file list is password-protected") from None
         except (ValueError, unpack.Unreadable) as exc:
             if not shutil.which(unpack.BINARY) and isinstance(exc, unpack.Unreadable):
-                raise Cant("7-Zip isn't installed here", lasting=False) from None
-            log.info("job %s: %s isn't read: %s", job.id, found.name, exc)
-            raise Cant("it's damaged, or isn't what its name says", lasting=False) from None
+                raise Cant("7-Zip is not installed", lasting=False) from None
+            log.info("Job %s: could not read %s: %s", job.id, found.name, exc)
+            raise Cant("damaged, or not the type its name says", lasting=False) from None
         except OSError as exc:  # (its server refused, say)
-            raise Cant(f"its list couldn't be fetched: {exc}", lasting=False) from None
+            raise Cant(f"could not fetch the file list: {exc}", lasting=False) from None
 
 
 def _set(item: Item, items: list[Item]) -> _Set:
@@ -290,13 +290,13 @@ def _set(item: Item, items: list[Item]) -> _Set:
     one in parts of one file) whose size isn't known."""
     folder, _, name = item.name.rpartition("/")
     if not unpack.is_archive(name):
-        raise Cant("it isn't an archive", lasting=False)
+        raise Cant("not an archive", lasting=False)
     beside = {
         one.name.rpartition("/")[2]: one for one in items if one.name.rpartition("/")[0] == folder
     }
     volumes = unpack.volumes(name, beside)
     if _TAR(name) or _TAR(volumes.opens):
-        raise Cant("a tar has no list of its files")
+        raise Cant("tar archives have no file list")
     if volumes.missing:
         raise Cant(f"{volumes.missing} is missing", lasting=False)
     parts = tuple(beside[one] for one in volumes.names)
@@ -306,7 +306,7 @@ def _set(item: Item, items: list[Item]) -> _Set:
         return _Set(volumes.opens, parts[-1:], "one", None)
     if _PARTS_OF_ONE(volumes.opens):
         if any(part.size is None for part in parts):
-            raise Cant("the sizes of its parts aren't known yet", lasting=False)
+            raise Cant("part sizes are not known yet", lasting=False)
         return _Set(volumes.opens, parts, "one", volumes.after)
     return _Set(volumes.opens, parts, "rar", volumes.after)
 
@@ -363,7 +363,7 @@ class _Reader:
         """So many bytes more of its list to fetch: a Cant if that's more than Max lets it be."""
         self.spent += size
         if self.spent > self.most:
-            raise Cant(f"its list is over {self.most >> 20} MB (Settings: File ends' Max)",
+            raise Cant(f"file list exceeds {self.most >> 20} MB (Settings: File ends, Max.)",
                        lasting=False)  # fmt: skip
 
     async def source(self, n: int) -> Media | Path:
@@ -377,8 +377,10 @@ class _Reader:
                 found = Path(here)
             else:
                 if ctx.anothers(item):
-                    raise Cant("its link was another profile's: list the job's files again",
-                               lasting=False)  # fmt: skip
+                    raise Cant(
+                        "the link belongs to another proxy profile: list the job's files again",
+                        lasting=False,
+                    )
                 media = await tool.file_source(
                     item,
                     self.options,
@@ -388,7 +390,7 @@ class _Reader:
                     ),
                 )
                 if media is None:
-                    raise Cant("its site's files can't be fetched a part at a time", lasting=False)
+                    raise Cant("the site does not support partial downloads", lasting=False)
                 found = media
             self._sources[n] = found
             return found
@@ -444,7 +446,7 @@ class _Whole:
                 if lo < hi:
                     got, _, whole = await self.reader.part(n, Part(start=lo - at, stop=hi - at))
                     if whole != size or len(got) != hi - lo:
-                        raise Cant("its parts aren't as big as they're listed", lasting=False)
+                        raise Cant("part sizes do not match the listing", lasting=False)
                     data += got
                 at += size
         self.pieces.append((start, data))
@@ -472,12 +474,12 @@ async def _one(reader: _Reader, found: _Set, unpacking: unpack.Unpacking) -> tup
         whole.fetch(Part(start=0, stop=max(1, head_size))), whole.fetch(Part(last=_TAIL))
     )
     if head.startswith(lists.RAR4):
-        raise Cant("a RAR 4 has no list of its files")
+        raise Cant("RAR 4 archives have no file list")
     if head.startswith(lists.RAR5):
         volume = await _rar_volume(reader, whole.fetch, head, total, tail, tail_at)
         return (await asyncio.to_thread(lists.rar_list, [volume]))[0], None
     if len(head) > 262 and head[257:262] == b"ustar":
-        raise Cant("a tar has no list of its files")
+        raise Cant("tar archives have no file list")
     if head.startswith(_SEVEN):
         return await _seven(reader, whole, found, total, unpacking), None
     try:  # a zip (or the last of a zip's volumes, which starts as anything)
@@ -543,7 +545,7 @@ async def _rar(reader: _Reader, found: _Set) -> tuple[Listing, str | None]:
                 fetch(Part(start=0, stop=HEAD)), fetch(Part(last=_TAIL))
             )
             if head.startswith(lists.RAR4):
-                raise Cant("a RAR 4 has no list of its files")
+                raise Cant("RAR 4 archives have no file list")
             return await _rar_volume(reader, fetch, head, total, tail, tail_at)
 
     volumes = await asyncio.gather(*(volume(n) for n in range(len(found.parts))))

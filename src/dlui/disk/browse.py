@@ -992,7 +992,7 @@ class Totals:
         try:
             self._found = await asyncio.to_thread(totals, self.base)
         except Exception:  # (a bug: logged; the last ones meanwhile)
-            log.exception("couldn't count what the download folder's folders hold")
+            log.exception("Failed to count the contents of Downloads' folders")
         finally:
             self._next = time.monotonic() + max(TOTALS_FRESH, 5 * (time.monotonic() - began))
             self._walk = None

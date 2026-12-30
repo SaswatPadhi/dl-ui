@@ -95,7 +95,7 @@ def test_a_shared_folder_is_listed_and_downloaded(client, settings, shares, thro
     assert found == names | {"setup.exe": 50}
     assert listed["title"] == "Trip"
     assert not shares.fetched()
-    assert "1 left out: it's downloaded in cyberdrop-dl's own way" in log(client, job)
+    assert "1 skipped: cyberdrop-dl downloads this itself" in log(client, job)
 
     client.post(f"/api/jobs/{job['id']}/resume")
     done = wait_job(client, job["id"], timeout=60)
@@ -131,7 +131,7 @@ def test_links_that_expired_are_listed_again(client, settings, shares, through):
         done = wait_job(client, job["id"], timeout=60)
         assert (done["status"], done["attempts"]) == ("completed", 1), log(client, job)
         assert shares.given == given + 1
-        assert "listing the files again, for new ones" in log(client, job)
+        assert "listing the files again for new links" in log(client, job)
         folder = settings.download_dir / HOST / "Old"
         assert saved(folder) == {p: make_payload(p, n) for p, n in shares.shares["Old"].items()}
         shutil.rmtree(folder)
@@ -242,7 +242,7 @@ def test_a_file_no_longer_shared_is_unavailable(client, settings, shares, throug
     )
     assert saved(settings.download_dir / HOST / "Less").keys() == {"a.bin"}
     gone = {item["name"]: item["gone"] for item in items(client, job)}
-    assert gone["a.bin"] is None and "no longer behind the link" in gone["b.bin"]
+    assert gone["a.bin"] is None and "no longer available at the link" in gone["b.bin"]
 
 
 def test_a_link_to_one_file(client, settings, shares, through):
@@ -332,7 +332,7 @@ def test_a_password_is_asked_for_and_given(client, settings, shares, through):
     shares.shares["Safe"] = {"a.txt": 10}
     shares.locked["Safe"] = "open sesame&"
     done = wait_job(client, queue(client, f"http://{HOST}/s/Safe", through)["id"])
-    assert (done["status"], done["error"]) == ("failed", "Its files are behind a password")
+    assert (done["status"], done["error"]) == ("failed", "The files are password-protected")
     assert done["attempts"] == 1
     job = queue(client, f"http://{HOST}/s/Safe?2", through, options={"password": "open sesame&"})
     assert wait_job(client, job["id"])["status"] == "completed", log(client, job)
@@ -347,7 +347,7 @@ def test_a_password_is_asked_for_and_given(client, settings, shares, through):
     assert not [head for head in shares.sent if "sesame" in head.get("Referer", "")]
     job = queue(client, f"http://{HOST}/s/Safe?3", through, options={"password": "a sesame"})
     done = wait_job(client, job["id"])
-    assert done["error"] == "Its files are behind a password, not the one given"
+    assert done["error"] == "Wrong password for these files"
     assert "sesame" not in log(client, job)
 
 
@@ -383,12 +383,12 @@ def test_a_plugin_that_fails_and_links_it_lists_nothing_of(client, settings, sha
     shares.shares |= {"Fine": {"a.txt": 10}, "Round": {"a/" * 60 + "b.txt": 10, "c.txt": 10}}
     job = queue(client, f"http://{HOST}/s/Fine", through)
     assert wait_job(client, job["id"])["status"] == "completed", log(client, job)
-    assert "the plugin a_broken.py failed" in log(client, job)
-    assert "[killswitch] refused a connection to 127.0.0.1:9 (" in log(client, job)
+    assert "Plugin a_broken.py failed" in log(client, job)
+    assert "[killswitch] blocked a connection to 127.0.0.1:9 (" in log(client, job)
     for link, why in {
-        f"http://{HOST}/nothing/like/it": "cyberdrop-dl has nothing for this link",
-        f"http://{HOST}/s/Missing": "Couldn't list the files: HTTP Error 404: Not Found",
-        f"http://{HOST}/s/Round": f"Couldn't list the files: {ENDLESS}",
+        f"http://{HOST}/nothing/like/it": "cyberdrop-dl does not support this link",
+        f"http://{HOST}/s/Missing": "Could not list the files: HTTP Error 404: Not Found",
+        f"http://{HOST}/s/Round": f"Could not list the files: {ENDLESS}",
     }.items():
         done = wait_job(client, queue(client, link, through)["id"])
         assert (done["status"], done["error"], done["attempts"]) == ("failed", why, 1)
@@ -407,4 +407,4 @@ def test_auto_gives_it_its_sites_links(client, settings, shares, through, monkey
     assert job["tool"] == "cyberdl"
     done = wait_job(client, job["id"])
     assert (done["tool"], done["status"], done["attempts"]) == ("curl", "failed", 1), done
-    assert "cyberdrop-dl has nothing for this link: curl takes it over" in log(client, job)
+    assert "cyberdrop-dl does not support this link: handing over to curl" in log(client, job)

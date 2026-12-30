@@ -261,7 +261,7 @@ class Reader:
                 )
                 if clip.name in kept and left and clip not in cutting:  # (cut without)
                     at = previews.starts(duration())  # (as it was cut, as far as it's known)
-                    unframed[clip] = (f"{name} · clip {n + 1}", at[n] if n < len(at) else 1.0)
+                    unframed[clip] = (f"{name} · Clip {n + 1}", at[n] if n < len(at) else 1.0)
                 continue
             if hashed not in self.frames and hashed not in framed:
                 framed[hashed] = previews.frames_of(hashed, root)

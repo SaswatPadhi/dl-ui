@@ -185,7 +185,7 @@ def test_a_matroskas_end_is_its_cues_where_its_seek_head_says(monkeypatch):
 def test_an_oggs_or_flacs_end_is_its_last_page_or_frame(data, last):
     assert fetched(data) == (len(data) - last, len(data))
     kind = ends.first(reader(data))[0]
-    with pytest.raises(ValueError, match="at its end"):
+    with pytest.raises(ValueError, match="at the end"):
         ends.then(kind, reader(data), bytes(last), len(data) - last, len(data))
 
 
@@ -204,7 +204,9 @@ def test_a_zips_end_is_its_list_of_files(files, big, zip64):
     data, listed = zipped(files, big, zip64)
     last = max(0, len(data) - 65_557)  # (its end, with the longest comment it could have)
     assert fetched(data) == (listed if listed < last else last, len(data))
-    with pytest.raises(ValueError, match="no end of a zip's list"):  # (cut short: changed)
+    with pytest.raises(
+        ValueError, match="no end of central directory record"
+    ):  # (cut short: changed)
         ends.then("zip", reader(data), data[last:-1], last, len(data) - 1)
 
 
@@ -336,7 +338,7 @@ async def test_a_files_end_that_its_tool_doesnt_find_isnt_fetched(tmp_path):
     """Its lookup fails (MEGA's, say): the server log says so, and nothing else comes of it."""
     (tmp_path / "x.mp4").write_bytes(video(4, index_last=True)[:10_000])
     tool = Tool(tmp_path / "x.mp4")
-    tool.file_source = AsyncMock(side_effect=UserError("Couldn't list the files"))
+    tool.file_source = AsyncMock(side_effect=UserError("Could not list the files"))
     run_ends = stand_in(tmp_path, tool, "x.mp4")
     await run_ends._fetch("k")
     assert tool.file_source.await_count == 1 and not run_ends.kept

@@ -175,7 +175,7 @@ class Screen:
 
     def _too_late(self) -> None:
         if self._writer is None:
-            log.warning("run %s's browser sent no screen", self.run)
+            log.warning("Run %s: the browser sent no screen", self.run)
             self.end()
 
     def end(self) -> None:
@@ -216,17 +216,17 @@ class Screen:
         except (asyncio.IncompleteReadError, ConnectionError):
             pass
         except Wrong as exc:
-            log.warning("run %s's browser sent its screen wrong: %s", self.run, exc)
+            log.warning("Run %s: the browser sent an invalid screen: %s", self.run, exc)
         finally:
             self.end()
 
     def take(self, body: bytes) -> set[tuple[int, int]]:
         """A frame, put on the screen as it's kept; the tiles it changed."""
         if len(body) < _HEAD.size:
-            raise Wrong("a frame cut short")
+            raise Wrong("truncated frame")
         width, height, mx, my, down, count = _HEAD.unpack_from(body)
         if not (0 < width <= SIDE and 0 < height <= SIDE):
-            raise Wrong(f"a screen of {width} by {height}")
+            raise Wrong(f"invalid screen size {width}×{height}")
         if count > -(-width // TILE) * -(-height // TILE):
             raise Wrong(f"{count} parts")
         resized = self.size != (width, height)
@@ -235,20 +235,20 @@ class Screen:
         at, changed = _HEAD.size, []
         for _ in range(count):
             if at + _PART.size > len(body):
-                raise Wrong("a frame cut short")
+                raise Wrong("truncated frame")
             x, y, w, h = _PART.unpack_from(body, at)
             at += _PART.size
             if not (w and h and x + w <= width and y + h <= height):
-                raise Wrong(f"a part out of the screen: {w} by {h} at {x}, {y}")
+                raise Wrong(f"region outside the screen: {w}×{h} at {x}, {y}")
             if at + w * h * 4 > len(body):
-                raise Wrong("a frame cut short")
+                raise Wrong("truncated frame")
             for row in range(h):
                 start = ((y + row) * width + x) * 4
                 self.pixels[start : start + w * 4] = body[at : at + w * 4]
                 at += w * 4
             changed.append((x, y, w, h))
         if at != len(body):
-            raise Wrong(f"{len(body) - at} bytes more than its parts")
+            raise Wrong(f"{len(body) - at} extra bytes after the regions")
         known = mx < width and my < height
         self.mouse = (mx, my, bool(down)) if known else None
         return tiles([(0, 0, width, height)] if resized else changed)
@@ -312,7 +312,7 @@ class Watcher:
                 try:
                     shown = await screen.encoder.jpegs(parts, self.quality)  # (copies: it changes)
                 except Lost as exc:
-                    log.warning("run %s's screen can't be shown: %s", screen.run, exc)
+                    log.warning("Run %s: cannot show the screen: %s", screen.run, exc)
                     screen.end()
                     yield b"E"
                     return

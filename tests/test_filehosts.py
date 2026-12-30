@@ -316,7 +316,7 @@ def test_nothing_local_is_asked_of_the_proxy(way, host):
     (a browser has only the first of them)."""
     code, told, said = way(3, host)
     assert code and told == []
-    assert said in ([], [{"failed": repr(host), "why": "that isn't a host"}])
+    assert said in ([], [{"failed": repr(host), "why": "not a valid host"}])
 
 
 @pytest.mark.parametrize(
@@ -327,7 +327,7 @@ def test_nothing_local_is_asked_of_the_proxy(way, host):
             "media.test:80 HTTP/1.1\r\nX: 1\r\n\r\nGET http://media.test/ HTTP/1.1\r\nHost: a.test",
         ),
         (3, "2606:4700::1111%1 HTTP/1.1\r\nX: 1\r\nY: "),
-        (3, "media.test\n=== exit code 0"),
+        (3, "media.test\n=== Exit code 0"),
         (3, "media.test\x1b[2J"),
         (3, "me dia.test"),
         (3, "media.test:80"),
@@ -573,10 +573,10 @@ def test_it_isnt_led_into_the_proxys_network(fetch, host, tmp_path):
     port, asked = host
     for link in ("http://127.0.0.1", "http://nas", "http://0x7f.1", "http://127.1", "http://["):
         code, said = fetch("", url=f"{link}:{port}/file")
-        assert code == 3 and "leads" in said[-1]["dead"] and not asked
+        assert code == 3 and "lead" in said[-1]["dead"] and not asked
     for path in ("/in", "/disguised"):
         code, said = fetch(path)
-        assert code == 3 and "leads" in said[-1]["dead"]
+        assert code == 3 and "lead" in said[-1]["dead"]
     assert [path for _, path, _, _ in asked] == ["/in", "/disguised"] and there(tmp_path) == {}
 
 
@@ -585,7 +585,7 @@ def test_its_sent_on_as_firefox_goes(fetch, host, tmp_path):
     assert fetch("/spaced")[0] == 0
     assert asked[-1][1] == "/file/A%20caf%C3%A9%20(1).rar?a=b%20c&d=%20"
     code, said = fetch("/nowhere")
-    assert code == 3 and "nowhere" in said[-1]["dead"]
+    assert code == 3 and "does not lead to a file" in said[-1]["dead"]
 
 
 PAGE = ["Referer", "https://a.test/b?c=d"]

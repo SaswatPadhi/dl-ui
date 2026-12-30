@@ -178,7 +178,7 @@ def test_a_captcha_is_solved_and_its_file_comes(client, settings, file_server, a
     assert [p.name for p in settings.browser_dir.iterdir()] == ["control.sock"]
     assert not (settings.jobs_dir / job["id"] / "link.json").exists()
     said = log(client, job)
-    assert "pressed: free" in said and "a captcha to solve" in said and "session=" not in said
+    assert "clicked: free" in said and "captcha to solve" in said and "session=" not in said
 
 
 def test_what_isnt_a_touch_is_turned_down(client, settings, add):
@@ -354,7 +354,7 @@ def test_held_as_its_told_it_says_so(client, settings, add, looked_at):
             res = solving.result()
         assert (res.status_code, res.json()["detail"]) == (
             409,
-            "The queue is held: resume it first",
+            "The queue is paused: resume it first",
         )
         client.post("/api/queue/resume")
         time.sleep(0.3)
@@ -514,7 +514,7 @@ def test_with_nothing_to_solve_they_start_by_themselves(client, settings, file_s
             done = wait_job(client, job["id"])
             assert (done["status"], done["attempts"]) == ("completed", 1), log(client, job)
         assert [visit.order["link"][-10:-9] for visit in browser.seen] == ["a", "b", "b"]
-    assert "its host's pages, by itself" in log(client, first)
+    assert "Host pages (automatic)" in log(client, first)
 
 
 def test_a_captcha_that_comes_all_the_same(client, settings, file_server, add, alone, monkeypatch):
@@ -658,7 +658,7 @@ def test_a_browser_that_goes_as_nobodys_there_is_a_failed_try(client, settings, 
         until(client, job, lambda now: (now["solve"] or {}).get("state") == "going")
         until(client, job, lambda now: browser.seen)
     again = until(client, job, lambda now: now["retry_at"])
-    assert (again["status"], again["error"]) == ("queued", "dl-ui's browser went away")
+    assert (again["status"], again["error"]) == ("queued", "dl-ui's browser disconnected")
 
 
 # --- how else it ends -----------------------------------------------------------------------------
@@ -688,7 +688,7 @@ def test_a_page_it_doesnt_know_is_kept(client, settings, add):
         solve(client, job := add("a"))
         failed = wait_job(client, job["id"])
         assert (failed["status"], failed["stats"]["page"]) == ("failed", True)
-        assert failed["error"] == "Its page: free: nothing to press"
+        assert failed["error"] == "Host page: free: nothing to press"
         res = client.get(f"/api/jobs/{job['id']}/page")
         assert res.headers["content-type"] == "application/zip"
         with zipfile.ZipFile(io.BytesIO(res.content)) as pack:
@@ -724,7 +724,7 @@ def test_half_a_letter_from_a_page_does_no_harm(client, settings, add):
         solve(client, job := client.post("/api/jobs", json={"url": url}).json()[0])
         failed = wait_job(client, job["id"])
     assert (failed["status"], failed["title"]) == ("failed", "New ?"), failed
-    assert failed["error"] == "Its page: nothing to press"
+    assert failed["error"] == "Host page: nothing to press"
     res = client.get(f"/api/jobs/{job['id']}/page")
     with zipfile.ZipFile(io.BytesIO(res.content)) as pack:
         assert pack.read("page.html").decode() == "<p>New ?"
@@ -740,17 +740,17 @@ def test_nobody_there_to_solve_it(client, settings, add):
 
     with StandIn(settings.browser_dir, script) as browser:
         solve(client, job := add("a"))
-        until(client, job, lambda now: "wasn't answered in time" in log(client, job))
+        until(client, job, lambda now: "not answered in time" in log(client, job))
         again = state(client, job, "ready")
         assert (again["status"], again["attempts"], len(browser.seen)) == ("queued", 0, 1)
-        assert again["solve"]["why"] == "its captcha wasn't answered in time"
+        assert again["solve"]["why"] == "the captcha was not answered in time"
 
 
 def test_the_browser_comes_and_goes(client, settings, add):
     job = add("a")
     assert state(client, job, "off")["solve"]["why"] == "Browser not running"
     res = client.post("/api/jobs/solve", json={"ids": [job["id"]]})
-    assert (res.status_code, res.json()["detail"]) == (503, "dl-ui's browser isn't running")
+    assert (res.status_code, res.json()["detail"]) == (503, "dl-ui's browser is not running")
     with StandIn(settings.browser_dir, lambda visit: visit.captcha() or visit.tapped()):
         solve(client, job)
         until(client, job, lambda now: now["solve"].get("picture"))
@@ -761,7 +761,7 @@ def test_the_browser_comes_and_goes(client, settings, add):
     with StandIn(settings.browser_dir, ends("late"), problem="it has no memory"):
         until(client, job, lambda now: now["solve"]["why"] == "It has no memory")
     with StandIn(settings.browser_dir, lambda visit: visit.captcha() or visit.tapped()):
-        assert state(client, job, "ready")["solve"]["why"] == "dl-ui's browser went away"
+        assert state(client, job, "ready")["solve"]["why"] == "dl-ui's browser disconnected"
         solve(client, job)
         until(client, job, lambda now: now["solve"].get("picture"))
         client.post("/api/jobs/solve/stop", json={"ids": [job["id"]]})
@@ -772,8 +772,8 @@ def test_why_is_of_the_last_time_alone(client, settings, add, other):
     """Told to be solved again, and the browser gone before it began: not that it was too late."""
     with StandIn(settings.browser_dir, ends("late")):
         solve(client, job := add("a"))
-        until(client, job, lambda now: "wasn't answered in time" in log(client, job))
-        assert state(client, job, "ready")["solve"]["why"] == "its captcha wasn't answered in time"
+        until(client, job, lambda now: "not answered in time" in log(client, job))
+        assert state(client, job, "ready")["solve"]["why"] == "the captcha was not answered in time"
     script = lambda v: v.captcha() or v.tapped()  # noqa: E731
     with StandIn(settings.browser_dir, script, room=1):
         solve(client, busy := other(), job)
@@ -800,7 +800,7 @@ def test_the_browser_goes_as_ones_to_begin(client, settings, add, monkeypatch):
     until(client, add("b"), lambda now: (now["solve"] or {}).get("state") == "off")
     gone.set()
     assert state(client, job, "off")["attempts"] == 0
-    assert "went away" in log(client, job)
+    assert "disconnected" in log(client, job)
 
 
 def test_settings_say_how_the_browser_is(client, settings):
@@ -811,7 +811,7 @@ def test_settings_say_how_the_browser_is(client, settings):
 
     assert said() == {
         "set_up": True,
-        "problem": "dl-ui's browser isn't running",
+        "problem": "dl-ui's browser is not running",
         "firefox": None,
         "stale": False,
     }
@@ -1054,7 +1054,7 @@ def test_all_of_it_goes_its_profiles_way(client, settings, two):
     asked = [(kind, host, port) for kind, host, port in a.connections]
     assert asked == [("domain", "stand.test", 80)] * 3  # its address, its page, its file
     assert not b.connections
-    assert "Firefox's own, turned down" in log(client, job)
+    assert "Firefox's own service, blocked" in log(client, job)
 
 
 def test_moved_it_needs_its_captcha_at_once(client, settings, two, file_server):
@@ -1121,7 +1121,7 @@ def test_with_no_browser_set_up_its_links_are_turned_down(settings):
         for tool in ("auto", "filehost"):
             body = {"url": "https://media.test/stand/0a1b2c/a.rar.html", "tool": tool}
             res = client.post("/api/jobs", json=body)
-            assert res.status_code == 422 and "browser isn't set up" in res.text, res.text
+            assert res.status_code == 422 and "browser is not set up" in res.text, res.text
         tools = {tool["id"]: tool for tool in client.get("/api/tools").json()}
         assert tools["filehost"]["status"]["set_up"] is False
 
@@ -1142,4 +1142,4 @@ def test_a_folder_it_cant_share(settings):
     with TestClient(create_app(settings)) as client:
         why = {t["id"]: t["status"] for t in client.get("/api/tools").json()}["filehost"]
     if os.geteuid():  # (root writes anywhere)
-        assert why["set_up"] is False and "can't write" in why["problem"]
+        assert why["set_up"] is False and "cannot write" in why["problem"]

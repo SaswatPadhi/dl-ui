@@ -101,12 +101,12 @@ class Driver:
                 reader, self.writer = await asyncio.open_unix_connection(path, limit=LINE)
             except OSError as exc:
                 if not away:
-                    log.info("waiting for dl-ui (%s: %s)", path, exc.strerror)
+                    log.info("Waiting for dl-ui (%s: %s)", path, exc.strerror)
                 away = True
                 await asyncio.sleep(0.5)
                 continue
             away = False
-            log.info("connected to dl-ui")
+            log.info("Connected to dl-ui")
             try:
                 self.say(hello)
                 while line := await reader.readline():
@@ -116,7 +116,7 @@ class Driver:
             finally:
                 self.writer.close()
                 await self.stop()
-            log.info("dl-ui went away")
+            log.info("Lost connection to dl-ui")
 
     def obey(self, line: bytes) -> None:
         try:
@@ -124,7 +124,7 @@ class Driver:
             if not isinstance(message, dict):
                 raise Wrong("not an object")
         except ValueError as exc:
-            return log.warning("dl-ui said what isn't a message: %s", exc)
+            return log.warning("Invalid message from dl-ui: %s", exc)
         do = message.get("do")
         try:
             if do == "run":
@@ -153,9 +153,9 @@ class Driver:
             elif do == "end":
                 run.stop()
             else:
-                log.warning("dl-ui asked for something this browser doesn't know: %r", do)
+                log.warning("Unknown request from dl-ui: %r", do)
         except Wrong as exc:
-            log.warning("dl-ui asked for something wrong: %s", exc)
+            log.warning("Invalid request from dl-ui: %s", exc)
             if do == "run":
                 failed = {"say": "ended", "how": "failed", "why": str(exc)}
                 self.say({**failed, "run": str(message.get("run"))[:64]})
@@ -164,9 +164,9 @@ class Driver:
     def start(self, message: dict) -> None:
         asked = order(message)
         if asked.run in self.runs:
-            raise Wrong("that run is going on already")
+            raise Wrong("run already in progress")
         if len(self.runs) >= self.room:
-            raise Wrong(f"there's no room for another browser (it has memory for {self.room})")
+            raise Wrong(f"no room for another browser (memory for {self.room})")
         slots = {run.browser.slot for run in self.runs.values()}
         slot = min(set(range(1, MANY + 1)) - slots)
         self.runs[asked.run] = Run(asked, slot, self.say, self.hears)
@@ -193,9 +193,9 @@ class Driver:
 def _typed(text: object) -> str:
     """What's typed for the user: what a keyboard has of ASCII, with Enter."""
     if not isinstance(text, str) or len(text) > 400:
-        raise Wrong("text isn't a short one")
+        raise Wrong("text is too long")
     if not all(letter == "\n" or " " <= letter <= "~" for letter in text):
-        raise Wrong("text has letters that can't be typed here")
+        raise Wrong("text has characters that cannot be typed")
     return text
 
 
@@ -209,7 +209,7 @@ async def main() -> None:
     hello = {"say": "hello", "protocol": PROTOCOL, **browser.version()}
     hello |= {"curl": CURL, "room": driver.room, "problem": problem, "watch": True}
     hello |= {"browse": True}  # (a profile's browser)
-    log.info("Firefox %s, for %d at once", hello["firefox"], driver.room)
+    log.info("Firefox %s, capacity %d", hello["firefox"], driver.room)
     serving = asyncio.create_task(driver.serve(hello))
     for told in (signal.SIGTERM, signal.SIGINT):
         asyncio.get_running_loop().add_signal_handler(told, serving.cancel)

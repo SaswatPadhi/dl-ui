@@ -78,7 +78,7 @@ async def run_process(
         try:
             await on_line(raw.decode("utf-8", "replace").rstrip(), name)
         except Exception:  # a parser bug must not kill the download
-            log.exception("output handler failed")
+            log.exception("Output handler failed")
 
     assert proc.stdout is not None and proc.stderr is not None
     pumps = asyncio.ensure_future(

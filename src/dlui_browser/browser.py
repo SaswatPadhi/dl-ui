@@ -81,7 +81,7 @@ class Browser:
         await self._there(seen)
         self.screen = Screen(display)
         if jail.whose(self.screen.x.display.socket) != self._processes["its display"].pid:
-            raise RuntimeError("its display isn't its own")
+            raise RuntimeError("the display is in use by another process")
 
         sound = folder / "sound/socket"
         await self._spawn(
@@ -138,7 +138,7 @@ class Browser:
         debugging.unlink(missing_ok=True)  # (nobody finds it any more)
         said = await asyncio.wait_for(self.heard.get(), START)  # (its first word)
         if "broken" in said:
-            raise protocol.Wrong(protocol.words(said["broken"]) or "the recipe is broken")
+            raise protocol.Wrong(protocol.words(said["broken"]) or "the recipe is invalid")
 
     def firefox(self) -> jail.Jail:
         """Firefox's jail: it reaches its display, its sound, its voices, if it has some, the driver
@@ -214,7 +214,7 @@ class Browser:
         until = time.monotonic() + START
         while not _exists(socket):
             if process.returncode is not None or time.monotonic() > until:
-                raise RuntimeError(f"{what} didn't start ({process.returncode})")
+                raise RuntimeError(f"{what} did not start ({process.returncode})")
             await asyncio.sleep(0.02)
 
     async def broken(self) -> NoReturn:
@@ -225,7 +225,7 @@ class Browser:
         finally:
             for task in ends:
                 task.cancel()
-        raise RuntimeError(f"{ends[done.pop()]} ended by itself")
+        raise RuntimeError(f"{ends[done.pop()]} exited unexpectedly")
 
     async def wipe(self) -> None:
         """Nothing left of it: its processes, all they started, and its folder. What can't be
@@ -234,7 +234,9 @@ class Browser:
         until = time.monotonic() + GONE
         while await self._kill():
             if time.monotonic() > until:
-                log.critical("run %s has processes that don't end: the container does", self.slot)
+                log.critical(
+                    "Run %s has processes that do not exit: stopping the container", self.slot
+                )
                 os._exit(1)
             await asyncio.sleep(0.02)
         for process in self._processes.values():
@@ -262,7 +264,7 @@ class Browser:
             path.unlink(missing_ok=True)
         shutil.rmtree(self.folder, ignore_errors=True)
         if self.folder.exists():
-            log.error("something of run %s is left in %s", self.order.run, self.folder)
+            log.error("Run %s left files in %s", self.order.run, self.folder)
 
 
 def _exists(path: Path) -> bool:

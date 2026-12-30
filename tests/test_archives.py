@@ -510,7 +510,7 @@ def test_one_that_takes_too_much_memory_isnt_unpacked(client, settings, monkeypa
     assert limits[1::2] == [128 << 20, (256 + 64) << 20]  # (after each one's list)
     refused = client.get("/api/files/c.7z/x.txt")
     assert refused.status_code == 413
-    assert refused.json()["detail"] == "This file takes 4.1 GB of memory to unpack"
+    assert refused.json()["detail"] == "Unpacking this file needs 4.1 GB of memory"
 
 
 def test_so_many_files_and_folders_are_listed(client, settings, monkeypatch):
@@ -558,7 +558,7 @@ def test_one_that_takes_forever_to_list_isnt_waited_for(client, settings, monkey
     pack(settings.download_dir / "x.7z", FILES)
     monkeypatch.setattr(unpack, "_LISTING", 0)
     listed = client.get("/api/files?path=x.7z").json()["archive"]
-    assert listed["error"] == "This archive takes too long to list"
+    assert listed["error"] == "Listing this archive takes too long"
 
 
 async def test_what_unpacks_for_ffmpeg_stops_as_it_goes_away():

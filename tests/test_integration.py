@@ -284,7 +284,7 @@ def test_proxy_test_endpoint(client, file_server, socks_proxy, settings, monkeyp
 
 def flag(log: str, name: str) -> str | None:
     """The value after ``name`` on the command line of a job's first run, in its log."""
-    runs = log.split("=== attempt")[1:2]
+    runs = log.split("=== Attempt")[1:2]
     words = runs[0].split("\n$ ", 1)[1].split("\n", 1)[0].split() if runs else []
     return words[words.index(name) + 1] if name in words else None
 
@@ -313,7 +313,7 @@ def test_speed_limits(client, file_server, socks_proxy):
     limited, log = timed(client, url("overall", 600_000), "curl", proxy_id)
     # 600 KB at 150 KB/s: 4 s, less the first part, which curl lets through at once
     assert limited > 2 and flag(log, "--limit-rate") == "153600"
-    assert "· at most 150KB/s" in log
+    assert "· At most 150KB/s" in log
     assert ("domain", FAKE_HOST, file_server.port) in socks_proxy.connections  # remote DNS still
     own = {"curl": {"rate_limit": "8M"}}  # a download's own limit applies instead
     _, log = timed(client, url("own"), "curl", proxy_id, options=own)
@@ -433,7 +433,7 @@ def test_curl_has_its_links_file_saved_before(client, settings, file_server):
     assert done["stats"]["saved"] == 40000
     assert len([p for _, p, _ in file_server.requests if "once.bin" in p]) == asked
     log = client.get(f"/api/jobs/{again['id']}/log").text
-    assert "saved from this link before, as it is now: nothing fetched" in log
+    assert "already saved from this link and unchanged: nothing downloaded" in log
     assert sorted(p.name for p in saved.parent.iterdir()) == ["once.bin"]
     with saved.open("ab") as file:  # (changed: not the link's file anymore)
         file.write(b"!")
@@ -606,13 +606,13 @@ def test_auto_keeps_a_file_no_site_claims_with_curl(client, settings, file_serve
         time.sleep(0.1)
     assert (found["status"], found["tool"], found["title"]) == ("queued", "curl", "served-download")
     log = client.get(f"/api/jobs/{job['id']}/log").text
-    assert "=== asking its site what it is" in log and "[dl-ui] A file: served-download" in log
+    assert "=== Asking its site what it is" in log and "[dl-ui] A file: served-download" in log
     client.post("/api/queue/resume")
     done = wait_job(client, job["id"], timeout=60)
     assert done["status"] == "completed", client.get(f"/api/jobs/{job['id']}/log").text
     saved = settings.download_dir / "127.0.0.1" / "served-download"
     assert saved.read_bytes() == make_payload("download", 5000)
-    assert client.get(f"/api/jobs/{job['id']}/log").text.count("=== asking its site") == 1
+    assert client.get(f"/api/jobs/{job['id']}/log").text.count("=== Asking its site") == 1
 
 
 def test_a_runs_question_to_its_site_goes_as_the_run_goes(client, file_server):
@@ -654,7 +654,7 @@ def test_auto_gives_a_web_page_no_site_claims_to_yt_dlp(client, settings, file_s
     )
     assert list(settings.download_dir.rglob("*.mp4")), list(settings.download_dir.rglob("*"))
     log = client.get(f"/api/jobs/{job['id']}/log").text
-    assert "[dl-ui] A web page, not a file: yt-dlp takes it over" in log
+    assert "[dl-ui] A web page, not a file: handing over to yt-dlp" in log
 
 
 @pytest.mark.parametrize("picture", [False, True])
@@ -691,7 +691,7 @@ def test_auto_gives_a_folders_page_no_site_claims_to_open_dir(client, file_serve
     assert (listed["tool"], listed["listing"]["state"]) == ("opendir", "ready"), listed
     assert listed["listing"]["total"] == 2  # (its two pictures)
     log = client.get(f"/api/jobs/{job['id']}/log").text
-    assert "A web page at a folder's link, not a file: open-dir takes it over" in log
+    assert "A web page at a folder link, not a file: handing over to open-dir" in log
 
 
 def test_auto_gives_a_folders_page_that_isnt_a_listing_to_yt_dlp(client, settings, file_server):
@@ -703,8 +703,8 @@ def test_auto_gives_a_folders_page_that_isnt_a_listing_to_yt_dlp(client, setting
     assert (done["tool"], done["attempts"]) == ("ytdlp", 1)
     assert list(settings.download_dir.rglob("*.mp4")), list(settings.download_dir.rglob("*"))
     log = client.get(f"/api/jobs/{job['id']}/log").text
-    assert "A web page at a folder's link, not a file: open-dir takes it over" in log
-    assert "yt-dlp takes it over" in log
+    assert "A web page at a folder link, not a file: handing over to open-dir" in log
+    assert "handing over to yt-dlp" in log
 
 
 def test_a_web_page_whose_next_tool_has_its_link_already_fails(client, settings, file_server):
@@ -720,9 +720,7 @@ def test_a_web_page_whose_next_tool_has_its_link_already_fails(client, settings,
     assert second["tool"] == "curl"
     done = wait_job(client, second["id"], timeout=60)
     assert (done["status"], done["tool"], done["attempts"]) == ("failed", "curl", 1), done
-    why = (
-        "A web page, not a file; another download of the link has the tool that would take it over"
-    )
+    why = "A web page, not a file; another download of this link already uses the fallback tool"
     assert done["error"] == why
     assert not (settings.download_dir / "127.0.0.1").exists()  # (nothing saved)
 
@@ -752,7 +750,7 @@ def test_a_web_page_isnt_saved_as_a_file(client, settings, file_server, tool):
     done = wait_job(client, job["id"], timeout=30)
     assert (done["status"], done["tool"], done["attempts"], done["error"]) == (
         *("failed", "curl", 1),
-        "A web page came, not the file (its link may have expired, or need a sign-in)",
+        "A web page instead of the file (the link may have expired or need a sign-in)",
     )
     assert not list((settings.download_dir / "127.0.0.1").iterdir()) and not done["files"]
 
@@ -838,7 +836,8 @@ def test_a_web_page_leaves_what_there_is_of_a_file(client, settings, file_server
         time.sleep(0.1)
     client.post(f"/api/jobs/{job['id']}/retry")
     done = wait_job(client, job["id"])
-    assert (done["status"], done["error"][:21]) == ("failed", "A web page came, not "), done
+    failed = ("failed", "A web page instead of the file")
+    assert (done["status"], done["error"][:30]) == failed, done
     kept = settings.download_dir / "127.0.0.1" / "big.zip"
     assert kept.read_bytes() == make_payload("big.zip", 300_000)[: kept.stat().st_size]
     assert kept.stat().st_size >= 60_000
@@ -854,7 +853,7 @@ def test_a_web_page_goes_to_the_tool_that_knows_its_site(
     done = wait_job(client, auto(client, url)["id"], timeout=60)
     log = client.get(f"/api/jobs/{done['id']}/log").text
     assert (done["status"], done["tool"], done["attempts"]) == ("completed", "ytdlp", 1), log
-    assert "or need a sign-in): yt-dlp takes it over" in log
+    assert "or need a sign-in): handing over to yt-dlp" in log
     assert [p.suffix for p in settings.download_dir.rglob("*") if p.is_file()] == [".mp4"]
     done = wait_job(client, queue(client, url + "&n=2", "curl")["id"], timeout=30)
     assert (done["status"], done["tool"]) == ("failed", "curl"), done  # (picked by hand)
@@ -1762,23 +1761,23 @@ async def test_the_relay_says_what_the_videos_server_answered(file_server, tmp_p
     await relay.start()
     try:
         refused = previews.Media(file_server.url("/videos/v.mp4?status=429"))
-        with pytest.raises(OSError, match=r"^the video's server answered 429 Too Many Requests$"):
+        with pytest.raises(OSError, match=r"^the video server returned 429 Too Many Requests$"):
             async with relay.serving(refused, ctx):
                 pass
         expired = previews.Media(file_server.url("/videos/v.mp4?status=403"))
-        with pytest.raises(previews.Refused, match=r"answered 403 Forbidden$") as answered:
+        with pytest.raises(previews.Refused, match=r"returned 403 Forbidden$") as answered:
             async with relay.serving(expired, ctx):
                 pass
         assert answered.value.stale  # (its link may have expired: not so for a 429)
         quarter = len(video(20)) // 4  # the index is before it, 10 s past it
         seeking = previews.Media(file_server.url(f"/videos/v.mp4?seconds=20&refuse={quarter}"))
-        with pytest.raises(OSError, match=r"^the video's server answered 429 Too Many Requests$"):
+        with pytest.raises(OSError, match=r"^the video server returned 429 Too Many Requests$"):
             async with relay.serving(seeking, ctx) as url:
                 await previews.cut(url, 10, tmp_path / "clip.mp4", tmp_path)
         assert seeking.size == len(video(20))  # (it said how big the video is)
         # FFmpeg making nothing of a part that didn't come, and saying nothing (as if the video
         # ended there): the relay says what came of it, rather than none
-        with pytest.raises(previews.Refused, match=r"answered 429 Too Many Requests$") as later:
+        with pytest.raises(previews.Refused, match=r"returned 429 Too Many Requests$") as later:
             async with relay.serving(seeking, ctx) as url:
                 with contextlib.suppress(OSError):  # (as if FFmpeg said nothing)
                     await previews.cut(url, 10, tmp_path / "clip.mp4", tmp_path)
@@ -1786,13 +1785,15 @@ async def test_the_relay_says_what_the_videos_server_answered(file_server, tmp_p
         assert later.value.status == 429 and not later.value.stale  # (for now alone)
         # A page for the video (an error's, a check's), not the video sent whole: for now
         page = previews.Media(file_server.url("/page"))
-        with pytest.raises(previews.Refused, match=r"a page \(text/html\), not the video$") as it:
+        with pytest.raises(
+            previews.Refused, match=r"a page \(text/html\) instead of the video$"
+        ) as it:
             async with relay.serving(page, ctx):
                 pass
         assert it.value.stale  # (its link may lead to the video, found again)
         big = "/files/v.mp4?noranges=1&size=50000000&rate=2000000"
         whole, began = previews.Media(file_server.url(big)), time.monotonic()
-        with pytest.raises(OSError, match="sends all of it, not a part"):
+        with pytest.raises(OSError, match="does not support partial requests"):
             async with relay.serving(whole, ctx):
                 pass
         assert time.monotonic() - began < 5  # (all of it would take 25 s)
@@ -1946,7 +1947,7 @@ def test_a_folder_made_by_another_run_at_once(client, settings, file_server, mon
         time.sleep(0.1)
     log = client.get(f"/api/jobs/{job['id']}/log").text
     assert done["status"] == ("completed" if made else "queued"), log
-    assert done["attempts"] == 1 and log.count("=== attempt 1 ") == 2, log
+    assert done["attempts"] == 1 and log.count("=== Attempt 1 ") == 2, log
 
 
 @pytest.mark.parametrize("tool", ["curl", "ytdlp", "gallerydl"])

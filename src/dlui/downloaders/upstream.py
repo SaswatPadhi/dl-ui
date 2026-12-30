@@ -109,7 +109,7 @@ class Upstream:
         try:
             await self.check()
         except Exception:
-            log.exception("couldn't look at the plugins' upstream issues")
+            log.exception("Failed to check the plugins' upstream issues")
 
     async def stop(self) -> None:
         tasks = [task for task in (self._task, self._looking) if task]
@@ -126,7 +126,7 @@ class Upstream:
             try:
                 await self.check()
             except Exception:  # a disk that's gone, say: tomorrow
-                log.exception("couldn't look at the plugins' upstream issues")
+                log.exception("Failed to check the plugins' upstream issues")
             await asyncio.sleep(CHECK_INTERVAL)
 
     def plugins(self) -> dict[str, dict[str, list[str]]]:
@@ -215,7 +215,7 @@ class Upstream:
         temp = folder / f".{SKIPPED}.{os.getpid()}"
         temp.write_text(json.dumps(skipped), "utf-8")
         os.replace(temp, path)
-        log.info("plugins not loaded, their issues fixed upstream: %s", skipped or "none")
+        log.info("Plugins not loaded (fixed upstream): %s", skipped or "none")
         return True
 
     async def _get(self, url: str) -> tuple[int | None, Any]:
@@ -238,7 +238,7 @@ class Upstream:
         site, repo = _repo(issue)
         status, found = await self._get(f"{API[site]}/repos/{repo}/issues/{_number(issue)}")
         if status != 200 or not isinstance(found, dict) or "state" not in found:
-            log.info("couldn't look at %s (HTTP %s)", issue, status)
+            log.info("Could not check %s (HTTP %s)", issue, status)
             return None
         closed = found["state"] == "closed" and isinstance(found.get("closed_at"), str)
         # (GitHub's reason: never "not_planned", "duplicate"; none for those closed before 2022)

@@ -148,7 +148,7 @@ class JobManager:
         await asyncio.to_thread(self.commands.tidy)
         await self.partials.start()
         if requeued := await self.store.requeue_interrupted():
-            log.info("re-queued %d interrupted job(s)", requeued)
+            log.info("Re-queued %d interrupted job(s)", requeued)
         for job in await self.store.list_jobs():
             if job.site is None:  # (added before sites were kept)
                 await self.store.set_site(job.id, await asyncio.to_thread(site_label, job.url))
@@ -206,7 +206,10 @@ class JobManager:
             new = downloader.validate(options)
         except UserError as exc:
             log.warning(
-                "job %s: its %s options as they were, as far as now's (%s)", job.id, tool, exc
+                "Job %s: some %s options are no longer valid, so their defaults are used (%s)",
+                job.id,
+                tool,
+                exc,
             )
             new = downloader.validate({}) | downloader.upgrade(options)
         return new if new != options else None
@@ -436,14 +439,14 @@ class JobManager:
             try:
                 await asyncio.wait_for(run.settled.wait(), SETTLING)
             except TimeoutError:
-                raise JobError("This download is ending: try again in a moment") from None
+                raise JobError("This download is stopping: try again in a moment") from None
 
     async def get_job(self, job_id: str) -> Job:
         if job_id in self.active:
             return self.active[job_id].job
         if job := await self.store.get_job(job_id):
             return job
-        raise JobError("No such job", 404)
+        raise JobError("Job not found", 404)
 
     def make_job(
         self,
@@ -543,7 +546,7 @@ class JobManager:
             lambda: any(j.tool == job.tool and same_key(j.url) == key for j in others)
         )
         if clash:
-            raise JobError("This link is in the queue already, with the same tool")
+            raise JobError("This link is already in the queue with the same tool")
 
     @contextlib.asynccontextmanager
     async def as_it_is(self, job_id: str) -> AsyncIterator[Run | None]:
@@ -571,7 +574,7 @@ class JobManager:
             job = await self.get_job(job_id)
             if job.status in FINISHED:
                 if not reopens:
-                    raise JobError("It's finished")
+                    raise JobError("Already finished")
                 await self.check_unfinished(job)
             job.status, job.progress, job.retry_at, job.finished_at = PAUSED, None, None, None
             job.stats.pop(GRAB, None)  # (files asked for now, not yet: no longer)
@@ -637,7 +640,7 @@ class JobManager:
         async with self.claiming:  # (its run's copy too, if it's claimed: as_it_is)
             job = await self.get_job(job_id)
             if hours and self.one_file(job):
-                raise JobError("Its one file has nothing new to look for", 409)
+                raise JobError("A single-file download has no new files to check for", 409)
             await self.store.set_refresh(job_id, hours)
             job.refresh_hours = hours  # if it's running, the live copy too
         self.publish(job)
@@ -652,7 +655,7 @@ class JobManager:
         async with self.as_it_is(job_id) as run:  # (a run ending: as it ends, then these)
             job = await self.get_job(job_id)
             if job.tool not in self.registry:
-                raise JobError("Its tool isn't there anymore", 409)
+                raise JobError("The download's tool is no longer available", 409)
             downloader = self.registry.get(job.tool)
             options = downloader.validate(unmasked(downloader.options, raw, job.options))
             changed = {key for key, value in options.items() if job.options.get(key) != value}
@@ -717,7 +720,7 @@ class JobManager:
             job = await self.get_job(job_id)
             waiting = job.status == QUEUED and job.retry_at  # for an automatic retry: now instead
             if job.status not in FINISHED and not waiting:
-                raise JobError("Only finished jobs, and ones waiting to be retried, can be retried")
+                raise JobError("Only finished jobs and jobs waiting to retry can be retried")
             fallback = job.fallback  # (Auto's next pick: kept)
             if tool == AUTO:
                 picked = await asyncio.to_thread(self.registry.resolve, job.url)
@@ -732,7 +735,7 @@ class JobManager:
             chosen = None
             if other or options is not None:
                 if (other or job.tool) not in self.registry:
-                    raise JobError("Its tool isn't there anymore", 409)
+                    raise JobError("The download's tool is no longer available", 409)
                 target = self.registry.get(other or job.tool)
                 if options is not None and not other:  # (as shown: its secrets, those it has)
                     options = unmasked(target.options, options, job.options)
@@ -808,7 +811,7 @@ class JobManager:
             self.listings.stop(job_id)
             undone = await self.partials.undone(job_id)
             if not await self.store.delete_job(job_id):
-                raise JobError("No such job", 404)
+                raise JobError("Job not found", 404)
         await self.partials.tidy([(job, undone)])
         await self._forget(job_id)
 
@@ -853,7 +856,7 @@ class JobManager:
             try:
                 await self._remove_orphans()
             except Exception:  # a disk that's gone, say: tomorrow
-                log.exception("couldn't delete what removed downloads left")
+                log.exception("Failed to delete files left by removed downloads")
 
     def _move_kept(self) -> None:
         """Move the pictures and clips that an older dl-ui (before 1.4) kept in /config to the
@@ -875,7 +878,7 @@ class JobManager:
                 with safefs.folder(old.parent, jobs) as job:
                     shutil.rmtree(old.name, dir_fd=job)  # and what's left of any cut short
             except OSError as exc:  # e.g. the download folder is missing
-                log.warning("couldn't move %s to %s: %s", old, new, exc)
+                log.warning("Could not move %s to %s: %s", old, new, exc)
 
     async def _forget(self, job_id: str) -> None:
         """Stop what a removed job had under way, and delete its log, scratch directory, and

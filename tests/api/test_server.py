@@ -72,18 +72,18 @@ def test_the_server_log_finds_jobs_by_their_titles(client, caplog):
     manager = client.app.state.services.manager
     client.portal.call(manager.set_title, named["id"], "Holiday Videos")  # (as its tool names it)
     said = logging.getLogger("dlui.test")
-    said.info("job %s: 3 files listed", named["id"])
-    said.info("job %s: 4 files listed", unnamed["id"])
+    said.info("Job %s: 3 files listed", named["id"])
+    said.info("Failed to list job %s", unnamed["id"])
     said.info("nothing about a job here, holiday or not")
 
     def found(text):
         res = client.get("/api/logs", params={"text": text})
         return [line["message"] for line in res.json()["lines"] if line["source"] == "dlui.test"]
 
-    assert found("holiday videos") == [f"job {named['id']}: 3 files listed"]
-    assert found("a.b/two") == [f"job {unnamed['id']}: 4 files listed"]
+    assert found("holiday videos") == [f"Job {named['id']}: 3 files listed"]
+    assert found("a.b/two") == [f"Failed to list job {unnamed['id']}"]
     assert found("holiday") == [
-        f"job {named['id']}: 3 files listed",
+        f"Job {named['id']}: 3 files listed",
         "nothing about a job here, holiday or not",
     ]
 

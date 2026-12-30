@@ -291,9 +291,9 @@ class Run:
         except UserError as exc:  # e.g. the tool isn't installed
             return Outcome(ok=False, error=str(exc), permanent=True), None
         except sqlite3.OperationalError as exc:  # e.g. a full disk: try again later
-            return Outcome(ok=False, error=f"Couldn't save to the database: {exc}"), None
+            return Outcome(ok=False, error=f"Could not save to the database: {exc}"), None
         except Exception as exc:
-            log.exception("job %s crashed", self.job.id)
+            log.exception("Job %s crashed", self.job.id)
             return Outcome(ok=False, error=f"Internal error: {exc}", permanent=True), None
 
     async def _end(self, outcome: Outcome) -> None:
@@ -415,7 +415,7 @@ class Run:
         self.state.add_file(path)
         self.state.set_title(os.path.basename(path))
         self.state.update(**tool.saved_stats(path))
-        note = f"{path}: saved from this link before, as it is now: nothing fetched"
+        note = f"{path}: already saved from this link and unchanged: nothing downloaded"
         await asyncio.to_thread(self.commands.log_line, job.id, note)
         return Outcome(ok=True)
 
@@ -449,9 +449,7 @@ class Run:
             try:
                 return await self.manager.save(self.job)
             except sqlite3.OperationalError as exc:
-                log.warning(
-                    "saving job %s failed (%s); trying again in %ss", self.job.id, exc, delay
-                )
+                log.warning("Failed to save job %s (%s): retrying in %s s", self.job.id, exc, delay)
                 await asyncio.sleep(delay)
                 delay = min(delay * 2, 60)
 
@@ -537,7 +535,7 @@ class Run:
         other = await self.manager.hunches.page_instead(self.job, self.tool, why)
         if other is None:
             return False
-        note = f"{why}: {other.name} takes it over"
+        note = f"{why}: handing over to {other.name}"
         await asyncio.to_thread(self.commands.log_line, self.job.id, note)
         self.state.stats.clear()
         return True
@@ -577,7 +575,7 @@ class Run:
         except Unsuited as exc:  # (and none can take it over)
             return Outcome(ok=False, error=str(exc), permanent=True)
         except Exception:  # (unasked, it's downloaded as it is)
-            log.warning("asking the site of job %s's link failed", self.job.id, exc_info=True)
+            log.warning("Failed to query the site of job %s", self.job.id, exc_info=True)
             return None
         return Outcome(ok=False, again=True) if other else None
 
@@ -601,7 +599,7 @@ class Run:
             # (by their links as they're now)
             again = any(tool.downloads_listed(item, job.url) for item in pending)
         if again:
-            log.info("job %s: its files listed again before it runs", job.id)
+            log.info("Job %s: listing its files again before running", job.id)
             self.listings.stop(job.id, clips=False)
             self.listings.again(job)
 
@@ -626,11 +624,13 @@ class Run:
             return Outcome(ok=False, again=True)
         if self.listed:
             if elsewhere and await self.listings.elsewhere(job, downloads=True):
-                return Outcome(ok=False, error="Couldn't list its files again, through its profile")
+                return Outcome(
+                    ok=False, error="Could not list the files again through the job's proxy profile"
+                )
             return None
         if not tool.lists_first(job.url):
             return None  # (all of its link's files, as they come: unlisted)
-        why = (job.listing or {}).get("error") or "Its files weren't listed"
+        why = (job.listing or {}).get("error") or "The files were not listed"
         return Outcome(ok=False, error=why, permanent=tool.is_permanent(why))
 
     def _stops(self) -> bool:
@@ -684,9 +684,9 @@ class Run:
         log_path = self.settings.logs_dir / f"{job.id}.log"
         with log_path.open("a", encoding="utf-8", buffering=1) as log_file:
             via = ctx.proxy.name if ctx.proxy else "Direct"
-            log_file.write(f"\n=== attempt {job.attempts} · {now()} · {tool.name}")
-            limit = f" · at most {format_rate(self.limit)}B/s" if self.limit else ""
-            log_file.write(f" · via {via}{limit}\n")
+            log_file.write(f"\n=== Attempt {job.attempts} · {now()} · {tool.name}")
+            limit = f" · At most {format_rate(self.limit)}B/s" if self.limit else ""
+            log_file.write(f" · Via {via}{limit}\n")
             log_file.write(f"$ {logged_command(argv)}\n")
 
             async def on_line(line: str, stream: str) -> None:
@@ -696,7 +696,7 @@ class Run:
 
             def refused(text: str) -> None:
                 if not log_file.closed:
-                    log_file.write(f"[killswitch] refused {text}\n")
+                    log_file.write(f"[killswitch] blocked {text}\n")
 
             jail = sandbox.tools_jail(ctx, f"job {job.id}'s download", refused=refused)
             updates = asyncio.create_task(self._follow(log_file))
@@ -723,13 +723,13 @@ class Run:
                 self.ends.tool_ends()
             outcome = tool.finish(returncode, state, ctx)
             if jail.ways_out:  # it would only be refused again
-                error = f"The killswitch refused {jail.ways_out[0]}"
+                error = f"Killswitch blocked {jail.ways_out[0]}"
                 outcome = Outcome(ok=False, error=error, permanent=True)
             if outcome.error:
                 outcome.error = redact(outcome.error)
             stopped = self.told_to_stop.is_set()  # by dl-ui: no failure
-            why = "stopped by dl-ui" if stopped else (outcome.error or "failed")
-            ended = f"=== exit code {returncode} · {now()}"
+            why = "Stopped by dl-ui" if stopped else (outcome.error or "Failed")
+            ended = f"=== Exit code {returncode} · {now()}"
             log_file.write(f"{ended}\n" if outcome.ok else f"{ended} · {why}\n")
         return outcome, returncode
 
@@ -743,23 +743,23 @@ class Run:
             try:
                 tool.poll(state, ctx)
             except Exception:  # the download goes on regardless
-                log.exception("polling job %s failed", job.id)
+                log.exception("Failed to poll job %s", job.id)
             if not self.told_to_stop.is_set():
                 try:
                     await self.writing.look()
                 except Exception:  # the download goes on regardless
-                    log.exception("looking at what job %s writes failed", job.id)
+                    log.exception("Failed to watch the output of job %s", job.id)
                 try:
                     self.ends.look()
                 except Exception:  # the download goes on regardless
-                    log.exception("fetching the ends of job %s's files failed", job.id)
+                    log.exception("Failed to fetch file ends for job %s", job.id)
             # A new speed limit: the tool takes it as it starts over, if it can resume.
             if self.takes_new_limit():
                 self.restart()
             keys = self.pace.trickling(state.stats, self.limit, self.can_skip)
             if keys and not self.told_to_stop.is_set():
                 said = self._too_slow(keys)
-                log.info("job %s: %s under 10 KB/s for a minute: %s", job.id, keys[0], said)
+                log.info("Job %s: %s under 10 KB/s for a minute: %s", job.id, keys[0], said)
                 if not log_file.closed:
                     log_file.write(f"[dl-ui] {keys[0]}: under 10 KB/s for a minute: {said}\n")
             if not state.dirty:
@@ -782,7 +782,7 @@ class Run:
                 else:
                     self.manager.publish(job)
             except Exception:  # the download goes on regardless
-                log.exception("updating job %s failed", job.id)
+                log.exception("Failed to update job %s", job.id)
 
     def _show(self) -> None:
         """Its state, shown as it is now: before its tool runs, nothing else shows it."""
@@ -868,11 +868,11 @@ class Run:
         self.restart()
         if keys not in self.slow:
             self.slow.add(keys)
-            return "skipped for now, to try again once the rest are in"
+            return "skipped for now: retrying after the other files"
         key = its[0].key if its else keys[0]
         self.tool.note_failed(self.state, self.ctx, key, TOO_SLOW)
         self.slow_out.add(keys)
-        return "too slow again: it failed, to try again later"
+        return "too slow again: retrying later"
 
     def _slow_outcome(self, outcome: Outcome) -> Outcome:
         """How a run ended, a file too slow again aside: failed, it's a file that failed (tried

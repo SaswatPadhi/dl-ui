@@ -54,10 +54,10 @@ def order(message: dict, shared: Path = SHARED) -> Order:
     browse = message.get("browse") is True
     link = None if browse else message.get("link")
     if not browse and not (isinstance(link, str) and _LINK.fullmatch(link)):
-        raise Wrong("link isn't one a browser opens (http or https, in ASCII)")
+        raise Wrong("link must be an ASCII http(s) URL")
     exit_ = message.get("exit") or {}
     if not isinstance(exit_, dict):
-        raise Wrong("exit isn't an object")
+        raise Wrong("exit must be an object")
     try:
         address = str(ipaddress.IPv4Address(exit_["address"])) if exit_.get("address") else None
     except ValueError:
@@ -115,9 +115,9 @@ def key(message: dict) -> tuple[str, bool, bool]:
     name, ctrl = message.get("key"), message.get("ctrl") is True
     single = isinstance(name, str) and len(name) == 1 and " " <= name <= "~"
     if not isinstance(name, str) or not (single or name in KEYS):
-        raise Wrong(f"key isn't one that's pressed here: {str(name)[:20]!r}")
+        raise Wrong(f"unsupported key: {str(name)[:20]!r}")
     if ctrl and name not in WITH_CTRL:  # (a capital is Shift's too: Ctrl+Shift+A opens add-ons)
-        raise Wrong(f"Ctrl+{name} isn't pressed here")
+        raise Wrong(f"unsupported shortcut: Ctrl+{name}")
     return name, ctrl, message.get("shift") is True
 
 
@@ -164,15 +164,15 @@ def recipe(given: object) -> dict:
     """A host's steps, as the extension takes them (extension/page.js): each field there, and no
     other. Its patterns are JavaScript's, so they're compiled there."""
     if not isinstance(given, dict):
-        raise Wrong("recipe isn't an object")
+        raise Wrong("recipe must be an object")
     _known(given, "recipe", ("pages", "file", "title", "captcha", "steps"))
     captcha = given.get("captcha") or {}
     if not isinstance(captcha, dict):
-        raise Wrong("recipe: captcha isn't an object")
+        raise Wrong("recipe: captcha must be an object")
     _known(captcha, "captcha", ("box", "within", "typing"))
     files, steps = given.get("file") or [], given.get("steps") or []
     if not isinstance(files, list) or not isinstance(steps, list) or len(steps) > 100:
-        raise Wrong("recipe: file and steps are lists")
+        raise Wrong("recipe: file and steps must be lists")
     return {
         "pages": _text(given.get("pages"), "recipe: pages"),
         "file": [_text(pattern, "recipe: file") for pattern in files],
@@ -188,12 +188,12 @@ def recipe(given: object) -> dict:
 
 def _step(given: object, where: str) -> dict:
     if not isinstance(given, dict):
-        raise Wrong(f"{where} isn't an object")
+        raise Wrong(f"{where} must be an object")
     where = f"{where} ({given['name']})" if isinstance(given.get("name"), str) else where
     _known(given, where, ("name", "on", "says", "wait", "alone", "seconds", *DEEDS))
     deeds = [deed for deed in DEEDS if deed in given]
     if len(deeds) > 1 or not (deeds or "wait" in given):
-        raise Wrong(f"{where} does one thing: {', '.join(DEEDS)}, or wait")
+        raise Wrong(f"{where} must have exactly one action: {', '.join(DEEDS)} or wait")
     texts = [key for key in given if key not in ("seconds", "alone")]
     step = {key: _text(given[key], f"{where}: {key}") for key in texts}
     step.setdefault("name", deeds[0] if deeds else "wait")
@@ -205,12 +205,12 @@ def _step(given: object, where: str) -> dict:
 
 def _known(given: dict, where: str, fields: tuple[str, ...]) -> None:
     if more := [str(key) for key in given if key not in fields]:
-        raise Wrong(f"{where} has what this browser doesn't know: {', '.join(more)}")
+        raise Wrong(f"{where} has unknown keys: {', '.join(more)}")
 
 
 def _text(given: object, where: str) -> str:
     if not isinstance(given, str) or not 0 < len(given) <= 4000:
-        raise Wrong(f"{where} isn't a text")
+        raise Wrong(f"{where} must be a string")
     return given
 
 
@@ -218,7 +218,7 @@ def _seconds(given: object, where: str) -> float | None:
     if given is None:
         return None
     if isinstance(given, bool) or not isinstance(given, int | float) or not 0 < given <= 604_800:
-        raise Wrong(f"{where} isn't a number of seconds")
+        raise Wrong(f"{where} must be a number of seconds")
     return float(given)
 
 
@@ -231,17 +231,17 @@ def _seconds(given: object, where: str) -> float | None:
 def link(given: object) -> dict:
     """The file's request, as Firefox had it ready."""
     if not isinstance(given, dict) or not _LINK.fullmatch(str(given.get("url"))):
-        raise Wrong("the file's link isn't one")
+        raise Wrong("the file's link is invalid")
     headers = given.get("headers")
     if not isinstance(headers, list) or not 0 < len(headers) <= 100:
         raise Wrong("the file's request has no headers")
     if not all(map(_header, headers)):
-        raise Wrong("the file's request has headers that aren't")
+        raise Wrong("the file's request has invalid headers")
     method, body = given.get("method"), given.get("body")
     if method not in ("GET", "POST") or not (body is None or method == "POST"):
-        raise Wrong(f"the file is asked for in a way that isn't known ({method})")
+        raise Wrong(f"unsupported request method for the file ({method})")
     if method == "POST" and not (isinstance(body, str) and _FORM.fullmatch(body)):
-        raise Wrong("the file is asked for with more than a form's fields, which isn't known")
+        raise Wrong("unsupported request body for the file (only form fields)")
     asked = {"url": given["url"], "method": method, "headers": headers}
     return {**asked, **({"body": body} if body else {}), "asked": given.get("asked") is True}
 

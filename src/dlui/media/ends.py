@@ -158,7 +158,7 @@ def _mp4_then(read: Read, piece: bytes, start: int, total: int) -> Part | None:
                 return None
             break
         at += size
-    raise ValueError("no index where its boxes said")
+    raise ValueError("no index at the offset in its boxes")
 
 
 # --- Matroska, WebM: its cues, where its seek head says -------------------------------------------
@@ -248,7 +248,7 @@ def _sought(seeks: bytes, wanted: bytes) -> int | None:
 
 def _matroska_then(read: Read, piece: bytes, start: int, total: int) -> Part | None:
     if not piece.startswith(_CUES):
-        raise ValueError("no cues where its seek head said")
+        raise ValueError("no cues at the offset in its seek head")
     return None
 
 
@@ -261,7 +261,7 @@ def _ogg(read: Read) -> Part | None:
 
 def _ogg_then(read: Read, piece: bytes, start: int, total: int) -> Part | None:
     if b"OggS" not in piece:
-        raise ValueError("no Ogg page at its end")
+        raise ValueError("no Ogg page at the end")
     return None
 
 
@@ -281,7 +281,7 @@ def _flac(read: Read) -> Part | None:
 
 def _flac_then(read: Read, piece: bytes, start: int, total: int) -> Part | None:
     if not any(piece[n + 1] in (0xF8, 0xF9) for n in range(len(piece) - 1) if piece[n] == 0xFF):
-        raise ValueError("no FLAC frame at its end")
+        raise ValueError("no FLAC frame at the end")
     return None
 
 
@@ -300,24 +300,24 @@ def _zip_then(read: Read, piece: bytes, start: int, total: int) -> Part | None:
     ):
         end = piece.rfind(b"PK\x05\x06", 0, end)  # (in its comment: not where the file ends)
     if end < 0:
-        raise ValueError("no end of a zip's list")
+        raise ValueError("no end of central directory record")
     count = int.from_bytes(piece[end + 10 : end + 12], "little")
     size, offset = (int.from_bytes(piece[end + n : end + n + 4], "little") for n in (12, 16))
     before = start + end  # (its list comes just before it: wherever the zip begins in the file)
     if end >= 20 and piece[end - 20 : end - 16] == b"PK\x06\x07":  # a Zip64's: its record says
         record = end - 20 - 56  # (just before its locator)
         if record < 0 or piece[record : record + 4] != b"PK\x06\x06":
-            raise ValueError("no Zip64 end of its list")
+            raise ValueError("no Zip64 end of central directory record")
         before, size = start + record, int.from_bytes(piece[record + 40 : record + 48], "little")
     elif 0xFFFFFFFF in (size, offset) or count == 0xFFFF:
         raise ValueError("no Zip64 locator")
     listed = before - size
     if listed < 0:
-        raise ValueError("a zip's list before its start")
+        raise ValueError("central directory starts before the file")
     if listed < start:
         return Part(start=listed)
     if size and piece[listed - start : listed - start + 4] != b"PK\x01\x02":
-        raise ValueError("no zip's list where its end said")
+        raise ValueError("no central directory at the recorded offset")
     return None
 
 
@@ -354,7 +354,7 @@ def _number(data: bytes, at: int) -> tuple[int, int]:
         if not first & mask:
             return value | (first & (mask - 1)) << 8 * n, at
         if at >= len(data):
-            raise ValueError("a 7z number cut short")
+            raise ValueError("truncated 7z number")
         value |= data[at] << 8 * n
         at += 1
     return value, at
@@ -367,14 +367,14 @@ def _7z_then(read: Read, piece: bytes, start: int, total: int) -> Part | None:
     at, size, crc = found
     header = piece[at - start : at - start + size] if at >= start else b""
     if len(header) != size or zlib.crc32(header) != crc:
-        raise ValueError("no 7z header where its start said")
+        raise ValueError("no 7z header at the offset in its start header")
     if start < at or header[0] == 0x01:
         return None  # its list, whole; or packed, with what it's packed in before it
     if header[0] != 0x17 or len(header) < 3 or header[1] != 0x06:
-        raise ValueError("a 7z header of another kind")
+        raise ValueError("unexpected 7z header type")
     packed = 32 + _number(header, 2)[0]  # (where it says what it's packed in is, from its start)
     if packed >= at:
-        raise ValueError("a 7z's packed header after its header")
+        raise ValueError("unexpected packed header after the 7z header")
     return Part(start=packed, stop=at + size)
 
 
@@ -387,11 +387,11 @@ def _rvint(data: bytes, at: int) -> tuple[int, int]:
     value = 0
     for n in range(10):
         if at + n >= len(data):
-            raise ValueError("a RAR number cut short")
+            raise ValueError("truncated RAR number")
         value |= (data[at + n] & 0x7F) << 7 * n
         if not data[at + n] & 0x80:
             return value, at + n + 1
-    raise ValueError("a RAR number too long")
+    raise ValueError("RAR number too long")
 
 
 def _rar_block(data: bytes) -> tuple[int, bytes] | None:
@@ -457,7 +457,7 @@ def _rar(read: Read) -> Part | None:
 def _rar_then(read: Read, piece: bytes, start: int, total: int) -> Part | None:
     found = _rar_block(piece)
     if not found or found[0] != 3:
-        raise ValueError("no RAR quick open block where its locator said")
+        raise ValueError("no RAR quick open block at the offset in its locator")
     return None
 
 

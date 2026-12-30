@@ -55,7 +55,8 @@ def test_megas_links_megatools_cant_take_are_refused_as_theyre_added(client):
     """A MEGA link megatools can't take is refused as it's added, saying why; its others aren't."""
     chat = "https://mega.nz/chat/AbCdEfGh#0123456789abcdefghijkl"
     res = client.post("/api/jobs", json={"url": chat, "paused": True})
-    assert res.status_code == 422 and "megatools takes links to MEGA's files" in res.text, res.text
+    said = "megatools only supports links to MEGA files"
+    assert res.status_code == 422 and said in res.text, res.text
     assert not client.get("/api/jobs").json()
     for link in (MEGA_FOLDER, "https://mega.nz/collection/AbCdEfGh#0123456789abcdefghijkl"):
         res = client.post("/api/jobs", json={"url": link, "paused": True})
@@ -294,7 +295,7 @@ def test_a_megatools_without_dl_uis_change_is_stopped_over_the_quota(tmp_path):
     assert time.monotonic() - started < 20, run.stdout
     notes = [json.loads(line[7:]) for line in run.stdout.splitlines() if line.startswith("[dlui] ")]
     assert run.returncode == 1 and {"quota": None} in notes, run.stdout
-    assert {"failed": "AbCdEfGh", "why": "Over MEGA's transfer quota"} in notes
+    assert {"failed": "AbCdEfGh", "why": "MEGA transfer quota exceeded"} in notes
 
 
 def test_over_megas_transfer_quota_the_files_are_tried_again_when_it_said(tmp_path):
@@ -307,10 +308,10 @@ def test_over_megas_transfer_quota_the_files_are_tried_again_when_it_said(tmp_pa
     MEGA.parse_line(_note(quota=None), "out", state, c)
     wait = datetime.fromisoformat(state.stats["wait_until"]).timestamp() - time.time()
     assert mega.QUOTA_WAIT - 5 < wait <= mega.QUOTA_WAIT
-    MEGA.parse_line(_note(failed="aaaaaaaa", why="Over MEGA's transfer quota"), "out", state, c)
+    MEGA.parse_line(_note(failed="aaaaaaaa", why="MEGA transfer quota exceeded"), "out", state, c)
     MEGA.parse_line(_note(failed="bbbbbbbb", why="MAC mismatch"), "out", state, c)
     assert MEGA.failed_keys(c) == {
-        "aaaaaaaa": (0, "Over MEGA's transfer quota"),
+        "aaaaaaaa": (0, "MEGA transfer quota exceeded"),
         "bbbbbbbb": (1, "MAC mismatch"),
     }
 
@@ -346,7 +347,7 @@ def test_megas_answers_over_the_transfer_quota():
     other = previews._why(
         22, b"curl: (22) The requested URL returned error: 503\nx-mega-time-left: \n"
     )
-    assert str(other) == "the video's server answered 503 Service Unavailable"
+    assert str(other) == "the video server returned 503 Service Unavailable"
     assert isinstance(other, previews.Refused) and other.status == 503 and not other.stale
 
 
@@ -456,7 +457,7 @@ def test_megatools_parsing(tmp_path):
     # One MEGA can't send just now: failed this time, tried again
     busy = "API call 'g' failed: Server returned error ETEMPUNAVAIL"
     assert MEGA.parse_line(_note(failed="eeeeeeee", why=busy), "out", state, c) is True
-    assert MEGA.failed_keys(c) == {"eeeeeeee": (1, f"{busy} (MEGA can't send it just now)")}
+    assert MEGA.failed_keys(c) == {"eeeeeeee": (1, f"{busy} (MEGA cannot send it right now)")}
     assert MEGA.finish(1, state, c).ok  # (the job has others: done, but that one)
     # One there already: skipped
     assert MEGA.parse_line(_note(present="dddddddd", path="Trip/d.txt"), "out", state, c)

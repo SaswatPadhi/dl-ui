@@ -371,7 +371,7 @@ def test_only_an_open_browser_that_can_send_it_is_watched(http, settings, file_s
         waiting = add(http, file_server, "b", host="asks")  # (its captcha waits for the user)
         until(http, waiting, lambda now: (now["solve"] or {}).get("state") == "ready")
         res = http.get(f"/api/jobs/{waiting['id']}/screen")
-        assert res.status_code == 409 and "isn't open" in res.text
+        assert res.status_code == 409 and "is not open" in res.text
         job = until(http, add(http, file_server), lambda now: (now["solve"] or {}).get("state"))
         deadline = time.monotonic() + 20
         while "update" not in (res := http.get(f"/api/jobs/{job['id']}/screen")).text:
