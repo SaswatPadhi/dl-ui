@@ -372,6 +372,8 @@ def test_an_eye_for_each_kind_of_task(browser, width):
         page.click("#tasks-shown")
         page.click("#tasks-kinds [data-kind=pictures]")
         page.wait_for_selector("#tasks-none-shown:not(.d-none)")
+        if width == 320:  # (the machine takes three rows: the menu, open, is over it)
+            page.keyboard.press("Escape")
         page.click("#tasks-none-shown [data-show-all]")
         assert page.evaluate(said) == "All 9 tasks" and page.is_disabled("#tasks-show-all")
 
@@ -543,8 +545,10 @@ GB = 1 << 30
 FIGURES = {
     "cpu": {"used": 86.4, "dlui": 12.2, "cores": 4},
     "memory": {"used": round(2.9 * GB), "total": round(7.7 * GB), "dlui": round(1.1 * GB)},
+    "disk": {"used": 37.6, "dlui": 21.4, "speed": 89_000_000, "pending": 242_000_000},
     "load": [2.37, 1.84, 1.12],
     "browsers": {"used": 1, "room": 2},
+    "storage": {"used": round(3.2 * GB), "free": round(2.1 * 1024 * GB), "full": 41.7},
 }
 # Each tile as it reads: its figure, the share in brackets, the detail at its right; its colour
 # (amber, red or none); and its bar's segments, as how full each is (in percent)
@@ -559,14 +563,23 @@ TILES = """() => Object.fromEntries(
     const [share, of] = [text('.task-stat-share'), text('.task-stat-of')];
     return [el.dataset.gauge, { figure, share, of, tone, bar }];
   }))"""
-# Each tile's place: its top and left, and whether each of its lines fits on one line
+# Each tile's place: its top and left, whether each of its lines fits on one line (and the detail at
+# the right of the first is whole), and whether its label is whole
 PLACES = """() => [...document.querySelectorAll('#tasks-machine [data-gauge]')].map((el) => {
   const box = el.getBoundingClientRect();
-  const fits = [...el.querySelectorAll('.task-stat-head, .task-stat-value')].every((line) =>
-    line.scrollWidth <= line.clientWidth && line.getBoundingClientRect().height < 32);
-  return { top: Math.round(box.top), left: Math.round(box.left), fits };
+  const whole = (line) =>
+    line.scrollWidth <= line.clientWidth && line.getBoundingClientRect().height < 32;
+  const lines = '.task-stat-head, .task-stat-of, .task-stat-value';
+  const fits = [...el.querySelectorAll(lines)].every(whole);
+  const named = whole(el.querySelector('.task-stat-head > span'));
+  const [top, left] = [Math.round(box.top), Math.round(box.left)];
+  return { gauge: el.dataset.gauge, top, left, fits, named };
 })"""
 TOP = "(s) => Math.round(document.querySelector(s).getBoundingClientRect().top)"
+
+
+def tile(figure: str, share: str, of: str, tone: str, *bar: int) -> dict:
+    return {"figure": figure, "share": share, "of": of, "tone": tone, "bar": list(bar)}
 
 
 def busy(jobs: int) -> list[dict]:
@@ -587,48 +600,53 @@ def open_tasks(page, figures: dict, tasks: list[dict] | None = None) -> None:
     until(page, f"() => {shown}")
 
 
-@pytest.mark.parametrize("width", [320, 390, 1280])
-def test_the_machine_is_at_the_top_four_in_a_row_or_two_by_two(browser, width):
-    """CPU, memory and load, with dl-ui's share in brackets, and its browsers in use of how many
-    there's room for: in a row on a desktop, two by two on a phone, each line whole."""
+@pytest.mark.parametrize(
+    ("width", "rows"),
+    [
+        (1280, ["cpu memory disk load browsers storage"]),
+        (412, ["cpu memory disk", "load storage browsers"]),
+        (360, ["cpu memory", "disk load", "storage browsers"]),
+    ],
+)
+def test_the_machine_is_at_the_top_in_a_row_or_as_many_as_fit(browser, width, rows):
+    """CPU, memory, disk and load, with dl-ui's share in brackets, its browsers in use of how many
+    there's room for, and what its own files take: in a row on a desktop; on a phone three in one,
+    or two, in an order of their own; each line whole."""
     with serve() as site:
         page = open_page(browser, site.url, {"width": width, "height": 800})
         open_tasks(page, FIGURES, busy(3))
         tiles = page.evaluate(TILES)
-        assert tiles["cpu"] == {
-            "figure": "86%", "share": "(12%)", "of": "4 cores", "tone": "amber", "bar": [86]
-        }  # fmt: skip
         gb = "\u00a0GB"
-        assert tiles["memory"] == {
-            "figure": "2.9GB", "share": f"(1.1{gb})", "of": f"of 7.7{gb}", "tone": "", "bar": [38]
-        }  # fmt: skip
-        assert tiles["load"] == {
-            "figure": "2.37", "share": "", "of": "1.84 · 1.12", "tone": "", "bar": [59]
-        }  # fmt: skip
-        assert tiles["browsers"] == {
-            "figure": "1", "share": "", "of": "of 2", "tone": "", "bar": [100, 0]
-        }  # fmt: skip
+        assert tiles == {
+            "cpu": tile("86%", "(12%)", "4 cores", "amber", 86),
+            "memory": tile("2.9GB", f"(1.1{gb})", f"of 7.7{gb}", "", 38),
+            "disk": tile("38%", "(21%)", "84.9\u00a0MB/s", "", 38),
+            "load": tile("2.37", "", "1.84 · 1.12", "", 59),
+            "browsers": tile("1", "", "of 2", "", 100, 0),
+            "storage": tile("3.2GB", "", "2.1\u00a0TB free", "", 42),
+        }
         places = page.evaluate(PLACES)
-        assert all(place["fits"] for place in places), places
-        tops = [place["top"] for place in places]
-        if width == 1280:
-            assert len(set(tops)) == 1  # (in a row)
-        else:
-            assert tops[0] == tops[1] < tops[2] == tops[3]  # (two by two)
-            assert places[0]["left"] == places[2]["left"] < places[1]["left"] == places[3]["left"]
+        assert all(place["fits"] and place["named"] for place in places), places
+        found: dict[float, list] = {}
+        for place in sorted(places, key=lambda place: (place["top"], place["left"])):
+            found.setdefault(place["top"], []).append(place["gauge"])
+        assert [" ".join(row) for row in found.values()] == rows
         page.context.close()
         assert not page.errors
 
 
-@pytest.mark.parametrize("width", [320, 360, 390])
+@pytest.mark.parametrize("width", [320, 360, 390, 412, 1000])
 def test_each_line_of_the_machine_stays_whole_however_narrow(browser, width):
-    """Long figures on narrow phones: the text shrinks with its card, and on the narrowest cards
-    the icons go, so that no line wraps or is cut."""
+    """Long figures on narrow phones, and in a small desktop's window: the text shrinks with its
+    card, and on the narrowest cards the icons go, so that no line wraps and no figure is cut (a
+    label gives way first)."""
     worst = {
         "cpu": {"used": 100.0, "dlui": 100.0, "cores": 16},
         "memory": {"used": round(12.3 * GB), "total": round(15.6 * GB), "dlui": round(10.2 * GB)},
+        "disk": {"used": 100.0, "dlui": 100.0, "speed": 402 << 20, "pending": 0},
         "load": [12.34, 10.11, 19.87],
         "browsers": {"used": 8, "room": 8},
+        "storage": {"used": 125 * GB, "free": 850 * GB, "full": 87.0},
     }
     with serve() as site:
         page = open_page(browser, site.url, {"width": width, "height": 800})
@@ -655,9 +673,10 @@ def test_the_machine_stays_put_as_the_tasks_scroll(browser, width):
 
 
 def test_the_machines_colours_and_what_isnt_known(browser):
-    """Amber from 75%, red from 90%; Browsers amber with all of them in use, and a dash with no
-    browser container ("of 0"); dl-ui's share left out while it isn't known, and every figure a
-    dash where the machine can't be read. Asked for while the window is open, never after."""
+    """Amber from 75%, red from 90% (Storage by how full the disk is); Browsers amber with all of
+    them in use, and a dash with no browser container ("of 0"); dl-ui's share left out while it
+    isn't known, a dash for what a kernel doesn't tell or isn't measured yet, and for every figure
+    where the machine can't be read. Asked for while the window is open, never after."""
     figures = {**FIGURES}
     asked = []
 
@@ -683,8 +702,16 @@ def test_the_machines_colours_and_what_isnt_known(browser):
         shows(page, "browsers", figure="2", of="of 2", tone="amber", bar=[100, 100])
         figures["browsers"] = {"used": 0, "room": 0}
         shows(page, "browsers", figure="—", of="of 0", tone="", bar=[0])
-        figures.update(cpu=None, memory=None, load=None)
-        for gauge in ("cpu", "memory", "load"):
+        figures["disk"] = {"used": None, "dlui": None, "speed": 3 << 20, "pending": 0}
+        shows(page, "disk", figure="—", share="", of="3.0\u00a0MB/s", tone="", bar=[0])
+        figures["disk"] = {"used": 92.0, "dlui": None, "speed": None, "pending": 0}
+        shows(page, "disk", figure="92%", share="", of="", tone="red")
+        figures["storage"] = {"used": None, "free": 5 * GB, "full": 76.2}
+        shows(page, "storage", figure="—", of="5.0\u00a0GB free", tone="amber", bar=[76])
+        figures["storage"] = {"used": 0, "free": 5 * GB, "full": 91.0}
+        shows(page, "storage", figure="0B", tone="red")
+        figures.update(cpu=None, memory=None, disk=None, load=None, storage=None)
+        for gauge in ("cpu", "memory", "disk", "load", "storage"):
             shows(page, gauge, figure="—", share="", of="", bar=[0])
         page.keyboard.press("Escape")
         page.wait_for_selector("#tasks-modal", state="hidden")

@@ -1222,33 +1222,44 @@ summary { cursor: pointer; }
    than the bar's line, so that nothing moves */
 .new-lines { --bs-btn-padding-y: .125rem; --bs-btn-padding-x: .625rem; --bs-btn-font-size: .75rem; --bs-btn-line-height: 1.25; }
 
-/* Machine figures above the running tasks: four cards in a row, two by two on a phone. They stay in
-   place while the tasks below them scroll. Each card has a label with a detail on its right, the
-   figure, and a bar (one segment per browser for Browsers) that turns amber or red as it fills. */
-.task-stats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: .5rem; padding: 1rem 1rem 0; }
-@media (max-width: 575.98px) { .task-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+/* Machine figures above the running tasks: six cards in a row; on a phone three, or two where three
+   would be too small to read, and Browsers last. They stay in place while the tasks below them scroll.
+   Each card has a label with a detail on its right, the figure, and a bar (one segment per browser for
+   Browsers) that turns amber or red as it fills. */
+.task-stats { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: .5rem; padding: 1rem 1rem 0; }
+@media (max-width: 991.98px) {
+  .task-stats { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .task-stat[data-gauge="browsers"] { order: 1; }
+}
+@media (max-width: 399.98px) { .task-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 #tasks-modal .modal-body { padding-top: .75rem; }
-.task-stat { --fill: var(--bs-success); min-width: 0; padding: .5rem .75rem .625rem;
+.task-stat { --fill: var(--bs-success); min-width: 0; padding: .3125rem .5rem .5rem;
   border: var(--bs-border-width) solid var(--bs-border-color); border-radius: var(--bs-border-radius-lg);
   background: var(--bs-body-bg); container-type: inline-size; }
 .task-stat.warm { --fill: var(--bs-warning); }
 .task-stat.hot { --fill: var(--bs-danger); }
 /* Each line stays on one line however narrow the card: its text shrinks with the card (cqi) from its
-   desktop size, and on the narrowest cards the icon is left out */
+   desktop size, and on the narrowest cards the icon is left out. The figures are always whole: where
+   they need more room ("1023 GB free", in a wide font), the label is cut short */
 .task-stat-head { display: flex; align-items: baseline; column-gap: .4615em; min-width: 0;
-  font-size: min(.8125rem, 9.1cqi); line-height: 1.25rem; color: var(--bs-secondary-color); white-space: nowrap; }
+  font-size: min(.8125rem, 8.7cqi); line-height: 1.25rem; color: var(--bs-secondary-color); white-space: nowrap; }
+.task-stat-head > span:not(.task-stat-of) { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .task-stat-head > .bi { font-size: 1.077em; } /* (.875rem, at its size on a desktop) */
 .task-stat-of { margin-left: auto; font-size: .923em; font-variant-numeric: tabular-nums; } /* (.75rem) */
-@container (max-width: 7.5rem) {
-  .task-stat-head { font-size: min(.8125rem, 10.5cqi); }
-  .task-stat-head > .bi { display: none; }
-}
-.task-stat-value { margin: .125rem 0 .4375rem; font-size: min(1.375rem, 15cqi); font-weight: 600; line-height: 1.75rem;
+.task-stat-value { margin: 0 0 .25rem; font-size: min(1.25rem, 14cqi); font-weight: 600; line-height: 1.5rem;
   letter-spacing: -.01em; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .task-stat-value > small { font-size: .591em; font-weight: 500; letter-spacing: 0; color: var(--bs-secondary-color); } /* (.8125rem) */
 .task-stat-unit { margin-left: .1875rem; }
 .task-stat-unit.pct { margin-left: .0625rem; }
 .task-stat-share { margin-left: .375rem; }
+@container (max-width: 7.5rem) {
+  .task-stat-head { column-gap: .3em; font-size: 10.1cqi; }
+  .task-stat-head > .bi { display: none; }
+  .task-stat-value { font-size: 14.2cqi; }
+  .task-stat-value > small { font-size: .62em; }
+  .task-stat-unit:not(.pct) { margin-left: .125rem; }
+  .task-stat-share { margin-left: .25rem; }
+}
 .task-stat-bar { display: flex; column-gap: .1875rem; height: .25rem; }
 .task-stat-bar > span { flex: 1 1 0; overflow: hidden; border-radius: 1rem; background: var(--bs-secondary-bg); }
 .task-stat-bar > span > i { display: block; width: 0; height: 100%; border-radius: inherit; background: var(--fill); }

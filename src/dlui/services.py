@@ -9,6 +9,7 @@ from dlui.config import Settings
 from dlui.disk.archives import Archives
 from dlui.disk.browse import Totals
 from dlui.disk.peeks import Peeks
+from dlui.disk.temporaries import Temporaries
 from dlui.disk.trash import Trash
 from dlui.disk.watch import Watcher
 from dlui.downloaders import Registry
@@ -35,4 +36,5 @@ class Services:
     peeks: Peeks  # the downloaded files' pictures and clips, by path
     archives: Archives  # the downloaded archives, opened as folders
     watcher: Watcher  # the downloads' changes, for the jobs' files to follow
-    machine: Gauges = field(default_factory=Gauges)  # CPU, memory and load, for the Tasks window
+    temporaries: Temporaries  # what dl-ui's own files take, for the Tasks window
+    machine: Gauges = field(default_factory=Gauges)  # the machine's figures, for the Tasks window

@@ -1,6 +1,7 @@
-// The machine figures at the top of the Tasks window (GET /api/machine): CPU, memory and load for the
-// whole machine, with dl-ui's share in brackets (its own container plus its browser's), and how many
-// of dl-ui's browsers are open out of how many its browser container has room for. A bar turns amber
+// The machine figures at the top of the Tasks window (GET /api/machine): CPU, memory, disk and load for
+// the whole machine, with dl-ui's share in brackets (its own container plus its browser's), how many
+// of dl-ui's browsers are open out of how many its browser container has room for, and what dl-ui's own
+// files take beside the downloads (Storage, its bar how full the downloads' disk is). A bar turns amber
 // from 75% full and red from 90%; Browsers turns amber when every browser is in use.
 
 import { $, bytes } from "./util.js";
@@ -44,9 +45,9 @@ function show(tile, { n = "—", unit = "", share = "", of = "", fill = 0, tone 
 /** Amber or red, by how full. */
 const toneOf = (percent) => (percent >= HOT ? "hot" : percent >= WARM ? "warm" : "");
 
-/** All four as the server says them, or (none) not known yet. */
+/** All of them as the server says them, or (none) not known yet. */
 export function drawMachine(now = null) {
-  const { cpu = null, memory = null, load = null, browsers = null } = now || {};
+  const { cpu = null, memory = null, disk = null, load = null, browsers = null, storage = null } = now || {};
   if (cpu) {
     const cores = `${cpu.cores} ${cpu.cores === 1 ? "core" : "cores"}`;
     const share = cpu.dlui == null ? "" : `(${Math.round(cpu.dlui)}%)`;
@@ -64,6 +65,24 @@ export function drawMachine(now = null) {
       title: `${bytes(memory.used)} of ${bytes(memory.total)}${memory.dlui == null ? "" : ` · dl-ui ${bytes(memory.dlui)}`}`,
     });
   } else show(tiles.memory, {});
+  if (disk) {
+    const { used, dlui, speed, pending } = disk;
+    const known = used != null, share = known && dlui != null ? `${Math.round(dlui)}%` : "";
+    show(tiles.disk, {
+      n: known ? String(Math.round(used)) : "—", unit: known ? "%" : "", share: share && `(${share})`,
+      of: speed == null ? "" : `${bytes(speed)}/s`, fill: used ?? 0, tone: toneOf(used ?? 0),
+      title: [known && `Programs waited for the disk ${Math.round(used)}% of the time`, share && `dl-ui ${share}`,
+        `${bytes(pending)} not written yet`].filter(Boolean).join(" · "),
+    });
+  } else show(tiles.disk, {});
+  if (storage) {
+    const { used, free, full } = storage;
+    const [n, unit] = used == null ? [] : sized(used);
+    show(tiles.storage, {
+      n, unit, of: `${bytes(free)} free`, fill: full, tone: toneOf(full),
+      title: `Previews, partial files of removed downloads, logs and caches · disk ${Math.round(full)}% full`,
+    });
+  } else show(tiles.storage, {});
   if (load && cpu) {
     const [one, five, fifteen] = load.map((n) => n.toFixed(2));
     const part = 100 * load[0] / cpu.cores;

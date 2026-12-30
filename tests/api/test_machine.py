@@ -1,15 +1,21 @@
 """The machine figures at the top of the Tasks window (GET /api/machine): the whole machine's CPU,
-memory and load, dl-ui's share of them (its own container and its browser's), and its browsers."""
+memory, disk and load, dl-ui's share of them (its own container and its browser's), its browsers,
+and what its own files take."""
 
 from __future__ import annotations
 
 import math
+import os
 import platform
+import shutil
+import threading
 import time
 from pathlib import Path
 
 import pytest
 
+from dlui.disk import temporaries
+from dlui.disk.temporaries import taken
 from dlui.filehosts import browser as the_browser
 from dlui.filehosts.browser import Browser
 from dlui.machine import STEP, Gauges, Usage
@@ -54,6 +60,7 @@ def test_with_no_browser_container_dl_uis_share_is_its_own(client, proc):
     figures = client.get("/api/machine").json()
     assert figures["cpu"] == {"used": 0.0, "dlui": 0.0, "cores": 2}
     assert figures["memory"] == {"used": 6_000_000 * 1024, "total": 8_000_000 * 1024, "dlui": GB}
+    assert figures["disk"] == {"used": 0.0, "dlui": None, "speed": 0, "pending": 4000 * 1024}
     assert figures["load"] == [1.42, 1.31, 0.98]
     assert figures["browsers"] == {"used": 0, "room": 0}
 
@@ -111,3 +118,91 @@ def test_a_browser_container_that_cant_report_leaves_dl_uis_share_its_own(client
         figures = client.get("/api/machine").json()
         assert figures["cpu"]["dlui"] == 0.0 and figures["memory"]["dlui"] == GB
     assert not asked
+
+
+# --- what dl-ui's own files take ----------------------------------------------------------------
+
+
+def on_disk(path: Path) -> int:
+    return os.lstat(path).st_blocks * 512
+
+
+def write(path: Path, size: int) -> Path:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(os.urandom(size))
+    return path
+
+
+def test_storage_is_what_dl_uis_own_files_take_beside_the_downloads(client, settings, monkeypatch):
+    """Files' pictures and clips, held partial files, the jobs' folders, their logs and the tools'
+    caches; not what's downloaded, nor the trash, nor a partial file that's in use again. Beside
+    it, what's free where the downloads are, and how full that disk is, as `df` says it."""
+    monkeypatch.setattr(temporaries, "FRESH", 0)
+    monkeypatch.setattr(temporaries, "RESTS", 0)
+    downloads, config = settings.download_dir, settings.config_dir
+
+    def storage() -> dict:
+        return client.get("/api/machine").json()["storage"]
+
+    def grows_by(*files: Path) -> bool:
+        """Whether it's measured as so much more, for these files (and the folders they're in,
+        some KB)."""
+        most = sum(on_disk(file) for file in files) + (256 << 10)
+        wait_until(lambda: (storage()["used"] or 0) - before > sum(map(on_disk, files)) - 1)
+        return storage()["used"] - before <= most
+
+    wait_until(lambda: storage()["used"] is not None)
+    before = storage()["used"]
+    counted = [
+        write(downloads / ".dl-ui" / "0123456789" / "a.webp", 1 << 20),
+        write(downloads / ".dl-ui" / "files" / "b.mp4", 2 << 20),
+        write(config / "jobs" / "0123456789" / "done.txt", 1 << 20),
+        write(config / "logs" / "0123456789.log", 1 << 20),
+        write(config / "cache" / "profiles" / "x" / "kept", 1 << 20),
+        write(downloads / "Album" / ".dl-ui-held-0a1b2c", 3 << 20),
+    ]
+    in_use = write(downloads / "Album" / "c.jpg.part", 10 << 20)  # (each more than all of those)
+    write(downloads / "Album" / "d.jpg", 10 << 20)
+    write(downloads / ".trash" / "1" / "e.jpg", 10 << 20)
+    store, call = client.app.state.services.store, client.portal.call
+    call(store.hold, [(str(downloads / "Album" / "f.jpg.part"), str(counted[-1]), "curl", "x")])
+    call(store.hold, [(str(in_use), str(in_use), "curl", "y")])
+    info = in_use.stat()
+    call(store.held_out, str(in_use), info.st_size, info.st_mtime_ns)
+    assert grows_by(*counted)
+    disk = shutil.disk_usage(downloads)
+    said = storage()
+    assert abs(said["free"] - disk.free) < 1 << 30
+    assert said["full"] == pytest.approx(100 * disk.used / (disk.used + disk.free), abs=1)
+    settings.download_dir = downloads / "gone"
+    assert storage() is None
+
+
+def test_it_is_measured_anew_only_once_a_while_has_passed(client, settings):
+    """A minute, or ten times as long as it took."""
+    kept = client.app.state.services.temporaries
+    wait_until(lambda: client.get("/api/machine").json()["storage"]["used"] is not None)
+    assert kept._next - time.monotonic() > 50
+    write(settings.logs_dir / "x.log", 5 << 20)
+    used = kept.get()
+    assert kept._task is None and kept.get() == used
+
+
+def test_a_files_size_is_counted_once_and_never_through_a_link(tmp_path):
+    """As `du` counts: what's written of a file (one with a hole takes less than it's long), once
+    for all of its names; a link leads nowhere, and what isn't there takes nothing."""
+    top = tmp_path / "top"
+    file = write(top / "a" / "file", 1 << 20)
+    os.link(file, top / "same")
+    with (top / "hole").open("wb") as hole:
+        hole.truncate(1 << 30)
+    outside = write(tmp_path / "outside" / "big", 8 << 20)
+    (top / "folder").symlink_to(outside.parent)
+    (top / "link").symlink_to(outside)
+    folders = [top, tmp_path / "nowhere"]
+    inside = [top, top / "a", file, top / "hole", top / "link"]
+    assert taken(folders, [tmp_path / "gone"]) == sum(map(on_disk, inside))
+    assert taken([top], [outside]) == sum(map(on_disk, [*inside, outside]))
+    over = threading.Event()
+    over.set()
+    assert taken([top], [], over) == 0  # (dl-ui stops: it's cut short)

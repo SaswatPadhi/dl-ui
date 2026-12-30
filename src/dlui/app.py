@@ -37,6 +37,7 @@ from dlui.db import Database
 from dlui.disk.archives import Archives
 from dlui.disk.browse import Totals
 from dlui.disk.peeks import Peeks
+from dlui.disk.temporaries import Temporaries
 from dlui.disk.trash import Trash
 from dlui.disk.watch import Watcher
 from dlui.downloaders import Registry, default_registry
@@ -255,6 +256,7 @@ def create_app(settings: Settings | None = None, registry: Registry | None = Non
         archives = Archives(base, settings.download_dir, manager.files.growing)
         manager.insides.unpacking = archives.unpacking  # (all that unpacks: so much memory)
         watcher = Watcher(manager)
+        temporaries = Temporaries(settings, store)
         svc = app.state.services = Services(
             settings,
             store,
@@ -269,6 +271,7 @@ def create_app(settings: Settings | None = None, registry: Registry | None = Non
             peeks,
             archives,
             watcher,
+            temporaries,
         )
         upstream.changed = functools.partial(publish_tools, svc)
         await manager.start()
@@ -292,6 +295,7 @@ def create_app(settings: Settings | None = None, registry: Registry | None = Non
             yield
         finally:
             ready.cancel()
+            await temporaries.stop()
             await watcher.stop()
             await peeks.stop()
             await archives.stop()

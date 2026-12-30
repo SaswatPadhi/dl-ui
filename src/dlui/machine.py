@@ -1,9 +1,10 @@
-"""Machine figures for the Tasks window: CPU, memory and load for the whole machine, read from
-/proc, and the CPU time and memory used by one container, read from its cgroup.
+"""Machine figures for the Tasks window: CPU, memory, disk and load for the whole machine, read from
+/proc, and one container's CPU time, memory and waits for a disk, read from its cgroup.
 
-Inside a container, /proc/stat, /proc/meminfo and /proc/loadavg describe the whole machine, while
-/sys/fs/cgroup describes the container. dl-ui reads its own container here; dl-ui's browser runs
-in a second container, reads its own the same way, and reports it over the control socket.
+Inside a container, the files of /proc read here (stat, meminfo, loadavg, vmstat, pressure/io)
+describe the whole machine, while /sys/fs/cgroup describes the container. dl-ui reads its own
+container here; dl-ui's browser runs in a second container, reads its own the same way, and reports
+it over the control socket.
 """
 
 from __future__ import annotations
@@ -33,6 +34,9 @@ class Machine:
     used: int  # bytes of memory in use: total minus available
     memory: int  # bytes of memory in total
     load: tuple[float, float, float]  # load averages over 1, 5 and 15 minutes
+    waited: int | None = None  # microseconds that any program waited for a disk (None: not told)
+    moved: int | None = None  # bytes read from disks and written to them, since it started
+    pending: int = 0  # bytes that programs have written and that aren't on a disk yet
 
 
 @dataclass(frozen=True)
@@ -42,6 +46,7 @@ class Usage:
     at: float  # time.monotonic(), on the clock of whoever read it
     cpu: int  # microseconds of CPU time used since the container started
     memory: int  # bytes of memory in use, counted as `docker stats` does (without inactive files)
+    waited: int | None = None  # microseconds that any of them waited for a disk (None: not told)
 
 
 def machine(proc: Path = PROC) -> Machine | None:
@@ -58,9 +63,21 @@ def machine(proc: Path = PROC) -> Machine | None:
     except (OSError, ValueError, IndexError, KeyError):
         return None
     idle = ticks[3] + ticks[4]
-    used = max(total - available, 0)
+    moved = None
+    with contextlib.suppress(OSError, KeyError):
+        counts = _fields(proc / "vmstat")  # (in KB)
+        moved = (counts["pgpgin"] + counts["pgpgout"]) * 1024
     return Machine(
-        at, sum(ticks) - idle, sum(ticks), max(cores, 1), used, total, (one, five, fifteen)
+        at=at,
+        busy=sum(ticks) - idle,
+        total=sum(ticks),
+        cores=max(cores, 1),
+        used=max(total - available, 0),
+        memory=total,
+        load=(one, five, fifteen),
+        waited=_waited(proc / "pressure" / "io"),
+        moved=moved,
+        pending=(memory.get("Dirty", 0) + memory.get("Writeback", 0)) * 1024,
     )
 
 
@@ -72,7 +89,7 @@ def usage(proc: Path = PROC, cgroup: Path = CGROUP) -> Usage | None:
         cpu = _fields(group / "cpu.stat")["usage_usec"]
         memory = int((group / "memory.current").read_text())
         inactive = _fields(group / "memory.stat").get("inactive_file", 0)
-        return Usage(at, cpu, max(memory - inactive, 0))
+        return Usage(at, cpu, max(memory - inactive, 0), _waited(group / "io.pressure"))
     with contextlib.suppress(OSError, ValueError, KeyError):  # v1, as Docker mounts it
         cpu = int((cgroup / "cpuacct" / "cpuacct.usage").read_text()) // 1000  # (nanoseconds)
         memory = int((cgroup / "memory" / "memory.usage_in_bytes").read_text())
@@ -88,6 +105,15 @@ def _path(proc: Path) -> str:
             if line.startswith("0::"):
                 return line[3:].strip().lstrip("/")
     return ""
+
+
+def _waited(path: Path) -> int | None:
+    """How long any program has waited for a disk, in microseconds, as the kernel counts it (PSI:
+    "some avg10=0.00 avg60=0.00 avg300=0.00 total=4153"); None where it doesn't (cgroup v1 has no
+    such file, and a kernel can be built or started without)."""
+    with contextlib.suppress(OSError, ValueError):
+        return int(path.read_text().partition("\n")[0].rpartition("total=")[2])
+    return None
 
 
 def _fields(path: Path) -> dict[str, int]:
@@ -107,6 +133,14 @@ def share(before: Usage, now: Usage, cores: int) -> float | None:
     if seconds <= 0 or now.cpu < before.cpu:  # (the container restarted in between)
         return None
     return 100 * (now.cpu - before.cpu) / (seconds * 1e6 * cores)
+
+
+def part(before: int | None, now: int | None, seconds: float) -> float | None:
+    """How much of the time between two readings something was so, in percent, by its count of
+    microseconds in each; None if that isn't known."""
+    if before is None or now is None or now < before or seconds <= 0:
+        return None
+    return min((now - before) / (seconds * 1e4), 100.0)
 
 
 class Gauges:
@@ -146,13 +180,14 @@ class Gauges:
             return self._before, self._now
 
     def figures(self, browser: tuple[Usage, Usage] | None, browser_counts: bool) -> dict[str, Any]:
-        """CPU, memory and load, each with dl-ui's share where it's known. ``browser``: the last
+        """CPU, memory, disk and load, each with dl-ui's share where it's known (of the disk: its
+        own container's, as its browser's writes to memory alone). ``browser``: the last
         two readings that dl-ui's browser reported of its container, or None; ``browser_counts``:
         whether its container's share should be in dl-ui's (False if there's no such container, or
         it can't report one, in which case dl-ui's own container is all of it)."""
         readings = self._readings()
         if readings is None:
-            return {"cpu": None, "memory": None, "load": None}
+            return {"cpu": None, "memory": None, "disk": None, "load": None}
         (machine_before, own_before), (machine_now, own_now) = readings
         cores = machine_now.cores
         ticks = machine_now.total - machine_before.total
@@ -164,6 +199,14 @@ class Gauges:
             cpu_share = None if cpu_share is None or theirs is None else cpu_share + theirs
             if memory_share is not None:
                 memory_share = None if browser is None else memory_share + browser[1].memory
+        seconds = machine_now.at - machine_before.at
+        waits = part(machine_before.waited, machine_now.waited, seconds)
+        waits_share = None
+        if own_before and own_now and waits is not None:
+            waits_share = part(own_before.waited, own_now.waited, own_now.at - own_before.at)
+        speed = None
+        if machine_before.moved is not None and machine_now.moved is not None and seconds > 0:
+            speed = round(max(machine_now.moved - machine_before.moved, 0) / seconds)
         return {
             "cpu": {
                 "used": round(cpu, 1),
@@ -174,6 +217,12 @@ class Gauges:
                 "used": machine_now.used,
                 "total": machine_now.memory,
                 "dlui": None if memory_share is None else min(memory_share, machine_now.used),
+            },
+            "disk": {
+                "used": None if waits is None else round(waits, 1),
+                "dlui": None if waits_share is None else round(min(waits_share, waits or 0), 1),
+                "speed": speed,
+                "pending": machine_now.pending,
             },
             "load": list(machine_now.load),
         }

@@ -1057,7 +1057,7 @@
 
   <!-- What dl-ui does in the background, by job and kind; any of it stops -->
   <div class="modal fade" id="tasks-modal" tabindex="-1" aria-labelledby="tasks-title" aria-hidden="true">
-    <div class="modal-dialog modal-lg modal-fullscreen-md-down modal-dialog-scrollable">
+    <div class="modal-dialog modal-xl modal-fullscreen-md-down modal-dialog-scrollable">
       <div class="modal-content">
         <div class="modal-header py-2">
           <h2 class="modal-title h6 d-flex align-items-baseline min-w-0 me-auto">
@@ -1069,9 +1069,9 @@
           </div>
           <button type="button" class="btn-close ms-0" data-bs-dismiss="modal" aria-label="Close"></button>
         </div>
-        <!-- The machine: CPU, memory and load, with dl-ui's share in brackets (its own container and
-             its browser's), and how many of dl-ui's browsers are open out of how many fit. It stays
-             put above the tasks, which scroll below it (machine.js fills it in) -->
+        <!-- The machine: CPU, memory, disk and load, with dl-ui's share in brackets (its own container and
+             its browser's), how many of dl-ui's browsers are open out of how many fit, and what dl-ui's own
+             files take. It stays put above the tasks, which scroll below it (machine.js fills it in) -->
         <div id="tasks-machine" class="task-stats" role="group" aria-label="Machine">
           <div class="task-stat" data-gauge="cpu">
             <div class="task-stat-head"><i class="bi bi-cpu-fill" aria-hidden="true"></i><span>CPU</span><span class="task-stat-of"></span></div>
@@ -1083,6 +1083,11 @@
             <div class="task-stat-value"><span class="task-stat-n">—</span><small class="task-stat-unit"></small><small class="task-stat-share"></small></div>
             <div class="task-stat-bar" role="meter" aria-label="Memory" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><span><i></i></span></div>
           </div>
+          <div class="task-stat" data-gauge="disk">
+            <div class="task-stat-head"><i class="bi bi-hdd-fill" aria-hidden="true"></i><span>Disk</span><span class="task-stat-of"></span></div>
+            <div class="task-stat-value"><span class="task-stat-n">—</span><small class="task-stat-unit"></small><small class="task-stat-share"></small></div>
+            <div class="task-stat-bar" role="meter" aria-label="Disk" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><span><i></i></span></div>
+          </div>
           <div class="task-stat" data-gauge="load">
             <div class="task-stat-head"><i class="bi bi-activity" aria-hidden="true"></i><span>Load</span><span class="task-stat-of"></span></div>
             <div class="task-stat-value"><span class="task-stat-n">—</span><small class="task-stat-unit"></small><small class="task-stat-share"></small></div>
@@ -1092,6 +1097,11 @@
             <div class="task-stat-head"><i class="bi bi-window-stack" aria-hidden="true"></i><span>Browsers</span><span class="task-stat-of"></span></div>
             <div class="task-stat-value"><span class="task-stat-n">—</span><small class="task-stat-unit"></small><small class="task-stat-share"></small></div>
             <div class="task-stat-bar" role="meter" aria-label="Browsers" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><span><i></i></span></div>
+          </div>
+          <div class="task-stat" data-gauge="storage">
+            <div class="task-stat-head"><i class="bi bi-database-fill" aria-hidden="true"></i><span>Storage</span><span class="task-stat-of"></span></div>
+            <div class="task-stat-value"><span class="task-stat-n">—</span><small class="task-stat-unit"></small><small class="task-stat-share"></small></div>
+            <div class="task-stat-bar" role="meter" aria-label="Storage" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><span><i></i></span></div>
           </div>
         </div>
         <div class="modal-body">

@@ -5,8 +5,10 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import shutil
 from collections.abc import AsyncIterable
 from datetime import UTC, datetime
+from pathlib import Path
 from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, HTTPException, Query
@@ -186,21 +188,40 @@ async def get_tasks(svc: Svc) -> list[dict[str, Any]]:
     return await svc.manager.tasks.shown()
 
 
+def room(folder: Path) -> dict[str, Any] | None:
+    """How many bytes are ``free`` on the disk that a folder's on, and how ``full`` it is (in
+    percent, as ``df`` says it: what's kept for root counts as neither); None if it isn't there."""
+    try:
+        disk = shutil.disk_usage(folder)
+    except OSError:
+        return None
+    return {"free": disk.free, "full": round(100 * disk.used / max(disk.used + disk.free, 1), 1)}
+
+
 @router.get("/machine")
 async def get_machine(svc: Svc) -> dict[str, Any]:
     """The machine, for the top of the Tasks window. ``cpu``: percent busy (``used``) and the
     number of ``cores``; ``memory``: bytes in use (``used``) of the ``total``; each with dl-ui's
     share (``dlui``: its own container and its browser's together; null while unknown);
-    ``load``: the load averages over 1, 5 and 15 minutes. All three are null where the machine
-    can't be read. ``browsers``: how many of dl-ui's browsers are open (``used``) and how many
-    its browser's container has room for (``room``: 0 if it isn't running)."""
+    ``disk``: percent of the time that programs waited for a disk (``used``, null where the kernel
+    doesn't say) and dl-ui's share of it, the bytes read and written a second (``speed``), and
+    those written that aren't on a disk yet (``pending``); ``load``: the load averages over 1, 5
+    and 15 minutes. All four are null where the machine can't be read. ``browsers``: how many of
+    dl-ui's browsers are open (``used``) and how many its browser's container has room for
+    (``room``: 0 if it isn't running). ``storage``: the bytes that dl-ui's own files take beside
+    the downloads (``used``, null until they're measured), and how many are ``free`` where the
+    downloads are, and how ``full`` that disk is, in percent (null if it isn't there)."""
     browser = svc.manager.solving.browser
     pair, counts = browser.usage_pair(), browser.reports_usage
     browser.ask_usage()  # (for the next look)
     if counts and pair is None:  # (and another a moment later, so that the next look has two)
         asyncio.get_running_loop().call_later(FIRST, browser.ask_usage)
     figures = await asyncio.to_thread(svc.machine.figures, pair, counts)
-    return figures | {"browsers": {"used": len(browser.sessions), "room": browser.room}}
+    disk = await asyncio.to_thread(room, svc.settings.download_dir)
+    return figures | {
+        "browsers": {"used": len(browser.sessions), "room": browser.room},
+        "storage": disk and {"used": svc.temporaries.get(), **disk},
+    }
 
 
 @router.post("/tasks/stop")
