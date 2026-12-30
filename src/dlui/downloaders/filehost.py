@@ -43,6 +43,15 @@ from dlui.jail.sandbox import Secret
 _RUN = Path(__file__).with_name("filehost_run.py")
 _NOTE = "[dlui-filehost] "  # (the runner's)
 _LINK = "link.json"  # in the job's folder
+# Seconds to wait after a limit that gives no time (an hour, at first)
+_LIMITED = {
+    "900": "15 min",
+    "1800": "30 min",
+    "3600": "1 h",
+    "7200": "2 h",
+    "10800": "3 h",
+    "21600": "6 h",
+}
 
 
 class FileHost(OneFile):
@@ -62,11 +71,19 @@ class FileHost(OneFile):
             choices=(("0", "Off"), ("120", "2 min"), ("300", "5 min"), ("600", "10 min")),
             help="How long a stuck browser waits for you to take it over",
         ),
+        OptionSpec(
+            "limit_wait",
+            "Wait if limited",
+            "select",
+            "3600",
+            choices=tuple(_LIMITED.items()),
+            help="How long to wait after a download limit that gives no time",
+        ),
         replace(RATE_LIMIT, follows=Curl.id),
     )
     # Its runs go on as these change, and get them the next time: a link may work but once (a
-    # stuck browser's wait, the next time it's stuck)
-    lists_alone = frozenset({"filename", "rate_limit", "take_over"})
+    # stuck browser's wait, the next time it's stuck; a limit's, the next time there's one)
+    lists_alone = frozenset({"filename", "rate_limit", "take_over", "limit_wait"})
     needs_solving = True
     one_connection = True
 
@@ -78,6 +95,12 @@ class FileHost(OneFile):
         """The seconds a stuck browser waits for the user (``take_over``; 0: none, it fails)."""
         given = str(options.get("take_over", "300"))
         return int(given) if given in ("0", "120", "300", "600") else 300
+
+    @staticmethod
+    def limited(options: dict[str, Any]) -> int:
+        """The seconds to wait where a host's limit gives no time (``limit_wait``)."""
+        given = str(options.get("limit_wait"))
+        return int(given) if given in _LIMITED else 3600
 
     # --- the links it's for -----------------------------------------------------------------------
 

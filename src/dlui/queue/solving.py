@@ -54,7 +54,6 @@ if TYPE_CHECKING:
 log = logging.getLogger(__name__)
 
 WAITS = "host_waits"  # the setting they're kept in
-UNTOLD = 3600.0  # seconds a host's limit is taken for, where it doesn't say
 ALONE = 180.0  # seconds a captcha waits for the user, where its download started by itself
 LOOK = 30.0  # seconds between two looks for the plugin a download lacks
 MOST_POINTS = 400  # of a finger's way, at once
@@ -843,7 +842,7 @@ class Solving:
             return None, f"the link leads to {re.sub(r'[?#].*', '…', found['url'])}{asked}"
         text = words(ended.get("text"))
         if how == "limit":
-            seconds = number(ended.get("seconds")) or UNTOLD
+            seconds = number(ended.get("seconds")) or FileHost.limited(run.job.options)
             until = await self._note_wait(host, profile, seconds)
             return AGAIN, f"not available now: “{text}” (until {until})"
         if how in ("gone", "refused"):

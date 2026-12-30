@@ -501,6 +501,16 @@ def test_a_hosts_wait(client, settings, file_server, add):
         assert (waits["status"], waits["attempts"], waits["error"]) == ("queued", 0, None)
 
 
+@pytest.mark.parametrize(("given", "seconds"), [({}, 3600), ({"limit_wait": "900"}, 900)])
+def test_a_limit_that_gives_no_time(client, settings, add, given, seconds):
+    """It's waited for as long as the download's option says, an hour at first."""
+    with StandIn(settings.browser_dir, ends("limit", text="Come back later")):
+        solve(client, job := add("a", options={"filehost": given}))
+        waits = state(client, job, "wait")
+        left = datetime.fromisoformat(waits["solve"]["until"]) - datetime.now(UTC)
+        assert seconds - 100 < left.total_seconds() <= seconds
+
+
 # --- a host that mostly asks for nothing ----------------------------------------------------------
 
 
