@@ -20,7 +20,8 @@ from urllib.parse import unquote
 log = logging.getLogger(__name__)
 
 PLUGINS = Path("file-host", "plugins")  # in /config
-OURS = ("name", "links", "between", "alone", "like", "notes")  # dl-ui's: the rest, the browser's
+# dl-ui's: the rest, the browser's
+OURS = ("name", "links", "between", "alone", "no_resume", "like", "notes")
 LONGEST = 7 * 86400  # seconds between two downloads
 BIGGEST = 1 << 20  # bytes of a recipe
 _GROUP = re.compile(r"\(\?<(?=[A-Za-z_])")  # a named group, as JavaScript writes it
@@ -37,6 +38,7 @@ class Host:
     links: re.Pattern[str]  # with what a link is of in its group ``id``, and its file's ``name``
     between: float  # seconds from one free download's start to the next's, through an address
     alone: bool  # it mostly asks for nothing that's seen: its downloads start by themselves
+    no_resume: bool  # it never sends part of a file, so a stopped download starts over
     recipe: dict[str, Any]  # the browser's
 
     @classmethod
@@ -51,7 +53,7 @@ class Host:
         except re.error as exc:
             raise NotOne(f'invalid "links" pattern: {exc}') from None
         name, between = given.get("name"), given.get("between", 0)
-        alone = given.get("alone", False)
+        alone, no_resume = given.get("alone", False), given.get("no_resume", False)
         if not isinstance(name, str) or not name.strip():
             raise NotOne('missing "name"')
         if len(name.strip()) > 40:
@@ -60,8 +62,10 @@ class Host:
             raise NotOne('"between" must be a number of seconds (at most one week)')
         if not isinstance(alone, bool):
             raise NotOne('"alone" must be true or false')
+        if not isinstance(no_resume, bool):
+            raise NotOne('"no_resume" must be true or false')
         recipe = {key: value for key, value in given.items() if key not in OURS}
-        return cls(id_, name.strip(), links, float(between), alone, recipe)
+        return cls(id_, name.strip(), links, float(between), alone, no_resume, recipe)
 
     def of(self, url: str) -> dict[str, str | None] | None:
         """What a link of this host's says (its pattern's groups); None for another's."""

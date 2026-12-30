@@ -8,6 +8,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import io
+import itertools
 import json
 import os
 import platform
@@ -1043,6 +1044,64 @@ def test_a_download_goes_on_without_the_end_of_its_file(client, settings, file_s
     assert len([part for part in asked if part]) == (server != "noranges=1")
     assert file_server.broken == []
     assert ("could not fetch the end" in log(client, job)) == (server != "noranges=1")
+
+
+def test_a_host_that_never_resumes(client, settings, file_server):
+    """Its recipe says so, as its server says that it can. A download is not paused for its file's
+    end, and always asks for the whole file: paused, by the same link; once that's dead, or for a
+    download added again after a cancel, by a new one, its captcha solved."""
+    recipe(settings, no_resume=True)
+    whole, most, visits = video(20, index_last=True), 2 << 20, itertools.count()
+    at = int.from_bytes(whole[:4])  # (after its first box: 2 MB of nothing, to stop in)
+    whole = whole[:at] + most.to_bytes(4) + b"free" + bytes(most - 8) + whole[at:]
+    file_server.given |= {f"/given/{n}.mp4": whole for n in range(3)}
+
+    def link(visit: Visit) -> str:
+        return file_server.url(f"/given/{next(visits)}.mp4?single=1&pause=1500000")
+
+    def asked() -> list[tuple[str, str | None]]:
+        files = [(path, h) for _, path, h in file_server.requests if path.startswith("/given/")]
+        return [(path[7], h.get("Range")) for path, h in files]
+
+    def comes(times: int) -> None:
+        """Its file comes, asked for as often as that by now, and its end isn't."""
+        until(client, job, lambda now: len(asked()) == times)
+        until(client, job, lambda now: now["stats"].get("bytes_done") == 1_500_000)
+        until(client, job, lambda now: (now["listing"] or {}).get("state") == "ready")
+        assert "x-whole" not in opened(client, job).headers
+
+    def pause_and_resume() -> None:
+        client.post(f"/api/jobs/{job['id']}/pause")
+        until(client, job, lambda now: now["status"] == "paused")
+        client.post(f"/api/jobs/{job['id']}/resume")
+
+    body = {"url": file_server.url("/stand/c/clip.mp4.html")}
+    with StandIn(settings.browser_dir, solved(link)):
+        job = client.post("/api/jobs", json=body).json()[0]
+        assert job["resumable"] is False
+        solve(client, job)
+        tap(client, job)
+        comes(1)
+        assert "the host cannot resume" in log(client, job)
+        pause_and_resume()
+        comes(2)
+        file_server.refused["/given/0.mp4"] = 403
+        pause_and_resume()
+        solve(client, job)
+        tap(client, job)
+        comes(4)
+        client.post(f"/api/jobs/{job['id']}/cancel")
+        until(client, job, lambda now: now["status"] == "cancelled")
+        job = client.post("/api/jobs", json=body).json()[0]
+        solve(client, job)
+        tap(client, job)
+        comes(5)
+        file_server.held.set()
+        done = wait_job(client, job["id"])
+    assert done["status"] == "completed", log(client, job)
+    assert (settings.download_dir / done["files"][0]).read_bytes() == whole
+    assert asked() == [("0", None), ("0", None), ("0", None), ("1", None), ("2", None)]
+    assert file_server.broken == []
 
 
 def test_paused_while_the_end_of_its_file_is_fetched(client, settings, file_server, monkeypatch):

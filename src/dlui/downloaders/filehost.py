@@ -178,7 +178,7 @@ class FileHost(OneFile):
             "tag": _tag(url),
             "name": fit_name(name) if name else None,
             "title": self.initial_title(url, {}),
-            "resume": ctx.last.get("ranges") is not False,
+            "resume": ctx.last.get("ranges") is not False and not _no_resume(url),
             "limit": kept_rate(options.get("rate_limit")),
         }
         python = sys.executable or "python3"
@@ -223,15 +223,16 @@ class FileHost(OneFile):
     def _begins(self, said: dict[str, Any], state: JobState, ctx: RunContext) -> str:
         """The file comes: its link works."""
         part, had, size = str(said["file"]), said.get("had") or 0, said.get("size")
+        ranges = bool(said.get("ranges")) and not _no_resume(ctx.url)
         state.notes["size"] = size
-        state.update(ranges=bool(said.get("ranges")), partial=part, bytes_total=size)
+        state.update(ranges=ranges, partial=part, bytes_total=size)
         state.set_title(self.named(part, ctx.url))
         self._how_far(state, had, None)
         if link := self.kept_link(ctx):
             safefs.write(ctx.job_dir / _LINK, ctx.job_dir, json.dumps({**link, "used": True}))
         after = f", after the {had:,} already downloaded" if had else ""
         whole = f"{size:,} bytes" if size is not None else "to the end"
-        note = "" if said.get("ranges") else " (the host cannot resume)"
+        note = "" if ranges else " (the host cannot resume)"
         return f"[file host] receiving the file: {whole}{after}{note}"
 
     @staticmethod
@@ -255,7 +256,7 @@ class FileHost(OneFile):
         return outcome
 
     def resumable(self, url: str, options: dict[str, Any], stats: dict[str, Any]) -> bool | None:
-        return stats.get("ranges")
+        return False if _no_resume(url) else stats.get("ranges")
 
     def leftovers(
         self, ctx: RunContext, items: list[Item], stats: dict[str, Any]
@@ -268,6 +269,13 @@ class FileHost(OneFile):
             return {}
         found = [str(folder / n) for n in sorted(names) if n.endswith(end)]
         return {ctx.url: found} if found else {}
+
+
+def _no_resume(url: str) -> bool:
+    """Whether the host's recipe says that it never sends part of a file. Its server can say that it
+    does (Accept-Ranges), and then refuse it."""
+    host = KNOWN.of(url)
+    return host is not None and host.no_resume
 
 
 def _kept(job_dir: Path, via: str | None) -> dict[str, Any] | None:
