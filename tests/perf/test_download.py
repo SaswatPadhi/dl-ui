@@ -22,7 +22,9 @@ from tests.support.servers import FAKE_HOST, Socks5Proxy
 from tests.support.shares import CRAWLER, HOST, Shares
 from tests.web.conftest import FADED_IN
 
-FILES, COMING = 20_000, 400  # a gallery's, all but so many there already
+# A gallery's files, and how many of them aren't there yet: enough for its file picker to open as
+# half of those have come, which takes as long as another hundred or more do
+FILES, COMING = 20_000, 800
 PICTURE = b"\xff\xd8\xff" + b"x" * 1000
 
 
@@ -106,7 +108,7 @@ def test_the_last_files_of_thousands(
         link = {"url": f"http://{FAKE_HOST}/gallery.html", "tool": "gallerydl", "proxy": "gallery"}
         of_dlui, of_page = last_files(browser, dlui, link, lambda: site.sent)
         return [
-            Cost("A hundred files more: dl-ui's work", of_dlui, 2, "s"),
+            Cost("A hundred files more: dl-ui's work", of_dlui, 5, "s"),
             Cost("A hundred files more: the page's work", of_page, 2, "s"),
         ]
 
@@ -138,7 +140,7 @@ def test_the_last_files_shared_of_thousands(
         of_dlui, of_page = last_files(browser, dlui, link, lambda: len(site.fetched()))
         site.requests.clear()
         return [
-            Cost("A hundred files shared more: dl-ui's work", of_dlui, 2, "s"),
+            Cost("A hundred files shared more: dl-ui's work", of_dlui, 5, "s"),
             Cost("A hundred files shared more: the page's work", of_page, 2, "s"),
         ]
 

@@ -140,7 +140,7 @@ jobs:
     # own, one test at a time, for its times to mean something. What each thing took, and the most
     # it may, is on the run's page. In Chromium, as the web job has it.
     runs-on: ubuntu-latest
-    timeout-minutes: 15  # (it takes 8 to 12)
+    timeout-minutes: 25  # (it takes 6 to 9; what's over its limit is measured twice more)
     env:
       DLUI_WEB_TESTS: required
     steps:
