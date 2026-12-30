@@ -11,15 +11,25 @@ MOST = 80  # characters: what no row below has words for is cut there
 # megatools and yt-dlp word them, and dl-ui its own.)
 _ROWS = (
     # dl-ui's own
-    ("Blocked by killswitch", r"killswitch refused|around the proxy profile"),
-    ("Browser not running", r"^dl-ui's browser (?:isn't running|went away)"),
+    (
+        "Blocked by killswitch",
+        r"killswitch (?:refused|blocked)|(?:around|bypassing) the proxy profile",
+    ),
+    (
+        "Browser not running",
+        r"^dl-ui's browser (?:isn't running|is not running|went away|disconnected)",
+    ),
     ("Browser out of date", r"^dl-ui's browser is too old"),
     ("dl-ui out of date", r"^dl-ui is too old"),
     ("Web page, not a file", r"^a web page\b"),
     ("Not an open directory", r"^not an open directory"),
-    ("Can't read listing", r"^its listing isn't one\b|\bnot a (?:bucket's )?listing\b"),
-    ("Redirected", r"^it led elsewhere"),
-    ("Name can't be saved", r"^its name can't be saved"),
+    (
+        "Can't read listing",
+        r"^its listing isn't one\b|^unrecognized listing format\b"
+        r"|\bnot a (?:bucket(?:'s)? )?listing\b",
+    ),
+    ("Redirected", r"^(?:it led|redirected) elsewhere"),
+    ("Name can't be saved", r"^(?:its|file) name can(?:'t| ?not) be saved"),
     ("Not installed", r"\bis(?:n't| not) installed$"),
     ("Too slow", r"^too slow\b"),
     ("Internal error", r"^internal error"),
@@ -97,7 +107,7 @@ _ROWS = (
     ("Certificate problem", r"certificate|\bSSL\b|\bTLS\b"),
     (
         "No answer",
-        r"\b408\b|timed? ?-?out|no answer|empty reply|unreachable"
+        r"\b408\b|timed? ?-?out|no answer|no response|empty reply|unreachable"
         r"|connection (?:refused|reset|aborted|error|broken)|closed connection"
         r"|failed to establish a new connection"
         r"|(?:could ?n.t|could not|failed to) connect|\bETEMPUNAVAIL\b|\bEAGAIN\b",
@@ -115,9 +125,13 @@ _ROWS = (
         "Can't read page",
         r"\b(?:unable|could ?n.t|could not|can ?not|can.t|failed) (?:to )?(?:extract|find|parse|"
         r"decode|decrypt|recognize|solve|get|obtain|fetch|retrieve|identify|resolve)\b"
-        r"|^(?:unexpected|missing|unknown|unrecognized|unsupported|its page:) ",
+        r"|^(?:unexpected|missing|unknown|unrecognized|unsupported|its page:|host page:) ",
     ),
-    ("Can't list files", r"^couldn't list its files|^its files weren't listed"),
+    (
+        "Can't list files",
+        r"^couldn't list its files|^its files weren't listed|^could not list the files\b"
+        r"|^the files were not listed",
+    ),
 )
 _MEANS = tuple((re.compile(words, re.I), means) for means, words in _ROWS)
 # Those that may be over by themselves, asked again a while later
@@ -138,7 +152,9 @@ ITS_OWN = frozenset(
 # Which part of the tool says so, of which video ("[youtube] dQw4w9WgXcQ: "), or as it did what; and
 # of an error that no row has words for, its kind ("HttpError: "), its links, and what to tell the
 # tool
-_FROM = re.compile(r"^(?:(?:ERROR: )?\[[^\]]+\] (?:[^\s:]+: )?|Couldn't list the files: )")
+_FROM = re.compile(
+    r"^(?:(?:ERROR: )?\[[^\]]+\] (?:[^\s:]+: )?|(?:Couldn't|Could not) list the files: )"
+)
 _KIND = re.compile(r"^\w*(?:Error|Exception): ")
 _LINK = re.compile(r" *(?:\b(?:for|at|from) )?(?:'\w+://[^']*'|\w+://\S+)")
 _ADVICE = re.compile(
