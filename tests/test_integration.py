@@ -14,6 +14,7 @@ import gzip
 import io
 import json
 import os
+import random
 import re
 import signal
 import socket
@@ -395,19 +396,18 @@ def test_a_removed_downloads_partial_file_is_carried_on_by_its_link(
         time.sleep(0.1)
     client.post(f"/api/jobs/{job['id']}/cancel")
     assert wait_job(client, job["id"])["status"] == "cancelled"
-    left = [p for p in settings.download_dir.rglob("*") if p.is_file()]
-    assert left and all(p.stat().st_size < 3_000_000 for p in left), left
-    sizes = sorted(p.stat().st_size for p in left)
+    left = files(settings)
+    assert left and all(size < 3_000_000 for size in left.values()), left
     assert client.delete(f"/api/jobs/{job['id']}").status_code == 204
-    files = [p for p in settings.download_dir.rglob("*") if p.is_file()]
-    assert all(p.name.startswith(".dl-ui-held-") for p in files), files
-    assert sorted(p.stat().st_size for p in files) == sizes
+    held = files(settings)
+    assert all(p.name.startswith(".dl-ui-held-") for p in held), held
+    assert sorted(held.values()) == sorted(left.values())
     again = queue(client, url, tool)
     done = wait_job(client, again["id"], timeout=60)
     assert done["status"] == "completed", client.get(f"/api/jobs/{again['id']}/log").text
     saved = settings.download_dir / done["files"][0]
     assert saved.read_bytes() == make_payload(name, 3_000_000)
-    assert [p for p in settings.download_dir.rglob("*") if p.is_file()] == [saved]
+    assert list(files(settings)) == [saved]
     ranges = [h.get("Range") for _, p, h in file_server.requests if name in p]
     assert any(r and r != "bytes=0-" for r in ranges), ranges
 
@@ -636,6 +636,50 @@ def test_curl_has_its_links_file_saved_before(client, settings, file_server):
     done = wait_job(client, third["id"], timeout=30)
     assert done["files"] == ["127.0.0.1/once (1).bin"]
     assert (saved.parent / "once (1).bin").read_bytes() == make_payload("once.bin", 40000)
+
+
+@pytest.mark.parametrize("how", ["changed", "cancelled", "removed"])
+def test_a_video_goes_on_in_its_quality_alone(client, settings, file_server, how):
+    """Its partial file has the same name in every quality, on a site whose videos are one file
+    each. In the same quality, it's carried on from; in another, it starts over: as the quality is
+    changed while it downloads, or its link is added again once it is cancelled, or removed."""
+    low, high = (random.Random(size).randbytes(size) for size in (3_000_000, 4_000_000))
+    file_server.given |= {"/given/360.mp4": low, "/given/720.mp4": high}
+
+    def add(quality: str) -> str:
+        url, options = file_server.url("/sizes.html?pause=600000"), {"quality": quality}
+        body = {"url": url, "tool": "ytdlp", "options": NO_EMBED["ytdlp"] | options}
+        return client.post("/api/jobs", json=body).json()[0]["id"]
+
+    def again(quality: str) -> str:
+        """The download, carried on in this quality."""
+        if how == "changed":
+            body = {"options": NO_EMBED["ytdlp"] | {"quality": quality}}
+            assert client.patch(f"/api/jobs/{job}", json=body).status_code == 200
+            return job
+        client.post(f"/api/jobs/{job}/cancel")
+        wait_job(client, job)
+        if how == "removed":
+            client.delete(f"/api/jobs/{job}")
+        return add(quality)
+
+    job = add("480")
+    received(client, settings, job)
+    if how != "changed":  # (the same: no new run)
+        [left] = files(settings).values()
+        job = again("480")
+        received(client, settings, job, left + 150_000)
+        assert "Resuming download at byte" in client.get(f"/api/jobs/{job}/log").text
+    job = again("best")
+    wait_until(lambda: any("720.mp4" in path for _, path, _ in file_server.requests), timeout=30)
+    file_server.held.set()  # (not sooner: the first size must not come whole)
+    done = wait_job(client, job, timeout=60)
+    log = client.get(f"/api/jobs/{job}/log").text
+    assert done["status"] == "completed", log
+    assert list(files(settings)) == [saved := settings.download_dir / done["files"][0]]
+    assert saved.read_bytes() == high
+    assert "deleted the partial file, as it was of another format" in log and "[Exec]" not in log
+    assert not (settings.download_dir / ".dl-ui" / "formats").exists()
 
 
 def test_restart_resumes_download(settings, registry, file_server):

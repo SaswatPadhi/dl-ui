@@ -27,6 +27,7 @@ from dlui.downloaders.matchers import same_key, site_label, site_shown
 from dlui.downloaders.options import masked, unmasked
 from dlui.downloaders.rates import MOST, format_rate, kept_rate
 from dlui.downloaders.registry import given_after
+from dlui.downloaders.ytdlp import FORMATS
 from dlui.errors import JobError, UserError
 from dlui.events import EventBus
 from dlui.media import previews
@@ -895,7 +896,7 @@ class JobManager:
         # (never through a link: a tool could make .dl-ui one, to the user's files, say)
         with contextlib.suppress(OSError):  # none kept yet, or no download folder
             found |= safefs.names(self.settings.previews_dir, self.settings.download_dir)
-        found.discard(peeks.FILES)  # (no job's: the Downloads window's, by path)
+        found -= {peeks.FILES, FORMATS}  # (no job's: the Downloads window's; partial files')
         pairs = await self.store.ignored()
         known = {job.id for job in await self.store.list_jobs()}
         ignored = {key.split(":")[1] for pair in pairs for key in pair if key.startswith("j:")}

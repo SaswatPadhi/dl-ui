@@ -136,6 +136,10 @@ _LEFT = re.compile(
     r"|f[\w+=-]+\.\w+|temp\.\w+)$"
 )
 
+# The formats of partial files (``_formats_apart``): a file each, in the downloads' .dl-ui
+FORMATS = "formats"
+_APART = "[Exec] Executing command: file="  # (its commands, as yt-dlp says them)
+
 _decoder = json.JSONDecoder()
 # yt-dlp appends bug-report instructions to many errors; they don't help here.
 _BOILERPLATE = re.compile(r";?\s*please report this issue on https://github\.com/yt-dlp.*$", re.I)
@@ -390,6 +394,7 @@ class YtDlp(Downloader):
         if options["embed_metadata"]:
             argv.append("--embed-metadata")
         argv += ["--parse-metadata", _EXT_FIXED]
+        argv += _formats_apart(ctx.download_dir)
         if options["embed_thumbnail"] and (audio or options["container"] != "webm"):
             argv.append("--embed-thumbnail")  # (webm can't hold one)
             argv += ["--parse-metadata", _THUMB_LEFT]
@@ -773,8 +778,10 @@ class YtDlp(Downloader):
             except ValueError:
                 return True
             name = pp.get("postprocessor") or ""
-            if pp.get("status") == "started":
+            if pp.get("status") == "started" and name != "Exec":  # (_formats_apart's, or last)
                 state.step(_PP_STEPS.get(name, "Finishing"))
+            return True
+        if line.startswith(_APART):
             return True
         if line.startswith(mark := _mark(ctx, "size")):
             video, _, size = line[len(mark) :].rpartition(" ")
@@ -1135,6 +1142,25 @@ def _sized(info: dict[str, Any]) -> dict[str, int]:
     """How big a video's picture is, in the format chosen, if its site says so both ways."""
     wide, high = info.get("width"), info.get("height")
     return {"width": int(wide), "height": int(high)} if wide and high else {}
+
+
+def _formats_apart(download_dir: Path) -> list[str]:
+    """Return options that keep yt-dlp from continuing a video's partial file in another format. A
+    video that comes as one file has the same name in every format, so it would end up as the start
+    of one and the rest of another. The format is noted as the download begins, in dl-ui's own
+    folder there (for 30 days, if it never ends), and a partial file of another one is deleted.
+    (Formats to be merged are files of their own, named by them.)"""
+    folder = shlex.quote(str(download_dir / ".dl-ui" / FORMATS)).replace("%", "%%")
+    names = f'file=%(filepath,_filename)q; note={folder}/"$(basename "${{file%%.*}}")"'
+    begins = (
+        f'{names}; [ ! -f "$note" ] || [ "$(cat "$note")" = %(format_id)q ] || '
+        '{ rm -f "$file".part* "$file".ytdl; '
+        "echo '[dl-ui] deleted the partial file, as it was of another format'; }; "
+        f"mkdir -p {folder}; find {folder} -type f -mtime +30 -delete; "
+        'printf %%s %(format_id)q >"$note"'
+    )
+    ends = f'{names}; rm -f "$note"; rmdir {folder} 2>/dev/null; true'
+    return ["--exec", f"before_dl:{begins}", "--exec", f"after_move:{ends}"]
 
 
 def _item(info: dict[str, Any], data: dict[str, Any] | None = None, picture: bool = True) -> Item:

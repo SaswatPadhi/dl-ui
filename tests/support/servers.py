@@ -183,6 +183,15 @@ class _FileHandler(http.server.BaseHTTPRequestHandler):
             )
             self._send_bytes(page.encode(), "text/html", head)
             return
+        if parts.path == "/sizes.html":  # a video in two sizes, a file each: the test's own
+            sources = "".join(
+                f'<source src="/given/{lines}.mp4?{parts.query}" type="video/mp4" '
+                f'res="{lines}" label="{lines}p">'
+                for lines in (360, 720)
+            )
+            page = f"<title>In two sizes</title><video>{sources}</video>"
+            self._send_bytes(page.encode(), "text/html", head)
+            return
         if parts.path == "/streamed.html":  # a video streamed in parts alone (HLS), as some
             # sites' are for now; with ?sound=1, its sound alone
             page = (

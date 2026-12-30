@@ -83,7 +83,7 @@ Each tool is a `Downloader` (`downloaders/`): its options (`OptionSpec`, from wh
 
 | Tool | Files go to | Notes |
 |---|---|---|
-| yt-dlp | `<site>/<uploader>/<title> [<id>].<ext>` | Best video and audio up to the size chosen, merged by FFmpeg; chosen files as a cut-down playlist (`--load-info-json`); records each file it saved |
+| yt-dlp | `<site>/<uploader>/<title> [<id>].<ext>` | Best video and audio up to the size chosen, merged by FFmpeg; chosen files as a cut-down playlist (`--load-info-json`); records each file it saved; resumes a video only in the format it was begun in (noted in `.dl-ui/formats` for 30 days), as its partial file can have the same name in every one |
 | gallery-dl | its own layout | Files keyed by their paths without the extension; chosen files as a filter in a config file; records each file |
 | cyberdrop-dl | `<host>/<share's name>/<path>` | In an environment of its own (`/opt/cyberdrop-dl`), run by its own Python with dl-ui's changes made as it starts (`cyberdl_start.py`: names as the site has them, nothing downloaded, each site's cookies to it alone). It only lists (`cyberdl_run.py`); then one run of curl for each file, by its link, with the cookies and headers its site wants. Streams, and what its site encrypts, aren't listed. Each file's partial one is its own, by the site's id for it |
 | curl | `<host>/<name>` | One file a job, its name claimed as it starts (`name (1)` if taken); resumes where the server sends parts of files, else starts over and says so (⚠) |
