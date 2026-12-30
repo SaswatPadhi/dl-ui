@@ -4,7 +4,9 @@ nothing's kept, nor asked, once no page wants to know."""
 
 from __future__ import annotations
 
+import asyncio
 import socket
+from typing import Any
 
 from dlui.queue import liveness
 from tests.conftest import wait_until
@@ -73,3 +75,28 @@ def test_one_that_goes_to_another_proxy_is_asked_there_at_once(
             body["url"] = socks_proxy.url("socks5h")
             assert client.put("/api/proxies/away", json=body).status_code == 200
             wait_until(lambda: client.post("/api/proxies/live").json().get("away", {}).get("ok"))
+
+
+def test_what_the_old_proxy_answered_goes_at_once(client, monkeypatch):
+    """As a profile goes to another: its answer, and one on its way, before the new one's asked."""
+    monkeypatch.setattr(liveness, "LOOK", 1000)  # (each is asked once)
+    stopped = []
+
+    async def check(url: str | None, *_: Any) -> dict[str, Any]:
+        if url == "socks5h://127.0.0.1:2":
+            try:
+                await asyncio.Event().wait()
+            finally:
+                stopped.append(url)
+        return {"ok": True}
+
+    monkeypatch.setattr(liveness, "check_proxy", check)
+    for port, name in enumerate(("Known", "Asked"), 1):
+        body = {"name": name, "url": f"socks5h://127.0.0.1:{port}"}
+        assert client.post("/api/proxies", json=body).status_code == 201
+    wait_until(lambda: client.post("/api/proxies/live").json().keys() == {"direct", "known"})
+    for name in ("Known", "Asked"):
+        body = {"name": name, "url": "socks5h://127.0.0.1:3"}
+        assert client.put(f"/api/proxies/{name.lower()}", json=body).status_code == 200
+    assert client.post("/api/proxies/live").json().keys() == {"direct"}
+    wait_until(lambda: stopped)

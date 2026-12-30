@@ -6,6 +6,7 @@ queue/browsing.py)."""
 from __future__ import annotations
 
 import queue
+import socket
 import threading
 from typing import Any
 
@@ -40,8 +41,8 @@ def live(id_: str, how: str) -> str:
 
 def test_each_profile_says_whether_it_works_while_its_shown(solving, socks_proxy):  # noqa: F811
     """Settings: Direct's dot is green, its line what its check found; a profile that doesn't work,
-    red, and why, till it does (its proxy's another, say). In the link box's menu, as links are in
-    the box: each profile's dot too."""
+    red, and why; one that goes to another proxy, gray with no line till that one answers. In the
+    link box's menu, as links are in the box: each profile's dot too."""
     page = solving.page(DESKTOP)
     assert page.evaluate(SEND, ["POST", "api/proxies", AWAY]) == 201
     proxies(page)
@@ -50,8 +51,13 @@ def test_each_profile_says_whether_it_works_while_its_shown(solving, socks_proxy
     line = "(id) => document.querySelector(`[data-live-line='${id}']`).textContent"
     assert GEO["ip"] in page.evaluate(line, "direct")
     assert page.evaluate(line, "away") and GEO["ip"] not in page.evaluate(line, "away")
-    moved = {**AWAY, "url": socks_proxy.url("socks5h")}
-    assert page.evaluate(SEND, ["PUT", "api/proxies/away", moved]) == 200
+    with socket.create_server(("127.0.0.1", 0)) as silent:  # (it never answers)
+        moved = {**AWAY, "url": f"socks5h://127.0.0.1:{silent.getsockname()[1]}"}
+        assert page.evaluate(SEND, ["PUT", "api/proxies/away", moved]) == 200
+        until(page, live("away", "wait"))
+        assert page.evaluate(line, "away") == ""
+        moved = {**AWAY, "url": socks_proxy.url("socks5h")}
+        assert page.evaluate(SEND, ["PUT", "api/proxies/away", moved]) == 200
     until(page, live("away", "up"), timeout=20000)
     page.keyboard.press("Escape")
     page.wait_for_selector("#settings-modal", state="hidden")

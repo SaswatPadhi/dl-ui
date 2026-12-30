@@ -24,6 +24,7 @@ class Liveness:
     def __init__(self, manager: JobManager) -> None:
         self.manager = manager
         self.found: dict[str, dict[str, Any]] = {}  # each profile's last answer, by its id
+        self._asking: dict[tuple[str, str | None], asyncio.Task[None]] = {}  # (each, at its proxy)
         self._until = 0.0  # (time.monotonic) while a page wants to know
         self._task: asyncio.Task[None] | None = None
 
@@ -33,6 +34,15 @@ class Liveness:
         if self._task is None or self._task.done():
             self._task = asyncio.create_task(self._keep())
 
+    def moved(self, profile: str) -> None:
+        """A profile goes to another proxy now: what the old one answered isn't its, nor what's on
+        its way. Every page is told so (a ``live`` event with no answer), and the new one is asked
+        at the next look."""
+        for one in [one for one in self._asking if one[0] == profile]:
+            self._asking.pop(one).cancel()
+        if self.found.pop(profile, None):
+            self.manager.bus.publish("live", {"profile": profile})
+
     async def stop(self) -> None:
         if self._task:
             self._task.cancel()
@@ -40,7 +50,7 @@ class Liveness:
 
     async def _keep(self) -> None:
         """Each profile asked, again and again, while a page wants to know."""
-        asking: dict[tuple[str, str | None], asyncio.Task[None]] = {}  # (each, at its proxy)
+        asking = self._asking
         due: dict[tuple[str, str | None], float] = {}
         try:
             while time.monotonic() < self._until:
@@ -62,6 +72,7 @@ class Liveness:
             for task in asking.values():
                 task.cancel()
             await asyncio.gather(*asking.values(), return_exceptions=True)
+            asking.clear()
             self.found.clear()
 
     async def _ask(self, profile_id: str, url: str | None) -> None:

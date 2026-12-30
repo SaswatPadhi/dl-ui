@@ -780,6 +780,7 @@ class JobManager:
         (downloads resume), so that nothing more goes the old way, and its old cache goes."""
         self.pictures.moved(old.id)
         self.idle.moved(old.id)
+        self.live.moved(old.id)
         await self.solving.forget_profile(old.id)
         await self.browsing.close(old.id)
         for run in self.active.values():

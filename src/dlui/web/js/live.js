@@ -1,7 +1,8 @@
 // Whether each proxy profile works now (POST /api/proxies/live): asked for every 5 s while Settings' Proxy
 // profiles show, or the link box has the focus or links, or its menu of profiles is open, and the page is in view.
-// Each answer is a dot beside its profile's chip there (green, red; gray till it comes), and in Settings its
-// line: its exit's address, where that is, its network and how long it took, or why it doesn't work.
+// Each answer is a dot beside its profile's chip there (green, red; gray till it comes, and again once the
+// profile goes to another proxy), and in Settings its line: its exit's address, where that is, its network and
+// how long it took, or why it doesn't work.
 
 import { emit, on, state } from "./state.js";
 import { $, api, esc } from "./util.js";
@@ -86,9 +87,10 @@ for (const name of ["visibilitychange", "focusin", "focusout", "input", "shown.b
   "shown.bs.tab", "shown.bs.dropdown", "hidden.bs.dropdown"]) document.addEventListener(name, () => setTimeout(look));
 setInterval(look, 1000); // (and whatever else changes it: links pasted, the box cleared by a script)
 
-/** An answer, as the server's event has it. */
+/** An answer, as the server's event has it; one with none: its profile goes to another proxy now. */
 export function heard(r) {
   if (!asking) return; // (one that comes as it's no longer wanted)
-  state.live[r.profile] = r;
+  if ("ok" in r) state.live[r.profile] = r;
+  else delete state.live[r.profile];
   emit("live", r);
 }
