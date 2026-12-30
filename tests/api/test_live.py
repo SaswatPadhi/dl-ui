@@ -9,6 +9,7 @@ import socket
 from typing import Any
 
 from dlui.queue import liveness
+from dlui.store import now
 from tests.conftest import wait_until
 from tests.support.servers import FAKE_HOST, GEO
 
@@ -100,3 +101,31 @@ def test_what_the_old_proxy_answered_goes_at_once(client, monkeypatch):
         assert client.put(f"/api/proxies/{name.lower()}", json=body).status_code == 200
     assert client.post("/api/proxies/live").json().keys() == {"direct"}
     wait_until(lambda: stopped)
+
+
+def test_another_exit_address_ends_a_wait_for_megas_quota(client, monkeypatch):
+    """MEGA's is that address's. The same one, or a check that finds none, changes nothing."""
+    monkeypatch.setattr(liveness, "LOOK", 0.01)
+    monkeypatch.setattr(liveness, "AGAIN", 0)
+    found, asked = {"ok": True}, []
+
+    async def check(*_: Any) -> dict[str, Any]:
+        asked.append(found)
+        return found
+
+    def waits(address: str | None) -> bool:
+        """Whether Direct still does, once its checks have found that address (the third asks
+        once the first two have said so)."""
+        found["ip"] = address
+        asked.clear()
+        wait_until(lambda: len(asked) > 2)
+        return "direct" in client.get("/api/state").json()["queue"]["mega_quota"]
+
+    monkeypatch.setattr(liveness, "check_proxy", check)
+    note = client.app.state.services.manager.quotas.note
+    client.portal.call(note, "direct", now(3600))
+    client.post("/api/proxies/live")
+    assert waits("203.0.113.7") and waits(None) and waits("203.0.113.7")
+    assert not waits("203.0.113.8")
+    client.portal.call(note, "direct", now(3600))  # (used up there too: it waits again)
+    assert waits("203.0.113.8")

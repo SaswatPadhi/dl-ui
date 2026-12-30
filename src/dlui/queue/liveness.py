@@ -79,3 +79,5 @@ class Liveness:
         found = await check_proxy(url, self.manager.settings.proxy_test_url, dict(os.environ))
         self.found[profile_id] = found
         self.manager.bus.publish("live", {"profile": profile_id, **found})
+        if found.get("ip"):  # (shielded: what waited for MEGA's quota goes on, whoever leaves)
+            await asyncio.shield(self.manager.quotas.exit_seen(profile_id, found["ip"]))

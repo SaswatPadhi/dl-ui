@@ -30,6 +30,7 @@ class Quotas:
         self.registry = manager.registry
         self.commands = manager.commands
         self._until: dict[str, str] = {}  # by profile
+        self._exits: dict[str, str] = {}  # each one's exit address, as its last check found it
 
     async def start(self) -> None:
         with contextlib.suppress(ValueError, TypeError):
@@ -93,9 +94,17 @@ class Quotas:
         await self.clear(profile_id)
         return None
 
+    async def exit_seen(self, profile_id: str, address: str) -> None:
+        """A profile's exit address, as its check found it. If it's another than the last one, what
+        was used up there says nothing of this one: forgotten (MEGA says so again if it's so)."""
+        if self._exits.get(profile_id, address) != address:
+            await self.clear(profile_id)
+        self._exits[profile_id] = address
+
     async def clear(self, profile_id: str) -> None:
         """Forget that it's used up on a profile (its address changed, say): what waited for it
         goes on now, as a retry by hand would."""
+        self._exits.pop(profile_id, None)
         if self._until.pop(profile_id, None) is None:
             return
         await self.store.set_setting("mega_quota", json.dumps(self.used_up()))

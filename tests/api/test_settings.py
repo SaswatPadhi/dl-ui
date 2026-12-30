@@ -33,6 +33,27 @@ def test_a_profiles_mega_quota_is_kept_across_restarts(settings, registry):
         assert c.get("/api/state").json()["queue"]["mega_quota"] == {}
 
 
+def test_a_profile_that_goes_to_another_proxy_waits_for_no_quota_of_the_old_ones(client):
+    """MEGA's is its exit address's: forgotten with the old proxy (not for a new name alone). One
+    used up at the new one too is kept, whatever the old one's exit was."""
+    body = {"name": "Away", "url": "socks5h://127.0.0.1:1"}
+    assert client.post("/api/proxies", json=body).status_code == 201
+    quotas, call = client.app.state.services.manager.quotas, client.portal.call
+    held = lambda: {*client.get("/api/state").json()["queue"]["mega_quota"]}  # noqa: E731
+    call(quotas.exit_seen, "away", "203.0.113.7")
+    for profile in ("away", "direct"):
+        call(quotas.note, profile, now(3600))
+    body["name"] = "Far"
+    assert client.put("/api/proxies/away", json=body).status_code == 200
+    assert held() == {"away", "direct"}
+    body["url"] = "socks5h://127.0.0.1:2"
+    assert client.put("/api/proxies/away", json=body).status_code == 200
+    assert held() == {"direct"}
+    call(quotas.note, "away", now(3600))
+    call(quotas.exit_seen, "away", "203.0.113.8")
+    assert held() == {"away", "direct"}
+
+
 def test_proxy_profiles_crud(client):
     res = client.post(
         "/api/proxies", json={"name": "Home SSH", "url": "socks5h://me:secret@host:1080"}

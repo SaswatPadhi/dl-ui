@@ -223,7 +223,7 @@ What's deleted stays in the trash for 30 days, then it's purged (every hour, dl-
 | `DELETE /api/proxies/{id}/browser` | its browser closed, nothing of it left |
 | `GET /api/proxies/{id}/browser/screen` | its screen, as it changes, as a download's is (`GET /api/jobs/{id}/screen`, `quality` and `fields` too: Firefox's address bar first), once it's open; `404` once it has closed |
 | `POST /api/proxies/{id}/browser/screen` | the user's hand on its screen, as on a stuck download's (`POST /api/jobs/{id}/screen`); `409` while it isn't open |
-| `POST /api/proxies/{id}/mega-quota/check` | ask MEGA again, through a profile, whether its transfer quota is used up there (about a file of one of its MEGA jobs: its download answer, then its first 16 bytes): `{"until"}`, when it lets them come if so, else null, and its MEGA downloads and clips that waited go on now (`502`: MEGA couldn't be asked) |
+| `POST /api/proxies/{id}/mega-quota/check` | ask MEGA again, through a profile, whether its transfer quota is used up there (about a file of one of its MEGA jobs: its download answer, then its first 16 bytes): `{"until"}`, when it lets them come if so, else null, and its MEGA downloads and clips that waited go on now (`502`: MEGA couldn't be asked). They do by themselves once the profile goes to another proxy, or once `POST /api/proxies/live` finds another exit IP than before |
 
 ## Server log and running tasks
 

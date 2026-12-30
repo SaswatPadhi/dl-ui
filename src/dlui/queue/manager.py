@@ -786,6 +786,7 @@ class JobManager:
         for run in self.active.values():
             if run.job.proxy_id == old.id:
                 run.restart()
+        await self.quotas.clear(old.id)  # (MEGA's goes by the exit's address)
         doing = {*self.listings.under_way, *self.titles.under_way}
         for job_id in doing | self.pictures.jobs() | self.insides.jobs():
             job = await self.store.get_job(job_id)
