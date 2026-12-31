@@ -7,7 +7,7 @@ those with commas between names the element.
 from __future__ import annotations
 
 import re
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Collection, Mapping
 from functools import lru_cache
 
 from dlui.filehosts.recording import Node
@@ -17,7 +17,7 @@ Test = Callable[[Node], bool]
 Way = list[tuple[list[Test], str]]  # an element's tests, then those of what it's in, each with how
 # it's in the next: anywhere (" ") or right (">")
 
-_NAME = r"(?:\\.|[\w-]|[^\x00-\x7f])+"
+_NAME = r"(?:\\.|[A-Za-z0-9_-]|[^\x00-\x7f])+"  # (each letter in one way: no backtracking)
 _SIMPLE = re.compile(
     rf"""(?P<tag>\*|{_NAME}) | \#(?P<id>{_NAME}) | \.(?P<cls>{_NAME})
     | \[\s*(?P<attr>[\w-]+)\s*(?:(?P<how>[~|^$*]?=)\s*
@@ -50,19 +50,23 @@ def matches(selector: str, n: int, nodes: Nodes) -> bool:
 
 
 def _fits(way: Way, n: int, nodes: Nodes) -> bool:
-    (tests, how), rest = way[0], way[1:]
-    if not (node := nodes.get(n)) or not all(test(node) for test in tests):
-        return False
-    if not rest:
-        return True
-    at = node[0]
-    while at in nodes:
-        if _fits(rest, at, nodes):
-            return True
-        if how == ">":
-            return False
-        at = nodes[at][0]
-    return False
+    can = {n} & nodes.keys()  # what a part of it can be, from the last one on
+    for m, (tests, _) in enumerate(way):
+        can = _in(can, way[m - 1][1], nodes) if m else can
+        can = {one for one in can if all(test(nodes[one]) for test in tests)}
+    return bool(can)
+
+
+def _in(those: Collection[int], how: str, nodes: Nodes) -> set[int]:
+    """What elements are right in (">"), or in, however deep: each once, even if a recording says
+    that they're in one another."""
+    found: set[int] = set()
+    for at in those:
+        while (at := nodes[at][0]) in nodes and at not in found:
+            found.add(at)
+            if how == ">":
+                break
+    return found
 
 
 @lru_cache(maxsize=2000)
