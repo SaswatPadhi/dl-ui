@@ -361,7 +361,7 @@ class Run:
 
     async def wheel(self, x: object, y: object, down: int, right: int) -> None:
         """Their wheel, turned there: so many clicks down (or up), and right (or left). Turned
-        where the mouse isn't (a phone's two fingers), the mouse glides there first."""
+        where the mouse isn't (a phone's drag), the mouse glides there first."""
         came = time.monotonic()
         async with self._hands:
             if self._stuck and (screen := self.browser.screen):

@@ -223,12 +223,13 @@ class Hand:
         self.finger = (x, y)
         self._touch("touchStart", self.finger)
 
-    def move(self, dx: float, dy: float) -> None:
-        """The finger moved so far, in a sixth of a second."""
+    def move(self, dx: float, dy: float, steps: int = 10) -> None:
+        """The finger moved so far, in a sixth of a second (in fewer ``steps``: as a page that's
+        busy gets them, each move all of a frame's)."""
         x, y = self.finger
-        for step in range(1, 11):
-            self._touch("touchMove", (x + dx * step / 10, y + dy * step / 10))
-            self.page.wait_for_timeout(16)
+        for step in range(1, steps + 1):
+            self._touch("touchMove", (x + dx * step / steps, y + dy * step / steps))
+            self.page.wait_for_timeout(160 / steps)
         self.finger = x + dx, y + dy
 
     def up(self) -> None:

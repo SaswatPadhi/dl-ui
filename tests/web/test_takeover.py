@@ -7,6 +7,7 @@ from __future__ import annotations
 import base64
 import queue
 import threading
+import time
 from typing import Any
 
 import pytest
@@ -143,8 +144,8 @@ def test_a_stuck_browser_is_taken_over_from_its_card(solving):  # noqa: F811
 def test_on_a_phone_a_tap_clicks_and_a_text_field_brings_up_the_keyboard(solving):  # noqa: F811
     """Its middle in view at first. A tap is a click there; on one of its page's text fields, the
     keyboard comes up for it, what's typed going to the browser as it changes (a word as it's
-    composed, a Backspace, Enter); a tap off them, it goes. Two fingers scroll its page, also as
-    they come to a busy page (all of their way at once), and a pinch makes it bigger."""
+    composed, a Backspace, Enter); a tap off them, it goes. A drag up scrolls its page down, also
+    as it comes to a busy page (all of its way at once), and a pinch makes it bigger."""
     stuck = Stuck(solving.files, size=(1920, 1080), fields=[[800, 400, 300, 40]])
     solving.script = stuck.script
     page = solving.page(PHONE, has_touch=True, is_mobile=True)
@@ -169,19 +170,81 @@ def test_on_a_phone_a_tap_clicks_and_a_text_field_brings_up_the_keyboard(solving
     hand.waits(f"!({keys})")
     x, y = on_window(page, 950, 500, stuck.size)
     # (up: its page goes down; 50 px a click, half a click over, as a fraction of a pixel's lost
-    # where the window is drawn on the device's pixels; that half, and 4 more, in one move)
-    hand.two((x - 40, y), (x + 40, y), (0, -225), (0, -225))
+    # where the window is drawn on the device's pixels; that half, and 4 more, in one move. The
+    # finger rests before it lifts: no flick)
+    hand.down_at(x, y)
+    hand.move(0, -225)
+    page.wait_for_timeout(200)
+    hand.up()
     down = 0
     while down < 4:
         down += stuck.next("wheel")["down"]
     assert down == 4
-    hand.two((x - 40, y), (x + 40, y), (0, -200), (0, -200), steps=1)
+    hand.down_at(x, y)
+    hand.move(0, -200, steps=1)
+    page.wait_for_timeout(200)
+    hand.up()
     while down < 8:
         down += stuck.next("wheel")["down"]
     assert down == 8
     width = page.locator("#inspect .inspect-screen").bounding_box()["width"]
     hand.two((x - 40, y), (x + 40, y), (-80, 0), (80, 0))
     assert page.locator("#inspect .inspect-screen").bounding_box()["width"] > width * 1.5
+    stuck.done.set()
+
+
+def heard(stuck: Stuck, quiet: float) -> list[tuple[float, dict]]:
+    """What the user did, each with when it was taken, till nothing more comes for ``quiet``
+    seconds."""
+    came = []
+    while True:
+        try:
+            told = stuck.did.get(timeout=quiet)
+        except queue.Empty:
+            return came
+        came.append((time.monotonic(), told))
+
+
+def test_on_a_phone_a_flick_scrolls_on_till_a_finger_stops_it(solving):  # noqa: F811
+    """A drag up that lifts while it moves fast scrolls the page on, past its own way (not one that
+    rests first); a finger that touches the window stops it, and clicks nothing. A drag sideways
+    moves the view, not the page, and two fingers scroll nothing."""
+    stuck = Stuck(solving.files, size=(1920, 1080))
+    solving.script = stuck.script
+    page = solving.page(PHONE, has_touch=True, is_mobile=True)
+    job = solving.add(page, "/three/a/a.rar")[0]
+    page.tap(TAKE.format(job))
+    until(page, NEAR, [10, 10, RED])
+    hand = Hand(page)
+    x, y = on_window(page, 950, 600, stuck.size)
+    hand.down_at(x, y)
+    hand.move(0, -300)
+    page.wait_for_timeout(200)
+    hand.up()
+    rested = heard(stuck, 1.5)
+    assert sum(told["down"] for _, told in rested if told["do"] == "wheel") <= 6
+    hand.down_at(x, y)
+    hand.move(0, -300)
+    hand.up()
+    flicked = heard(stuck, 1.5)
+    assert sum(told["down"] for _, told in flicked if told["do"] == "wheel") > 7  # (its own: 6)
+    hand.down_at(x, y)
+    hand.move(0, -300)
+    hand.up()
+    page.wait_for_timeout(150)
+    tapped = time.monotonic()
+    hand.tap_at(x, y)
+    stopped = heard(stuck, 1.5)
+    assert stopped and {told["do"] for _, told in stopped} == {"wheel"}
+    assert max(when for when, _ in stopped) - tapped < 0.5
+    screen = page.locator("#inspect .inspect-screen")
+    before = screen.bounding_box()["x"]
+    hand.down_at(x, y)
+    hand.move(-120, 0)
+    hand.up()
+    assert screen.bounding_box()["x"] < before - 100
+    hand.two((x - 40, y), (x + 40, y), (0, -150), (0, -150))
+    assert heard(stuck, 0.5) == []
     stuck.done.set()
 
 

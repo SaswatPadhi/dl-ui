@@ -5,15 +5,16 @@
 // that changed, JPEGs, with where its mouse is, drawn here, as the screen's grab has none); a spinner till the
 // first, and the window closes by itself once the browser does (its file's request had: curl's to download
 // now). On a desktop it's as big as fits, from its top (⤢: as big as it is, scrolled); on a phone it fills the
-// height, its mouse in view (⤡: all of it); a finger moves it, and a pinch makes it bigger, or smaller till all
-// of it's in view. ✕, Esc and back close it.
+// height, its mouse in view (⤡: all of it); watched, a finger moves it; two fingers zoom it (bigger, or smaller till
+// all of it is in view) and move it. ✕, Esc and back close it.
 //
 // Taken over (Take over, its card's hand: its plugin got stuck; or there's none, and it's opened only then), the
 // user's hand goes to it (POST /api/jobs/{id}/screen), and a hint says so as it opens. What dl-ui says and asks there,
 // at its foot, is guide.js's. The hand goes in a proxy profile's own browser (Settings'
 // window button: /api/proxies/{id}/browser, "Browser via Away"), the user's from a blank page; closed, it's gone.
 // On a desktop, their mouse (its own isn't drawn), wheel and keys, Esc aside (it closes the window); on a phone, a
-// tap clicks, with a ring where; two fingers scroll the page; a tap on one of the page's text fields (where they
+// tap clicks, with a ring where; a drag up or down scrolls the page, a flick keeps it scrolling, and a drag sideways
+// moves the view; a tap on one of the page's text fields (where they
 // are comes with its screen) brings up the keyboard, and its button in the bar does for one it can't tell (in
 // another site's frame). The keyboard comes over the page: the window's what is left of it, what was tapped in
 // view. Once the browser's closed (its file's request had, say), the window says what the card does, then closes.
@@ -49,7 +50,10 @@ const SLOP = 10; // px a finger moves before it's more than a tap
 const TAP = 600; // ms a tap lasts, at most
 const MOST_ZOOM = 4; // times a pinch makes it bigger than it fills a phone's height
 const NEAR = 40; // px of what's around a place tapped that's in view too, the keyboard up
-const NOTCH = 50; // px of a wheel's turn (two fingers' way, on a phone) for a click of the browser's
+const NOTCH = 50; // px of a wheel's turn (a finger's drag, on a phone) for a click of the browser's
+const FLICK = 0.998; // share of a flick's speed kept per ms (iOS's normal deceleration rate)
+const FLICKED = 0.05; // px/ms: the slowest lift that flicks, and the speed a flick stops at (Android's 50 dp/s)
+const FLICK_SPAN = 100; // ms of a drag's last moves that its speed at the lift is measured over
 
 let shown = null; // what it shows: a download's browser ({ job }: its id), or a profile's ({ profile })
 let taking = false; // the user's hand goes to it (Take over)
@@ -168,7 +172,7 @@ function follow(job) {
 /** What's done in it, said at its foot as it's taken over, for a while: what a desktop's hand does, or a phone's. */
 function hinted(take) {
   clearTimeout(hinting);
-  hint.textContent = narrow.matches ? "Tap to click, pinch to zoom" : "Your clicks, scrolling and typing go to the browser";
+  hint.textContent = narrow.matches ? "Tap to click, drag to scroll, pinch to zoom" : "Your clicks, scrolling and typing go to the browser";
   hint.classList.remove("gone");
   hint.hidden = !take;
   dialog.classList.toggle("hinting", take);
@@ -416,7 +420,7 @@ let hand = [];
 let sending = null; // while it's sent: a promise, till all of it has been
 let last = 0; // when their mouse was there last (its event's timeStamp)
 let down = false;
-let turned = [0, 0]; // px of a wheel's turn (or two fingers' way) not sent yet: down, right
+let turned = [0, 0]; // px of a wheel's turn (or a finger's drag) not sent yet: down, right
 
 function push(doing) {
   hand.push(doing);
@@ -487,9 +491,12 @@ function tapped([x, y]) {
 }
 
 // A phone's fingers on it: where each is (client), and what they're doing together. They're dl-ui's, none of them
-// the browser's (touch-action: app.css): one moves it, two pinch it; taken over, one taps, too, and two scroll.
+// the browser's (touch-action: app.css). Watched, one finger moves the view. Taken over, a tap clicks, a drag up or
+// down scrolls the page where it began (a flick keeps it scrolling, slower and slower, as a phone's own page does),
+// and a drag any other way moves the view. Two fingers zoom it and move it, either way.
 const fingers = new Map();
 let gesture = null;
+let flick = null; // the page scrolling on after a flick: { at, speed (px/ms, up the page), when, frame }
 
 const midst = () => {
   const [[ax, ay], [bx, by]] = [...fingers.values()];
@@ -503,6 +510,33 @@ function pinched() {
   if (more === big) return;
   [big, zoom] = [more, scale / (more ? filled : whole)];
   layout();
+}
+
+/** A flick's page, scrolled on by a frame's worth, its speed falling (FLICK) till it is slow enough to stop. */
+function flicking(now) {
+  if (!flick) return;
+  const ms = Math.max(0, now - flick.when), kept = FLICK ** ms;
+  wheeled(flick.at, 0, flick.speed * (kept - 1) / Math.log(FLICK)); // (the way it went, its speed falling all along)
+  flick.speed *= kept;
+  flick.when = now;
+  if (Math.abs(flick.speed) < FLICKED || !taking) flick = null;
+  else flick.frame = requestAnimationFrame(flicking);
+}
+
+/** A flick stopped, as a finger that touches the page stops it: whether there was one. */
+function unflicked() {
+  if (!flick) return false;
+  cancelAnimationFrame(flick.frame);
+  flick = null;
+  return true;
+}
+
+/** How fast a finger went up the page as it lifted (px/ms), by its moves in the last FLICK_SPAN ms. */
+function speedOf(moves, now) {
+  const recent = moves.filter(([when]) => now - when <= FLICK_SPAN);
+  if (recent.length < 2) return 0;
+  const [[from, high], [to, low]] = [recent[0], recent.at(-1)];
+  return to > from ? (high - low) / (to - from) : 0;
 }
 
 stage.addEventListener("pointerdown", (ev) => {
@@ -522,12 +556,15 @@ stage.addEventListener("pointerdown", (ev) => {
   ev.preventDefault();
   stage.setPointerCapture(ev.pointerId);
   fingers.set(ev.pointerId, [ev.clientX, ev.clientY]);
-  if (fingers.size === 1) gesture = { kind: "tap", at: [ev.clientX, ev.clientY], when: ev.timeStamp, from: [offset, lift] };
-  else if (fingers.size === 2) {
+  const stopped = unflicked(); // (a finger that stops a flick clicks nothing)
+  if (fingers.size === 1) {
+    const at = [ev.clientX, ev.clientY];
+    gesture = { kind: "tap", at, when: ev.timeStamp, from: [offset, lift], stopped, moves: [[ev.timeStamp, at[1]]] };
+  } else if (fingers.size === 2) {
     const [x, y, apart] = midst(), box = stage.getBoundingClientRect(), { left, top, scale } = drawn();
-    // (what's under them on its screen stays under them as it's zoomed)
+    // (what's under them on its screen stays under them as it's zoomed, and as they move)
     const under = [(x - left) / scale, (y - top) / scale];
-    gesture = { kind: "two", mid: [x, y], apart, zoom, under, box, at: onScreen(x, y, true), last: [x, y] };
+    gesture = { kind: "pinch", apart, zoom, under, box };
   } else gesture = null;
 });
 
@@ -541,38 +578,34 @@ stage.addEventListener("pointermove", (ev) => {
   if (!fingers.has(ev.pointerId)) return;
   fingers.set(ev.pointerId, [ev.clientX, ev.clientY]);
   if (!gesture) return;
-  if (fingers.size === 1 && (gesture.kind === "tap" || gesture.kind === "pan")) {
+  if (fingers.size === 1 && ["tap", "pan", "scroll"].includes(gesture.kind)) {
     const [dx, dy] = [ev.clientX - gesture.at[0], ev.clientY - gesture.at[1]];
-    if (gesture.kind === "tap" && Math.hypot(dx, dy) > SLOP) gesture.kind = "pan";
+    const { moves } = gesture;
+    moves.push([ev.timeStamp, ev.clientY]);
+    while (ev.timeStamp - moves[0][0] > FLICK_SPAN) moves.shift();
+    if (gesture.kind === "tap" && Math.hypot(dx, dy) > SLOP) {
+      // (taken over, up or down scrolls the page, from where the finger went down; any other way moves the view)
+      const spot = taking && Math.abs(dy) > Math.abs(dx) && onScreen(...gesture.at, true);
+      Object.assign(gesture, spot ? { kind: "scroll", spot, last: gesture.at[1] } : { kind: "pan" });
+    }
     if (gesture.kind === "pan") {
       [offset, lift] = [gesture.from[0] - dx, gesture.from[1] - dy];
       place();
+    } else if (gesture.kind === "scroll") {
+      // (the page goes the way the finger does: up, it's scrolled down)
+      wheeled(gesture.spot, 0, gesture.last - ev.clientY);
+      gesture.last = ev.clientY;
     }
-  } else if (fingers.size === 2 && ["two", "pinch", "scroll"].includes(gesture.kind)) {
+  } else if (fingers.size === 2 && gesture.kind === "pinch") {
     const [x, y, apart] = midst();
-    if (gesture.kind === "two") {
-      // (told apart a move later: a frame's fingers come one at a time, and one that's moved before the other has
-      // looks as if they'd parted, more so the further they go at once, as a busy page has them)
-      const [spread, slid] = [Math.abs(apart - gesture.apart), Math.hypot(x - gesture.mid[0], y - gesture.mid[1])];
-      if (Math.max(spread, slid) > SLOP) {
-        if (gesture.ripe) gesture.kind = spread > slid || !taking ? "pinch" : "scroll";
-        gesture.ripe = true;
-      }
-    }
-    if (gesture.kind === "pinch") {
-      const { box } = gesture, { whole, filled } = sizes(box), one = big ? filled : whole;
-      zoom = Math.min(Math.max(gesture.zoom * apart / gesture.apart, whole / one), MOST_ZOOM * filled / one);
-      place();
-      const { scale } = drawn();
-      const [left, top] = [canvas.offsetLeft, canvas.offsetTop]; // (as place() has it: where it's moved to)
-      offset += left - (x - box.left - gesture.under[0] * scale);
-      lift += top - (y - box.top - gesture.under[1] * scale);
-      place();
-    } else if (gesture.kind === "scroll" && gesture.at) {
-      // (the page goes the way the fingers do: up, it's scrolled down)
-      wheeled(gesture.at, gesture.last[0] - x, gesture.last[1] - y);
-      gesture.last = [x, y];
-    }
+    const { box } = gesture, { whole, filled } = sizes(box), one = big ? filled : whole;
+    zoom = Math.min(Math.max(gesture.zoom * apart / gesture.apart, whole / one), MOST_ZOOM * filled / one);
+    place();
+    const { scale } = drawn();
+    const [left, top] = [canvas.offsetLeft, canvas.offsetTop]; // (as place() has it: where it's moved to)
+    offset += left - (x - box.left - gesture.under[0] * scale);
+    lift += top - (y - box.top - gesture.under[1] * scale);
+    place();
   }
 });
 
@@ -583,8 +616,16 @@ for (const type of ["pointerup", "pointercancel", "lostpointercapture"]) {
       return;
     }
     if (!fingers.delete(ev.pointerId)) return;
-    const tap = taking && gesture?.kind === "tap" && type === "pointerup" && ev.timeStamp - gesture.when <= TAP;
-    if (tap && !fingers.size) tapped(gesture.at);
+    const lifted = taking && type === "pointerup" && !fingers.size;
+    if (lifted && gesture?.kind === "tap" && !gesture.stopped && ev.timeStamp - gesture.when <= TAP) {
+      tapped(gesture.at);
+    } else if (lifted && gesture?.kind === "scroll") {
+      gesture.moves.push([ev.timeStamp, ev.clientY]);
+      const speed = speedOf(gesture.moves, ev.timeStamp);
+      if (Math.abs(speed) >= FLICKED) {
+        flick = { at: gesture.spot, speed, when: performance.now(), frame: requestAnimationFrame(flicking) };
+      }
+    }
     if (gesture?.kind === "pinch") pinched();
     if (!fingers.size) gesture = null;
     else if (gesture && gesture.kind !== "tap" && gesture.kind !== "pan") gesture = { kind: "done" }; // (till all are up)
@@ -691,6 +732,7 @@ dialog.addEventListener("close", () => {
   clearTimeout(hinting);
   clearTimeout(closing);
   keys.blur();
+  unflicked();
   fingers.clear();
   [reading, leaving, ticking, shown, mouse, aim, came, typed] = [null, null, null, null, null, null, [], []];
   [taking, awaited, hand, down, gesture, turned] = [false, false, [], false, null, [0, 0]];
