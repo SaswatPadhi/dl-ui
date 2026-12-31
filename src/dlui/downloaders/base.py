@@ -202,6 +202,13 @@ class RunContext:
         return [path for path in paths if path.is_file()]
 
     @property
+    def scratch(self) -> Path:
+        """A folder in the job's for what the job's next tool isn't to see (the user's settings,
+        say): a command's to make, that has it as an argument, and gone once that has ended, however
+        it did (``Commands.lent``)."""
+        return self.job_dir / f".scratch-{self.token}"
+
+    @property
     def its_id(self) -> str | None:
         """Its link's ID, for the name of the folder shared, or of a file on its own (``ids``)."""
         return ids.of(self.url) if self.ids else None

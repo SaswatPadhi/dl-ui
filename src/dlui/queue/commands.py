@@ -117,6 +117,19 @@ class Commands:
     def lent(
         self, ctx: RunContext, argv: list[str]
     ) -> Iterator[tuple[list[str], Callable[[int], None]]]:
+        """What's a command's alone while it runs: its cookies file (``_cookies_lent``), and its
+        folder, if it has one (``RunContext.scratch``), which goes then, even if it was killed."""
+        try:
+            with self._cookies_lent(ctx, argv) as own:
+                yield own
+        finally:
+            if str(ctx.scratch) in argv:
+                shutil.rmtree(ctx.scratch, ignore_errors=True)
+
+    @contextlib.contextmanager
+    def _cookies_lent(
+        self, ctx: RunContext, argv: list[str]
+    ) -> Iterator[tuple[list[str], Callable[[int], None]]]:
         """``argv`` with a cookies file that's this command's alone while it runs: a copy of its
         profile's (``ctx.cookies``). Tools empty theirs and write it again as they end: another
         that read it just then would find nothing in it, and so would every one after it, were
@@ -156,12 +169,13 @@ class Commands:
 
     def tidy(self) -> None:
         """Take away what's left of commands that dl-ui didn't see end (it was killed), as it
-        starts: the cookies files lent to them, and cyberdrop-dl's folders (``cyberdl_run``), of
-        which each job had its last run's before."""
+        starts: the cookies files lent to them, and their folders (cyberdrop-dl's by the names they
+        had: up to 3.9, each job kept its last run's)."""
         for cache in (self.settings.config_dir / "cache" / "profiles").glob("*"):
             self._take_back(cache, LENT)
-        for left in self.settings.jobs_dir.glob("*/*cyberdrop-dl*"):
-            shutil.rmtree(left, ignore_errors=True)
+        for name in (".scratch-*", "*cyberdrop-dl*"):
+            for left in self.settings.jobs_dir.glob(f"*/{name}"):
+                shutil.rmtree(left, ignore_errors=True)
 
     async def context(self, job: Job) -> tuple[Downloader, RunContext]:
         if job.tool not in self.registry:

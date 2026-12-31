@@ -246,7 +246,8 @@ class Cyberdl(ListedFiles):
         if ctx.proxy:
             proxy = [sandbox.Listener("http-proxy"), sandbox.Secret("profile", ctx.proxy.url)]
         at_ = argv.index(str(self.runner)) + 2  # (after its spec)
-        return [*argv[:at_], *proxy, sandbox.Secret("link", url), *argv[at_:]]
+        own = [sandbox.Secret("link", url), str(ctx.scratch)]
+        return [*argv[:at_], *proxy, *own, *argv[at_:]]
 
     # --- listing ----------------------------------------------------------------------------------
 

@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import re
 import shutil
+import threading
 from collections.abc import Iterator
 from pathlib import Path
 
@@ -176,6 +177,7 @@ def lister(tmp_path) -> Lister:
     link = f"http://{HOST}/s/a"
     spec = {"dir": str(tmp_path), "link": link, "url": link, "itself": False, "cookies": None}
     spec |= {"python": shutil.which("false"), "configs": [], "plugins": ""}
+    spec |= {"folder": str(tmp_path / "own")}
     return Lister(spec, None)
 
 
@@ -448,6 +450,41 @@ def test_its_settings_arent_left_in_the_jobs_folder(client, settings, shares, th
     job = queue(client, f"http://{HOST}/s/Safe", through, options={"password": "sesame"})
     assert wait_job(client, job["id"])["status"] == "completed", log(client, job)
     assert at_the_site and not left()
+
+
+def test_nothing_of_it_is_left_once_its_stopped(client, settings, shares, through, monkeypatch):
+    """Killed while it's at the site: as its files are listed, or listed again by their download."""
+    shares.shares["Held"] = {"a.txt": 10}
+    listed, asked, go = shares.listed, threading.Event(), threading.Event()
+
+    def listing(*args):
+        asked.set()
+        go.wait(20)
+        return listed(*args)
+
+    monkeypatch.setattr(shares, "listed", listing)
+    job = queue(client, f"http://{HOST}/s/Held", through, paused=True)
+
+    def left() -> list[str]:
+        return [path.name for path in (settings.jobs_dir / job["id"]).glob(".*")]
+
+    try:
+        assert asked.wait(20) and left()
+        client.post("/api/tasks/stop", json={"job": job["id"]})
+        wait_until(lambda: not left())
+        go.set()
+        client.post(f"/api/jobs/{job['id']}/refresh")
+        wait_listed(client, job["id"])
+        shares.expire()
+        asked.clear()
+        go.clear()
+        client.post(f"/api/jobs/{job['id']}/resume")
+        assert asked.wait(20) and left()
+        client.post(f"/api/jobs/{job['id']}/pause")
+        wait_job(client, job["id"], until=("paused",))
+        assert not left()
+    finally:
+        go.set()
 
 
 CONFIG = "/api/tools/cyberdl/config"

@@ -1,14 +1,14 @@
 """cyberdrop-dl for dl-ui: list the files behind a link with it, and download those chosen with
 curl, as an open directory's are (``opendir_run``'s ``Get``).
 
-    python -I cyberdl_run.py SPEC SOCKET PROXY LINK CURL [OPTION...]
+    python -I cyberdl_run.py SPEC SOCKET PROXY LINK FOLDER CURL [OPTION...]
 
 Listing (``mode`` "list"): cyberdrop-dl goes through the link as it would to download it, but skips
 every file (``--skip-and-mark-completed``), and writes what it knows of each (``--dump-json``): its
 name and folders, its link, and what to ask for that with. Each is a JSON line here, as it's found;
 why some, or all, couldn't be listed comes after them. What it has for this run alone (its history,
-its log) is in a folder of the job's, which goes as it ends; its settings (the user's) go as soon as
-it has read them: the job's next tool, or profile, isn't to see them.
+its log) is in FOLDER, which goes once this has ended (dl-ui sees to it); its settings (the user's)
+go as soon as it has read them: the job's next tool, or profile, isn't to see them.
 
 Downloading (``mode`` "get"): their links may be dead by their turn (many are signed for an hour or
 so, or for one use), so one turned down has the files listed again, once, and is tried by its new
@@ -157,10 +157,12 @@ class Lister:
         return ours
 
     def prepare(self) -> list[str]:
-        """Its folder (another may run for the job meanwhile), and its command. The cookies of its
-        last listing go first: they aren't for this one's links, nor for another profile's site."""
+        """Its folder, and its command. The cookies of its last listing go first: they aren't for
+        this one's links, nor for another profile's site."""
         Path(self.jar).unlink(missing_ok=True)
-        self.folder = tempfile.mkdtemp(prefix=".cyberdrop-dl-", dir=self.job)
+        own = os.path.realpath(self.spec["folder"])
+        os.makedirs(own, mode=0o700, exist_ok=True)
+        self.folder = tempfile.mkdtemp(dir=own)  # (as it lists them again: another)
         self.out = os.path.join(self.folder, "out")
         config, over = (Path(self.folder, name) for name in _SETTINGS)
         theirs = [Path(path).read_bytes() for path in self.spec["configs"]]
@@ -495,18 +497,20 @@ def _ids_beside(path: str) -> set[str]:
 
 
 def main(argv: list[str]) -> int:
-    if len(argv) < 6:
-        print("usage: cyberdl_run.py SPEC SOCKET PROXY LINK CURL [OPTION...]", file=sys.stderr)
+    if len(argv) < 7:
+        said = "usage: cyberdl_run.py SPEC SOCKET PROXY LINK FOLDER CURL [OPTION...]"
+        print(said, file=sys.stderr)
         return 2
     sys.stdout.reconfigure(encoding="utf-8", errors="replace", line_buffering=True)  # type: ignore[union-attr]
     spec = json.loads(Path(argv[1]).read_text("utf-8"))
     proxy = None
     if argv[2] != "-":
         proxy = httpproxy.serve(int(argv[2]), Path(argv[3]).read_text("utf-8"))
-    lister = Lister(spec["list"] | {"url": Path(argv[4]).read_text("utf-8")}, proxy)
+    own = {"url": Path(argv[4]).read_text("utf-8"), "folder": argv[5]}
+    lister = Lister(spec["list"] | own, proxy)
     if spec["mode"] == "list":
         return listing(spec["list"], lister)
-    return Fetch(spec, Curl(argv[5:], spec), lister).run()
+    return Fetch(spec, Curl(argv[6:], spec), lister).run()
 
 
 if __name__ == "__main__":

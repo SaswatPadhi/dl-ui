@@ -338,11 +338,11 @@ def test_a_download_stopped_as_it_writes_its_cookies_leaves_them_whole(settings,
         assert wait_job(client, job)["status"] == "completed"
         assert (cookies / "site.txt").read_text() == COOKIES + SET
     folder = settings.jobs_dir / job
-    for left in ("cyberdrop-dl", ".cyberdrop-dl-ab12"):
+    for left in ("cyberdrop-dl", ".cyberdrop-dl-ab12", ".scratch-ab12"):
         (folder / left).mkdir()
         (folder / left / "config.yaml").write_text("")
     with TestClient(create_app(settings, registry)):
-        assert folder.is_dir() and not [*folder.glob("*cyberdrop-dl*")]
+        assert folder.is_dir() and not [*folder.glob("*/config.yaml")]
 
 
 def test_a_listing_stopped_midway_leaves_nothing_running(client, tmp_path):
