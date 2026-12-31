@@ -47,8 +47,8 @@ def plugins(config: Path, **given: Any) -> Hosts:
     """Those a dl-ui finds in its /config."""
     folder = config / PLUGINS
     folder.mkdir(parents=True, exist_ok=True)
-    for name, recipe in given.items():
-        text = recipe if isinstance(recipe, str) else json.dumps(recipe)
+    for name, plugin in given.items():
+        text = plugin if isinstance(plugin, str) else json.dumps(plugin)
         (folder / f"{name}.json").write_text(text)
     KNOWN.look(config)
     return KNOWN
@@ -95,7 +95,7 @@ def test_other_links_arent(tmp_path):
 
 def test_plugins_are_taken_as_they_are_now(tmp_path):
     """Changed, added or gone, while dl-ui runs; one can be like another; and one that isn't a
-    recipe says why."""
+    plugin says why."""
     given = {
         "first": FIRST,
         "sister": {
@@ -116,7 +116,7 @@ def test_plugins_are_taken_as_they_are_now(tmp_path):
     }
     hosts = plugins(tmp_path, **given)
     (tmp_path / PLUGINS / "notes.txt").write_text("not one")
-    assert hosts.of("https://sister.test/a").recipe == {k: FIRST[k] for k in ("pages", "steps")}
+    assert hosts.of("https://sister.test/a").plugin == {k: FIRST[k] for k in ("pages", "steps")}
     assert hosts.of("https://sister.test/a").between == 3600
     assert [(host.alone, host.no_resume) for host in hosts] == [(False, False), (True, True)]
     assert hosts.plugins == sorted(given)

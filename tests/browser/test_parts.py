@@ -34,7 +34,7 @@ from dlui.filehosts.browser import LINE
 from dlui.filehosts.screen import Screen as Kept
 from dlui.machine import Usage
 from dlui_browser import desktops, extension, jail, picture, protocol, settings, stun
-from tests.browser.recipes import FORMS, SCRIPTED
+from tests.browser.plugins import FORMS, SCRIPTED
 from tests.test_sandbox import ATTEMPT, Echo, jailed, listeners, run  # noqa: F401
 
 for name in ("Xlib", "Xlib.ext"):  # (in the image alone: the display's a stand-in's here)
@@ -49,7 +49,7 @@ ORDER = {
     "relay": "a1.sock",
     "link": "https://media.test/file/abc",
     "exit": {"address": "203.0.113.9", "trip": 0.06, "timezone": "Europe/Amsterdam"},
-    "recipe": SCRIPTED,
+    "plugin": SCRIPTED,
 }
 
 
@@ -61,29 +61,29 @@ def test_an_order():
     assert (order.run, order.link) == ("a1", "https://media.test/file/abc")
     assert order.relay == "/run/dl-ui-browser/a1.sock"
     assert (order.address, order.trip, order.timezone) == ("203.0.113.9", 0.06, "Europe/Amsterdam")
-    assert order.recipe["captcha"] == {"box": None, "within": 60, "typing": False}
-    assert [step["name"] for step in order.recipe["steps"]] == [
+    assert order.plugin["captcha"] == {"box": None, "within": 60, "typing": False}
+    assert [step["name"] for step in order.plugin["steps"]] == [
         *("gone", "limit", "start", "answer", "link")
     ]
     # What isn't known of the exit: no address, and UTC
     for given in ({}, {"exit": None}, {"exit": {"address": "2001:db8::1", "timezone": "Mars"}}):
         order = protocol.order({**{k: v for k, v in ORDER.items() if k != "exit"}, **given})
         assert (order.address, order.timezone) == (None, "UTC")
-    assert protocol.order({**ORDER, "recipe": FORMS}).recipe["captcha"]["within"] is None
+    assert protocol.order({**ORDER, "plugin": FORMS}).plugin["captcha"]["within"] is None
     alone = {
         **FORMS,
         "steps": [{"wait": "in (\\d+)", "alone": True}, {"press": "a", "says": "^Go"}],
     }
-    first, second = protocol.order({**ORDER, "recipe": alone}).recipe["steps"]
+    first, second = protocol.order({**ORDER, "plugin": alone}).plugin["steps"]
     assert first == {"name": "wait", "wait": "in (\\d+)", "alone": True}
     assert second == {"name": "press", "press": "a", "says": "^Go", "alone": False}
 
 
-def test_a_profiles_browser_has_no_link_nor_recipe():
+def test_a_profiles_browser_has_no_link_nor_plugin():
     """None that dl-ui sends, either: a blank page, and nothing's done on any it goes to."""
     order = protocol.order({**ORDER, "browse": True})
     assert (order.browse, order.link) == (True, None)
-    assert order.recipe == {
+    assert order.plugin == {
         "pages": "(?!)",
         "file": [],
         "title": None,
@@ -95,14 +95,14 @@ def test_a_profiles_browser_has_no_link_nor_recipe():
 
 
 def test_whose_a_run_is_and_whats_recorded_of_it():
-    """A link without a recipe is the user's from the start; what they do in one is recorded, and in
+    """A link without a plugin is the user's from the start; what they do in one is recorded, and in
     one that's held for them; in a profile's browser it isn't."""
-    given = {key: value for key, value in ORDER.items() if key != "recipe"}
+    given = {key: value for key, value in ORDER.items() if key != "plugin"}
     for changed, taken, record in (
         (ORDER, False, False),
         ({**ORDER, "hold": True}, False, True),
         (given, True, True),
-        ({**given, "recipe": None}, True, True),
+        ({**given, "plugin": None}, True, True),
         ({**given, "browse": True}, True, False),
     ):
         order = protocol.order(changed)
@@ -120,21 +120,21 @@ def test_whose_a_run_is_and_whats_recorded_of_it():
         ({"relay": None}, "relay"),
         ({"run": "a/b"}, "run"),
         ({"exit": "Amsterdam"}, "exit"),
-        ({"recipe": []}, "recipe"),
-        ({"recipe": {**SCRIPTED, "pages": ""}}, "pages"),
-        ({"recipe": {**SCRIPTED, "script": "alert(1)"}}, "has unknown keys: script"),
-        ({"recipe": {**SCRIPTED, "captcha": {"within": -1}}}, "within"),
-        ({"recipe": {**SCRIPTED, "captcha": {"within": True}}}, "within"),
-        ({"recipe": {**SCRIPTED, "captcha": {"within": float("inf")}}}, "within"),
+        ({"plugin": []}, "plugin"),
+        ({"plugin": {**SCRIPTED, "pages": ""}}, "pages"),
+        ({"plugin": {**SCRIPTED, "script": "alert(1)"}}, "has unknown keys: script"),
+        ({"plugin": {**SCRIPTED, "captcha": {"within": -1}}}, "within"),
+        ({"plugin": {**SCRIPTED, "captcha": {"within": True}}}, "within"),
+        ({"plugin": {**SCRIPTED, "captcha": {"within": float("inf")}}}, "within"),
         (
-            {"recipe": {**SCRIPTED, "steps": [{"name": "first"}]}},
+            {"plugin": {**SCRIPTED, "steps": [{"name": "first"}]}},
             r"step 1 \(first\) must have exactly one action",
         ),
         (
-            {"recipe": {**SCRIPTED, "steps": [{"press": "a", "gone": "b"}]}},
+            {"plugin": {**SCRIPTED, "steps": [{"press": "a", "gone": "b"}]}},
             "step 1 must have exactly one action",
         ),
-        ({"recipe": {**SCRIPTED, "steps": [{"press": 1}]}}, "step 1: press"),
+        ({"plugin": {**SCRIPTED, "steps": [{"press": 1}]}}, "step 1: press"),
     ],
 )
 def test_an_order_that_isnt_one(changed, why):
@@ -500,7 +500,7 @@ class Pointer:
 
 def a_run(**captcha: object) -> tuple[Run, Pointer, list[dict]]:
     said: list[dict] = []
-    order = protocol.order({**ORDER, "recipe": {**FORMS, "captcha": captcha}})
+    order = protocol.order({**ORDER, "plugin": {**FORMS, "captcha": captcha}})
     one = Run(order, 1, lambda message: said.append(message) or True)
     one.browser.screen = pointer = Pointer()
     return one, pointer, said
@@ -562,20 +562,20 @@ def test_each_captcha_has_its_own_time(monkeypatch):
 
 
 def held(hold: bool = True) -> tuple[Run, Pointer, list[dict]]:
-    """A run whose recipe gets stuck: held for the user, as dl-ui asks, or not."""
+    """A run whose plugin gets stuck: held for the user, as dl-ui asks, or not."""
     said: list[dict] = []
-    order = protocol.order({**ORDER, "recipe": FORMS, "hold": hold})
+    order = protocol.order({**ORDER, "plugin": FORMS, "hold": hold})
     one = Run(order, 1, lambda message: said.append(message) or True)
     one.browser.screen = pointer = Pointer()
     return one, pointer, said
 
 
-async def test_a_run_the_recipe_gets_stuck_in_is_held_for_the_users_hand_on_its_window(
+async def test_a_run_the_plugin_gets_stuck_in_is_held_for_the_users_hand_on_its_window(
     monkeypatch,
 ):
     """dl-ui's told how it is, as it would be of its failure, and the run waits for them, however
     long its page says nothing: their hand goes anywhere on its window, never out of it, and of the
-    recipe's nothing's done but what ends it (the file's request). Before, their hand does
+    plugin's nothing's done but what ends it (the file's request). Before, their hand does
     nothing."""
     monkeypatch.setattr("dlui_browser.run.SILENCE", 0.05)
     one, pointer, said = held()
@@ -632,7 +632,7 @@ async def test_what_the_user_does_in_a_run_of_theirs_is_told_as_the_extension_re
     """And as they want it, a pop-up that was closed is opened, and the sentence at a place on its
     window is read: by the extension, which is asked to. Not before the run is theirs."""
     said: list[dict] = []
-    one = Run(protocol.order({**ORDER, "recipe": None}), 1, lambda m: said.append(m) or True)
+    one = Run(protocol.order({**ORDER, "plugin": None}), 1, lambda m: said.append(m) or True)
     left, top, _, _ = one.browser.desktop.window
     one.open("https://ads.test/")
     assert one.browser.asks.empty()
@@ -712,12 +712,12 @@ async def test_a_profiles_browser_is_the_users_and_its_address_bar_the_first_of_
     following.cancel()
 
 
-async def test_a_run_not_held_has_failed_as_its_recipe_gets_stuck():
+async def test_a_run_not_held_has_failed_as_its_plugin_gets_stuck():
     one, _, said = held(hold=False)
-    one.browser.heard.put_nowait({"stuck": "no recipe step matched this page", "html": "<p>"})
+    one.browser.heard.put_nowait({"stuck": "no plugin step matched this page", "html": "<p>"})
     ended = await one._follow()
     assert (ended["how"], ended["html"]) == ("failed", "<p>") and said == []
-    assert ended["why"] == "no recipe step matched this page"
+    assert ended["why"] == "no plugin step matched this page"
 
 
 def test_what_the_user_does_to_a_run_they_took_over():
@@ -1157,15 +1157,15 @@ async def test_what_the_extension_says_is_heard(tmp_path):
     server.close()
 
 
-def test_a_runs_extension_has_its_recipe_and_its_sockets(tmp_path):
+def test_a_runs_extension_has_its_plugin_and_its_sockets(tmp_path):
     order = protocol.order(ORDER)
     extension.write(tmp_path / "x", order, "/runs/1/driver")
     text = (tmp_path / "x/run.js").read_text()
     given = json.loads(text[text.index("{") : text.rindex("}") + 1])
     assert given["relay"] == f"file://{order.relay}"
     assert given["driver"] == "file:///runs/1/driver"
-    assert given["recipe"] == order.recipe and given["taken"] is given["record"] is False
-    extension.write(tmp_path / "y", protocol.order({**ORDER, "recipe": None}), "/d")
+    assert given["plugin"] == order.plugin and given["taken"] is given["record"] is False
+    extension.write(tmp_path / "y", protocol.order({**ORDER, "plugin": None}), "/d")
     text = (tmp_path / "y/run.js").read_text()
     given = json.loads(text[text.index("{") : text.rindex("}") + 1])
     assert given["taken"] is given["record"] is True

@@ -24,12 +24,12 @@ WAITS = 60  # seconds it's kept waiting for something to do, till it asks anew
 
 
 def write(folder: Path, order: Order, driver: str) -> None:
-    """The extension, for one run: its sockets, its host's recipe, and whose it is, in run.js."""
+    """The extension, for one run: its sockets, its host's plugin, and whose it is, in run.js."""
     shutil.copytree(EXTENSION, folder)
     run = {
         "relay": f"file://{order.relay}",
         "driver": f"file://{driver}",
-        "recipe": order.recipe,
+        "plugin": order.plugin,
         "patterns": PATTERNS,
         "taken": order.taken,
         "browse": order.browse,

@@ -223,7 +223,7 @@ async def main() -> None:
     hello = {"say": "hello", "protocol": PROTOCOL, **browser.version()}
     hello |= {"curl": CURL, "room": driver.room, "problem": problem, "watch": True}
     hello |= {"browse": True}  # (a profile's browser)
-    hello |= {"take": True}  # (a link without a recipe, and what the user does recorded)
+    hello |= {"take": True}  # (a link without a plugin, and what the user does recorded)
     hello |= {"usage": True}  # (its container's CPU time and memory, as dl-ui asks)
     log.info("Firefox %s, capacity %d", hello["firefox"], driver.room)
     serving = asyncio.create_task(driver.serve(hello))

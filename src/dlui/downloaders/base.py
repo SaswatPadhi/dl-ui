@@ -330,10 +330,10 @@ class Downloader:
     permanent_errors: re.Pattern[str] | None = None
     can_list = False  # implements list_items()
     # The user's plugins, as Settings' editor has them: their folder in /config, and what's in it
-    # (``api/plugins.py``): Python modules, yt-dlp's packages of them, or recipes. None: it takes
+    # (``api/plugins.py``): Python modules, yt-dlp's packages of them, or JSON. None: it takes
     # none.
     plugin_folder: tuple[str, ...] = ()
-    plugin_kind: Literal["modules", "packages", "recipes"] | None = None
+    plugin_kind: Literal["modules", "packages", "hosts"] | None = None
     skips = False  # leaves the files of ``RunContext.skip`` out of a run of everything
     # Its runs read their link's pages again, and download by the links found there, not by those
     # its listing found (gallery-dl's)

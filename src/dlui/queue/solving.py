@@ -11,9 +11,9 @@ A host may mostly ask for nothing that's seen (its plugin's ``alone``): its down
 themselves then, in the queue's order, as any other's. A captcha that comes all the same waits for
 the user for a while; and one left unanswered has the next wait for them too, till one's solved.
 
-A host without a recipe has its downloads done by hand: none is in line there, and nothing's opened
-till the user takes one over. What they do is recorded, and a recipe learned from it
-(``queue.recipes``), as it is where a recipe got stuck and they took over.
+A host without a plugin has its downloads done by hand: none is in line there, and nothing's opened
+till the user takes one over. What they do is recorded, and a plugin learned from it
+(``queue.learned``), as it is where a plugin got stuck and they took over.
 """
 
 from __future__ import annotations
@@ -58,11 +58,11 @@ ALONE = 180.0  # seconds a captcha waits for the user, where its download starte
 LOOK = 30.0  # seconds between two looks for the plugin a download lacks
 MOST_POINTS = 400  # of a finger's way, at once
 PAUSE = 0.25  # seconds between two of them, at most
-BY_HAND = 300.0  # seconds a browser without a recipe waits for the user, where "stuck" is Off
+BY_HAND = 300.0  # seconds a browser without a plugin waits for the user, where "stuck" is Off
 NO_PLUGIN = "No plugin for this host"
 READY = ("ready", "take")  # a job's states that a browser can be opened in (``solve``)
 AGAIN = Outcome(ok=False, again=True)  # back in line, for its turn again: no failed try
-# In a job's folder: the page a browser gave up on, for its recipe to be mended by
+# In a job's folder: the page a browser gave up on, for its plugin to be mended by
 PAGE = {"said": "page.json", "source": "page.html", "picture": "page.png"}
 
 Line = tuple[str, str]  # a host's, through a profile
@@ -75,7 +75,7 @@ class Going:
     host: Host
     out: TextIO  # its job's log
     phase: str = "opening"  # then "countdown", "captcha" and "sent", as its host's pages go; or
-    # "stuck": its recipe is, or there's none, and it waits for the user to take it over
+    # "stuck": its plugin is, or there's none, and it waits for the user to take it over
     until: float | None = None  # when the countdown ends, it's too late to answer, or it closes
     lasts: float | None = None  # how long that is in all
     session: Session | None = None
@@ -85,7 +85,7 @@ class Going:
     stop: asyncio.Event = field(default_factory=asyncio.Event)  # the user's had enough
     leaving: asyncio.TimerHandle | None = None  # as they haven't come to its captcha
     hand: asyncio.Lock = field(default_factory=asyncio.Lock)  # one touch after another
-    steps: list[str] = field(default_factory=list)  # of its recipe, done
+    steps: list[str] = field(default_factory=list)  # of its plugin, done
     stuck: dict[str, Any] | None = None  # its browser's word of it: how it failed, but for the user
     holds: float = 0.0  # seconds it waits for them then, from when they've left it
     takers: int = 0  # windows that have it taken over: it doesn't close while one does
@@ -141,7 +141,7 @@ class Going:
         said = {"state": "going", "phase": self.phase, "left": left, "of": self.lasts}
         said |= {"solved": self.solved, "alone": self.alone}
         said["watch"] = bool(self.session and self.session.watchable)  # (Inspect)
-        if self.host.recipe is None:
+        if self.host.plugin is None:
             said["by_hand"] = True
         if self.stuck is not None:
             said["popups"] = [[site, times] for site, (_, times) in self.popups.items()]
@@ -340,7 +340,7 @@ class Solving:
         told, alone, again = set(), set(), []
         for job, host in waiting:
             if host is None:
-                shown[job.id] = said = self._without_recipe(job, held)
+                shown[job.id] = said = self._without_plugin(job, held)
                 if said["state"] == "told":
                     told.add(job.id)
                 continue
@@ -380,8 +380,8 @@ class Solving:
                 with contextlib.suppress(JobError):  # (as it is by now: paused, say, or removed)
                     self.manager.publish(await self.manager.get_job(job.id))
 
-    def _without_recipe(self, job: Job, held: bool) -> dict[str, Any]:
-        """What's said of a job that waits, whose host has no recipe: that the user can take it
+    def _without_plugin(self, job: Job, held: bool) -> dict[str, Any]:
+        """What's said of a job that waits, whose host has no plugin: that the user can take it
         over (``take``), but for how long its host is to be left alone, as they said it says."""
         host = Host.unknown(job.url)
         said = {"state": "take", "host": host.name, "by_hand": True}
@@ -401,12 +401,12 @@ class Solving:
         if job.status == RUNNING and (going := self._going.get(job.id)):
             return {"host": going.host.name, **going.shown()}
         host = KNOWN.of(job.url) or Host.unknown(job.url)
-        said = {"host": host.name, **({} if host.recipe else {"by_hand": True})}
+        said = {"host": host.name, **({} if host.plugin else {"by_hand": True})}
         if job.status == RUNNING:
             opening = job.id in self._begun
             return {"state": "going", **said, "phase": "opening"} if opening else None
         if job.status == QUEUED:  # (just back in line: its place there is known in a moment)
-            state = "line" if host.recipe else "take"
+            state = "line" if host.plugin else "take"
             return self._shown.get(job.id, {"state": state, **said, "place": None})
         return None
 
@@ -604,7 +604,7 @@ class Solving:
     async def means(self, job_id: str, kind: str, x: float, y: float) -> None:
         """What the page there means, in the user's word (``learning.MEANINGS``): there's no file,
         for now or for good. The sentence at that place on its screen says so, and does the next
-        time (it goes into the host's recipe)."""
+        time (it goes into the host's plugin)."""
         going = self._theirs(job_id)
         text = await going.session.read(x, y) if going.session else None
         if text is None:
@@ -671,7 +671,7 @@ class Solving:
         log_path = self.settings.logs_dir / f"{run.job.id}.log"
         with log_path.open("a", encoding="utf-8", buffering=1) as out:  # (each line as it comes)
             what = "Host pages (automatic)" if alone else "Solving the captcha"
-            what = what if host.recipe else "Host pages (by hand)"
+            what = what if host.plugin else "Host pages (by hand)"
             out.write(f"\n=== {what} · {now()} · {host.name} · Via {via}\n")
             going = self._going[run.job.id] = Going(host, out, alone=alone, solved=alone)
             try:
@@ -731,7 +731,7 @@ class Solving:
         order = {
             "relay": relay.name,
             "link": run.job.url,
-            "recipe": going.host.recipe,
+            "plugin": going.host.plugin,
             "exit": {k: exit_.get(v) for k, v in (("address", "ip"), ("timezone", "timezone"))}
             | {"trip": exit_.get("trip")},
             "hold": FileHost.waits(run.job.options) > 0,  # (stuck, it waits: Take over)
@@ -765,7 +765,7 @@ class Solving:
                         return {"how": "stopped"}
                     elif going.stuck is not None and going.held() == 0:
                         going.say("nobody took over in time")
-                        if not going.host.recipe:  # (it may be taken over again)
+                        if not going.host.plugin:  # (it may be taken over again)
                             return {"how": "stopped"}
                         kept = ("why", "page", "picture", "html")
                         return {"how": "failed", **{key: going.stuck.get(key) for key in kept}}
@@ -779,8 +779,8 @@ class Solving:
         if what == "opened":
             firefox = (self.browser.hello or {}).get("firefox")
             going.say(f"opened in Firefox {firefox}")
-            if not going.host.recipe:
-                self._hand_over(run, going, {}, "no recipe")
+            if not going.host.plugin:
+                self._hand_over(run, going, {}, "no plugin")
         elif what == "title" and not run.job.title:  # (for now: its page may have it cut short)
             run.show(run.state.stats.get("stage"), words(said.get("text"), 300))
         elif what == "pressed":
@@ -806,7 +806,7 @@ class Solving:
             elif asking:
                 going.say("captcha solved or gone")
                 self._show(run, going, "sent")
-        elif what == "stuck":  # (its recipe is: the user's to take it over, if they come)
+        elif what == "stuck":  # (its plugin is: the user's to take it over, if they come)
             self._hand_over(run, going, said, f"stuck: {words(said.get('why')) or '?'}")
         elif what == "seen" and going.recording:
             if isinstance(event := going.recording.add(said.get("seen")), Ad):
@@ -818,10 +818,10 @@ class Solving:
             going.session.type_at(boxes(said.get("boxes")))
 
     def _hand_over(self, run: Run, going: Going, said: dict[str, Any], why: str) -> None:
-        """A browser is the user's from now on, to be taken over for a while: its recipe is stuck
+        """A browser is the user's from now on, to be taken over for a while: its plugin is stuck
         (``said``: how), or there's none. What they do in it is recorded."""
         going.stuck, going.holds = said, FileHost.waits(run.job.options)
-        if not going.host.recipe:
+        if not going.host.plugin:
             going.holds = going.holds or BY_HAND
         page, html = said.get("page"), said.get("html")
         page = page if isinstance(page, dict) else None
@@ -838,7 +838,7 @@ class Solving:
             "countdown": "Countdown",
             "captcha": "Captcha needed",
             "sent": "Waiting for site",
-            "stuck": "Recipe failed" if going.host.recipe else "No recipe",
+            "stuck": "Plugin failed" if going.host.plugin else "No plugin",
         }
         going.at(phase, seconds)
         run.show(stages[phase])
@@ -854,7 +854,7 @@ class Solving:
             return Outcome(ok=False, again=True), "Stopped by dl-ui"
         found = link(ended.get("link")) if how == "link" else None
         if going.recording and (found or going.said) and await self._learned(run.job, going, found):
-            going.say("a recipe to review was learned")
+            going.say("a plugin to review was learned")
         if how == "link" or (how == "limit" and not going.asking):
             self._asked.discard((host.id, profile))  # (it goes on without the user again)
         if how == "link":
@@ -897,11 +897,11 @@ class Solving:
 
     async def _learned(self, job: Job, going: Going, found: dict[str, Any] | None) -> bool:
         """Whether what the user did in a job's browser, up to its file or to what they said that a
-        page means, has a recipe come of it, or more of their host's."""
+        page means, has a plugin come of it, or more of their host's."""
         assert going.recording
         file, firefox = found and found["url"], (self.browser.hello or {}).get("firefox", "")
-        recipes = self.manager.recipes
-        return await recipes.learned(job, going.recording, file, going.said, firefox, going.address)
+        learned = self.manager.learned
+        return await learned.by_hand(job, going.recording, file, going.said, firefox, going.address)
 
     @staticmethod
     def _failed(why: str) -> Outcome:
@@ -924,7 +924,7 @@ class Solving:
             "status": number(page.get("status")),
             "steps": going.steps,
             "host": going.host.id,
-            "recipe": going.host.recipe,
+            "plugin": going.host.plugin,
             "firefox": (self.browser.hello or {}).get("firefox"),
             "at": now(),
         }

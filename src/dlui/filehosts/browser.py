@@ -32,7 +32,7 @@ from dlui.machine import Usage
 
 log = logging.getLogger(__name__)
 
-PROTOCOLS = (1,)  # that dl-ui speaks (the last two there were, once there are)
+PROTOCOLS = (2,)  # that dl-ui speaks
 CONTROL = "control.sock"
 LINE = 16 << 20  # bytes the container may say at once (a page given up on, with its picture)
 STALE = 35  # days after which its Firefox is behind (a new one comes every two weeks)
@@ -123,7 +123,7 @@ class Browser:
 
     @property
     def takes(self) -> bool:
-        """Whether it can open a link of a host without a recipe, for the user to do it by hand."""
+        """Whether it can open a link of a host without a plugin, for the user to do it by hand."""
         return self.problem is None and bool(self.hello and self.hello["take"])
 
     @property
@@ -384,7 +384,7 @@ def _hello(said: Any) -> dict[str, Any]:
         "problem": words(said.get("problem"), 500),
         "watch": said.get("watch") is True,  # it can send a run's screen (Inspect)
         "browse": said.get("browse") is True,  # it can open a profile's own browser
-        "take": said.get("take") is True,  # it can open a link without a recipe
+        "take": said.get("take") is True,  # it can open a link without a plugin
         "usage": said.get("usage") is True,  # it reports its container's CPU time and memory
     }
 

@@ -41,7 +41,7 @@ settings.EVERY = {
 # (The processors alone are the desktop's: the machine may have more of them)
 desktops.Desktop.settings = lambda desktop, _: {"dom.maxHardwareConcurrency": desktop.processors}
 debugger.install = install
-order = protocol.Order("untouched", LINK, RELAY, recipe={}, timezone="Europe/Amsterdam")
+order = protocol.Order("untouched", LINK, RELAY, plugin={}, timezone="Europe/Amsterdam")
 firefox = browser.Browser(order, slot=1)
 firefox.desktop = desktops.Desktop(**json.loads(DESKTOP))
 write = firefox._write

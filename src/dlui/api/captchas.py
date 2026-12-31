@@ -1,5 +1,5 @@
 """File hosts' captchas: solved by the user, on a picture of each; a browser's screen, as it
-changes (Inspect), and the user's hand on it as they take one over (its recipe is stuck, or there's
+changes (Inspect), and the user's hand on it as they take one over (its plugin is stuck, or there's
 none); and the page a browser gave up on."""
 
 from __future__ import annotations
@@ -190,14 +190,14 @@ async def popup(job_id: str, body: Popup, svc: Svc) -> None:
 async def meaning(job_id: str, body: Meaning, svc: Svc) -> None:
     """What the page there means: that there's no file, for now (``limit``: for as long as the
     sentence at that place says) or for good (``gone``; ``refused``: for those who pay alone). The
-    download goes by it at once, and it's learned for the host's recipe. 422 if there's no text."""
+    download goes by it at once, and it's learned for the host's plugin. 422 if there's no text."""
     await svc.manager.solving.means(job_id, body.means, body.x, body.y)
 
 
 @router.get("/jobs/{job_id}/page")
 async def page(job_id: str, svc: Svc) -> Response:
     """The page a download's browser gave up on, as a ZIP: its source, its picture, and what was
-    done till then. A recipe is mended by it."""
+    done till then. A plugin is mended by it."""
     await svc.manager.get_job(job_id)
     folder = svc.settings.jobs_dir / job_id
 

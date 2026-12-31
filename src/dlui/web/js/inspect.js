@@ -8,7 +8,7 @@
 // height, its mouse in view (⤡: all of it); a finger moves it, and a pinch makes it bigger, or smaller till all
 // of it's in view. ✕, Esc and back close it.
 //
-// Taken over (Take over, its card's hand: its recipe got stuck; or there's none, and it's opened only then), the
+// Taken over (Take over, its card's hand: its plugin got stuck; or there's none, and it's opened only then), the
 // user's hand goes to it (POST /api/jobs/{id}/screen), and a hint says so as it opens. Its menu (⋮) opens a pop-up
 // that it closed, and says what its page means: the sentence that says so is tapped then. The hand goes in a proxy profile's own browser (Settings'
 // window button: /api/proxies/{id}/browser, "Browser via Away"), the user's from a blank page; closed, it's gone.
@@ -110,7 +110,7 @@ class Bytes {
 }
 
 /** Watch a download's browser, while it's open (its card has the glass then); or (``take``) take it over: it's
- * stuck, or its host has no recipe, and it's opened for that. */
+ * stuck, or its host has no plugin, and it's opened for that. */
 export function openInspect(id, take = false) {
   show({ job: id }, take);
   if (!awaited || state.jobs.get(id)?.solve?.state !== "take") return;

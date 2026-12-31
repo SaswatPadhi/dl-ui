@@ -1,5 +1,5 @@
 """How to go about each of the stand-in hosts (hosts.py), as dl-ui would send it with a link
-(docs/BROWSER.md, *Recipes*)."""
+(docs/BROWSER.md, *Plugins*)."""
 
 SCRIPTED = {
     "pages": r"^https?://media\.test/",

@@ -18,7 +18,7 @@ from typing import Any
 from tests.support.servers import _recv_exact, picture
 
 HELLO = {
-    "protocol": 1,
+    "protocol": 2,
     "firefox": "162.0.2",
     "built": None,
     "curl": {"impersonate": "firefox147", "curves": "X25519MLKEM768:X25519:P-256:P-384:P-521"},

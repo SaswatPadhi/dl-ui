@@ -10,7 +10,7 @@ How to add it is in [dl-ui's README](../README.md#adding-the-browser); how to bu
 - **As any other.** Each is on a real Linux desktop, drawn by how common it is, but never one that fewer than 1 in 2^15 people have, all of it together (its screen, fonts, colors, panels, processors and voices: their shares multiplied). What a page can't see is switched off; what it can see is as Mozilla ships it, which the tests compare.
 - **For Intel and AMD alone.** On ARM, a page can tell the processor by its arithmetic, and hardly anyone browses with Firefox there.
 
-## Recipes
+## Plugins
 
 How to go about a host: dl-ui's plugins for them, `/config/file-host/plugins/<host>.json`. They come with each run, so that a host's change needs no new image. Patterns are JavaScript's, whatever the case of the letters; elements are named by CSS selectors.
 
@@ -48,13 +48,13 @@ How to go about a host: dl-ui's plugins for them, `/config/file-host/plugins/<ho
 
 ## By hand
 
-A host without a recipe has none of its pages gone through by itself. Take over its download, and get to the file as you would in any browser: dl-ui learns a recipe from what you did. It's to be reviewed first (**Review recipe**, on the download's card): each line says where it's from, and nothing is used before you merge it.
+A host without a plugin has none of its pages gone through by itself. Take over its download, and get to the file as you would in any browser: dl-ui learns a plugin from what you did. It's to be reviewed first (**Review plugin**, on the download's card): each line says where it's from, and nothing is used before you merge it.
 
 - **What it learns:** which links are the host's, from the one you added; where the file came from; each button that led to it, and none that did nothing; countdowns; a captcha of the host's own, and what closes a box that covers the page. What it can't know from one download, it leaves out: how long the host wants between two (`between`), say.
 - **Ads:** another site's page that would open in a new tab is closed before it loads. The window's menu (⋮) lists those, and opens one after all.
-- **A page that says no:** the menu has what it can mean (a download limit, a removed file, premium alone). Choose that, then tap the sentence that says so: the download goes by it, and it's in the recipe.
-- **A recipe that got stuck** is learned from in the same way, as you take over: it only gets lines added.
-- **The recording** is a HAR, as a browser's own developer tools save it, for you to look at or to mend a recipe by. The cookies' values, your address and what you typed aren't in it. It's kept with the download, till its recipe is merged or ignored.
+- **A page that says no:** the menu has what it can mean (a download limit, a removed file, premium alone). Choose that, then tap the sentence that says so: the download goes by it, and it's in the plugin.
+- **A plugin that got stuck** is learned from in the same way, as you take over: it only gets lines added.
+- **The recording** is a HAR, as a browser's own developer tools save it, for you to look at or to mend a plugin by. The cookies' values, your address and what you typed aren't in it. It's kept with the download, till its plugin is merged or ignored.
 
 ## Communication protocol
 
@@ -67,16 +67,16 @@ dl-ui listens on `control.sock` in the folder they share, and the browser's cont
 
 | | |
 |---|---|
-| `hello` | First of all: `protocol` (1), `firefox` (162.0.2) and the day it was `built`; `curl`, how `curl_cffi` says hello as that Firefox does; `room`, how many browsers at once there's memory for; `problem`, why nothing works here (`null`: it does); `watch` (`true`), that it sends a run's screen as dl-ui asks (below: an image from before says nothing of it); `browse` (`true`), that it opens a profile's browser (`run`, below); `take` (`true`), that it opens a link without a recipe, and records what the user does (`seen`, below); `usage` (`true`), that it reports its container's usage (`usage`, below) |
+| `hello` | First of all: `protocol` (2), `firefox` (162.0.2) and the day it was `built`; `curl`, how `curl_cffi` says hello as that Firefox does; `room`, how many browsers at once there's memory for; `problem`, why nothing works here (`null`: it does); `watch` (`true`), that it sends a run's screen as dl-ui asks (below: an image from before says nothing of it); `browse` (`true`), that it opens a profile's browser (`run`, below); `take` (`true`), that it opens a link without a plugin, and records what the user does (`seen`, below); `usage` (`true`), that it reports its container's usage (`usage`, below) |
 | `usage` | Not about a run: the CPU time and memory its container has used, as dl-ui asks (`usage`, below). `at`, when it was read (seconds on the container's monotonic clock); `cpu`, microseconds of CPU time since the container started; `memory`, bytes in use, counted as `docker stats` does. `null` where its cgroup can't be read. dl-ui adds them to its own share in the Tasks window |
 | `opened` | The link is being opened, on this `desktop` |
 | `title` | What the page calls the file: `text` |
-| `pressed` | A `step` of the recipe is done: its name |
+| `pressed` | A `step` of the plugin is done: its name |
 | `wait` | The host's countdown began: `seconds`; `alone`: the user isn't needed after it either |
-| `captcha` | Its `picture` (PNG, base64), each time it changes, `width` by `height`; `typing`: it has a text field; `seconds` left to answer it, if the recipe has a limit. No `picture`: it's answered, or gone |
-| `stuck` | The recipe's stuck, and the run held for the user (`hold`): `why`, `page`, `picture` and `html`, as `failed` has them. Its browser waits for them till dl-ui ends it, on the pages they go to too; nothing of the recipe's is done from then on but what ends it: the file's request, or the host's `limit`, `gone` or `refused` |
+| `captcha` | Its `picture` (PNG, base64), each time it changes, `width` by `height`; `typing`: it has a text field; `seconds` left to answer it, if the plugin has a limit. No `picture`: it's answered, or gone |
+| `stuck` | The plugin's stuck, and the run held for the user (`hold`): `why`, `page`, `picture` and `html`, as `failed` has them. Its browser waits for them till dl-ui ends it, on the pages they go to too; nothing of the plugin's is done from then on but what ends it: the file's request, or the host's `limit`, `gone` or `refused` |
 | `fields` | While it's held: where the page's text fields are on its window, as it's sent (below), each time that changes: `boxes`, each its x, y, width and height (32 at most). Those a tap reaches alone: in view, and not under anything else. In a profile's browser (`browse`), Firefox's address bar first, from the start |
-| `seen` | While the run is the user's, what happens in it, each thing as it does, for dl-ui to learn a recipe from (`seen`: its kind is `k`, its time `t`, in milliseconds since 1970; below) |
+| `seen` | While the run is the user's, what happens in it, each thing as it does, for dl-ui to learn a plugin from (`seen`: its kind is `k`, its time `t`, in milliseconds since 1970; below) |
 | `read` | The sentence at a place, as dl-ui asked (`read`, below): `text` (`null`: there's none) |
 | `ended` | `how`, below. Nothing's left of that browser by then |
 
@@ -87,13 +87,13 @@ dl-ui listens on `control.sock` in the folder they share, and the browser's cont
 | `gone`, `refused` | There's no such file, or not without paying: the host's `text` |
 | `late` | The captcha wasn't answered in time. Nothing was sent |
 | `stopped` | dl-ui ended it |
-| `failed` | `why`; and where a page was open, `page` (its `address`, `title` and `status`), its `picture`, and its `html` (3 MB of it at most) if no step was for it: what a recipe is mended by |
+| `failed` | `why`; and where a page was open, `page` (its `address`, `title` and `status`), its `picture`, and its `html` (3 MB of it at most) if no step was for it: what a plugin is mended by |
 
 | `k` | |
 |---|---|
 | `page`, `again` | A page came, or was gone back to: its `url`, its `tab`, and `doc`, a name of its own, which all that it tells after that has too |
 | `look` | What there is on it to be pressed, each time that changes: `on`, by numbers, and `fresh`, what each new one is, or says now: its `tag`, `type`, words (`says`), where it `leads`, and `names`, the CSS selectors it answers to |
-| `press` | The user pressed one of them (`n`, and `el`, as `fresh` has it), or another part of the page (`button`: `false`); on a `picture` or not. `by`: the steps that would press it and no other, the most telling first; `known`: the recipe's own that would; `up`: it and what it's in, each with its `size`, whether it's `over` the page, and `by`, a selector for it |
+| `press` | The user pressed one of them (`n`, and `el`, as `fresh` has it), or another part of the page (`button`: `false`); on a `picture` or not. `by`: the steps that would press it and no other, the most telling first; `known`: the plugin's own that would; `up`: it and what it's in, each with its `size`, whether it's `over` the page, and `by`, a selector for it |
 | `after` | 0.7 s later: which of those had `gone` |
 | `typed` | They typed in a field: which, and never what |
 | `count` | A `line` of the page counts down, `from` so many seconds |
@@ -106,7 +106,7 @@ dl-ui listens on `control.sock` in the folder they share, and the browser's cont
 
 | | |
 |---|---|
-| `run` | A new one: its name (`run`); `relay`, the name of its socket in the shared folder (SOCKS5, host names and all); `link`; `exit`, what's known of its profile's: `address`, `timezone`, and `trip`, the seconds there and back; the host's `recipe`; and with `hold` (`true`), stuck, it waits for the user (`stuck`) rather than failing. Without a `recipe`, it's the user's from the start: a page of a site that it has been at, opened in a new tab, stays, any other site's is closed (`open`, below), and the first file asked for ends it (`asked`, as no recipe knows it by its address). With `browse` (`true`), a profile's browser, with neither `link` nor `recipe`: a blank page, the user's from the start (`mouse`, `wheel`, `key`, `type`) till dl-ui ends it; it says `opened`, then `fields` as they change, those of the tab in view; its tabs are all the user's, none of them closed for them (an ad's, say); a file's request is stopped, as ever, and ends nothing |
+| `run` | A new one: its name (`run`); `relay`, the name of its socket in the shared folder (SOCKS5, host names and all); `link`; `exit`, what's known of its profile's: `address`, `timezone`, and `trip`, the seconds there and back; the host's `plugin`; and with `hold` (`true`), stuck, it waits for the user (`stuck`) rather than failing. Without a `plugin`, it's the user's from the start: a page of a site that it has been at, opened in a new tab, stays, any other site's is closed (`open`, below), and the first file asked for ends it (`asked`, as no plugin knows it by its address). With `browse` (`true`), a profile's browser, with neither `link` nor `plugin`: a blank page, the user's from the start (`mouse`, `wheel`, `key`, `type`) till dl-ui ends it; it says `opened`, then `fields` as they change, those of the tab in view; its tabs are all the user's, none of them closed for them (an ad's, say); a file's request is stopped, as ever, and ends nothing |
 | `point` | The user's finger on the captcha's picture: `x`, `y`, and whether it's `down`. A tap is one that is, and one that isn't |
 | `write` | `text` they typed, into the field they tapped, in place of what's in it: 400 keys at most, ASCII's letters and Enter (`\n`) |
 | `mouse` | While it's held: the user's mouse, or finger, moved to `x`, `y` on its window, as it's sent (below), and whether its button's `down` |

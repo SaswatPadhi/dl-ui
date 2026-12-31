@@ -33,14 +33,14 @@ from tests.conftest import wait_until
 from tests.support.browser import StandIn, Visit, framed
 from tests.support.servers import serve_app
 
-RECIPE = {
+PLUGIN = {
     "name": "Stand",
     "links": r"^https?://[^/]+/stand/(?<id>\w+)(?:/(?<name>[^/?#]+?)(?:\.html)?(?=[?#]|$))?",
     "pages": r"^https?://[^/]+/stand/",
     "alone": True,  # (its browser opens by itself: nobody's to solve anything first)
     "steps": [{"name": "free", "press": "a.free"}],
 }
-ASKS = {**RECIPE, "name": "Asks", "alone": False, "links": r"^https?://[^/]+/asks/(?<id>\w+)"}
+ASKS = {**PLUGIN, "name": "Asks", "alone": False, "links": r"^https?://[^/]+/asks/(?<id>\w+)"}
 SIZE = (200, 120)
 RED, GREEN, BLUE = (230, 20, 20), (20, 200, 20), (20, 20, 230)
 
@@ -52,7 +52,7 @@ def settings(settings, file_server, monkeypatch):
     settings.proxy_test_url = file_server.url("/ip")
     folder = settings.config_dir / PLUGINS
     folder.mkdir(parents=True)
-    (folder / "stand.json").write_text(json.dumps(RECIPE))
+    (folder / "stand.json").write_text(json.dumps(PLUGIN))
     (folder / "asks.json").write_text(json.dumps(ASKS))
     yield settings
     KNOWN.look(settings.config_dir / "none")

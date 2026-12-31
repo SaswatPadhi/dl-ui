@@ -1,5 +1,5 @@
 "use strict";
-// Records what happens on the pages of a run that the user goes through by hand, so that dl-ui can make a recipe of
+// Records what happens on the pages of a run that the user goes through by hand, so that dl-ui can make a plugin of
 // it (docs/BROWSER.md, "seen"): the buttons and links there are, as they come and go; what the user presses, and
 // what that takes off the page; which fields they type in, never what; countdowns; known captchas; and elements
 // that show a file's name. It looks at the page a few times a second and changes nothing on it. It also reads the
@@ -102,8 +102,8 @@
     return found;
   }
 
-  /** The step of the recipe that would press this element, by its name. */
-  const step = (element) => RUN.recipe.steps.find(({ press, close, says }) => {
+  /** The step of the plugin that would press this element, by its name. */
+  const step = (element) => RUN.plugin.steps.find(({ press, close, says }) => {
     const all = press || close ? [...document.querySelectorAll(press ?? close)].filter((e) => enabled(e) && box(e)) : [];
     return all.find((e) => !says || new RegExp(says, "i").test(printed(e))) === element;
   })?.name;
@@ -350,7 +350,7 @@
     else watch();
   }
   browser.runtime.onMessage.addListener((what) => {
-    if (what.record) record(); // (its recipe got stuck: the user's from now on)
+    if (what.record) record(); // (its plugin got stuck: the user's from now on)
     return what.read ? Promise.resolve(sentence(...what.read)) : undefined;
   });
   browser.runtime.sendMessage({ taken: true }).then((taken) => taken && record(), () => {});

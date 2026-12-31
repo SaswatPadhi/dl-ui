@@ -123,7 +123,7 @@ A plugin that works around a bug can name its issue, on GitHub or Codeberg, in a
 
 It's no longer loaded once the installed tool has the fix (Settings leaves it out of those loaded; the editor grays it out). dl-ui asks about these issues as it starts, then once a day.
 
-A **file host's** plugin is no code but a recipe, in JSON, for dl-ui's browser: `file-host/plugins/<host>.json` ([how to write one](BROWSER.md#recipes)).
+A **file host's** plugin is no code but JSON, for dl-ui's browser: `file-host/plugins/<host>.json` ([how to write one](BROWSER.md#plugins)).
 
 ## The browser
 

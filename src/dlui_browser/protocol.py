@@ -11,7 +11,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
-PROTOCOL = 1  # a number more when dl-ui's half has to change with this one
+PROTOCOL = 2  # a number more when dl-ui's half has to change with this one
 MOST = 16 << 20  # bytes of a line, as dl-ui takes them
 SHARED = Path("/run/dl-ui-browser")
 CONTROL = "control.sock"
@@ -39,17 +39,17 @@ class Order:
     run: str
     link: str | None  # None: a blank page (``browse``)
     relay: str  # its way out, a socket of dl-ui's
-    recipe: dict
+    plugin: dict
     address: str | None = None  # its exit's, IPv4 (None: not known, or IPv6 alone)
     trip: float = 0.1  # seconds there and back
     timezone: str = "UTC"
     hold: bool = False  # stuck, it waits for the user (Take over), till dl-ui ends it
-    taken: bool = False  # no recipe: the user's from the start
+    taken: bool = False  # no plugin: the user's from the start
     browse: bool = False  # nor a link: a profile's browser
 
     @property
     def record(self) -> bool:
-        """Whether what the user does in it is recorded, for a recipe to be made of."""
+        """Whether what the user does in it is recorded, for a plugin to be made of."""
         return self.hold or (self.taken and not self.browse)
 
 
@@ -68,12 +68,12 @@ def order(message: dict, shared: Path = SHARED) -> Order:
         address = None  # (IPv6: address servers are asked over IPv4)
     trip = exit_.get("trip")
     trip = number(trip, 5) if isinstance(trip, int | float) else 0.1
-    taken = browse or message.get("recipe") is None
+    taken = browse or message.get("plugin") is None
     return Order(
         run=name(message),
         link=link,
         relay=str(shared / relay),
-        recipe=NONE if taken else recipe(message["recipe"]),
+        plugin=NONE if taken else plugin(message["plugin"]),
         address=address,
         trip=trip,
         timezone=_zone(exit_.get("timezone")),
@@ -158,7 +158,7 @@ def _zone(given: object) -> str:
         return "UTC"
 
 
-# --- a host's recipe --------------------------------------------------------------------------
+# --- a host's plugin --------------------------------------------------------------------------
 
 DEEDS = ("press", "close", "limit", "gone", "refused")
 PATTERNS = ("on", "says", "wait", "limit", "gone", "refused")  # (the others name elements: CSS)
@@ -174,23 +174,23 @@ NONE = {
 }
 
 
-def recipe(given: object) -> dict:
+def plugin(given: object) -> dict:
     """A host's steps, as the extension takes them (extension/page.js): each field there, and no
     other. Its patterns are JavaScript's, so they're compiled there."""
     if not isinstance(given, dict):
-        raise Wrong("recipe must be an object")
-    _known(given, "recipe", ("pages", "file", "title", "captcha", "steps"))
+        raise Wrong("plugin must be an object")
+    _known(given, "plugin", ("pages", "file", "title", "captcha", "steps"))
     captcha = given.get("captcha") or {}
     if not isinstance(captcha, dict):
-        raise Wrong("recipe: captcha must be an object")
+        raise Wrong("plugin: captcha must be an object")
     _known(captcha, "captcha", ("box", "within", "typing"))
     files, steps = given.get("file") or [], given.get("steps") or []
     if not isinstance(files, list) or not isinstance(steps, list) or len(steps) > 100:
-        raise Wrong("recipe: file and steps must be lists")
+        raise Wrong("plugin: file and steps must be lists")
     return {
-        "pages": _text(given.get("pages"), "recipe: pages"),
-        "file": [_text(pattern, "recipe: file") for pattern in files],
-        "title": _text(given["title"], "recipe: title") if given.get("title") else None,
+        "pages": _text(given.get("pages"), "plugin: pages"),
+        "file": [_text(pattern, "plugin: file") for pattern in files],
+        "title": _text(given["title"], "plugin: title") if given.get("title") else None,
         "captcha": {
             "box": _text(captcha["box"], "captcha: box") if captcha.get("box") else None,
             "within": _seconds(captcha.get("within"), "captcha: within"),

@@ -1483,7 +1483,7 @@ dialog.sheet.plugins { width: min(60rem, calc(100vw - 2rem));
   .plugins-pick { display: flex; gap: .5rem; padding: .5rem 1rem; border-bottom: var(--bs-border-width) solid var(--bs-border-color); }
   .code { --code-size: .75rem; }
 }
-/* A learned recipe (review.js): the editor's highlighted copy, scrolled by itself, its lines numbered as they are in
+/* A learned plugin (review.js): the editor's highlighted copy, scrolled by itself, its lines numbered as they are in
    the file (some may be folded); over a line, where it's from; those added to a plugin, on green */
 .review .code { overflow: auto; outline: 0; }
 .review .code-shown { position: static; pointer-events: auto; }

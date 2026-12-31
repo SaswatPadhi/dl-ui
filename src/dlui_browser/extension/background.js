@@ -1,6 +1,6 @@
 "use strict";
 // The run's way out, and what it stops: the file itself, and pages that others open over the
-// host's. RUN (run.js, written for each run) has the run's two sockets and its host's recipe.
+// host's. RUN (run.js, written for each run) has the run's two sockets and its host's plugin.
 /* global RUN */
 
 const DRIVER = "http://driver.invalid/"; // (a made-up host, which the driver's socket is)
@@ -13,11 +13,11 @@ const ALL = { urls: ["<all_urls>"] };
 
 let ours = null; // the run's tab (once it's the user's: the one in view)
 const tabs = new Set(); // all of its tabs (but a profile's browser's, which are all the user's)
-let files = []; // the addresses of files, as the recipe tells them
+let files = []; // the addresses of files, as the plugin tells them
 let pages = null; // and of the host's pages
 const sites = new Set(); // the domains it has been at
 let status = null; // the page's, as its host sent it
-let taken = RUN.taken; // the recipe got stuck, or there's none: the run's the user's (its pages ask)
+let taken = RUN.taken; // the plugin got stuck, or there's none: the run's the user's (its pages ask)
 const sent = new Map(); // the headers of the pages asked for, by their requests
 const forms = new Map(); // and the fields sent with them, if any
 
@@ -79,7 +79,7 @@ function domain(url) {
   const second = /^(ac|co|com|edu|go|gob|gov|ne|net|or|org)$/.test(labels.at(-2));
   return labels.slice(labels.length > 2 && labels.at(-1).length === 2 && second ? -3 : -2).join(".");
 }
-/** Whether a page is the host's own: by its recipe, or, as the user goes on without one, by where
+/** Whether a page is the host's own: by its plugin, or, as the user goes on without one, by where
  * the run has been. */
 const own = (url) => pages?.test(url) || (taken && sites.has(domain(url)));
 
@@ -116,7 +116,7 @@ browser.webRequest.onBeforeSendHeaders.addListener(
   ["blocking", "requestHeaders"],
 );
 
-// One the recipe doesn't know by its address shows as it's answered: too late for a link that
+// One the plugin doesn't know by its address shows as it's answered: too late for a link that
 // works once, which is said (`asked`). Only the host's own pages lead to one, or the link itself,
 // typed (which comes from no page), wherever it's sent on to.
 browser.webRequest.onBeforeRequest.addListener(
@@ -216,7 +216,7 @@ browser.webRequest.onBeforeRequest.addListener(
 
 // --- the recording ----------------------------------------------------------------------------
 
-// What happens in a run while it's the user's, for dl-ui to make a recipe of, and to keep: what its
+// What happens in a run while it's the user's, for dl-ui to make a plugin of, and to keep: what its
 // pages say (record.js), and each request with what it was answered, as a HAR has them.
 const KEPT = /^(text\/|image\/|application\/(xhtml\+xml|xml|json|(x-)?javascript|ld\+json)\b)/i;
 const MOST = 3 << 20; // bytes of an answer that are kept, at most: none of a longer one
@@ -287,13 +287,13 @@ browser.tabs.query({}).then(([tab]) => {
   tabs.add(ours);
   if (RUN.record && taken) record();
   try {
-    files = RUN.recipe.file.map((pattern) => new RegExp(pattern, "i"));
-    pages = new RegExp(RUN.recipe.pages, "i");
-    for (const step of RUN.recipe.steps) {
+    files = RUN.plugin.file.map((pattern) => new RegExp(pattern, "i"));
+    pages = new RegExp(RUN.plugin.pages, "i");
+    for (const step of RUN.plugin.steps) {
       for (const key of RUN.patterns) new RegExp(step[key] ?? "", "i");
     }
     tell({ ready: true });
   } catch (error) {
-    tell({ broken: `the recipe has an invalid pattern: ${error.message}` });
+    tell({ broken: `the plugin has an invalid pattern: ${error.message}` });
   }
 });

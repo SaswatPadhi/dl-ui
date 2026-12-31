@@ -18,7 +18,7 @@ from dlui.filehosts.learning import learn
 from dlui.filehosts.proposals import new
 from dlui.filehosts.recording import Recording
 from tests.browser.hosts import AUTHORITY, FILE, Hosts
-from tests.browser.recipes import FORMS, SCRIPTED
+from tests.browser.plugins import FORMS, SCRIPTED
 
 
 def picture(message: dict) -> Image.Image:
@@ -100,9 +100,9 @@ def test_a_challenge_grows_and_the_last_form_leads_to_the_file(half, hosts):
 def test_a_captcha_of_the_hosts_own(half, hosts):
     """Its box is shown, with its button: the user types in it, and drags in it, as on any page;
     what they press sends it."""
-    recipe = {**FORMS, "captcha": {"box": "#own"}, "steps": [{"refused": "Premium only"}]}
-    recipe["title"] = ".name"
-    with half.run("https://media.test/own", recipe, hosts.port) as run:
+    plugin = {**FORMS, "captcha": {"box": "#own"}, "steps": [{"refused": "Premium only"}]}
+    plugin["title"] = ".name"
+    with half.run("https://media.test/own", plugin, hosts.port) as run:
         assert run.next("title")["text"] == "Part 1"
         shown = run.next("captcha")
         assert (shown["width"], shown["height"], shown["typing"]) == (250, 150, True)
@@ -120,10 +120,10 @@ def test_a_captcha_of_the_hosts_own(half, hosts):
 
 
 def test_a_captcha_thats_typed_into_another_sites_frame(half, hosts):
-    """Which can't be seen from the page: its recipe says so."""
-    recipe = {**FORMS, "captcha": {"box": "#own", "typing": True}}
-    recipe["steps"] = [{"refused": "Premium only"}]
-    with half.run("https://media.test/framed", recipe, hosts.port) as run:
+    """Which can't be seen from the page: its plugin says so."""
+    plugin = {**FORMS, "captcha": {"box": "#own", "typing": True}}
+    plugin["steps"] = [{"refused": "Premium only"}]
+    with half.run("https://media.test/framed", plugin, hosts.port) as run:
         assert run.next("captcha")["typing"] is True
         time.sleep(1)
         run.tap(60, 20)
@@ -173,7 +173,7 @@ def test_a_host_that_has_nothing_to_solve(half, hosts):
 
 def test_its_screen_is_sent_as_it_changes_while_dl_ui_watches(half, hosts):
     """Firefox's window, bars and all, where its desktop put it: all of it first, with its mouse;
-    then what changes, as the recipe presses its button; nothing more once dl-ui lets go of it, and
+    then what changes, as the plugin presses its button; nothing more once dl-ui lets go of it, and
     the run goes on to its end."""
     assert half.hello["watch"] is True
     steps = [
@@ -213,9 +213,9 @@ def test_it_reports_its_containers_usage(half):
     assert second["at"] - first["at"] >= 1 and second["cpu"] >= first["cpu"], (first, second)
 
 
-def test_a_file_the_recipe_doesnt_know_is_handed_over_as_asked_for(half, hosts):
-    recipe = {"pages": SCRIPTED["pages"], "steps": [{"press": "a.btn-free"}]}
-    with half.run("https://media.test/surprise", recipe, hosts.port) as run:
+def test_a_file_the_plugin_doesnt_know_is_handed_over_as_asked_for(half, hosts):
+    plugin = {"pages": SCRIPTED["pages"], "steps": [{"press": "a.btn-free"}]}
+    with half.run("https://media.test/surprise", plugin, hosts.port) as run:
         ended = run.next("ended")
     link = ended["link"]
     assert ended["how"] == "link" and link["asked"]
@@ -269,8 +269,8 @@ def test_a_host_goes_on_in_a_new_tab(half, hosts):
 def test_one_captcha_after_another_on_a_page(half, hosts):
     """The answer to the first isn't one to the second, which has the user's time anew."""
     steps = [{"refused": "Premium only"}, {"press": "#btn_download"}]
-    recipe = {"pages": SCRIPTED["pages"], "captcha": {"within": 60}, "steps": steps}
-    with half.run("https://media.test/both", recipe, hosts.port) as run:
+    plugin = {"pages": SCRIPTED["pages"], "captcha": {"within": 60}, "steps": steps}
+    with half.run("https://media.test/both", plugin, hosts.port) as run:
         solve(run, 300)
         solve(run, 302)
         solve(run, 400)
@@ -285,8 +285,8 @@ def test_a_host_says_why_there_is_no_file(half, hosts):
         ("gone", "SCRIPTED"): {"how": "gone", "text": "File not found"},
         ("premium", "FORMS"): {"how": "refused", "text": "Premium only"},
     }
-    for (path, recipe), expected in ends.items():
-        steps = {"SCRIPTED": SCRIPTED, "FORMS": FORMS}[recipe]
+    for (path, plugin), expected in ends.items():
+        steps = {"SCRIPTED": SCRIPTED, "FORMS": FORMS}[plugin]
         with half.run(f"https://media.test/{path}", steps, hosts.port) as run:
             ended = run.next("ended")
         assert {key: ended.get(key) for key in expected} == expected
@@ -294,8 +294,8 @@ def test_a_host_says_why_there_is_no_file(half, hosts):
 
 def test_a_captcha_answered_too_late_isnt_sent(half, hosts):
     """The browser's gone before its page could send anything."""
-    recipe = {**SCRIPTED, "captcha": {"within": 3}}
-    with half.run("https://media.test/download/captcha", recipe, hosts.port) as run:
+    plugin = {**SCRIPTED, "captcha": {"within": 3}}
+    with half.run("https://media.test/download/captcha", plugin, hosts.port) as run:
         assert run.next("captcha")["seconds"] <= 3
         ended = run.next("ended", timeout=20)
     assert ended["how"] == "late"
@@ -303,7 +303,7 @@ def test_a_captcha_answered_too_late_isnt_sent(half, hosts):
 
 
 def test_a_page_that_no_step_is_for_is_sent_back(half, hosts):
-    """With its address, its source and a picture: what its recipe is mended by. Of one that has
+    """With its address, its source and a picture: what its plugin is mended by. Of one that has
     a lot to it, in letters that take more than a byte, as much as can be told."""
     with (
         half.run("https://media.test/new", SCRIPTED, hosts.port) as run,
@@ -311,7 +311,7 @@ def test_a_page_that_no_step_is_for_is_sent_back(half, hosts):
     ):
         for one, path in ((run, "new"), (other, "huge")):
             ended = one.next("ended", timeout=90)
-            assert ended["how"] == "failed" and "no recipe step matched this page" in ended["why"]
+            assert ended["how"] == "failed" and "no plugin step matched this page" in ended["why"]
             page = {"address": f"https://media.test/{path}", "title": "part1.rar", "status": 200}
             assert ended["page"] == page
             assert "<p>We have a new design</p>" in ended["html"]
@@ -352,7 +352,7 @@ def fields(run, where: tuple[int, int]) -> None:
         pass
 
 
-def test_a_run_its_recipe_gets_stuck_in_is_held_and_taken_over_to_its_file(half, hosts):
+def test_a_run_its_plugin_gets_stuck_in_is_held_and_taken_over_to_its_file(half, hosts):
     """Told to hold it, dl-ui's told how it is, as it would be of its failure, and it waits. The
     user's hand goes to it anywhere on its window, as a person's; where its text fields are is told
     as they come; and its file's request ends it, as ever."""
@@ -390,7 +390,7 @@ def test_a_run_its_recipe_gets_stuck_in_is_held_and_taken_over_to_its_file(half,
     assert "pressed" not in run.heard
 
 
-def test_taken_over_its_recipe_presses_nothing_and_its_hosts_word_ends_it(half, hosts):
+def test_taken_over_its_plugin_presses_nothing_and_its_hosts_word_ends_it(half, hosts):
     """On the page the user goes to, as on the one it was stuck at: nothing's pressed there, nor
     scrolled to, where its text fields are is told; and the host's word that there's no file now
     ends it."""
@@ -413,7 +413,7 @@ def test_taken_over_its_recipe_presses_nothing_and_its_hosts_word_ends_it(half, 
 
 
 def test_a_profiles_browser_is_the_users_from_a_blank_page_its_address_bar_a_field(half, hosts):
-    """No link, no recipe: Firefox's address bar is the first of its text fields from the start, and
+    """No link, no plugin: Firefox's address bar is the first of its text fields from the start, and
     what's typed there is gone to. A file's request is stopped there, as ever, and ends nothing; a
     page's text fields come after the bar. It's over once dl-ui ends it."""
     with half.run(None, None, hosts.port, browse=True) as run:
@@ -477,10 +477,10 @@ def test_a_profiles_browser_leaves_its_users_tabs_alone(half, hosts):
         assert run.next("ended")["how"] == "stopped"
 
 
-def test_a_download_done_by_hand_is_recorded_and_its_recipe_does_it_again(half, hosts):
-    """No recipe: the user's from the start. A pop-up is closed before it's asked for, and opened
+def test_a_download_done_by_hand_is_recorded_and_its_plugin_does_it_again(half, hosts):
+    """No plugin: the user's from the start. A pop-up is closed before it's asked for, and opened
     after all as they want it; the sentence they point at is read. What's recorded of what they do,
-    up to the file's request, makes a recipe that gets there by itself."""
+    up to the file's request, makes a plugin that gets there by itself."""
     link = "https://media.test/taken"
     recording = Recording(link)
     with half.run(link, None, hosts.port) as run:
@@ -526,7 +526,7 @@ def test_a_download_done_by_hand_is_recorded_and_its_recipe_does_it_again(half, 
 
 
 def test_what_goes_wrong_is_said(half, hosts):
-    """A host that can't be reached; a recipe that isn't one; what isn't a link; a browser that
+    """A host that can't be reached; a plugin that isn't one; what isn't a link; a browser that
     ends by itself."""
     with half.run("https://nowhere.test/a", SCRIPTED, hosts.port) as run:
         assert "cannot be reached" in run.next("ended")["why"]

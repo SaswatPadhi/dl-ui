@@ -1,5 +1,5 @@
-// A recipe learned from a download that was done by hand (its card's Review recipe): its host's plugin as it would
-// be, to be looked through before it's used (GET /api/jobs/{id}/recipe). Each part says where it's from. Of a
+// A plugin learned from a download that was done by hand (its card's Review plugin): its host's plugin as it would
+// be, to be looked through before it's used (GET /api/jobs/{id}/plugin). Each part says where it's from. Of a
 // plugin that's there already, the lines added are marked, and those far from them folded. Merge saves it, Edit
 // opens the plugin editor with it, Ignore forgets it; Recording downloads what it was learned from.
 
@@ -19,12 +19,12 @@ const ICONS = {
   pressed: "bi-hand-index-thumb-fill", closed: "bi-hand-index-thumb-fill", said: "bi-hand-index-thumb-fill",
 };
 
-let job = null; // whose recipe it is
+let job = null; // whose plugin it is
 let made = null; // and that, as dl-ui sent it
 
 export async function openReview(id) {
   try {
-    made = await api(`/jobs/${id}/recipe`);
+    made = await api(`/jobs/${id}/plugin`);
   } catch (e) {
     return toast(e);
   }
@@ -44,7 +44,7 @@ export async function openReview(id) {
   loadPrism().then(draw, () => {}); // (without it, plain)
 }
 
-/** What of the download isn't in the recipe, as it did nothing for the file. */
+/** What of the download isn't in the plugin, as it did nothing for the file. */
 function leftOut({ ads, nowhere }) {
   const presses = (n) => `${n.toLocaleString()} press${n === 1 ? "" : "es"}`;
   const all = [ads && `${presses(ads)} that only opened ads`, nowhere && `${ads ? nowhere.toLocaleString() : presses(nowhere)} that led nowhere`];
@@ -90,7 +90,7 @@ code.addEventListener("click", (ev) => {
 $("#review-merge").addEventListener("click", async () => {
   const id = job;
   try {
-    await api(`/jobs/${id}/recipe`, { method: "POST", body: { text: made.text } });
+    await api(`/jobs/${id}/plugin`, { method: "POST", body: { text: made.text } });
     sheet.close();
   } catch (e) {
     toast(e);
@@ -98,11 +98,11 @@ $("#review-merge").addEventListener("click", async () => {
   }
 });
 
-const forget = (id) => api(`/jobs/${id}/recipe`, { method: "DELETE" });
+const forget = (id) => api(`/jobs/${id}/plugin`, { method: "DELETE" });
 
 $("#review-ignore").addEventListener("click", async () => {
   const id = job;
-  if (!await ask("Ignore this recipe? Its recording is deleted too.", { ok: "Ignore", danger: true })) return;
+  if (!await ask("Ignore this plugin? Its recording is deleted too.", { ok: "Ignore", danger: true })) return;
   try {
     await forget(id);
     sheet.close();
@@ -120,5 +120,5 @@ $("#review-edit").addEventListener("click", () => {
 
 closes(sheet);
 sheet.addEventListener("close", () => { [job, made] = [null, null]; });
-on("job", ({ job: now }) => { if (now.id === job && !now.recipe) sheet.close(); }); // (merged elsewhere, say)
+on("job", ({ job: now }) => { if (now.id === job && !now.learned) sheet.close(); }); // (merged elsewhere, say)
 on("job_removed", (id) => { if (id === job) sheet.close(); });

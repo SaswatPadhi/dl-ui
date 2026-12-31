@@ -1,4 +1,4 @@
-"""Recipes learned from downloads that the user did by hand (filehosts/recording.py, learning.py and
+"""Plugins learned from downloads that the user did by hand (filehosts/recording.py, learning.py and
 proposals.py), on what a browser tells of them."""
 
 from __future__ import annotations
@@ -163,7 +163,7 @@ def test_a_captcha_thats_known_by_its_frame_needs_no_box():
     ]
 
 
-def test_a_step_that_the_recipe_has_isnt_learned_again():
+def test_a_step_that_the_plugin_has_isnt_learned_again():
     told = Told()
     told.page(LINK, wall="Accept all", free="Free download")
     told.press("free", known="free")
@@ -262,7 +262,7 @@ def test_what_else_a_page_can_mean():
     assert meaning("refused", "Premium only").does["refused"] == "Premium only"
 
 
-RECIPE = """{
+PLUGIN = """{
   "name": "Vault",
   "links": "^https?://vault\\\\.example/",
   "pages": "^https?://vault\\\\.example/",
@@ -277,7 +277,7 @@ RECIPE = """{
 
 
 def stuck(file: str = FILE) -> Learned:
-    """What was done on a page that the recipe got stuck on, up to the file."""
+    """What was done on a page that the plugin got stuck on, up to the file."""
     told = Told()
     told.page(LINK, ok="Accept all", free="Free download", slow="Slow download")
     told.press("ok", within=[{"n": 90, "size": [500, 300], "over": True}])
@@ -292,14 +292,14 @@ def stuck(file: str = FILE) -> Learned:
     return told.learned(file)
 
 
-def test_a_recipe_that_got_stuck_gets_what_it_lacked_and_loses_nothing():
+def test_a_plugin_that_got_stuck_gets_what_it_lacked_and_loses_nothing():
     """Each line that was there is there still, as it was written; what closes something goes before
     its steps, and so does what the user said that a page means; the rest after them."""
     learned = stuck("https://cdn.example/a/Night.Sky.mkv")
     said = [meaning("limit", "Wait 5 min")]
-    made = extended(RECIPE, learned, said)
+    made = extended(PLUGIN, learned, said)
     assert made is not None
-    given, now = json.loads(RECIPE), json.loads(made.text)
+    given, now = json.loads(PLUGIN), json.loads(made.text)
     assert [step.get("name") for step in now["steps"]] == [
         *("download limit", "accept all", None, "free", "get it")
     ]
@@ -307,7 +307,7 @@ def test_a_recipe_that_got_stuck_gets_what_it_lacked_and_loses_nothing():
     assert now["file"] == [*given["file"], r"^https?://([\w-]+\.)*cdn\.example/"]
     assert now["captcha"] == {"box": "#ask"}
     assert (now["notes"], now["links"]) == (given["notes"], given["links"])
-    before = [line.rstrip(",") for line in RECIPE.split("\n")]
+    before = [line.rstrip(",") for line in PLUGIN.split("\n")]
     after = [line.rstrip(",") for line in made.text.split("\n")]
     changed = [line for line in before if line not in after]
     assert [line.split('"')[1] for line in changed] == ["pages", "file"]  # (longer now)
@@ -321,8 +321,8 @@ def test_a_recipe_that_got_stuck_gets_what_it_lacked_and_loses_nothing():
     assert extended(made.text, learned, said) is None  # (it lacks nothing now)
 
 
-def test_a_recipe_on_one_line_is_added_to_too():
-    text = json.dumps(json.loads(RECIPE))
+def test_a_plugin_on_one_line_is_added_to_too():
+    text = json.dumps(json.loads(PLUGIN))
     made = extended(text, stuck())
     assert made is not None and made.text.count("\n") == 0
     assert [step.get("name") for step in json.loads(made.text)["steps"]] == [
@@ -334,7 +334,7 @@ def test_a_recipe_on_one_line_is_added_to_too():
         assert json.loads(made.text)["steps"] == [{"name": "file removed", "gone": "Not here"}]
 
 
-def test_a_file_that_isnt_a_recipe_isnt_added_to():
+def test_a_file_that_isnt_a_plugin_isnt_added_to():
     for text in ("", "[]", "{}", '{"steps": 1}', '{"steps": [}'):
         assert extended(text, stuck()) is None
 

@@ -1,4 +1,4 @@
-"""A recipe's file as it would be with what was learned of its host (``filehosts.learning``), for
+"""A plugin's file as it would be with what was learned of its host (``filehosts.learning``), for
 the user to look through before it's used: a new one; or one that got stuck, with lines added and
 none taken out.
 """
@@ -24,11 +24,11 @@ Put = tuple[int, str]  # where something goes in there, and that
 class Proposal:
     text: str  # the file's
     notes: list[dict[str, Any]]  # where its lines are from: ``line`` (from 1), ``about``, ``text``
-    added: list[int]  # the lines that are new in a recipe there was
+    added: list[int]  # the lines that are new in a plugin there was
 
 
 def new(learned: Learned, said: Collection[Step] = ()) -> Proposal:
-    """A recipe for a host that has none. ``said``: steps of what the user said that pages mean."""
+    """A plugin for a host that has none. ``said``: steps of what the user said that pages mean."""
     name = learned.site.split(".")[0].capitalize()
     parts: dict[str, Any] = {"name": name, "links": learned.links}
     if learned.captcha is None:
@@ -48,7 +48,7 @@ def new(learned: Learned, said: Collection[Step] = ()) -> Proposal:
 
 
 def extended(text: str, learned: Learned | None, said: Collection[Step] = ()) -> Proposal | None:
-    """A host's recipe (its file's ``text``) with what it lacked. None if it lacks nothing of it, or
+    """A host's plugin (its file's ``text``) with what it lacked. None if it lacks nothing of it, or
     isn't one that anything can be added to."""
     try:
         given, at = json.loads(text), _members(text)
@@ -79,7 +79,7 @@ def extended(text: str, learned: Learned | None, said: Collection[Step] = ()) ->
 
 
 def _others(text: str, given: dict, at: dict[str, Span], learned: Learned) -> list[Put]:
-    """What a recipe lacks but its steps: a page's domain, the file's address, a captcha's box."""
+    """What a plugin lacks but its steps: a page's domain, the file's address, a captcha's box."""
     puts: list[Put] = []
     strange = [page for page in learned.pages if not _finds(given.get("pages"), page)]
     if strange and isinstance(given.get("pages"), str):
@@ -159,7 +159,7 @@ def _put(text: str, where: Span, first: list[str], last: list[str]) -> list[Put]
 def _notes(
     text: str, learned: Learned | None, steps: list[Step], only: list[int] | None = None
 ) -> list[dict[str, Any]]:
-    """Where a recipe's lines are from, for those that say something of it."""
+    """Where a plugin's lines are from, for those that say something of it."""
     lines, notes = text.split("\n"), []
 
     def note(words: str, about: str, why: str) -> None:

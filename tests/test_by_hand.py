@@ -1,5 +1,5 @@
-"""Downloads from hosts without a recipe, done by the user by hand in dl-ui's browser, and the
-recipes learned from them (queue/solving.py, queue/recipes.py). The browser's container is a
+"""Downloads from hosts without a plugin, done by the user by hand in dl-ui's browser, and the
+plugins learned from them (queue/solving.py, queue/learned.py). The browser's container is a
 stand-in (tests/support/browser.py)."""
 
 # ruff: noqa: F811 (fixtures, imported by their names)
@@ -23,7 +23,7 @@ from dlui.filehosts.hosts import PLUGINS
 from tests.conftest import wait_job
 from tests.support.browser import StandIn, Visit
 from tests.support.servers import TEST_IP
-from tests.test_inspect import RECIPE, http, settings, until  # noqa: F401
+from tests.test_inspect import PLUGIN, http, settings, until  # noqa: F401
 from tests.test_takeover import phase, stuck
 
 ID = "9k2m7x4t1q"
@@ -76,15 +76,15 @@ def gets(file_server, *more: dict[str, Any], **press: Any) -> Callable[[Visit], 
     return script
 
 
-def recipe(http, job: dict) -> dict:
-    res = http.get(f"/api/jobs/{job['id']}/recipe")
+def plugin(http, job: dict) -> dict:
+    res = http.get(f"/api/jobs/{job['id']}/plugin")
     assert res.status_code == 200, res.text
     return res.json()
 
 
 def test_a_page_that_no_tool_can_download_is_the_users_to_do_by_hand(http, settings, file_server):
-    """Auto's last resort: nothing's opened till they take it over. Its browser has no recipe, and
-    is theirs from the start; the file that they get to is downloaded, and its recipe learned."""
+    """Auto's last resort: nothing's opened till they take it over. Its browser has no plugin, and
+    is theirs from the start; the file that they get to is downloaded, and its plugin learned."""
     opened: list[dict] = []
 
     def script(visit: Visit) -> None:
@@ -96,12 +96,12 @@ def test_a_page_that_no_tool_can_download_is_the_users_to_do_by_hand(http, setti
         now = until(http, job, lambda now: now["tool"] == "filehost" and now["solve"], timeout=60)
         assert (now["status"], now["error"], now["attempts"]) == ("queued", None, 0)
         said = {"state": "take", "host": "127.0.0.1", "by_hand": True}
-        assert until(http, job, lambda now: now["solve"] == said)["recipe"] is False
+        assert until(http, job, lambda now: now["solve"] == said)["learned"] is False
         assert opened == []
         http.post("/api/jobs/solve", json={"ids": [job["id"]]})
         done = wait_job(http, job["id"])
-    assert done["status"] == "completed" and done["recipe"] is True
-    assert opened[0]["link"] == job["url"] and opened[0]["recipe"] is None
+    assert done["status"] == "completed" and done["learned"] is True
+    assert opened[0]["link"] == job["url"] and opened[0]["plugin"] is None
 
 
 @pytest.mark.parametrize(
@@ -146,13 +146,13 @@ def test_what_was_learned_is_used_once_its_merged(http, settings, file_server):
         waits = add(http, link(file_server, "7p4q6r1s8t"))
         for job in jobs:
             http.post("/api/jobs/solve", json={"ids": [job["id"]]})
-            assert wait_job(http, job["id"])["recipe"] is True
-        made = recipe(http, jobs[0])
+            assert wait_job(http, job["id"])["learned"] is True
+        made = plugin(http, jobs[0])
         assert (made["plugin"], made["new"], made["added"]) == ("127.json", True, [])
         given = json.loads(made["text"])
         assert given["steps"] == [{"name": "free download", "press": "#free"}]
         assert {"line": 3, "about": "link", "text": "From the link you added"} in made["notes"]
-        path, to = settings.config_dir / PLUGINS / "127.json", f"/api/jobs/{jobs[0]['id']}/recipe"
+        path, to = settings.config_dir / PLUGINS / "127.json", f"/api/jobs/{jobs[0]['id']}/plugin"
         assert http.post(to, json={"text": made["text"] + " "}).status_code == 409
         assert not path.exists()
         assert http.post(to, json={"text": made["text"]}).status_code == 204
@@ -160,14 +160,14 @@ def test_what_was_learned_is_used_once_its_merged(http, settings, file_server):
         said = until(http, waits, lambda now: now["solve"] is None or "by_hand" not in now["solve"])
         assert said["solve"] is None or said["solve"]["host"] == "127"
         for job in jobs:
-            assert until(http, job, lambda now: not now["recipe"])
-            assert http.get(f"/api/jobs/{job['id']}/recipe").status_code == 404
+            assert until(http, job, lambda now: not now["learned"])
+            assert http.get(f"/api/jobs/{job['id']}/plugin").status_code == 404
             assert http.get(f"/api/jobs/{job['id']}/recording").status_code == 404
 
 
 def test_what_a_page_means_ends_it_and_is_learned(http, settings, file_server):
     """As the user says it does: the sentence they tapped is asked for, and how long it says is
-    waited for. It's in the recipe too, once there's one for its host, whichever download that's
+    waited for. It's in the plugin too, once there's one for its host, whichever download that's
     from; and one that's said of a removed file fails its download at once."""
     asked: queue.Queue[dict] = queue.Queue()
     says: list[str | None] = [None, "You have to wait 1 hour, 30 minutes", "File was removed"]
@@ -196,7 +196,7 @@ def test_what_a_page_means_ends_it_and_is_learned(http, settings, file_server):
         assert [(one["x"], one["y"]) for one in (asked.get(), asked.get())] == [(300, 200)] * 2
         now = until(http, limited, lambda now: (now["solve"] or {}).get("state") == "wait")
         left = datetime.fromisoformat(now["solve"]["until"]) - datetime.now(UTC)
-        assert 5300 < left.total_seconds() <= 5400 and now["recipe"] is False
+        assert 5300 < left.total_seconds() <= 5400 and now["learned"] is False
         assert means(limited, "limit") == 409  # (its browser's closed)
         http.post(f"/api/jobs/{gone['id']}/next")  # (not to wait with it, through the same address)
         take(http, gone)
@@ -207,7 +207,7 @@ def test_what_a_page_means_ends_it_and_is_learned(http, settings, file_server):
         until(http, limited, lambda now: (now["solve"] or {}).get("state") == "take")
         http.post("/api/jobs/solve", json={"ids": [limited["id"]]})
         assert wait_job(http, limited["id"])["status"] == "completed"
-    assert [step["name"] for step in json.loads(recipe(http, limited)["text"])["steps"]] == [
+    assert [step["name"] for step in json.loads(plugin(http, limited)["text"])["steps"]] == [
         *("download limit", "file removed", "free download")
     ]
 
@@ -256,10 +256,10 @@ def test_left_alone_it_can_be_taken_over_again(http, settings, file_server, monk
 
 
 @pytest.mark.parametrize("known", [False, True])
-def test_a_recipe_that_got_stuck_is_added_to(http, settings, file_server, known):
+def test_a_plugin_that_got_stuck_is_added_to(http, settings, file_server, known):
     """With what the user did, but what it has already. Ignored, it's as it was."""
     path = settings.config_dir / PLUGINS / "stand.json"
-    text = json.dumps(RECIPE, indent=2)
+    text = json.dumps(PLUGIN, indent=2)
     path.write_text(text)
 
     def script(visit: Visit) -> None:
@@ -269,17 +269,17 @@ def test_a_recipe_that_got_stuck_is_added_to(http, settings, file_server, known)
     with StandIn(settings.browser_dir, script):
         job = add(http, file_server.url("/stand/a/a.rar.html"))
         done = wait_job(http, job["id"])
-    assert (done["status"], done["recipe"]) == ("completed", not known)
+    assert (done["status"], done["learned"]) == ("completed", not known)
     if known:
         return
-    made = recipe(http, job)
+    made = plugin(http, job)
     assert (made["plugin"], made["new"]) == ("stand.json", False)
     lines = made["text"].split("\n")
     assert [json.loads(lines[n - 1]) for n in made["added"]] == [
         {"name": "free download", "press": "#free"}
     ]
-    assert http.delete(f"/api/jobs/{job['id']}/recipe").status_code == 204
-    assert http.get(f"/api/jobs/{job['id']}").json()["recipe"] is False
+    assert http.delete(f"/api/jobs/{job['id']}/plugin").status_code == 204
+    assert http.get(f"/api/jobs/{job['id']}").json()["learned"] is False
     assert path.read_text() == text
 
 
@@ -299,7 +299,7 @@ def test_its_recording_can_be_had_without_what_is_the_users(http, settings, file
         did += [{"text": "le"}, {"key": "Tab"}, {"text": "secret"}]
         res = http.post(f"/api/jobs/{job['id']}/screen", json={"did": did})
         assert res.status_code == 204, res.text
-        assert wait_job(http, job["id"])["recipe"] is True
+        assert wait_job(http, job["id"])["learned"] is True
     res = http.get(f"/api/jobs/{job['id']}/recording")
     assert res.headers["content-disposition"] == 'attachment; filename="127.0.0.1.har"'
     entries = res.json()["log"]["entries"]

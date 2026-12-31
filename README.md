@@ -151,11 +151,11 @@ cyberdrop-dl lists what's behind a link to a shared file or folder, subfolders i
 
 A host's free download takes a countdown, a captcha, then a link that works once. The browser goes through those pages, and you solve the captcha where dl-ui is open, on a phone too; then the file downloads by itself. No account and no solving service.
 
-- **Each host is a plugin** of your own; dl-ui comes with none. It's a small JSON file, `/config/file-host/plugins/<host>.json`, that says which links are the host's and what to press on its pages ([how to write one](docs/BROWSER.md#recipes)). That folder can be one of yours, mounted there, read-only too. Settings lists those loaded, and edits them all (*Plugins*, on the file host tool); one that's changed is taken as it is at once.
+- **Each host is a plugin** of your own; dl-ui comes with none. It's a small JSON file, `/config/file-host/plugins/<host>.json`, that says which links are the host's and what to press on its pages ([how to write one](docs/BROWSER.md#plugins)). That folder can be one of yours, mounted there, read-only too. Settings lists those loaded, and edits them all (*Plugins*, on the *file-host* tool); one that's changed is taken as it is at once.
 - **Solve** (its puzzle piece) is on a download's card once it's its turn: hosts let an address have one free download at a time, and most want a wait between two. Each proxy profile has its own turns and waits. Where a host mostly asks for nothing, its plugin can say so (`alone`): its downloads start by themselves, and have Solve only if a captcha comes all the same.
 - **Inspect**, a chip beside the download's tool while its browser is open, shows the page in that browser, live: to see what it's at, sharper or taking less data, as you choose. You can only watch; nothing's done in it from there.
-- **Take over** (✋): where a host's page isn't as its plugin says, its browser waits for you, 5 minutes at first (*Wait if stuck*, a file host option), and for as long as you have it open. What you did can be added to the plugin after (*Review recipe*). Its window is Inspect's, and your clicks, scrolling and typing go to the browser; on a phone, a tap clicks, two fingers scroll, a pinch zooms, and a tap on a text field brings up the keyboard. Once it has the file's link, the file downloads as ever.
-- **A host with no plugin** says *No recipe*: take over (✋), and download its file by hand, once. dl-ui learns the steps from what you did, without the ads; **Review recipe**, on the download's card, shows them, and merging makes them that host's plugin ([more](docs/BROWSER.md#by-hand)). Any link that no tool can download gets this, as dl-ui can't tell a file host from another page.
+- **Take over** (✋): where a host's page isn't as its plugin says, its browser waits for you, 5 minutes at first (*Wait if stuck*, a *file-host* option), and for as long as you have it open. What you did can be added to the plugin after (*Review plugin*). Its window is Inspect's, and your clicks, scrolling and typing go to the browser; on a phone, a tap clicks, two fingers scroll, a pinch zooms, and a tap on a text field brings up the keyboard. Once it has the file's link, the file downloads as ever.
+- **A host with no plugin** says *No plugin*: take over (✋), and download its file by hand, once. dl-ui learns the steps from what you did, without the ads; **Review plugin**, on the download's card, shows them, and merging makes them that host's plugin ([more](docs/BROWSER.md#by-hand)). Any link that no tool can download gets this, as dl-ui can't tell a file host from another page.
 - **When a host changes its pages,** a download that nobody takes over fails, and the card has the page to download: what its plugin is mended by.
 
 ### Adding the browser
@@ -197,7 +197,7 @@ volumes:
   browser:
 ```
 
-After `docker compose up -d`, Settings has its Firefox beside the *file host* tool. At rest, it's one small Python process. Where Docker goes by SELinux (Fedora's can be told to), the two only talk if both services have the same label: `security_opt: ["label=level:s0:c100,c200"]`. That hasn't been tried.
+After `docker compose up -d`, Settings has its Firefox beside the *file-host* tool. At rest, it's one small Python process. Where Docker goes by SELinux (Fedora's can be told to), the two only talk if both services have the same label: `security_opt: ["label=level:s0:c100,c200"]`. That hasn't been tried.
 
 ## Proxy profiles, security and privacy
 

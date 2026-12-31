@@ -1,5 +1,5 @@
 """A proxy profile's own browser (Settings' window button): one of dl-ui's browsers, through that
-profile, the user's from a blank page (``browse``: no link, no recipe), to see whether a site
+profile, the user's from a blank page (``browse``: no link, no plugin), to see whether a site
 answers there and what a page can tell of the browser and its way out, till they close it, nothing
 of it kept. One at a time, in one of the downloads' browsers' places; one that no window has shown
 for a while is closed."""

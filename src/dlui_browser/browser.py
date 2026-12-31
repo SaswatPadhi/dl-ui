@@ -139,7 +139,7 @@ class Browser:
         debugging.unlink(missing_ok=True)  # (nobody finds it any more)
         said = await asyncio.wait_for(self.heard.get(), START)  # (its first word)
         if "broken" in said:
-            raise protocol.Wrong(protocol.words(said["broken"]) or "the recipe is invalid")
+            raise protocol.Wrong(protocol.words(said["broken"]) or "the plugin is invalid")
 
     def firefox(self) -> jail.Jail:
         """Firefox's jail: it reaches its display, its sound, its voices, if it has some, the driver

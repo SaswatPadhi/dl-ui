@@ -1,20 +1,20 @@
 """One run: what happens in a browser of its own, for one link, from dl-ui's order till it knows
 how it ended.
 
-The extension says what's on the page, by the host's recipe (``extension/page.js``). It's done
+The extension says what's on the page, by the host's plugin (``extension/page.js``). It's done
 here: buttons are pressed, by the display's mouse; the captcha is shown to the user (its part of
 the display, and no other), and their finger moved on it. dl-ui is told how it ended once there's
 nothing left of the browser.
 
-A run that the recipe gets stuck in (``stuck``) has failed; or, if dl-ui says to hold it, it's the
+A run that the plugin gets stuck in (``stuck``) has failed; or, if dl-ui says to hold it, it's the
 user's to take over: dl-ui is told how it is, as it would be of its failure, and the browser waits,
 till dl-ui ends it, for the user's hand, anywhere on its window (``mouse``, ``wheel``, ``key``,
-``type``). Nothing of the recipe's is done from then on but what ends it: the file's request, or
+``type``). Nothing of the plugin's is done from then on but what ends it: the file's request, or
 the host's word that there's none. What they do is recorded, and dl-ui told as it happens
-(``seen``), for a recipe to be made of it. A run without a recipe is theirs from the start.
+(``seen``), for a plugin to be made of it. A run without a plugin is theirs from the start.
 
 A profile's browser (``browse``) is the user's from the start too, at a blank page, till dl-ui
-ends it: no recipe, no file, nothing but where they go and what they type, Firefox's address bar
+ends it: no plugin, no file, nothing but where they go and what they type, Firefox's address bar
 among its text fields.
 """
 
@@ -221,7 +221,7 @@ class Run:
         return ended
 
     def _failed(self, why: str | None, **more) -> dict:
-        """With the page as it was: a recipe is mended by it."""
+        """With the page as it was: a plugin is mended by it."""
         size = self.browser.desktop.screen
         picture = png(self.browser.screen.look((0, 0, *size)), *size)
         shown = base64.b64encode(picture).decode()
@@ -242,12 +242,12 @@ class Run:
         elif self._captcha and not before and time.monotonic() - self._gone > ANOTHER:
             self._answer_by = None  # (another one: not the same, drawn again)
         if self._captcha and self._answer_by is None:
-            within = self.order.recipe["captcha"]["within"] or ANSWER
+            within = self.order.plugin["captcha"]["within"] or ANSWER
             self._answer_by = time.monotonic() + within
 
     async def _show(self) -> None:
         """Its picture, each time it changes."""
-        limited = self.order.recipe["captcha"]["within"] is not None
+        limited = self.order.plugin["captcha"]["within"] is not None
         last = None
         while True:
             await asyncio.sleep(LOOK)

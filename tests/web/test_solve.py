@@ -71,11 +71,11 @@ def served(browser: Any) -> Iterator[Solving]:
             proxy_test_url=files.url("/ip"),
         )
         settings.browser_dir.mkdir()
-        (recipes := settings.config_dir / PLUGINS).mkdir(parents=True)
+        (plugins := settings.config_dir / PLUGINS).mkdir(parents=True)
         for name in ("One", "Two", "Three"):
-            recipe = {"name": name, "links": LINKS.format(name.lower()), "pages": ".", "steps": []}
-            recipe["alone"] = name == "Three"
-            (recipes / f"{name.lower()}.json").write_text(json.dumps(recipe))
+            plugin = {"name": name, "links": LINKS.format(name.lower()), "pages": ".", "steps": []}
+            plugin["alone"] = name == "Three"
+            (plugins / f"{name.lower()}.json").write_text(json.dumps(plugin))
         solving = Solving(files, browser)
         with (
             serve_app(create_app(settings, default_registry())) as port,

@@ -1,10 +1,10 @@
 "use strict";
-// What's done on the host's pages, by its recipe (docs/BROWSER.md): it looks at the page a few
+// What's done on the host's pages, by its plugin (docs/BROWSER.md): it looks at the page a few
 // times a second, and does the first step that applies. It finds what to press and where the
 // captcha is; the pressing is the driver's, by the display's own mouse. It runs in a world of its
 // own, which the page doesn't see, and changes nothing in it.
 //
-// Once the recipe's stuck, the run is the user's to take over (if dl-ui holds it: else it's over),
+// Once the plugin's stuck, the run is the user's to take over (if dl-ui holds it: else it's over),
 // here and on the pages they go to: nothing's pressed then, and of the steps only those that end it
 // apply (`limit`, `gone`, `refused`); what's told is where the page's text fields are, for a phone's
 // keyboard to come up as one's tapped on its picture of the page.
@@ -17,7 +17,7 @@
   const CALM = 1000; // ms after a captcha is answered, till something's pressed: another may come
   const COMING = 20_000; // ms that one has to come, where its place is there
   const MOST = 3 << 20; // bytes of the page's source that are told: a line's never too long, then
-  const { captcha } = RUN.recipe;
+  const { captcha } = RUN.plugin;
 
   // Captchas' own frames, by their addresses (the box to tick, or the challenge it opened), each
   // with the field its answer goes to
@@ -146,7 +146,7 @@
   }
 
   /** The captcha to be answered, if there's one: a known one's box (its challenge, the bigger,
-   * once that's open), or what the recipe names, all of it. */
+   * once that's open), or what the plugin names, all of it. */
   function asking() {
     let [found, at] = [null, null];
     for (const frame of frames()) {
@@ -196,7 +196,7 @@
     const [from, to] = [spot(left, top), spot(right, bottom)];
     const own = (part) => (part.matches(FIELDS) ? [part] : [...part.querySelectorAll(FIELDS)].filter(seen));
     const fields = parts.flatMap(own);
-    // (Another site's frame isn't seen into: the recipe says so, and there may be something in it)
+    // (Another site's frame isn't seen into: the plugin says so, and there may be something in it)
     const typing = captcha.typing || fields.length > 0;
     const filled = fields.length ? fields.some(({ value }) => value) : captcha.typing;
     return { x: from[0], y: from[1], width: to[0] - from[0], height: to[1] - from[1], typing, filled };
@@ -274,7 +274,7 @@
 
   async function look() {
     words = null;
-    const named = RUN.recipe.title && find(RUN.recipe.title)?.textContent.replace(/\s+/g, " ").trim();
+    const named = RUN.plugin.title && find(RUN.plugin.title)?.textContent.replace(/\s+/g, " ").trim();
     if (named && named !== title) say({ title: (title = named).slice(0, 300) });
     const parts = asking();
     const place = parts && show(parts);
@@ -286,10 +286,10 @@
     if (parts) busy = last = Date.now();
     const waiting = parts || Date.now() < last + CALM || coming();
     for (const step of steps) if (await apply(step, waiting)) return;
-    if (Date.now() > Math.max(busy, until) + PATIENCE) stuck("no recipe step matched this page");
+    if (Date.now() > Math.max(busy, until) + PATIENCE) stuck("no plugin step matched this page");
   }
 
-  /** Given up on, with the page as it is: a recipe is mended by it. The user's from then on. */
+  /** Given up on, with the page as it is: a plugin is mended by it. The user's from then on. */
   function stuck(why) {
     yours = true;
     say({ stuck: why, html: excerpt() });
@@ -318,9 +318,9 @@
 
   async function start() {
     say({ page: { address: location.href, title: document.title.slice(0, 1000) } });
-    if (new RegExp(RUN.recipe.pages, "i").test(location.href)) {
+    if (new RegExp(RUN.plugin.pages, "i").test(location.href)) {
       const compiled = (step, key) => (step[key] ? { [key]: new RegExp(step[key], "i") } : {});
-      steps = RUN.recipe.steps.map((step) =>
+      steps = RUN.plugin.steps.map((step) =>
         Object.assign({ ...step }, ...RUN.patterns.map((key) => compiled(step, key))),
       );
     }

@@ -60,8 +60,8 @@ Downloading from the web to a home server, from a phone as easily as from a desk
 ## Next
 
 - **4.0,** in this order:
-  1. A file host's browser, live from its card, taken over where its recipe gets stuck.
-  2. Recipes learned from what's done by hand: a stuck one mended by how it was got going again, and any new file host's written as it's done once; each change shown as a diff of its recipe, to merge, edit or ignore.
+  1. A file host's browser, live from its card, taken over where its plugin gets stuck.
+  2. Plugins learned from what's done by hand: a stuck one mended by how it was got going again, and any new file host's written as it's done once; each change shown as a diff of its plugin, to merge, edit or ignore.
   3. Offline copies of modern pages full of scripts: a page, and those of its site that it links to as many links deep as asked, saved as a folder with all that they loaded, the scripts still running and the links pointing within it, opened apart from dl-ui and never reaching the live web.
 - **Ideas** (nothing promised): per-site proxy rules; a profile's health, and a queue held while it's down; fallback profiles; presets (*Music: m4a, Direct*); subscriptions; a share target, an iOS Shortcut, a bookmarklet; notifications (ntfy, Apprise, a webhook); more tools as plugins (aria2c, spotdl, gdown, wget); cookie files uploaded in Settings.
 
@@ -106,7 +106,7 @@ Downloading from the web to a home server, from a phone as easily as from a desk
 - **Open directories** with curl and a crawler of dl-ui's own, not wget2: 20 folders deep, 100,000 files, 5,000 folders.
 - **File hosts in a real browser**: Mozilla's Firefox as it ships, in a container of its own without a network, new for each download and gone after. The user solves the captchas; no solving service, no premium, nothing faked. Never two downloads of a host at once through a profile, and nothing asked of a host till the user's there, but of one that mostly asks for nothing back (its plugin says so).
 - **curl downloads what the browser found**: Firefox stops at the file's request, and curl_cffi makes it, as the same browser would, through the same profile, once.
-- **A host is a plugin**, a JSON recipe in `/config`, none of them in the repo, nor any host's name: one that changes needs neither a new dl-ui nor a new image.
+- **A host is a plugin**, a JSON file in `/config`, none of them in the repo, nor any host's name: one that changes needs neither a new dl-ui nor a new image.
 - **Plugins from `/config`**, run in their tools' jails, never in dl-ui; one whose upstream bug is fixed isn't loaded.
 
 **Proxies and security**

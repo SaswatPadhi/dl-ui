@@ -1,5 +1,5 @@
 """File hosts: their free downloads, each of one file, whose captcha the user solves. dl-ui's
-browser goes through the host's pages, by its recipe, a plugin of the user's
+browser goes through the host's pages, by its plugin, one of the user's
 (``filehosts.hosts``), up to the request for the file (``queue.solving``); then dl-ui's own runner
 (``filehost_run``) makes that request, in the job's jail, and saves the file as ``<host>/<name>``.
 
@@ -56,11 +56,11 @@ _LIMITED = {
 
 class FileHost(OneFile):
     id = "filehost"
-    name = "file host"
+    name = "file-host"
     homepage = "https://github.com/SaswatPadhi/dl-ui#file-hosts"
     description = "File hosts' free downloads, whose captchas you solve."
     plugin_folder = PLUGINS.parts
-    plugin_kind = "recipes"
+    plugin_kind = "hosts"
     options = (
         next(option for option in Curl.options if option.key == "filename"),
         OptionSpec(
@@ -105,7 +105,7 @@ class FileHost(OneFile):
     # --- the links it's for -----------------------------------------------------------------------
 
     def score(self, url: str) -> int:
-        """A link of a host there's a recipe for: over a file's by its name (curl's, 100), which
+        """A link of a host there's a plugin for: over a file's by its name (curl's, 100), which
         many of theirs look like."""
         KNOWN.look()  # (one just put there)
         return 120 if KNOWN.of(url) else 0
@@ -129,12 +129,12 @@ class FileHost(OneFile):
         return os.path.basename(path).removesuffix(f".{_tag(url)}.part")
 
     def plugins(self, config_dir: Path) -> list[str]:
-        """The recipes, those that aren't any too (``plugin_problems``)."""
+        """The plugins, those that are invalid too (``plugin_problems``)."""
         KNOWN.look(config_dir)
         return KNOWN.plugins
 
     def plugin_problems(self, config_dir: Path) -> dict[str, str]:
-        """Return each invalid recipe with the reason it is rejected (e.g. 'missing "name"')."""
+        """Return each invalid plugin with the reason it is rejected (e.g. 'missing "name"')."""
         KNOWN.look(config_dir)
         return dict(KNOWN.wrong)
 
@@ -224,25 +224,25 @@ class FileHost(OneFile):
             return self._begins(said, state, ctx)
         if checked := said.get("checked") or said.get("mismatch"):
             what = f"checked the last {checked:,} bytes already downloaded"
-            return f"[file host] {what}: {_found(said)}"
+            return f"[file-host] {what}: {_found(said)}"
         if "anew" in said:  # (its next runs too, if this one doesn't get it)
             state.update(ranges=False)
-            return "[file host] the host sent a different part than requested: restarting"
+            return "[file-host] the host sent a different part than requested: restarting"
         if "done" in said:
             path = os.path.normpath(said["done"])
             if os.path.dirname(path) != os.path.normpath(ctx.download_dir / host_folder(ctx.url)):
-                return f"[file host] not the download's file: {path}"  # (not in its folder)
+                return f"[file-host] not the download's file: {path}"  # (not in its folder)
             state.update(partial=None, output=os.path.basename(path))
             state.add_file(path)
             state.set_title(os.path.basename(path))
             self._how_far(state, state.notes.get("size") or 0, None)
-            return f"[file host] saved {path}"
+            return f"[file-host] saved {path}"
         if why := said.get("dead"):
             state.notes["dead"] = True
             state.add_error(why)
-            return f"[file host] the link does not lead to the file: {why}"
+            return f"[file-host] the link does not lead to the file: {why}"
         state.add_error(why := str(said.get("failed") or "failed"))
-        return f"[file host] {why}"
+        return f"[file-host] {why}"
 
     def _begins(self, said: dict[str, Any], state: JobState, ctx: RunContext) -> str:
         """The file comes: its link works."""
@@ -257,7 +257,7 @@ class FileHost(OneFile):
         after = f", after the {had:,} already downloaded" if had else ""
         whole = f"{size:,} bytes" if size is not None else "to the end"
         note = "" if ranges else " (the host cannot resume)"
-        return f"[file host] receiving the file: {whole}{after}{note}"
+        return f"[file-host] receiving the file: {whole}{after}{note}"
 
     @staticmethod
     def _how_far(state: JobState, got: int, speed: int | None) -> None:
@@ -296,7 +296,7 @@ class FileHost(OneFile):
 
 
 def _no_resume(url: str) -> bool:
-    """Whether the host's recipe says that it never sends part of a file. Its server can say that it
+    """Whether the host's plugin says that it never sends part of a file. Its server can say that it
     does (Accept-Ranges), and then refuse it."""
     host = KNOWN.of(url)
     return host is not None and host.no_resume

@@ -1,4 +1,4 @@
-"""Take over, on the page: a file host's browser that its recipe got stuck in (a stand-in's here,
+"""Take over, on the page: a file host's browser that its plugin got stuck in (a stand-in's here,
 tests/support/browser.py), opened from its card's hand in Inspect's window, the user's hand going to
 it: a desktop's mouse, wheel and keys; a phone's taps, fingers and keyboard."""
 
@@ -22,7 +22,7 @@ PICTURE = base64.b64encode(picture("white", (8, 8))).decode()
 
 
 class Stuck:
-    """A stand-in browser that its recipe got stuck in (or that has none): it says so, and where its
+    """A stand-in browser that its plugin got stuck in (or that has none): it says so, and where its
     page's text fields are; its screen (red) is sent to each page that watches it; and what the user
     does to it is kept (``did``), till dl-ui ends it, or it leads to its file (``leads``)."""
 
@@ -36,7 +36,7 @@ class Stuck:
     def script(self, visit: Visit) -> None:
         page = {"address": visit.order["link"], "title": "a.rar", "status": 200}
         why = "free: another element covers it"
-        if visit.order["recipe"]:
+        if visit.order["plugin"]:
             visit.say("stuck", why=why, page=page, picture=PICTURE, html="<p>")
         if self.fields:
             visit.say("fields", boxes=self.fields)

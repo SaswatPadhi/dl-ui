@@ -151,9 +151,9 @@ def test_dl_uis_curl_asks_as_firefox_does(half, tmp_path, monkeypatch):
     host to see. And as dl-ui asks for any link (``look``), which a newer Firefox may ask for
     otherwise."""
     assert look.LIBRARY, "sh scripts/firefox/build.sh .venv/bin/python .venv"
-    recipe = {"pages": r"^https://media\.test/", "steps": []}
+    plugin = {"pages": r"^https://media\.test/", "steps": []}
     with Two() as host:
-        with half.run("https://media.test/a.rar", recipe, host.port) as run:
+        with half.run("https://media.test/a.rar", plugin, host.port) as run:
             link = run.next("ended")["link"]
         firefox = host.asked.get(timeout=5)
         with Socks5Proxy(hosts=("media.test",), ports={443: host.port}) as proxy:

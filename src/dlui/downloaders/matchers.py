@@ -115,7 +115,7 @@ def same_key(url: str) -> str:
     link without what doesn't change where it points: its scheme, the host's case and
     ``www.``, a default port, the fragment, and parameters that only track where it was
     shared from. MEGA's links say what they're of after "#": the file or folder they name; file
-    hosts', where their recipes say (some with the file's name after it, or not)."""
+    hosts', where their plugins say (some with the file's name after it, or not)."""
     if mega := link_id(url):
         return f"mega {mega}"
     if file := KNOWN.file(url):

@@ -48,7 +48,7 @@ def ends(page: Page) -> None:
 
 
 def test_a_profiles_browser_is_the_users_from_a_blank_page(http, settings):  # noqa: F811
-    """No link, no recipe: its screen goes to the page that watches it, with where its text
+    """No link, no plugin: its screen goes to the page that watches it, with where its text
     fields are, and the user's hand goes to it, in its order. Asked for again, it's the same one.
     Closed, nothing of it's left, and its screen ends."""
     did: queue.Queue[dict] = queue.Queue()
@@ -68,7 +68,7 @@ def test_a_profiles_browser_is_the_users_from_a_blank_page(http, settings):  # n
                 pass
             assert said == ("T", [(263, 48, 1466, 32)])
             order = container.seen[0].order
-            assert order["browse"] is True and not {"link", "recipe", "hold"} & {*order}
+            assert order["browse"] is True and not {"link", "plugin", "hold"} & {*order}
             assert set(order["exit"]) == {"address", "timezone", "trip"}
             answer = http.post(SCREEN.format("direct"), json={"did": hand})
             assert answer.status_code == 204, answer.text

@@ -1,7 +1,7 @@
 """File hosts' downloads (queue/solving.py): whose turn it is, the captcha the user solves in
 dl-ui's browser, what becomes of a download by how that ended, and its file. The browser's
 container is a stand-in (tests/support/browser.py), and the host the tests' file server, by a
-recipe of the user's."""
+plugin of the user's."""
 
 from __future__ import annotations
 
@@ -38,29 +38,29 @@ from tests.conftest import wait_job
 from tests.support.browser import HEADERS, StandIn, Visit
 from tests.support.servers import Socks5Proxy, make_payload, video
 
-RECIPE = {
+PLUGIN = {
     "name": "Stand",
     "links": r"^https?://[^/]+/stand/(?<id>\w+)(?:/(?<name>[^/?#]+?)(?:\.html)?(?=[?#]|$))?",
     "pages": r"^https?://[^/]+/stand/",
     "steps": [{"name": "free", "press": "a.free"}],
 }
-OTHER = {**RECIPE, "name": "Other", "links": r"/other/(?<id>\w+)"}
+OTHER = {**PLUGIN, "name": "Other", "links": r"/other/(?<id>\w+)"}
 
 
-def recipe(settings, **more: Any) -> None:
+def plugin(settings, **more: Any) -> None:
     folder = settings.config_dir / PLUGINS
     folder.mkdir(parents=True, exist_ok=True)
-    (folder / "stand.json").write_text(json.dumps({**RECIPE, **more}))
+    (folder / "stand.json").write_text(json.dumps({**PLUGIN, **more}))
 
 
 @pytest.fixture
 def settings(settings, file_server, monkeypatch):
-    """A dl-ui with a folder to share with its browser, and the stand-in host's recipe."""
+    """A dl-ui with a folder to share with its browser, and the stand-in host's plugin."""
     # (the browser's image is for Intel and AMD alone: its stand-in, for this machine)
     monkeypatch.setattr(the_browser, "_MACHINES", (platform.machine(),))
     settings.browser_dir.mkdir()
     settings.proxy_test_url = file_server.url("/ip")
-    recipe(settings)
+    plugin(settings)
     yield settings
     KNOWN.look(settings.config_dir / "none")
 
@@ -187,7 +187,7 @@ def test_a_captcha_is_solved_and_its_file_comes(client, settings, file_server, a
     # What its browser was told; and the file's host was asked for it once, as that browser would
     order = browser.seen[0].order
     assert order["link"] == job["url"] and order["relay"] == f"{order['run']}.sock"
-    assert order["recipe"] == {key: RECIPE[key] for key in ("pages", "steps")}
+    assert order["plugin"] == {key: PLUGIN[key] for key in ("pages", "steps")}
     assert order["exit"].items() >= {"address": "203.0.113.7", "timezone": "Europe/Berlin"}.items()
     asked = [h for _, path, h in file_server.requests if path.startswith("/files/a.rar")]
     assert [dict(HEADERS) | {"Host": f"127.0.0.1:{file_server.port}"}] == asked
@@ -478,7 +478,7 @@ def test_a_plugin_that_goes_and_comes_back(client, settings, monkeypatch, add, t
 def test_a_hosts_wait(client, settings, file_server, add):
     """Till it's over, the next one waits; "Retry now" goes by the host's word, not dl-ui's; it's
     kept for the next dl-ui; and another profile's address has none."""
-    recipe(settings, between=3600)
+    plugin(settings, between=3600)
     KNOWN.look(settings.config_dir)
     scripts = [
         solved(lambda visit: file_server.url("/files/a.rar")),
@@ -517,7 +517,7 @@ def test_a_limit_that_gives_no_time(client, settings, add, given, seconds):
 @pytest.fixture
 def alone(settings) -> None:
     """The stand-in host is one."""
-    recipe(settings, alone=True)
+    plugin(settings, alone=True)
     KNOWN.look(settings.config_dir)
 
 
@@ -704,7 +704,7 @@ def test_what_the_host_wont_give_fails_for_good(client, settings, add, how):
 
 
 def test_a_page_it_doesnt_know_is_kept(client, settings, add):
-    """The browser's failed at it: its page can be had, to mend the recipe by; a retry asks for the
+    """The browser's failed at it: its page can be had, to mend the plugin by; a retry asks for the
     captcha again."""
     page = {"address": "https://stand.test/new", "title": "New look", "status": 200}
     ended = {"why": "free: nothing to press", "page": page, "html": "<p>New look"}
@@ -730,7 +730,7 @@ def test_a_page_it_doesnt_know_is_kept(client, settings, add):
             ["first"],
             "stand",
         )
-        assert said["recipe"]["steps"] == RECIPE["steps"] and said["link"] == job["url"]
+        assert said["plugin"]["steps"] == PLUGIN["steps"] and said["link"] == job["url"]
         client.post(f"/api/jobs/{job['id']}/retry")
         state(client, job, "ready")
     assert client.get(f"/api/jobs/{add('b')['id']}/page").status_code == 404
@@ -786,7 +786,7 @@ def test_the_browser_comes_and_goes(client, settings, add):
         until(client, job, lambda now: now["solve"].get("picture"))
     off = state(client, job, "off")  # (it went away as it was solved: no failed try)
     assert (off["status"], off["attempts"]) == ("queued", 0)
-    with StandIn(settings.browser_dir, ends("late"), protocol=2):
+    with StandIn(settings.browser_dir, ends("late"), protocol=3):
         until(client, job, lambda now: now["solve"]["why"] == "dl-ui out of date")
     with StandIn(settings.browser_dir, ends("late"), problem="it has no memory"):
         until(client, job, lambda now: now["solve"]["why"] == "It has no memory")
@@ -912,7 +912,7 @@ def test_dl_ui_started_again_carries_on_with_its_link(settings, registry, file_s
         tap(client, job)
         until(client, job, lambda now: now["stats"].get("bytes_done") == 5_000_000)
     file_server.held.set()
-    KNOWN.look(settings.config_dir / "none")  # (as in a new process: no recipe is loaded yet)
+    KNOWN.look(settings.config_dir / "none")  # (as in a new process: no plugin is loaded yet)
     same_key.cache_clear()
     with (
         TestClient(create_app(settings, registry)) as client,
@@ -1092,10 +1092,10 @@ def test_a_download_goes_on_without_the_end_of_its_file(client, settings, file_s
 
 
 def test_a_host_that_never_resumes(client, settings, file_server):
-    """Its recipe says so, as its server says that it can. A download is not paused for its file's
+    """Its plugin says so, as its server says that it can. A download is not paused for its file's
     end, and always asks for the whole file: paused, by the same link; once that's dead, or for a
     download added again after a cancel, by a new one, its captcha solved."""
-    recipe(settings, no_resume=True)
+    plugin(settings, no_resume=True)
     whole, most, visits = video(20, index_last=True), 2 << 20, itertools.count()
     at = int.from_bytes(whole[:4])  # (after its first box: 2 MB of nothing, to stop in)
     whole = whole[:at] + most.to_bytes(4) + b"free" + bytes(most - 8) + whole[at:]
@@ -1336,7 +1336,7 @@ def test_a_link_isnt_used_through_another_profile(client, settings, two):
     """It's its host's word to one address: after a move to another, it takes a new one. (And a
     host's wait there is no wait here.)"""
     (id_a, _), (id_b, _) = two
-    recipe(settings, between=3600)
+    plugin(settings, between=3600)
     KNOWN.look(settings.config_dir)
     file = "http://stand.test/files/a.rar?size=3000000&rate=300000"
     with StandIn(settings.browser_dir, solved(lambda visit: file)):

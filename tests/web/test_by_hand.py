@@ -1,5 +1,5 @@
-"""Downloads from hosts without a recipe, on the page: taken over from their cards, what else can be
-done in that window, and the recipe learned from one, looked through (review.js). The browser is a
+"""Downloads from hosts without a plugin, on the page: taken over from their cards, what else can be
+done in that window, and the plugin learned from one, looked through (review.js). The browser is a
 stand-in (tests/support/browser.py)."""
 
 from __future__ import annotations
@@ -37,7 +37,7 @@ def folder(solving: Any) -> Path:  # noqa: F811
 
 
 @pytest.mark.parametrize("viewport", [DESKTOP, PHONE], ids=["desktop", "phone"])
-def test_a_host_without_a_recipe_is_taken_over(solving, viewport):  # noqa: F811
+def test_a_host_without_a_plugin_is_taken_over(solving, viewport):  # noqa: F811
     """Its card says so, and its hand opens the browser: nothing did before, and its window waits
     till there's something to see. The window's menu opens a pop-up that was closed, and says what
     the page means: what's tapped then is the sentence that says so, not the page."""
@@ -62,7 +62,7 @@ def test_a_host_without_a_recipe_is_taken_over(solving, viewport):  # noqa: F811
             page.mouse.click(x, y)
 
     job = add(solving, page, "/page/9k2m7x4t1q")
-    until(page, SAYS, [job, "No recipe"])
+    until(page, SAYS, [job, "No plugin"])
     opens.set()
     page.click(TAKE.format(job))
     assert page.evaluate(OPEN)
@@ -88,12 +88,12 @@ def test_a_host_without_a_recipe_is_taken_over(solving, viewport):  # noqa: F811
 
 
 def reviewed(solving: Any, link: str, viewport: dict = DESKTOP) -> tuple[Any, str]:  # noqa: F811
-    """A download done by hand (its recipe, if its host has one, got stuck), what was learned of it
+    """A download done by hand (its plugin, if its host has one, got stuck), what was learned of it
     open to be looked through."""
 
     def script(visit: Visit) -> None:
-        if visit.order["recipe"]:
-            why = "no recipe step matched this page"
+        if visit.order["plugin"]:
+            why = "no plugin step matched this page"
             visit.say("stuck", why=why, page=None, picture=None, html=None)
         gets(solving.files)(visit)
 
@@ -106,7 +106,7 @@ def reviewed(solving: Any, link: str, viewport: dict = DESKTOP) -> tuple[Any, st
     return page, job
 
 
-def test_a_learned_recipe_is_looked_through_then_merged(solving):  # noqa: F811
+def test_a_learned_plugin_is_looked_through_then_merged(solving):  # noqa: F811
     """Each part says where it's from. Merged, it's the host's plugin, and nothing's to be looked
     through any more."""
     page, job = reviewed(solving, "/page/9k2m7x4t1q", PHONE)
@@ -126,7 +126,7 @@ def test_a_learned_recipe_is_looked_through_then_merged(solving):  # noqa: F811
 @pytest.mark.parametrize(
     ("link", "plugin"), [("/page/9k2m7x4t1q", "127.json"), ("/one/a/a.rar", "one.json")]
 )
-def test_a_learned_recipe_is_edited_before_its_saved(solving, link, plugin):  # noqa: F811
+def test_a_learned_plugin_is_edited_before_its_saved(solving, link, plugin):  # noqa: F811
     """In the plugin editor, where it's saved: a new one, or one with what was added to it."""
     page, job = reviewed(solving, link)
     page.click("#review-edit")
@@ -143,7 +143,7 @@ REVIEWS = "(id) => Boolean(document.querySelector(`.job[data-id='${id}'] [data-a
 
 
 def test_what_a_plugin_gets_is_marked_and_the_rest_is_folded(solving):  # noqa: F811
-    """A recipe that got stuck: what's far from the lines it would get is a tap away. Ignored, it
+    """A plugin that got stuck: what's far from the lines it would get is a tap away. Ignored, it
     stays as it was."""
     path = folder(solving) / "one.json"
     given = json.loads(path.read_text())

@@ -8,11 +8,11 @@
     <!-- (elsewhere than the field of the page before) -->
     <input id="name" style="display: block; margin-top: 120px; width: 300px; height: 30px" />
   </div>
-  <!-- (a press of the recipe's would scroll to it first) -->
+  <!-- (a press of the plugin's would scroll to it first) -->
   <div style="height: 3000px"></div>
   <button id="free" style="width: 200px; height: 40px">Free download</button>
   <script>
-    // Where a run that's taken over goes on to: a button its recipe would press, out of view, and
+    // Where a run that's taken over goes on to: a button its plugin would press, out of view, and
     // the host's word that there's no file now (test_image.py). What's done to it, and that it's
     // scrolled, are sent to /found.
     const tell = (what) => fetch("/found", { method: "POST", body: JSON.stringify(what) });

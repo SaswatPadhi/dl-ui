@@ -1,9 +1,9 @@
 """Plugin editor API: list, read, write and delete a tool's plugin files.
 
 Plugins live in the tool's folder under /config (``Downloader.plugin_folder``). The editor lists
-them as the tool itself discovers them (``Downloader.plugin_entries``, or the file host's recipe
+them as the tool itself discovers them (``Downloader.plugin_entries``, or file hosts'
 loader), so the list always matches the plugins that Settings counts. Writes are validated first
-(Python must compile, a recipe must be a JSON object) and replace the file atomically.
+(Python must compile, a file host's must be a JSON object) and replace the file atomically.
 
 Symbolic links, packaged yt-dlp plugins (.zip, .egg, .whl), unreadable files, files that are not
 UTF-8 text and files over 1 MB are listed but read-only. A UTF-8 byte order mark is stripped when a
@@ -33,14 +33,14 @@ from dlui.services import Services
 
 router = APIRouter(route_class=Route)
 
-LANGUAGES = {"modules": "python", "packages": "python", "recipes": "json"}
+LANGUAGES = {"modules": "python", "packages": "python", "hosts": "json"}
 _ID = r"[A-Za-z_][A-Za-z0-9_]*"
 # Allowed paths for a new plugin file, relative to the tool's plugin folder. Existing files keep
 # whatever name the tool found them under (see _files).
 NAMED = {
     "modules": re.compile(rf"{_ID}\.py"),
     "packages": re.compile(rf"{_ID}/yt_dlp_plugins/(?:{_ID}/)*{_ID}\.py"),
-    "recipes": re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*\.json"),
+    "hosts": re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*\.json"),
 }
 LINK_NOTE = "Read-only: symbolic link"
 LIMIT = f"{BIGGEST >> 20} MB"
@@ -84,10 +84,10 @@ def _files(svc: Services, tool: Downloader) -> dict[str, tuple[str, str | None]]
 
     Files are found the way the tool finds plugins, so the list matches Settings: modules for
     gallery-dl and cyberdrop-dl, the modules inside each yt-dlp package folder (a packaged one is
-    listed as a single file), and the file host's recipes."""
+    listed as a single file), and the file host's plugins."""
     config, found = svc.settings.config_dir, {}
     folder = _folder(svc, tool)
-    if tool.plugin_kind == "recipes":
+    if tool.plugin_kind == "hosts":
         KNOWN.look(config)
         return {f"{plugin}.json": (plugin, None) for plugin in KNOWN.plugins}
     entries = sorted(tool.plugin_entries(config).items(), key=lambda it: it[0].casefold())
@@ -206,7 +206,7 @@ def _listed(svc: Services, tool: Downloader) -> dict[str, Any]:
 
     A file is read-only (``locked``) if it is a symlink, a packaged plugin, not UTF-8 text, over
     the size limit or unreadable. ``why`` says why the tool does not load a plugin: its upstream
-    bugs are fixed in the installed version (``Upstream.notes``), the recipe is invalid, the
+    bugs are fixed in the installed version (``Upstream.notes``), the plugin is invalid, the
     Python doesn't compile, or the file can't be read."""
     folder, kind = _folder(svc, tool), str(tool.plugin_kind)
     notes = svc.upstream.notes(svc.upstream.plugins()).get(tool.id, {})
@@ -222,7 +222,7 @@ def _listed(svc: Services, tool: Downloader) -> dict[str, Any]:
                 unread = exc.detail if exc.status_code == 403 else None
         if fixed := notes.get(plugin, {}).get("fixed_in"):
             why = f"Not loaded: fixed upstream in {tool.name} {fixed}"
-        elif kind == "recipes" and plugin in KNOWN.wrong:
+        elif kind == "hosts" and plugin in KNOWN.wrong:
             why = f"Not loaded: {KNOWN.wrong[plugin]}"
         elif unread:  # The tool can't read it either.
             why = f"Not loaded: {unread}"

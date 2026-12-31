@@ -31,7 +31,7 @@ tiles.onsubmit = (e) => {
   document.body.insertAdjacentHTML("beforeend", "<a class=get href='/files/part1'>Download</a>");
 };
 </script>"""
-RECIPE = {
+PLUGIN = {
     "name": "Media",
     "links": r"^http://media\.test/stand/(?<id>\w+)(?:/(?<name>[^/?#]+?)\.html)?$",
     "between": 3600,
@@ -79,11 +79,11 @@ def host() -> Iterator[tuple[int, list]]:
 
 @pytest.fixture
 def settings(settings):
-    """A dl-ui with the folder that it shares with its browser, and the host's recipe."""
+    """A dl-ui with the folder that it shares with its browser, and the host's plugin."""
     settings.browser_dir.mkdir()
     settings.proxy_test_url = "http://media.test/ip"
     (folder := settings.config_dir / PLUGINS).mkdir(parents=True)
-    (folder / "media.json").write_text(json.dumps(RECIPE))
+    (folder / "media.json").write_text(json.dumps(PLUGIN))
     yield settings
     KNOWN.look(settings.config_dir / "none")
 

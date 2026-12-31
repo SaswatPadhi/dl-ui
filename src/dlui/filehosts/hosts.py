@@ -1,6 +1,6 @@
-"""File hosts, each by its recipe: which links are its, how long it wants between two free
+"""File hosts, each by its plugin: which links are its, how long it wants between two free
 downloads, and how to go about its pages, which is the browser's to do (docs/BROWSER.md,
-*Recipes*). dl-ui comes with none: they're the user's plugins, a file each
+*Plugins*). dl-ui comes with none: they're the user's plugins, a file each
 (``/config/file-host/plugins/<host>.json``), taken as they are whenever they're needed, so that one
 just mended is the one tried.
 """
@@ -25,7 +25,7 @@ PLUGINS = Path("file-host", "plugins")  # in /config
 # dl-ui's: the rest, the browser's
 OURS = ("name", "links", "between", "alone", "no_resume", "like", "notes")
 LONGEST = 7 * 86400  # seconds between two downloads
-BIGGEST = 1 << 20  # bytes of a recipe
+BIGGEST = 1 << 20  # bytes of a plugin
 # A link that ends as a file's name does (not as a page's), with ".html" after it or not
 _NAMED = re.compile(
     r"/(?P<name>[^/?#]+?\.(?!html?\b|php|aspx?\b)\w{2,5})(\.html?)?/?([?#]|$)", re.I
@@ -33,11 +33,11 @@ _NAMED = re.compile(
 
 
 class NotOne(ValueError):
-    """A recipe that isn't one: what's wrong with it."""
+    """A plugin that isn't one: what's wrong with it."""
 
 
 def python_pattern(pattern: str) -> str:
-    """A recipe's pattern, for Python: its named groups are written as JavaScript writes them."""
+    """A plugin's pattern, for Python: its named groups are written as JavaScript writes them."""
     return re.sub(r"\(\?<(?=[A-Za-z_])", "(?P<", pattern)
 
 
@@ -49,14 +49,14 @@ class Host:
     between: float  # seconds from one free download's start to the next's, through an address
     alone: bool  # it mostly asks for nothing that's seen: its downloads start by themselves
     no_resume: bool  # it never sends part of a file, so a stopped download starts over
-    recipe: dict[str, Any] | None  # the browser's (None: there's none, the user does it by hand)
+    plugin: dict[str, Any] | None  # the browser's (None: there's none, the user does it by hand)
 
     @classmethod
     def unknown(cls, url: str) -> Host:
-        """The host of a link that no recipe is for, by its domain. What ends as a file's name does
+        """The host of a link that no plugin is for, by its domain. What ends as a file's name does
         is taken for its file's."""
         site = domain_of(urlsplit(url).hostname or "")
-        return cls(site, site, _NAMED, 0, alone=False, no_resume=False, recipe=None)
+        return cls(site, site, _NAMED, 0, alone=False, no_resume=False, plugin=None)
 
     @classmethod
     def made(cls, id_: str, given: dict[str, Any]) -> Host:
@@ -81,8 +81,8 @@ class Host:
             raise NotOne('"alone" must be true or false')
         if not isinstance(no_resume, bool):
             raise NotOne('"no_resume" must be true or false')
-        recipe = {key: value for key, value in given.items() if key not in OURS}
-        return cls(id_, name.strip(), links, float(between), alone, no_resume, recipe)
+        plugin = {key: value for key, value in given.items() if key not in OURS}
+        return cls(id_, name.strip(), links, float(between), alone, no_resume, plugin)
 
     def of(self, url: str) -> dict[str, str | None] | None:
         """What a link of this host's says (its pattern's groups); None for another's."""
@@ -96,7 +96,7 @@ class Host:
 
 
 def _files(folder: Path) -> dict[str, tuple[Path, int, int]]:
-    """The files of recipes in a folder, by their names: each with its size and when it changed."""
+    """The files of plugins in a folder, by their names: each with its size and when it changed."""
     found = {}
     try:
         for path in sorted(folder.iterdir()):
@@ -109,7 +109,7 @@ def _files(folder: Path) -> dict[str, tuple[Path, int, int]]:
 
 
 def _read(files: dict[str, tuple[Path, int, int]]) -> tuple[dict[str, Host], dict[str, str]]:
-    """The hosts of those files, and those that aren't recipes: why. One that's ``like`` another
+    """The hosts of those files, and those that aren't plugins: why. One that's ``like`` another
     has all of that one's but what it says itself (a site of the same system's)."""
     given: dict[str, dict[str, Any]] = {}
     made, wrong = {}, {}
@@ -127,7 +127,7 @@ def _read(files: dict[str, tuple[Path, int, int]]) -> tuple[dict[str, Host], dic
         like = own.get("like")
         try:
             if like is not None and not (isinstance(like, str) and like in given):
-                raise NotOne(f'"like": no recipe named {json.dumps(like, ensure_ascii=False)}')
+                raise NotOne(f'"like": no plugin named {json.dumps(like, ensure_ascii=False)}')
             made[id_] = Host.made(id_, {**given.get(like, {}), **own} if like else own)
         except NotOne as exc:
             wrong[id_] = str(exc)
@@ -135,11 +135,11 @@ def _read(files: dict[str, tuple[Path, int, int]]) -> tuple[dict[str, Host], dic
 
 
 class Hosts:
-    """Those there's a recipe for."""
+    """Those there's a plugin for."""
 
     def __init__(self) -> None:
         self.plugins: list[str] = []  # their files' names
-        self.wrong: dict[str, str] = {}  # those of them that aren't recipes: why
+        self.wrong: dict[str, str] = {}  # those of them that aren't plugins: why
         self._all: dict[str, Host] = {}
         self._folder: Path | None = None
         self._files: dict[str, tuple[Path, int, int]] = {}  # as they were read
@@ -149,7 +149,7 @@ class Hosts:
         return iter(self._all.values())
 
     def look(self, config_dir: Path | None = None) -> None:
-        """Take the recipes as they are now, in ``config_dir``; without it, where they were, if
+        """Take the plugins as they are now, in ``config_dir``; without it, where they were, if
         they weren't looked at this very second (as it's asked for each link)."""
         if config_dir is not None:
             self._folder = config_dir / PLUGINS
@@ -161,15 +161,15 @@ class Hosts:
         made, wrong = _read(files)
         for id_, why in wrong.items():
             if wrong != self.wrong:
-                log.warning("Invalid recipe %s: %s", files[id_][0], why)
+                log.warning("Invalid plugin %s: %s", files[id_][0], why)
         self._all, self.wrong, self.plugins, self._files = made, wrong, sorted(files), files
 
     def of(self, url: str) -> Host | None:
-        """The host a link is of; None if there's no recipe for it."""
+        """The host a link is of; None if there's no plugin for it."""
         return next((host for host in self if host.of(url) is not None), None)
 
     def file(self, url: str) -> str | None:
-        """What a link is of, however it's written ("host 1f0…"), where its host's recipe says
+        """What a link is of, however it's written ("host 1f0…"), where its host's plugin says
         which part of it that is."""
         host = self.of(url)
         id_ = host and (host.of(url) or {}).get("id")

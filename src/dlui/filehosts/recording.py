@@ -1,6 +1,6 @@
 """What happened in a run that the user went through by hand, as the browser's container tells it
 (docs/BROWSER.md, ``seen``): each request with its answer, and what each page had to be pressed and
-what was done on it. A recipe is learned from it (``filehosts.learning``), and it's kept as a HAR.
+what was done on it. A plugin is learned from it (``filehosts.learning``), and it's kept as a HAR.
 
 It's a web page's word, more or less: what isn't as it should be is left out, and what's kept is
 limited (``WORDS``, ``BODIES``).
@@ -49,7 +49,7 @@ class _Event(_Said):
 
 
 class Finder(_Said):
-    """How a recipe's step finds what it presses."""
+    """How a plugin's step finds what it presses."""
 
     press: Text
     says: Text | None = None
@@ -104,7 +104,7 @@ class Pressed(_Event):
     button: bool  # it's a link or a button; else some other part of the page
     picture: bool  # it's a picture
     by: list[Finder]  # those that find it, and no other, the most telling first
-    known: Text | None = None  # the step of the recipe that would
+    known: Text | None = None  # the step of the plugin that would
     up: list[Around]  # it, and what it's in
 
 
@@ -237,7 +237,7 @@ class Request:
 
 class Recording:
     """A run of a link's, from when it was the user's. ``html``: the source of the page it was at,
-    if its recipe got it there."""
+    if its plugin got it there."""
 
     def __init__(self, link: str, page: dict[str, Any] | None = None, html: str = "") -> None:
         self.link, self.page, self.html = link, page or {}, html

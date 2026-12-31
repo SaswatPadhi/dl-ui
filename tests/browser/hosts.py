@@ -194,7 +194,7 @@ class _Handler(BaseHTTPRequestHandler):
             return self.page("part1.rar", body, **cookie)
         if path == "/surprise":
             return self.page("A file", "<a class=btn-free href='/get?id=7'>Slow download</a>")
-        if path == "/get":  # (an address that no recipe knows)
+        if path == "/get":  # (an address that no plugin knows)
             return self.answer(FILE, Content_Type="application/x-rar")
         said = {
             "/gone": "<h1>File not found</h1>",

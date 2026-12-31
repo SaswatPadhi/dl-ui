@@ -1,4 +1,4 @@
-"""A file host's browser that its recipe gets stuck in (queue/solving.py): it waits for the user to
+"""A file host's browser that its plugin gets stuck in (queue/solving.py): it waits for the user to
 take it over, as long as its download's option has it (Wait if stuck), their hand going to it, and
 closes once it has waited, as it would have failed. The browser's container is a stand-in
 (tests/support/browser.py)."""
@@ -23,7 +23,7 @@ WHY = "free: another element covers it"
 
 
 def stuck(visit: Visit) -> None:
-    """Its recipe's stuck: how it is, as it would be of its failure."""
+    """Its plugin's stuck: how it is, as it would be of its failure."""
     page = {"address": visit.order["link"], "title": "a.rar", "status": 200}
     visit.say("stuck", why=WHY, page=page, picture=PICTURE, html="<p>A wall</p>")
 
@@ -96,7 +96,7 @@ def test_a_stuck_browser_closes_once_it_has_waited_as_it_would_have_failed(
     monkeypatch,
 ):
     """Each thing the user does in it starts its wait over; then it closes, its page kept, for its
-    recipe to be mended by."""
+    plugin to be mended by."""
     monkeypatch.setattr(FileHost, "waits", staticmethod(lambda options: 2))
     with StandIn(settings.browser_dir, held):
         job = add(http, file_server)

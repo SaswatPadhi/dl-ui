@@ -1,4 +1,4 @@
-"""A recipe learned from the recording of a download that the user did by hand
+"""A plugin learned from the recording of a download that the user did by hand
 (``filehosts.recording``).
 
 It goes backwards. The file's request came from a page; there, something was pressed, a countdown
@@ -40,22 +40,22 @@ AN_AD = 900  # a pop-up opened
 ENDS = 4_000  # between a countdown's end, as reckoned, and what it was for (sooner or later)
 FROM_THE_START = 1_500  # after a page came, in which what's there is there by itself
 
-# What a page can mean: a recipe's steps that end a run, for the user to choose from
+# What a page can mean: a plugin's steps that end a run, for the user to choose from
 MEANINGS = {"limit": "Download limit", "gone": "File removed", "refused": "Premium only"}
 
 
 @dataclass
 class Step:
-    """A step for a recipe, and where it's from."""
+    """A step for a plugin, and where it's from."""
 
-    does: dict[str, Any]  # as the recipe has it
+    does: dict[str, Any]  # as the plugin has it
     about: str  # "pressed", "closed", "counted" or "said"
     why: str  # in words, for the user
 
 
 @dataclass
 class Learned:
-    """What a recording says of its host, for a recipe."""
+    """What a recording says of its host, for a plugin."""
 
     site: str  # the host's domain
     links: str  # the pattern of its links
@@ -312,11 +312,11 @@ def _own(page: _Page, sent: _Did, before: int) -> _Own | None:
     return _Own(pressed, typed, sent) if pressed or typed else None
 
 
-# --- the recipe's parts ---------------------------------------------------------------------------
+# --- the plugin's parts ---------------------------------------------------------------------------
 
 
 def learn(recording: Recording, file: str) -> Learned:
-    """A recipe's parts, from a recording that led to a file at that address."""
+    """A plugin's parts, from a recording that led to a file at that address."""
     pages = _pages(recording)
     way = _way(recording, pages, file)
     done = [what for _, led in way for what in led]
@@ -341,7 +341,7 @@ def learn(recording: Recording, file: str) -> Learned:
 
 
 def _steps(done: list[_What]) -> list[Step]:
-    """The steps, in the order that a recipe needs: the first that applies is the one done. So what
+    """The steps, in the order that a plugin needs: the first that applies is the one done. So what
     covers the page is closed first, and a button that came later goes before those that it came
     of, which may be there still."""
     presses = [what for what in done if isinstance(what, _Did) and not what.put_away]

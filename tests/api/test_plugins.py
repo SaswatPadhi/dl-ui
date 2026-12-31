@@ -16,7 +16,7 @@ from pathlib import Path
 import pytest
 
 MODULE = '"""attic.example\'s albums."""\n\nVALUE = 1\n'
-RECIPE = {"name": "Crate", "links": "^https?://crate\\.example/"}
+PLUGIN = {"name": "Crate", "links": "^https?://crate\\.example/"}
 LINE = re.compile(r"\(line (\d+)\)$")  # The line number the editor marks (NAMED_LINE, plugins.js)
 
 
@@ -66,7 +66,7 @@ def test_what_each_tool_takes(client):
         "dummy": None,
         "curl": None,
         "cyberdl": "modules",
-        "filehost": "recipes",
+        "filehost": "hosts",
         "gallerydl": "modules",
         "megatools": None,
         "opendir": None,
@@ -78,7 +78,7 @@ def test_what_each_tool_takes(client):
 
 def test_what_isnt_one_isnt_written(client, settings):
     """Invalid plugins are rejected with 422, leaving the file as it was: Python that doesn't
-    compile, invalid JSON, a recipe that isn't an object, a file over 1 MB. An error with a line
+    compile, invalid JSON, a plugin that isn't an object, a file over 1 MB. An error with a line
     number names it the way the editor reads it."""
     plugins = settings.config_dir / "cyberdrop-dl" / "plugins"
     client.put("/api/tools/cyberdl/plugins/shares.py", json={"text": MODULE})
@@ -88,22 +88,22 @@ def test_what_isnt_one_isnt_written(client, settings):
         assert answer.status_code == 422, text
         assert line is None or line_of(answer.json()["detail"]) == line, answer.text
     assert (plugins / "shares.py").read_text() == MODULE
-    recipes = settings.config_dir / "file-host" / "plugins"
+    plugins = settings.config_dir / "file-host" / "plugins"
     for text, line in (
         ('{\n  "name": "Crate",\n  "links": \n}', 4),
         ("[]", None),
-        (json.dumps({**RECIPE, "notes": "x" * (1 << 20)}), None),
+        (json.dumps({**PLUGIN, "notes": "x" * (1 << 20)}), None),
     ):
         answer = client.put("/api/tools/filehost/plugins/crate.example.json", json={"text": text})
         assert answer.status_code == 422, answer.text
         assert line is None or line_of(answer.json()["detail"]) == line, answer.text
-    assert not (recipes / "crate.example.json").exists()
+    assert not (plugins / "crate.example.json").exists()
 
 
 def test_only_its_own_files_by_their_names(client, settings):
     """Paths that aren't the tool's plugin files are refused, whatever exists there: another
     folder, a hidden file, another file type, an invalid module name. A new yt-dlp plugin must use
-    the package layout, and its folders are created; a recipe is named by its host."""
+    the package layout, and its folders are created; a plugin is named by its host."""
     secret = settings.config_dir / "secret.py"
     secret.parent.mkdir(parents=True, exist_ok=True)
     secret.write_text("KEY = 1\n")
@@ -178,7 +178,7 @@ def test_yt_dlps_packages(client, settings):
 def test_each_as_the_tool_finds_it(client, settings):
     """The editor lists every plugin the tool loads, matching Settings' count, whatever its name: a
     yt-dlp package folder or archive not named like a module (its modules editable, the archive
-    listed read-only), and a module or recipe with a hyphen, a space or a # in its name (requested
+    listed read-only), and a module or plugin with a hyphen, a space or a # in its name (requested
     URL-encoded)."""
     packages = settings.config_dir / "yt-dlp" / "plugins"
     within = packages / "vimeo-player" / "yt_dlp_plugins" / "extractor"
@@ -190,9 +190,9 @@ def test_each_as_the_tool_finds_it(client, settings):
     modules.mkdir(parents=True)
     (modules / "attic-example.py").write_text(MODULE)
     (modules / "crate #2.py").write_text(MODULE)
-    recipes = settings.config_dir / "file-host" / "plugins"
-    recipes.mkdir(parents=True)
-    (recipes / "crate example.json").write_text(json.dumps(RECIPE))
+    plugins = settings.config_dir / "file-host" / "plugins"
+    plugins.mkdir(parents=True)
+    (plugins / "crate example.json").write_text(json.dumps(PLUGIN))
     tools = {tool["id"]: tool for tool in client.get("/api/tools").json()}
     for tool in ("ytdlp", "gallerydl", "filehost"):
         files = listed(client, tool)["files"]
@@ -216,7 +216,7 @@ def test_each_as_the_tool_finds_it(client, settings):
 
 def test_why_one_isnt_loaded(client, settings, monkeypatch):
     """Each file says why the tool doesn't load it: Python that doesn't compile (written outside
-    the editor), an invalid recipe, or upstream bugs fixed in the installed version. The tools'
+    the editor), an invalid plugin, or upstream bugs fixed in the installed version. The tools'
     loaded_plugins has only the plugins that load (a yt-dlp package loads only if all its modules
     compile)."""
     modules = settings.config_dir / "gallery-dl" / "plugins"
@@ -235,7 +235,7 @@ def test_why_one_isnt_loaded(client, settings, monkeypatch):
     (package / "fine.py").write_text(MODULE)
     (package / "worse.py").write_text("def worse(:\n")
     assert why["loaded.py"] is None
-    client.put("/api/tools/filehost/plugins/crate.example.json", json={"text": json.dumps(RECIPE)})
+    client.put("/api/tools/filehost/plugins/crate.example.json", json={"text": json.dumps(PLUGIN)})
     client.put("/api/tools/filehost/plugins/nameless.json", json={"text": '{"links": "x"}'})
     why = {f["path"]: f["why"] for f in listed(client, "filehost")["files"]}
     assert why["crate.example.json"] is None and why["nameless.json"], why

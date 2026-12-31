@@ -10,9 +10,9 @@ from dlui.api import (
     files,
     items,
     jobs,
+    learned,
     plugins,
     proxies,
-    recipes,
     settings,
     system,
     trash,
@@ -20,7 +20,7 @@ from dlui.api import (
 
 router = APIRouter(prefix="/api")
 for part in (
-    *(system, captchas, recipes, jobs, items, dupes, files, trash, proxies, settings, plugins),
+    *(system, captchas, learned, jobs, items, dupes, files, trash, proxies, settings, plugins),
     auth,
 ):
     router.include_router(part.router)

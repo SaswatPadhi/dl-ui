@@ -37,13 +37,13 @@ const HOST = ["bi-hourglass-split", "text-host", "Host limit", "host"];
 const held = (job) => job.status === "queued" && (job.solve?.state === "line" || job.solve?.state === "wait" || job.quota);
 /** Its browser, at its host's page by itself: opening it, counting down, waiting for the site. */
 const PAGE = ["bi-hourglass-split", "text-host", "On the host's page", "host"];
-/** The user's to take over (Take over): its browser, which its recipe got stuck in, waits for them for a while; or
- * its host has no recipe, and a browser is opened for them (again) as they do. */
+/** The user's to take over (Take over): its browser, which its plugin got stuck in, waits for them for a while; or
+ * its host has no plugin, and a browser is opened for them (again) as they do. */
 export const takeOver = ({ solve }) => solve?.phase === "stuck" || Boolean(solve?.by_hand && ["take", "told", "going"].includes(solve.state));
 /** Whether a job's file host browser is open and can be watched: its header has Inspect then. */
 const watched = (job) => job.solve?.state === "going" && Boolean(job.solve.watch);
 const TAKE = ["bi-hand-index-thumb-fill", "text-host", "Stuck", "host"];
-const BY_HAND = ["bi-hand-index-thumb-fill", "text-host", "No recipe", "host"];
+const BY_HAND = ["bi-hand-index-thumb-fill", "text-host", "No plugin", "host"];
 const statusOf = (job) => (lightning(job) ? LIGHTNING : takeOver(job) ? (job.solve.by_hand ? BY_HAND : TAKE) : needsYou(job) ? CAPTCHA
   : held(job) ? HOST : job.solve?.state === "going" ? PAGE : STATUS[job.status] || STATUS.queued);
 /** Whether its host holds it, whatever by (its card's purple): counted as stuck, all of them together. */
@@ -196,7 +196,7 @@ function lacking(job) {
 }
 
 /** What a file host's download says of its host, at its bar's left and right: that its captcha needs the user;
- * that its recipe failed, or that there's none, and how long its browser waits for the user (a countdown, however
+ * that its plugin failed, or that there's none, and how long its browser waits for the user (a countdown, however
  * long; none while a window has it taken over, as it waits on then); that it waits for its host's other download
  * (one at a time through a profile), its place in line at the right; that its host's limit is reached, when it's
  * tried again at the right; how its browser gets on; or that there's none to use. ``aside``: what's at the right
@@ -204,7 +204,7 @@ function lacking(job) {
 function captchaSays(job, aside) {
   const { state: at, place, until, why, phase, picture, by_hand: byHand } = job.solve;
   if (takeOver(job)) {
-    const what = byHand ? "No recipe" : "Recipe failed", left = secondsLeft(job);
+    const what = byHand ? "No plugin" : "Plugin failed", left = secondsLeft(job);
     if (left == null) return [what, why || aside];
     return [what, `Closes${ends(job, Date.now() + left * 1000, " in ", " at ", Infinity) || " in 0:00"}`];
   }
@@ -356,8 +356,8 @@ function actions(job) {
   // (failed for those alone).
   const done = endedWell(job);
   if (job.status === "completed" && !unavailable(job) && !failedFiles(job)) return last;
-  // The page that dl-ui's browser gave up on, at a file host: what its recipe is mended by
-  const what = "Download the page where the recipe failed (to fix the recipe)";
+  // The page that dl-ui's browser gave up on, at a file host: what its plugin is mended by
+  const what = "Download the page where the plugin failed (to fix it)";
   const page = job.status === "failed" && job.stats?.page ? group(`<a class="btn btn-outline-secondary" href="api/jobs/${id}/page"
     download title="${what}" aria-label="${what}"><i class="bi bi-file-earmark-zip"></i></a>`) : "";
   const again = [failedFiles(job) && "the files that failed", unavailable(job) && "the unavailable files",
@@ -508,7 +508,7 @@ export function render(job) {
     title="Copy link" aria-label="Copy link"><i class="bi bi-copy small"></i></button>`;
   put(el.querySelector(".head"), `<span class="job-name">${copy}${opens}${added}</span>`);
   // Above it: its tool's chip, which opens its own options and its log; Inspect, while its file host's
-  // browser is open, which shows that browser live (inspect.js); or, once it isn't, Review recipe, if one was
+  // browser is open, which shows that browser live (inspect.js); or, once it isn't, Review plugin, if one was
   // learned in it (review.js), till that's merged or ignored; a triangle, if pausing would start
   // it over, as it can't resume; at the right, when it was added (today's: the time alone), and its eye:
   // open, it hides the job from the queue; shut (a hidden job, shown as the navbar's eye is open), it shows
@@ -520,9 +520,9 @@ export function render(job) {
     class="bi bi-gear" aria-hidden="true"></i>${toolText}</button>`;
   const inspect = watched(job) ? `<button type="button" class="badge rounded-pill job-inspect" data-action="inspect"
     data-id="${esc(job.id)}" title="Inspect browser" aria-label="Inspect browser" aria-haspopup="dialog"><i
-    class="bi bi-window" aria-hidden="true"></i>Inspect</button>` : job.recipe ? `<button type="button"
+    class="bi bi-window" aria-hidden="true"></i>Inspect</button>` : job.learned ? `<button type="button"
     class="badge rounded-pill job-inspect" data-action="review" data-id="${esc(job.id)}" aria-haspopup="dialog"><i
-    class="bi bi-file-earmark-diff" aria-hidden="true"></i>Review recipe</button>` : "";
+    class="bi bi-file-earmark-diff" aria-hidden="true"></i>Review plugin</button>` : "";
   const starts = "Cannot resume: pausing restarts the current file";
   const restarts = job.resumable === false && !over(job)
     ? `<i class="bi bi-exclamation-triangle-fill text-warning restarts" role="img" title="${starts}" aria-label="${starts}"></i>` : "";

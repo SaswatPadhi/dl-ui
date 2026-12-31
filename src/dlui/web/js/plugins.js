@@ -3,7 +3,7 @@
 // transparent text under a syntax-highlighted copy of it (Prism, vendored, loaded when the editor first opens). The
 // copy wraps like the textarea, numbers its lines and marks two kinds of line: a "# dl-ui: until <issue>" line
 // (amber, with the issue linked) and the line an error message names (red, until the text changes). Plugins that the
-// tool doesn't load are grayed out in the list. The server validates a save (Python must compile, a recipe must be a
+// tool doesn't load are grayed out in the list. The server validates a save (Python must compile, a file host's must be a
 // JSON object); the reason a save failed, or a plugin isn't loaded, is shown below the editor. Also: creating a
 // plugin by name, deleting with Undo, a save prompt when closing with unsaved changes, and Tab inserting two spaces.
 
@@ -27,9 +27,9 @@ const shut = Object.getPrototypeOf(sheet).close; // The native close; sheet.clos
 const PATHS = {
   modules: (name) => `${name}.py`,
   packages: (name) => `${name}/yt_dlp_plugins/extractor/${name}.py`,
-  recipes: (name) => `${name}.json`,
+  hosts: (name) => `${name}.json`,
 };
-const FIRST = { modules: "", packages: "", recipes: "{\n}\n" };
+const FIRST = { modules: "", packages: "", hosts: "{\n}\n" };
 const INDENT = "  "; // Inserted by Tab, in every language
 // A line naming the upstream issue that a plugin works around (mirrors UNTIL in downloaders/upstream.py; group 1 is
 // the issue URL), and the line number at the end of an error message ("SyntaxError: invalid syntax (line 4)")
@@ -278,7 +278,7 @@ async function remove() {
 }
 
 /** Ask for a new plugin's name in an input that replaces slot's contents, then open a new, unsaved file at the path
- * that the tool's plugin kind uses, with its initial text (an empty object for a recipe). If the file exists, it is
+ * that the tool's plugin kind uses, with its initial text (an empty object for a file host's). If the file exists, it is
  * opened instead. */
 function name(slot) {
   const input = Object.assign(document.createElement("input"), {

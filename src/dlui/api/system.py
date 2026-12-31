@@ -49,7 +49,7 @@ def tools_payload(
     """The tools, each with its version, and the user's plugins, as they are now (a look in
     /config: in a thread): all of them, and those it loads (``loaded_plugins``): not those with
     the bugs upstream they work around fixed in the release installed, nor those it can't load
-    (Python that doesn't compile, a file host's recipe that isn't one). ``found``: the issues
+    (Python that doesn't compile, a file host's plugin that isn't one). ``found``: the issues
     they name, if they're read already (``Upstream.plugins``)."""
     versions, config = svc.registry.versions, svc.settings.config_dir
     skipped = svc.upstream.skipped(svc.upstream.plugins() if found is None else found)
