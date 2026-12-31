@@ -145,7 +145,7 @@ def test_captchas_one_after_another(solving: Solving) -> None:
     page.wait_for_selector(f"{card} .solve")
     assert page.inner_text(f"{card} .foot") == "Captcha needed"
     line = f'.job[data-id="{third}"]'  # (behind the first, at its host)
-    assert page.inner_text(f"{line} .says") == "Parallel downloads limit reached"
+    assert page.inner_text(f"{line} .says") == "Limited to 1 download per host"
     assert page.inner_text(f"{line} .aside") == "#2 in line"
     assert "3 stuck" in page.inner_text("#queue-counts").replace("\n", " ")  # (each, by its host)
     page.tap(f"{card} .solve")

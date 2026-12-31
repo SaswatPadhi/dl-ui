@@ -239,6 +239,23 @@ def test_one_at_a_time_for_a_host_through_a_profile(client, settings, file_serve
         state(client, second, "line")
 
 
+def test_as_many_at_a_time_as_a_hosts_plugin_says(client, settings, file_server, add):
+    path = settings.config_dir / PLUGINS / "stand.json"
+    path.write_text(json.dumps({**json.loads(path.read_text()), "parallel": 2}))
+    with StandIn(settings.browser_dir, solved(lambda visit: file_server.url("/files/a.rar"))):
+        jobs = [add(name) for name in "abc"]
+        state(client, jobs[0], "ready")
+        state(client, jobs[1], "ready")
+        third = state(client, jobs[2], "line")["solve"]
+        assert (third["place"], third["limit"]) == (3, 2)
+        solve(client, jobs[1])
+        until(client, jobs[1], lambda now: now["solve"].get("picture"))
+        state(client, jobs[0], "ready")
+        assert state(client, jobs[2], "line")["solve"]["place"] == 2
+        client.post(f"/api/jobs/{jobs[1]['id']}/cancel")
+        state(client, jobs[2], "ready")
+
+
 def test_others_go_on_as_they_would(client, settings, file_server, add):
     """A captcha that waits takes no slot; one being solved starts whatever else runs."""
     client.put("/api/settings", json={"max_active": 1})
@@ -409,8 +426,7 @@ def test_told_as_long_as_its_its_turn(client, settings, add, other):
         client.post(f"/api/jobs/{second['id']}/pause")
         client.post(f"/api/jobs/{second['id']}/resume")
         state(client, second, "ready")
-        client.post("/api/jobs/solve/stop", json={"ids": [busy["id"]]})
-        until(client, busy, lambda now: not browser.visits)
+        client.post("/api/jobs/solve/leave", json={"ids": [busy["id"]]})
         time.sleep(0.5)
         assert len(browser.seen) == 1 and state(client, second, "ready")
         solve(client, second)

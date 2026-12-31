@@ -202,7 +202,7 @@ function lacking(job) {
  * tried again at the right; how its browser gets on; or that there's none to use. ``aside``: what's at the right
  * otherwise. */
 function captchaSays(job, aside) {
-  const { state: at, place, until, why, phase, picture, by_hand: byHand } = job.solve;
+  const { state: at, place, until, why, phase, picture, by_hand: byHand, alone, limit } = job.solve;
   if (takeOver(job)) {
     const what = byHand ? "No plugin" : "Plugin failed", left = secondsLeft(job);
     if (left == null) return [what, why || aside];
@@ -210,8 +210,10 @@ function captchaSays(job, aside) {
   }
   if (at === "wait") return ["Bandwidth limit reached", `Retry${ends(job, here(until)) || " soon"}`];
   if (at === "off") return [why, aside];
-  if (at === "line") return ["Parallel downloads limit reached", place ? placeText(place) : aside];
-  if (at !== "going" || picture != null) return ["Captcha needed", aside];
+  if (at === "line") return [`Limited to ${count(limit ?? 1, "download")} per host`, place ? placeText(place) : aside];
+  if (at !== "going") return ["Captcha needed", aside];
+  const left = picture != null && alone ? secondsLeft(job) : null; // (nobody's there: it isn't left open for long)
+  if (picture != null) return ["Captcha needed", left == null ? aside : `Closes${ends(job, Date.now() + left * 1000, " in ", " at ", Infinity) || " in 0:00"}`];
   if (phase === "sent") return ["Waiting for site", aside];
   if (phase !== "countdown") return ["Opening page", aside];
   return [`Countdown${ends(job, Date.now() + (secondsLeft(job) || 0) * 1000, ": ", " till ")}`, aside];

@@ -24,9 +24,10 @@ log = logging.getLogger(__name__)
 
 PLUGINS = Path("file-host", "plugins")  # in /config
 # dl-ui's: the rest, the browser's
-OURS = ("name", "links", "between", "alone", "no_resume", "like", "notes")
+OURS = ("name", "links", "between", "parallel", "alone", "no_resume", "like", "notes")
 LONGEST = 7 * 86400  # seconds between two downloads
 LONGEST_NAME = 40  # characters
+MOST_PARALLEL = 20  # downloads at once
 BIGGEST = 1 << 20  # bytes of a plugin
 TOO_BIG = f"file exceeds {BIGGEST >> 20} MB"
 # A link that ends as a file's name does (not as a page's), with ".html" after it or not
@@ -50,6 +51,7 @@ class Host:
     name: str  # as the host writes it
     links: re.Pattern[str]  # with what a link is of in its group ``id``, and its file's ``name``
     between: float  # seconds from one free download's start to the next's, through an address
+    parallel: int  # how many of them it lets an address have at once
     alone: bool  # it mostly asks for nothing that's seen: its downloads start by themselves
     no_resume: bool  # it never sends part of a file, so a stopped download starts over
     plugin: dict[str, Any] | None  # the browser's (None: there's none, the user does it by hand)
@@ -59,7 +61,7 @@ class Host:
         """The host of a link that no plugin is for, by its domain. What ends as a file's name does
         is taken for its file's."""
         site = domain_of(urlsplit(url).hostname or "")
-        return cls(site, site, _NAMED, 0, alone=False, no_resume=False, plugin=None)
+        return cls(site, site, _NAMED, 0, 1, alone=False, no_resume=False, plugin=None)
 
     @classmethod
     def made(cls, id_: str, given: dict[str, Any]) -> Host:
@@ -72,7 +74,11 @@ class Host:
             links = re.compile(python_pattern(given["links"]), re.I)
         except re.error as exc:
             raise NotOne(f'invalid "links" pattern: {exc}') from None
-        name, between = given.get("name"), given.get("between", 0)
+        name, between, parallel = (
+            given.get("name"),
+            given.get("between", 0),
+            given.get("parallel", 1),
+        )
         alone, no_resume = given.get("alone", False), given.get("no_resume", False)
         if not isinstance(name, str) or not name.strip():
             raise NotOne('missing "name"')
@@ -80,12 +86,14 @@ class Host:
             raise NotOne(f'"name" must be at most {LONGEST_NAME} characters')
         if type(between) not in (int, float) or not 0 <= between <= LONGEST:
             raise NotOne('"between" must be a number of seconds (at most one week)')
+        if type(parallel) is not int or not 1 <= parallel <= MOST_PARALLEL:
+            raise NotOne(f'"parallel" must be a whole number from 1 to {MOST_PARALLEL}')
         if not isinstance(alone, bool):
             raise NotOne('"alone" must be true or false')
         if not isinstance(no_resume, bool):
             raise NotOne('"no_resume" must be true or false')
         plugin = {key: value for key, value in given.items() if key not in OURS}
-        return cls(id_, name.strip(), links, float(between), alone, no_resume, plugin)
+        return cls(id_, name.strip(), links, float(between), parallel, alone, no_resume, plugin)
 
     def of(self, url: str) -> dict[str, str | None] | None:
         """What a link of this host's says (its pattern's groups); None for another's."""

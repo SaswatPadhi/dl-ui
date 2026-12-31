@@ -1,11 +1,12 @@
 """Downloads that begin with a captcha (file hosts': ``Downloader.needs_solving``): whose turn it is
 at each host, through each proxy profile, and the browser each is solved in, by the user.
 
-A host lets an address have one free download at a time, and most want a wait between two. So the
-first in line for a host through a profile is ready once nothing else of theirs runs and that wait
-is over; its card says so, and nothing's asked of the host till the user says to solve it (some
-turn against an address that lets captchas go unanswered). Then its run starts, whatever else runs:
-a browser gets as far as the request for the file (``lead``), and the run goes on to download it.
+Most hosts let an address have one free download at a time (or as many as its plugin says,
+``parallel``), and want a wait between two. So the first in line for a host through a profile is
+ready once no more of theirs run than that, and the wait is over; its card says so, and nothing's
+asked of the host till the user says to solve it (some turn against an address that lets captchas
+go unanswered). Then its run starts, whatever else runs: a browser gets as far as the request for
+the file (``lead``), and the run goes on to download it.
 
 A host may mostly ask for nothing that's seen (its plugin's ``alone``): its downloads start by
 themselves then, in the queue's order, as any other's. A captcha that comes all the same waits for
@@ -26,7 +27,7 @@ import logging
 import os
 import re
 import time
-from collections import deque
+from collections import Counter, deque
 from collections.abc import Callable, Collection, Iterator, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -368,7 +369,7 @@ class Solving:
         before, self._solved, moment = self._solved, solved, now()
         self._until = {line: until for line, until in self._until.items() if until > now()}
         held = self.manager.dispatcher.paused or self.manager.stopping
-        busy: set[Line] = set()
+        busy: Counter[Line] = Counter()
         waiting: list[tuple[Job, Host | None]] = []
         shown: dict[str, dict[str, Any] | None] = {}
         for job in jobs:
@@ -377,7 +378,7 @@ class Solving:
                 if job.id in solved:
                     shown[job.id] = None
                 if host and not job.retry_at:
-                    busy.add((host.id, job.proxy_id))
+                    busy[host.id, job.proxy_id] += 1
             else:
                 waiting.append((job, host))
         places: dict[Line, int] = {}
@@ -398,7 +399,9 @@ class Solving:
             said: dict[str, Any] | None = {"state": "line", "host": host.name, "place": place}
             if self.browser.problem:
                 said |= {"state": "off", "why": short(self.browser.problem)}
-            elif place == 1 and line not in busy:
+            elif busy[line] + place > host.parallel:
+                said["limit"] = host.parallel
+            else:
                 if until := self._until.get(line):
                     said |= {"state": "wait", "until": until}
                 elif job.id in self._told and not held:
@@ -445,7 +448,10 @@ class Solving:
         if job.status == RUNNING and (going := self._going.get(job.id)):
             return {"host": going.host.name, **going.shown()}
         host = KNOWN.of(job.url) or Host.unknown(job.url)
-        said = {"host": host.name, **({} if host.plugin else {"by_hand": True})}
+        said = {
+            "host": host.name,
+            **({"limit": host.parallel} if host.plugin else {"by_hand": True}),
+        }
         if job.status == RUNNING:
             opening = job.id in self._begun
             return {"state": "going", **said, "phase": "opening"} if opening else None
