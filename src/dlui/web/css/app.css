@@ -188,8 +188,9 @@ main *:not(.urls *, .urls-layer *) { scroll-margin-top: calc(var(--banner-height
 
 /* Proxy profiles are shown as color, not as chips. Inline, a profile is its icon in its color and its name in
    the text's color. A queue tab, a Settings row and a Tasks heading have the profile's color along their top
-   edge, fading down; the link box's menu and button, and the config editor's list and menu, have it along their left
-   edge, fading out to the right after the names (form.js measures where). --pc is the color and --pc-ink its icon's (darker in the light theme,
+   edge (of the tabs, the open one's alone), fading down; the link box's menu and button, and the config editor's
+   list and menu, have it along their left edge (of the menus' items, the chosen one's alone), fading out to the
+   right after the names (form.js measures where). --pc is the color and --pc-ink its icon's (darker in the light theme,
    lighter in the dark one). Each of those containers takes --pc from the profile in it. Direct and a profile
    that no longer exists are gray, and so is the server in Tasks; round robins have no color. */
 .badge.proxy { --chip-hyphen: var(--hyphen-shift-600, 0em); padding-inline: 0; background: none; color: var(--bs-body-color);
@@ -228,9 +229,9 @@ main *:not(.urls *, .urls-layer *) { scroll-margin-top: calc(var(--banner-height
 /* The link box's menu (and the config editor's): a profile's color behind its name, fading out after the longest
    profile name (the chosen profile's stronger, still while it's pressed); and its button, after the chosen profile's
    own name, faded out before the arrow. */
-:is(#proxy-menu .dropdown-item, .config):has(.proxy:not(.turns)) { box-shadow: inset 3px 0 0 var(--pc, transparent);
+:is(#proxy-menu .dropdown-item, .config):has(.proxy:not(.turns)) {
   background-image: linear-gradient(to right, color-mix(in srgb, var(--pc, transparent) 24%, transparent) var(--fade-at, 50%), transparent); }
-:is(#proxy-menu [aria-checked="true"], .config[aria-current="true"]):has(.proxy:not(.turns)) {
+:is(#proxy-menu [aria-checked="true"], .config[aria-current="true"]):has(.proxy:not(.turns)) { box-shadow: inset 3px 0 0 var(--pc, transparent);
   background-image: linear-gradient(to right, color-mix(in srgb, var(--pc, transparent) 44%, transparent) var(--fade-at, 50%), transparent); }
 :is(#proxy-menu [aria-checked="true"], .config[aria-current="true"]):not(:active):has(.proxy:not(.turns)) { background-color: transparent; }
 :is(#proxy-toggle, #plugins-chosen.config):has(.proxy:not(.turns)) { box-shadow: inset 3px 0 0 var(--pc, transparent);
@@ -463,16 +464,17 @@ main *:not(.urls *, .urls-layer *) { scroll-margin-top: calc(var(--banner-height
 .queue-tabs::-webkit-scrollbar { display: none; }
 .queue-tab { --tint: var(--pc, transparent); flex: none; display: flex; flex-direction: column; align-items: center; justify-content: center;
   gap: .3rem; min-width: 6.75rem; height: 3.375rem; padding: 0 .75rem; border: var(--bs-border-width) solid transparent; border-bottom: 0;
-  border-radius: .5rem .5rem 0 0; box-shadow: inset 0 3px 0 var(--tint);
+  border-radius: .5rem .5rem 0 0;
   background: linear-gradient(to bottom, color-mix(in srgb, var(--tint) 22%, transparent), transparent 85%); color: var(--bs-secondary-color); }
 .queue-tab .proxy { font-size: .78rem; --bs-badge-padding-y: .25em; }
 .queue-tab .pace { font-size: .72rem; line-height: 1rem; white-space: nowrap; font-variant-numeric: tabular-nums; }
-.queue-tab[aria-selected="true"] { border-color: var(--bs-border-color); color: var(--bs-body-color);
+.queue-tab[aria-selected="true"] { box-shadow: inset 0 3px 0 var(--tint); border-color: var(--bs-border-color); color: var(--bs-body-color);
   background: linear-gradient(to bottom, color-mix(in srgb, var(--tint) 40%, transparent), transparent 95%), var(--bs-tertiary-bg); }
 @media (hover: hover) { .queue-tab:hover { color: var(--bs-body-color); } }
 .queue-tab.unfound { --tint: color-mix(in srgb, var(--pc, transparent) 40%, transparent); }
 .queue-tab.unfound > * { opacity: .4; } /* (none of its downloads is what's filtered for) */
-.queue-tab:focus-visible { outline: 0; box-shadow: inset 0 3px 0 var(--tint), inset 0 0 0 .2rem rgba(var(--bs-secondary-rgb), .5); }
+.queue-tab:focus-visible { outline: 0; box-shadow: inset 0 0 0 .2rem rgba(var(--bs-secondary-rgb), .5); }
+.queue-tab[aria-selected="true"]:focus-visible { box-shadow: inset 0 3px 0 var(--tint), inset 0 0 0 .2rem rgba(var(--bs-secondary-rgb), .5); }
 .queue-panel { padding: .625rem; background: var(--bs-tertiary-bg); border: var(--bs-border-width) solid var(--bs-border-color); border-radius: .5rem; }
 /* No downloads to show (or none known yet): no tabs, nor a panel */
 .queue-col.bare :is(.queue-tabs, .queue-bar, #jobs) { display: none; }
