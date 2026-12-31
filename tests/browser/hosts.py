@@ -82,10 +82,12 @@ WORKER = """addEventListener("fetch", (e) => {
   e.respondWith(new Response("<title>part1.rar</title>Premium only", { headers }));
 });
 addEventListener("activate", (e) => e.waitUntil(clients.claim()));"""
-# An ad that says something over itself, and makes itself a past for whoever goes back
+# An ad that has something to say, comes again and again, and makes itself a past for whoever goes
+# back
 STAY = """Buy!<script>for (const n of "123") history.pushState({}, "", `/stay${n}`);
 addEventListener("popstate", () => { location = "/again"; });
-setTimeout(() => alert("Wait!"), 500);</script>"""
+setTimeout(() => alert("Wait!"), 500);
+setTimeout(() => { location = "/stay"; }, 6000);</script>"""
 
 
 class Asked(NamedTuple):

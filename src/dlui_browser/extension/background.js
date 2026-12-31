@@ -66,7 +66,7 @@ browser.runtime.onMessage.addListener((what, sender) => {
   // (Not now: another of its host's pages is on its way in a new tab, the run's next, unless it's an ad)
   const next = !taken && [...fresh.keys()].some((id) => id !== ours);
   if (next && ["press", "ended", "stuck"].some((key) => key in what)) return Promise.resolve(false);
-  if (what.captcha) clearTimeout(away);
+  if (what.captcha) stay();
   if ("stuck" in what) {
     taken = true;
     obey();
@@ -196,7 +196,7 @@ function show(id) {
 }
 /** The run goes on in another of its tabs. */
 function go(id) {
-  clearTimeout(away);
+  stay();
   show((ours = id));
 }
 /** A tab is gone. If it's one just opened, the run's where it was before. */
@@ -248,13 +248,18 @@ let stays = false; // the host's last page can be gone back to
 let away = null; // the timer
 function astray(url) {
   if (taken || !backs || !stays || !strange(url)) return false;
-  clearTimeout(away);
-  away = setTimeout(() => {
+  away ??= setTimeout(() => {
+    away = null;
     if (taken) return;
     backs--;
     tell({ back: true });
-  }, AWAY);
+  }, AWAY); // (from the first of them on: an ad may lead to the next, or come again and again)
   return true;
+}
+/** It isn't gone back: the run's at the host's again, or the other site's page has something to do. */
+function stay() {
+  clearTimeout(away);
+  away = null;
 }
 browser.tabs.onActivated.addListener(({ tabId }) => {
   if (!RUN.browse && !(taken && tabs.has(tabId))) return;
@@ -272,7 +277,7 @@ browser.webRequest.onBeforeRequest.addListener(
     if (type === "main_frame" && (tabId === ours || fresh.has(tabId))) {
       if (tabId === ours) {
         first ??= requestId;
-        clearTimeout(away);
+        if (!strange(url)) stay();
       }
       tell({ loading: true }); // (it's not stuck)
     }
