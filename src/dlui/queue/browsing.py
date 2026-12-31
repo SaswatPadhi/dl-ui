@@ -18,7 +18,7 @@ from dlui.filehosts.browser import Session, boxes, new_name, words
 from dlui.filehosts.relay import way_out
 from dlui.jail import sandbox
 from dlui.proxies import DIRECT_ID, ProxyProfile, check_proxy
-from dlui.queue.solving import played
+from dlui.queue.solving import Hands
 
 if TYPE_CHECKING:
     from dlui.queue import JobManager
@@ -39,7 +39,7 @@ class Browsing:
         self._task: asyncio.Task[None] | None = None
         self._told = asyncio.Event()  # (set once it has a session, or it's over)
         self._turn = asyncio.Lock()  # (it's opened, or closed, for one at a time)
-        self._hand = asyncio.Lock()
+        self._hands: Hands | None = None  # what the user does on its session's screen
 
     async def open(self, profile_id: str) -> None:
         """A profile's browser, for a page to show: the one that's open, if it's that profile's;
@@ -85,12 +85,11 @@ class Browsing:
         return session
 
     async def hand(self, profile_id: str, did: Sequence[tuple[Any, ...]]) -> None:
-        """The user's hand on its screen, as it came (``played``)."""
-        session = self.session
-        if self.profile != profile_id or session is None or session.ended.is_set():
+        """The user's input on its screen, played after what they did before it (``Hands``)."""
+        session, hands = self.session, self._hands
+        if self.profile != profile_id or session is None or hands is None or session.ended.is_set():
             raise JobError("The browser is not open", 409)
-        async with self._hand:
-            await played(did, lambda: None if session.ended.is_set() else session)
+        hands.add(did)
 
     async def _run(self, given: ProxyProfile | None) -> None:
         """Its browser, till that ends or is closed, or no window has shown it for a while."""
@@ -112,6 +111,9 @@ class Browsing:
                 self.manager.solving.browser.open(name, **order) as session,
             ):
                 self.session = session
+                self._hands = Hands(
+                    lambda: None if session.ended.is_set() else session, f"Browser via {via}"
+                )
                 self._told.set()
                 log.info("Browser via %s opened", via)
                 seen = time.monotonic()
@@ -146,7 +148,7 @@ class Browsing:
         except (OSError, UserError) as exc:
             log.warning("Could not open a browser via %s: %s", via, exc)
         finally:
-            self.session = None
+            self.session, self._hands = None, None
             self._told.set()
             if self._task is asyncio.current_task():  # (over by itself: not closed)
                 self._task = self.profile = None

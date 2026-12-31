@@ -14,6 +14,7 @@ import zipfile
 
 from dlui.downloaders.filehost import FileHost
 from dlui.filehosts.browser import boxes
+from dlui.queue import solving
 from tests.support.browser import Over, StandIn, Visit
 from tests.support.servers import picture
 from tests.test_inspect import Page, add, http, settings, until, watchable  # noqa: F401
@@ -40,10 +41,16 @@ def phase(now: dict) -> str | None:
     return (now["solve"] or {}).get("phase")
 
 
-def test_a_stuck_browser_waits_for_the_user_whose_hand_goes_to_it(http, settings, file_server):  # noqa: F811
+def test_a_stuck_browser_waits_for_the_user_whose_hand_goes_to_it(
+    http,  # noqa: F811
+    settings,  # noqa: F811
+    file_server,
+    monkeypatch,
+):
     """Its card says so, and how long it waits (5 min at first); what they do is sent on in its
-    order; where its page's text fields are goes to the pages that asked; its file's request ends
-    it, as ever."""
+    order, after its request is answered (at once); where its page's text fields are goes to the
+    pages that asked; its file's request ends it, as ever."""
+    monkeypatch.setattr(solving, "PAUSE", 2.0)  # (as long as its gap is)
     did: queue.Queue[dict] = queue.Queue()
     go = threading.Event()
 
@@ -67,13 +74,15 @@ def test_a_stuck_browser_waits_for_the_user_whose_hand_goes_to_it(http, settings
         with Page(http, job, fields=True) as page, Page(http, job) as other:
             hand = [
                 {"mouse": [10, 20, True, 0]},
-                {"mouse": [12.5, 20, False, 80]},
+                {"mouse": [12.5, 20, False, 900]},
                 {"wheel": [10, 20, 3, -1]},
                 {"key": "a", "ctrl": True},
                 {"text": "7Kq\n"},
             ]
+            asked = time.monotonic()
             answer = http.post(f"/api/jobs/{job['id']}/screen", json={"did": hand})
             assert answer.status_code == 204, answer.text
+            assert time.monotonic() - asked < 0.5  # (before its hand has been played)
             heard = [did.get(timeout=10) for _ in range(5)]
             assert [{k: v for k, v in one.items() if k != "run"} for one in heard] == [
                 {"do": "mouse", "x": 10, "y": 20, "down": True},

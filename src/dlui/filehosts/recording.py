@@ -334,7 +334,7 @@ class Recording:
             pages[-1].body = html.encode("utf-8", "replace")
 
     def hand(self, did: Iterable[tuple[Any, ...]]) -> None:
-        """What the user's hand did, as it's sent to the browser (``queue.solving.played``)."""
+        """What the user's hand did, as it's sent to the browser (``queue.solving.Hands``)."""
         for kind, *what in did:
             if kind == "text":
                 first, *more = what[0].split("\n")

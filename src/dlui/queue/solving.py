@@ -26,6 +26,7 @@ import logging
 import os
 import re
 import time
+from collections import deque
 from collections.abc import Callable, Collection, Iterator, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -68,6 +69,7 @@ ALONE = 180.0  # seconds a captcha waits for the user, where its download starte
 LOOK = 30.0  # seconds between two looks for the plugin a download lacks
 MOST_POINTS = 400  # of a finger's way, at once
 PAUSE = 0.25  # seconds between two of them, at most
+MOST_WAITING = 5000  # most inputs that may wait to be played on a browser's screen
 BY_HAND = 300.0  # seconds a browser without a plugin waits for the user, where "stuck" is Off
 NO_PLUGIN = "No plugin for this host"
 # How a plugin gets stuck, as its browser says (extension/page.js)
@@ -98,6 +100,7 @@ class Going:
     stop: asyncio.Event = field(default_factory=asyncio.Event)  # the user's had enough
     leaving: asyncio.TimerHandle | None = None  # as they haven't come to its captcha
     hand: asyncio.Lock = field(default_factory=asyncio.Lock)  # one touch after another
+    hands: Hands | None = None  # plays the user's input on its screen (Take over)
     steps: list[str] = field(default_factory=list)  # of its plugin, done
     stuck: dict[str, Any] | None = None  # its browser's word of it: how it failed, but for the user
     holds: float = 0.0  # seconds it waits for them then, from when they've left it
@@ -588,8 +591,8 @@ class Solving:
                 going.session.write(text)
 
     async def hand(self, job_id: str, did: Sequence[tuple[Any, ...]]) -> None:
-        """The user's hand on a stuck browser's screen (Take over), as it came (``played``). Its
-        wait for them starts over."""
+        """The user's input on a stuck browser's screen (Take over), played after what they did
+        before it (``Hands``). Its wait for them starts over."""
         going = self._theirs(job_id)
         if going.recording:
             going.recording.hand(did)
@@ -599,8 +602,9 @@ class Solving:
         moved = (going.until or 0) - going.told >= 1  # (its card's time: once a second, at most)
         if alone or moved:
             self._told_wait(job_id, going)
-        async with going.hand:
-            await played(did, lambda: going.session)
+        if going.hands is None:
+            going.hands = Hands(lambda: going.session, f"Job {job_id}")
+        going.hands.add(did)
 
     @contextlib.contextmanager
     def taken(self, job_id: str) -> Iterator[None]:
@@ -1001,21 +1005,58 @@ class Solving:
         return True
 
 
-async def played(did: Sequence[tuple[Any, ...]], browser: Callable[[], Session | None]) -> None:
-    """The user's hand on a browser's screen, as it came: their mouse, as a finger's way is for a
-    captcha (``("mouse", x, y, down, ms)``), its wheel (``("wheel", x, y, down, right)``), a key
-    (``("key", name, ctrl, shift)``) and what they typed (``("text", text)``), each to the browser
-    there is then (``browser``: none, once it's gone)."""
-    for kind, *what in did[:MOST_POINTS]:
-        if (session := browser()) is None:  # (it's gone meanwhile)
-            return
-        if kind == "mouse":
-            x, y, down, ms = what
-            await asyncio.sleep(min(max(ms / 1000, 0), PAUSE))
-            session.mouse(x, y, bool(down))
-        elif kind == "wheel":
-            session.wheel(*what)
-        elif kind == "key":
-            session.key(*what)
-        elif kind == "text":
-            session.typed_in(*what)
+class Hands:
+    """Plays the user's input on a browser's screen in order, in the background.
+
+    The request that brings the input is answered at once, so the page can send the next one at
+    once. A mouse move (``("mouse", x, y, down, ms)``) is played ``ms`` after the previous input
+    was played, or at once if it arrived later than that: the browser stays about one request
+    behind the user however long they go on. (If each request waited for its input to be played,
+    every round trip would add to the delay.) A wheel turn (``("wheel", x, y, down, right)``), a
+    key (``("key", name, ctrl, shift)``) and typed text (``("text", text)``) are played as soon
+    as their turn comes.
+
+    ``browser`` returns the browser's session, or None once it has gone; the waiting input is then
+    dropped. ``whose`` begins its log line (``Job …``)."""
+
+    def __init__(self, browser: Callable[[], Session | None], whose: str) -> None:
+        self._browser, self._whose = browser, whose
+        self._waiting: deque[tuple[Any, ...]] = deque()
+        self._playing: asyncio.Task[None] | None = None
+        self._last = 0.0  # when the last input was played (time.monotonic())
+
+    def add(self, did: Sequence[tuple[Any, ...]]) -> None:
+        """Queues more input after the waiting input. Raises a 429 JobError instead if more than
+        ``MOST_WAITING`` inputs would be waiting."""
+        if len(self._waiting) + len(did) > MOST_WAITING:
+            queued = f"{MOST_WAITING:,} inputs are queued for the browser"
+            raise JobError(f"Cannot accept more input: {queued}", 429)
+        self._waiting.extend(did[:MOST_POINTS])
+        if self._playing is None or self._playing.done():
+            self._playing = asyncio.create_task(self._play())
+
+    async def _play(self) -> None:
+        try:
+            while self._waiting:
+                kind, *what = self._waiting[0]
+                if kind == "mouse":
+                    due = self._last + min(max(what[3] / 1000, 0), PAUSE)
+                    if (wait := due - time.monotonic()) > 0:
+                        await asyncio.sleep(wait)
+                if (session := self._browser()) is None:  # (it has gone meanwhile)
+                    self._waiting.clear()
+                    return
+                self._waiting.popleft()
+                if kind == "mouse":
+                    x, y, down, _ = what
+                    session.mouse(x, y, bool(down))
+                elif kind == "wheel":
+                    session.wheel(*what)
+                elif kind == "key":
+                    session.key(*what)
+                elif kind == "text":
+                    session.typed_in(*what)
+                self._last = time.monotonic()
+        except Exception:
+            log.exception("%s: failed to send input to the browser", self._whose)
+            self._waiting.clear()

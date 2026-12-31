@@ -6,10 +6,12 @@ left. The container is a stand-in (tests/support/browser.py)."""
 from __future__ import annotations
 
 import asyncio
+import itertools
 import queue
 import threading
+import time
 
-from dlui.queue import browsing
+from dlui.queue import browsing, solving
 from tests.conftest import wait_until
 from tests.support.browser import Over, StandIn, Visit
 from tests.test_inspect import RED, SIZE, Page, http, settings  # noqa: F401
@@ -85,6 +87,51 @@ def test_a_profiles_browser_is_the_users_from_a_blank_page(http, settings):  # n
         assert not container.visits
         assert http.post(SCREEN.format("direct"), json={"did": hand}).status_code == 409
         assert http.get(SCREEN.format("direct")).status_code == 404
+
+
+def test_the_users_input_is_played_after_its_request_is_answered(http, settings, monkeypatch):  # noqa: F811
+    """A request with the user's input is answered at once, so the next one can come at once, and
+    its input is played after, in its order: each move as long after the one before as theirs
+    was, or at once if it came later than that. Past ``MOST_WAITING`` waiting, no more is taken."""
+    monkeypatch.setattr(solving, "PAUSE", 2.0)  # (as long as these gaps are)
+    monkeypatch.setattr(solving, "MOST_WAITING", 5)
+    did: queue.Queue[tuple[float, dict]] = queue.Queue()
+
+    def script(visit: Visit) -> None:
+        threading.Thread(target=shown, args=(visit,), daemon=True).start()
+        while (told := visit.told.get(timeout=30))["do"] != "end":
+            did.put((time.monotonic(), told))
+        raise Over
+
+    def moves(*gaps: int) -> dict:
+        return {"did": [{"mouse": [n, n, False, ms]} for n, ms in enumerate(gaps, len(sent))]}
+
+    sent: list[int] = []
+    with StandIn(settings.browser_dir, script):
+        assert http.post("/api/proxies/direct/browser").status_code == 204
+        with Page(http, None, path=SCREEN.format("direct")):
+            asked = time.monotonic()
+            assert http.post(SCREEN.format("direct"), json=moves(0, 600, 600)).status_code == 204
+            assert time.monotonic() - asked < 0.4  # (answered before its moves are played)
+            sent += [0, 1, 2]
+            played = [did.get(timeout=10) for _ in range(3)]
+            assert [told["x"] for _, told in played] == [0, 1, 2]
+            gaps = [b - a for (a, _), (b, _) in itertools.pairwise(played)]
+            assert all(gap > 0.5 for gap in gaps), gaps  # (as their hand went)
+            time.sleep(0.9)  # (longer than the next one's gap: it's played at once)
+            asked = time.monotonic()
+            assert http.post(SCREEN.format("direct"), json=moves(700)).status_code == 204
+            sent += [3]
+            at, told = did.get(timeout=10)
+            assert told["x"] == 3 and at - asked < 0.4
+            # (5 moves: the first is played at once, the others wait 1.5 s each)
+            assert http.post(SCREEN.format("direct"), json=moves(0, *[1500] * 4)).status_code == 204
+            sent += [4, 5, 6, 7, 8]
+            assert did.get(timeout=10)[1]["x"] == 4
+            answer = http.post(SCREEN.format("direct"), json=moves(1500, 1500))
+            assert answer.status_code == 429  # (4 waiting, and 2 more: past 5)
+            assert http.post(SCREEN.format("direct"), json=moves(1500)).status_code == 204
+            assert http.delete("/api/proxies/direct/browser").status_code == 204
 
 
 def test_one_at_a_time(http, settings):  # noqa: F811
