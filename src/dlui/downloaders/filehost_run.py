@@ -113,8 +113,14 @@ class Answer:
 
     @property
     def from_(self) -> int | None:
-        """Where the part sent starts (206), and the whole's size (416: ``*/1000``)."""
+        """Where the part sent starts (206), and its last byte, and the whole's size (416:
+        ``*/1000``)."""
         found = re.match(r"bytes\s+(\d+)-", self.headers.get("content-range", ""))
+        return int(found[1]) if found else None
+
+    @property
+    def to(self) -> int | None:
+        found = re.match(r"bytes\s+\d+-(\d+)", self.headers.get("content-range", ""))
         return int(found[1]) if found else None
 
     @property
@@ -229,7 +235,9 @@ class Download:
 
     def _resume_at(self, had: int) -> None:
         """Keep the first ``had`` bytes of the partial file, and request the file from ``_OVERLAP``
-        bytes before their end (from its start, if there are fewer)."""
+        bytes before their end (from its start, if there are fewer; so of too few to compare, none
+        is kept)."""
+        had = had if had >= _MATCH else 0
         self.start = max(had - _OVERLAP, 0)  # the first byte requested
         self.had = had  # bytes of the partial file kept
         self.overlap = bytearray()  # bytes received again, from ``start`` up to ``had``
@@ -318,16 +326,19 @@ class Download:
             raise (Failed if answer.status in _BUSY else Dead)(f"no file came: {why}")
         if self.out is None:  # (an empty one)
             self._begin(answer)
-        if len(self.overlap) < self.had - self.start:  # (the file ends before the partial one)
-            self._compare()
         if answer.whole and self.start + self.got < answer.whole:
             raise Failed("the host sent only part of the rest of the file")
+        if len(self.overlap) < self.had - self.start:  # (the file ends before the partial one)
+            self._compare()
         return answer
 
     def _not_the_rest(self, answer: Answer) -> bool:
         """Whether the rest of what's there was asked for, and it's neither that nor all of the
-        file: there's no more (416), or a part from elsewhere, or that doesn't say from where."""
-        elsewhere = answer.status == 206 and answer.from_ != self.start
+        file: there's no more (416), or a part from elsewhere, or that doesn't say from where, or
+        with nothing of the rest in it."""
+        to, whole = answer.to, answer.whole
+        nothing = to is not None and whole is not None and to < self.had and to + 1 < whole
+        elsewhere = answer.status == 206 and (answer.from_ != self.start or nothing)
         return bool(self.start) and (elsewhere or answer.status == 416)
 
     @staticmethod
@@ -383,6 +394,7 @@ class Download:
     def _body(self, data: bytes) -> int:
         """Some of what comes: the file, or else a page, or nothing that matters (which isn't waited
         for: a host needn't ever come to its end)."""
+        came = len(data)
         try:
             assert self.answer
             if self.out is None:
@@ -404,7 +416,7 @@ class Download:
         except (Dead, Failed, Mismatch, OSError) as exc:
             self.trouble = exc
             return _STOP
-        return len(data)
+        return came  # (all of it: less is an error to curl)
 
     # --- the file ---------------------------------------------------------------------------------
 

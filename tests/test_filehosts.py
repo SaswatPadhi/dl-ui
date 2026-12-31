@@ -460,13 +460,23 @@ class _Handler(http.server.BaseHTTPRequestHandler):
             return self.say(206 if at else 200, FILE[start:], **said)
         if what == "/once" and len(self.asked) > 1:
             return self.say(403, b"used", **page)
-        if what in ("/part", "/cut", "/brief", "/old", "/short", "/once"):  # (its parts; 2.5 MB
-            # at a time; 100 KB of a part; one that begins with 64 KB from elsewhere in the file;
-            # one that isn't all of the rest, as it says)
+        if what == "/open":  # (a part that breaks off after 100 KB, with nothing to tell by)
+            self.send_response(206)
+            self.send_header("Content-Range", f"bytes {at[6:-1]}-{len(FILE) - 1}/{len(FILE)}")
+            self.send_header("Connection", "close")
+            self.end_headers()
+            self.wfile.write(FILE[int(at[6:-1]) :][:100_000])
+            self.close_connection = True
+            return None
+        if what in ("/part", "/cut", "/brief", "/old", "/short", "/once", "/few"):  # (its parts;
+            # 2.5 MB at a time; 100 KB of a part; one that begins with 64 KB from elsewhere in the
+            # file; one that isn't all of the rest, as it says; or none of it: 500 KB at a time)
             start = int(at[6:-1]) if at else 0
             if start > len(FILE):
                 return self.say(416, Content_Range=f"bytes */{len(FILE)}")
             comes = FILE[start:-100_000] if what == "/short" else FILE[start:]
+            if what == "/few" and at:
+                comes = comes[:500_000]
             if what == "/cut":
                 comes = comes[:2_500_000]
             elif what == "/brief":
@@ -474,7 +484,7 @@ class _Handler(http.server.BaseHTTPRequestHandler):
             elif what == "/old":
                 comes = FILE[2_900_000 : 2_900_000 + BLOCK] + comes[BLOCK:]
             self.send_response(206 if at else 200)
-            size = len(comes) if what == "/short" else len(FILE) - start
+            size = len(comes) if what in ("/short", "/few") else len(FILE) - start
             if at:
                 self.send_header("Content-Range", f"bytes {start}-{start + size - 1}/{len(FILE)}")
             self.send_header("Accept-Ranges", "bytes")
@@ -702,7 +712,7 @@ def test_what_came_is_kept_for_the_next(fetch, host, tmp_path):
     assert fetch("/empty")[0] == 0 and there(tmp_path)["empty.bin"] == 0
 
 
-@pytest.mark.parametrize("path", ["/block", "/mute"])
+@pytest.mark.parametrize("path", ["/block", "/mute", "/few"])
 def test_another_part_than_the_rest_is_never_taken_for_the_file(fetch, host, tmp_path, path):
     """All of it is asked for then, in its next runs too, if this one doesn't get it."""
     (folder := tmp_path / "a.test").mkdir()
@@ -768,6 +778,9 @@ JUNK = random.Random(3).randbytes(4_000_000)
             [AGAIN, AGAIN, "replaced 102,848 wrong bytes"],
         ),
         ("/part", JUNK[:900_000], [None, None], [OVER]),
+        # Too little to compare: it's asked for once, from byte 0 (its link may work only once)
+        ("/part", FILE[: BLOCK - 1], [None], []),
+        ("/once", FILE[:20_000], [None], []),
     ],
 )
 def test_a_resumed_download_checks_the_end_of_its_partial_file(
@@ -789,12 +802,31 @@ def test_a_resumed_download_checks_the_end_of_its_partial_file(
     assert [line.partition(" already downloaded: ")[2] for line in logged] == found
 
 
-def test_a_partial_file_is_unchanged_until_it_is_compared(fetch, tmp_path):
+@pytest.mark.parametrize("path", ["/brief", "/open"])
+def test_a_partial_file_is_unchanged_until_it_is_compared(fetch, tmp_path, path):
     """The connection breaks off before that: nothing is lost."""
     (folder := tmp_path / "a.test").mkdir()
     (part := folder / "told.rar.0123456789.part").write_bytes(FILE[:3_000_000])
-    code, said = fetch("/brief")
+    code, said = fetch(path)
     assert code == 1 and "failed" in said[-1] and part.read_bytes() == FILE[:3_000_000]
+
+
+def test_curl_is_told_that_all_that_comes_is_taken(fetch, host, tmp_path, monkeypatch):
+    """What's there already isn't written again, but it's taken: said to be less, it's an error."""
+    fetch("/403")
+    (folder := tmp_path / "a.test").mkdir()
+    (folder / "told.rar.0123456789.part").write_bytes(FILE[:3_000_000])
+    body, took = filehost_run.Download._body, []
+
+    def seen(self: filehost_run.Download, data: bytes) -> int:
+        took.append((len(data), body(self, data)))
+        return took[-1][1]
+
+    monkeypatch.setattr(filehost_run.Download, "_body", seen)
+    spec = json.loads((tmp_path / "spec.json").read_text())
+    spec["url"] = f"http://a.test:{host[0]}/part"
+    assert filehost_run.Download(spec).run() == 0
+    assert took and all(came == taken for came, taken in took)
 
 
 def test_wrong_bytes_are_dropped_at_once_and_a_short_file_is_not_saved(fetch, tmp_path):
