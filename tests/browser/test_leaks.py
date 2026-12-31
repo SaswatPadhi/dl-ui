@@ -374,7 +374,8 @@ for process in Path("/proc").glob("[0-9]*"):
         parents[int(process.name)] = int(said[1])
 driver = next(pid for pid, parent in parents.items() if parent == 1)
 started = [pid for pid, parent in parents.items() if parent == driver]
-files = [str(p) for f in ("/runs", "/tmp") for p in Path(f).glob("*") if p.name != ".X11-unix"]
+own = (".X11-unix", "health.sock")
+files = [str(p) for f in ("/runs", "/tmp") for p in Path(f).glob("*") if p.name not in own]
 print(json.dumps([sorted(started), sorted(files), sorted(os.listdir("/tmp/.X11-unix"))]))
 """
     before = json.loads(half.python(look))
