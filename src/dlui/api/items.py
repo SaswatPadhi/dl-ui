@@ -15,6 +15,7 @@ from pydantic import BaseModel, Field
 
 from dlui import safefs
 from dlui.api.common import MOST_AT_ONCE, Route, Size, Svc, Unpacked, kept, shown, wanted
+from dlui.disk import browse
 from dlui.downloaders import Downloader, Item
 from dlui.errors import JobError
 from dlui.media import previews, unpack
@@ -262,19 +263,22 @@ async def get_stream(job_id: str, idx: IndexParam, request: Request, svc: Svc) -
     requests (``Range``, to seek), through the job's proxy, as for clips (MEGA files are
     decrypted). The video is looked up first if needed, as by ``POST`` (409 and 404 as there).
     502 with the reason if its server does not send it."""
-    streams = svc.manager.streams
-    asked = await streams.found(job_id, idx)
+    asked, part, body = await svc.manager.streams.opened(
+        job_id, idx, lambda size: wanted(request, size, "")
+    )
     size = asked.stream.media.size or 0
-    part = wanted(request, size, "")
     begin, stop = part or (0, size)
     headers = {
         "Content-Type": asked.stream.type,
         "Content-Length": str(stop - begin),
         "Accept-Ranges": "bytes",
         "Cache-Control": "no-store",
+        # As for a downloaded file: the site's bytes never run as a page on dl-ui's origin
+        "Content-Security-Policy": browse.policy(asked.stream.type),
+        "X-Content-Type-Options": "nosniff",
         **({"Content-Range": f"bytes {begin}-{stop - 1}/{size}"} if part else {}),
     }
-    return Unpacked(await streams.sent(asked, begin, stop), 206 if part else 200, headers)
+    return Unpacked(body, 206 if part else 200, headers)
 
 
 @router.head("/jobs/{job_id}/items/{idx}/file", include_in_schema=False)  # (its type alone)

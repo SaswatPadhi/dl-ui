@@ -256,6 +256,7 @@ class JobManager:
         await self.idle.stop()
         await self.live.stop()
         await self.insides.stop()
+        await self.streams.close()
         await self.copies.stop()
         self.pictures.relay.stop()
         await self.dispatcher.finish()
@@ -758,6 +759,7 @@ class JobManager:
     async def _as_options_changed(self, job: Job, downloader: Downloader, changed: set[str]) -> Job:
         """What a job's listing has of the options ``changed``, found again by them."""
         job_id = job.id
+        self.streams.forget(job_id)  # (its videos found again by them as they're next streamed)
         listing = job.listing and job.listing["state"]
         sized = listing in ("listing", "ready") and changed & downloader.sized_by
         if listing == "ready" and changed & downloader.lists_by:

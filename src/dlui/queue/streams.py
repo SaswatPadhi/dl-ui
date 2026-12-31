@@ -12,7 +12,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import time
-from collections.abc import AsyncGenerator
+from collections.abc import AsyncIterator, Callable
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
@@ -46,6 +46,9 @@ TYPES = {
 _WHOLE = "the video server does not support partial requests"
 _ANOTHERS = "the link belongs to another proxy profile: list the job's files again"
 _NO_CURL = "could not run curl"
+# Its server's answer was complete, but shorter than the part asked for (an error page, say, or
+# another file than the one whose size it gave before)
+_SHORT = "the video server sent less than requested"
 
 
 @dataclass(frozen=True)
@@ -74,7 +77,8 @@ class Asked:
 
 
 class _Stopped(Exception):
-    """A lookup was cancelled by ``Streams.stop`` (for example, the job's route changed)."""
+    """A lookup, or a stream's first chunk, was stopped by ``Streams.stop`` (for example, the
+    job's route changed)."""
 
 
 def _why(exc: Exception) -> str:
@@ -91,7 +95,7 @@ def streamed(tool: Downloader, item: Item) -> bool:
 
 class Streams:
     """Streams listed videos from their sites: ``found`` looks a video up, then ``sent`` sends the
-    byte ranges the player requests."""
+    byte ranges the player requests (``opened``: both)."""
 
     def __init__(self, manager: JobManager) -> None:
         self.manager = manager
@@ -102,8 +106,7 @@ class Streams:
         # known), or the reason a video cannot be streamed (kept for NO_SOURCE_TTL, as for clips)
         self._found: dict[tuple[str, str], tuple[float, Stream | Unstreamable]] = {}
         self._finding: dict[tuple[str, str], asyncio.Task[Stream]] = {}  # one lookup per video
-        self._sending: dict[str, int] = {}  # streams being sent, by job ID
-        self._stops: dict[str, int] = {}  # incremented by ``stop``, by job ID
+        self._sending: dict[str, set[Body]] = {}  # streams being sent, by job ID
 
     async def found(self, job_id: str, idx: int) -> Asked:
         """Look up a listed video for streaming. A recent lookup is reused; otherwise the video is
@@ -201,20 +204,39 @@ class Streams:
         self._found[key] = time.monotonic(), stream
         return stream
 
-    async def sent(self, asked: Asked, begin: int, stop: int) -> AsyncGenerator[bytes]:
-        """Bytes ``begin`` to ``stop`` (exclusive) of a video found by ``found``, as they arrive.
-        The first chunk is fetched before returning, so that a refusal raises JobError (502) with
-        the reason instead of a cut-off response. Sending stops when ``stop`` is called for the
-        job (for example, its route changed), or when the server stops sending; the video is
-        then looked up again on the next request (the page asks again with ``POST`` when its
-        player stops, to show the reason)."""
-        job, item, stream = asked.job, asked.item, asked.stream
-        stops = self._stops.get(job.id, 0)
-        fetching = previews.pieces(stream.media, asked.ctx, begin, stop - 1, patient=True)
+    async def opened(
+        self, job_id: str, idx: int, part: Callable[[int], tuple[int, int] | None]
+    ) -> tuple[Asked, tuple[int, int] | None, Body]:
+        """A video found by ``found``, the range asked for (``part``, given the video's size:
+        None for all of it), and the body that sends it (``sent``). A route change while the
+        first chunk is fetched starts it over on the new route."""
+        while True:
+            asked = await self.found(job_id, idx)
+            size = asked.stream.media.size or 0
+            wanted = part(size)
+            begin, stop = wanted or (0, size)
+            try:
+                return asked, wanted, await self.sent(asked, begin, stop)
+            except _Stopped:
+                continue
+
+    async def sent(self, asked: Asked, begin: int, stop: int) -> Body:
+        """The body that sends bytes ``begin`` to ``stop`` (exclusive) of a video found by
+        ``found``, as they arrive. The first chunk is fetched before returning, so that a refusal
+        raises JobError (502) with the reason instead of a cut-off response; ``_Stopped`` if
+        ``stop`` is called for the job meanwhile. Sending stops when ``stop`` is called for the
+        job (its curl is killed at once, whether or not the body is being read), or when the
+        server stops sending or sends less than requested; the video is then looked up again on
+        the next request (the page asks again with ``POST`` when its player stops, to show the
+        reason)."""
+        job, item = asked.job, asked.item
+        body = Body(self, asked, begin, stop)  # (``stop`` reaches it from now on)
         try:
-            first = await anext(fetching, b"")
+            body.first = await anext(body.fetching, b"")
         except BaseException as exc:
-            await fetching.aclose()
+            await body.aclose()
+            if body.stopped and isinstance(exc, (Unsent, OSError)):
+                raise _Stopped from None
             if isinstance(exc, Unsent):
                 await self._unsent(job, item, exc.why)
                 raise JobError(f"{CANNOT}: {_why(exc.why)}", 502) from None
@@ -222,31 +244,14 @@ class Streams:
                 log.warning("Job %s: failed to stream %s: %s", job.id, item.name, exc)
                 raise JobError(f"{CANNOT}: {_NO_CURL}", 502) from None
             raise
-        return self._sending_on(job, item, stops, first, fetching)
-
-    async def _sending_on(
-        self, job: Job, item: Item, stops: int, first: bytes, fetching: AsyncGenerator[bytes]
-    ) -> AsyncGenerator[bytes]:
-        """The body that ``sent`` returns: ``first``, then the rest of ``fetching``."""
-        self._sending[job.id] = self._sending.get(job.id, 0) + 1
-        try:
-            chunk = first
-            while chunk and self._stops.get(job.id, 0) == stops:
-                yield chunk
-                try:
-                    chunk = await anext(fetching, b"")
-                except Unsent as failed:
-                    await self._unsent(job, item, failed.why)
-                    return
-                except OSError as exc:
-                    log.info("Job %s: failed to stream %s: %s", job.id, item.name, exc)
-                    return
-        finally:
-            await fetching.aclose()
-            if left := self._sending[job.id] - 1:
-                self._sending[job.id] = left
-            else:
-                del self._sending[job.id]
+        if body.stopped:
+            await body.aclose()
+            raise _Stopped
+        if not body.first and begin < stop:  # (nothing came)
+            await body.aclose()
+            await self._unsent(job, item, OSError(_SHORT))
+            raise JobError(f"{CANNOT}: {_SHORT}", 502)
+        return body
 
     async def _unsent(self, job: Job, item: Item, why: OSError) -> None:
         """Handle a server that stopped sending a video (``why``): the cached lookup is dropped,
@@ -262,10 +267,81 @@ class Streams:
         return {*self._sending, *(key[0] for key in (*self._finding, *self._found))}
 
     def stop(self, job_id: str) -> None:
-        """Stop a job's streams and lookups, and drop its cached lookups (for example, because
-        its route changed or it was removed)."""
-        self._stops[job_id] = self._stops.get(job_id, 0) + 1
+        """Stop a job's streams (their curl killed at once) and lookups, and drop its cached
+        lookups (for example, because its route changed or it was removed)."""
+        for body in [*self._sending.get(job_id, ())]:
+            body.stop()
         for key in [key for key in self._finding if key[0] == job_id]:
             self._finding[key].cancel()
+        self.forget(job_id)
+
+    async def close(self) -> None:
+        """Stop every stream and lookup, as dl-ui stops."""
+        finding = [*self._finding.values()]
+        for job_id in self.jobs():
+            self.stop(job_id)
+        await asyncio.gather(*finding, return_exceptions=True)
+
+    def forget(self, job_id: str) -> None:
+        """Drop a job's cached lookups (its options changed, say): the next request looks its
+        videos up again. Streams being sent go on."""
         for key in [key for key in self._found if key[0] == job_id]:
             del self._found[key]
+
+    def renewed(self, job: Job, tool: Downloader, items: list[Item]) -> None:
+        """A job's files were listed again (``items``): the cached lookups of those whose source
+        is the link from the listing are dropped, as their links are new (as for clips)."""
+        if found := [key for key in self._found if key[0] == job.id]:
+            listed = {preview_id(item) for item in items if tool.listed_source(item, job.url)}
+            for key in (key for key in found if key[1] in listed):
+                del self._found[key]
+
+
+class Body(AsyncIterator[bytes]):
+    """The body of a stream's answer (``Streams.sent``): bytes ``begin`` to ``stop`` (exclusive)
+    of a video, ``first`` fetched already, then the rest as it arrives (``fetching``). Closing it
+    stops curl, whether or not it was read. ``stop`` kills curl at once: the body ends with what
+    curl had sent, and nothing more is fetched."""
+
+    def __init__(self, streams: Streams, asked: Asked, begin: int, stop: int) -> None:
+        self._streams, self._job, self._item = streams, asked.job, asked.item
+        self.fetches = previews.Fetches()
+        self.fetching = previews.pieces(
+            asked.stream.media, asked.ctx, begin, stop - 1, patient=True, fetches=self.fetches
+        )
+        self.first = b""
+        self.left = stop - begin  # (bytes not sent yet)
+        self.stopped = False
+        streams._sending.setdefault(self._job.id, set()).add(self)
+
+    async def __anext__(self) -> bytes:
+        chunk, self.first = self.first, b""
+        if not chunk:
+            try:
+                chunk = await anext(self.fetching, b"")
+            except Unsent as failed:
+                if not self.stopped:
+                    await self._streams._unsent(self._job, self._item, failed.why)
+            except OSError as exc:
+                if not self.stopped:
+                    log.info("Job %s: failed to stream %s: %s", self._job.id, self._item.name, exc)
+            else:
+                if not (chunk or self.stopped) and self.left:  # (sent less than requested)
+                    await self._streams._unsent(self._job, self._item, OSError(_SHORT))
+        if not chunk:
+            await self.aclose()
+            raise StopAsyncIteration
+        self.left -= len(chunk)
+        return chunk
+
+    def stop(self) -> None:
+        """End the body, its curl killed at once (its job's route changed, say)."""
+        self.stopped = True
+        self.fetches.kill()
+
+    async def aclose(self) -> None:
+        bodies = self._streams._sending.get(self._job.id, set())
+        bodies.discard(self)
+        if not bodies:
+            self._streams._sending.pop(self._job.id, None)
+        await self.fetching.aclose()

@@ -13,6 +13,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+from Cryptodome.Cipher import AES
 from PIL import Image
 
 from dlui import alike
@@ -28,7 +29,7 @@ from dlui.queue import JobManager, tasks
 from dlui.queue.dupes import copies, fingerprints
 from tests.support.servers import scene, video
 from tests.test_alike import prints
-from tests.units.common import CURL, GDL, YT, ctx, flag, marked, runner
+from tests.units.common import CURL, GDL, REG, YT, ctx, flag, marked, runner
 
 
 def test_names_with_other_digits_sort_by_their_decimal_ones():
@@ -97,10 +98,12 @@ async def test_where_videos_are_streamed_from(tmp_path):
     """A video that is not downloaded is streamed from the file itself, as its tool finds it: the
     file's link and extension. yt-dlp extracts the best single-file format with video and audio.
     A video that its site serves only in segments, or with video and audio apart, cannot be
-    streamed, and the reason is given; one with no video track has nothing to stream."""
+    streamed, and the reason is given; one with no video track has nothing to stream. A file
+    host's video is not streamed: its link is for its run alone."""
     c = ctx(tmp_path, url="https://videos.test/watch?v=a")
     video = Item("g/1", "clip.MP4", url="https://x/1.mp4")
     assert GDL.streams(video) and CURL.streams(Item("c", "c.mkv"))
+    assert not REG.get("filehost").streams(Item("c", "c.mkv"))
     assert not GDL.streams(Item("g/1", "clip.mp4", url="https://x/1.mp4", done=True))
     assert not CURL.streams(Item("c", "c.mkv", done=True)) and not CURL.streams(Item("c", "c.zip"))
     found = await GDL.stream_source(video, GDL.validate({}), c, runner({})[0])
@@ -127,6 +130,65 @@ async def test_where_videos_are_streamed_from(tmp_path):
         raise UserError("[x] a: Requested format is not available. Use --list-formats")
 
     assert await YT.stream_source(Item("a", "A"), YT.validate({}), c, nothing) is None
+
+
+class _Curl:
+    """A stand-in for a curl process fetching a part: ``chunks`` come on its output, then it ends
+    (0); once killed, nothing more comes, and it ends with -9."""
+
+    def __init__(self, chunks: list[bytes]) -> None:
+        self.chunks, self.returncode = chunks, None
+        self.stdout, self.stderr = self, SimpleNamespace(read=_nothing)
+
+    async def read(self, size: int = -1) -> bytes:
+        return self.chunks.pop(0) if self.chunks and self.returncode is None else b""
+
+    async def wait(self) -> int:
+        self.returncode = 0 if self.returncode is None else self.returncode
+        return self.returncode
+
+    def kill(self) -> None:
+        self.returncode = -9 if self.returncode is None else self.returncode
+
+
+async def _nothing() -> bytes:
+    return b""
+
+
+async def test_a_megas_part_never_comes_as_an_empty_chunk(tmp_path, monkeypatch):
+    """A MEGA part asked for from inside an AES block is fetched from the block's start, and the
+    bytes before the part are dropped: no chunk that comes is empty (an empty one ends a stream),
+    however little the first read has."""
+    key, nonce, data = os.urandom(16), os.urandom(8), os.urandom(100)
+    encrypted = AES.new(key, AES.MODE_CTR, nonce=nonce, initial_value=0).encrypt(data)
+
+    async def curl(media, ctx, *args, url="", kind="script"):
+        at, last = map(int, url.rsplit("/", 1)[1].split("-"))
+        return _Curl([encrypted[at:][:3], encrypted[at + 3 : last + 1]])
+
+    monkeypatch.setattr(previews, "_curl", curl)
+    media = Media("https://media.test/dl", size=100, ctr=(key, nonce))
+    got = [chunk async for chunk in previews.pieces(media, ctx(tmp_path), 7, 99)]
+    assert b"" not in got and b"".join(got) == data[7:]
+
+
+async def test_a_fetch_killed_as_its_curl_starts_stops_at_once(tmp_path, monkeypatch):
+    """A part's fetch that its caller kills (``Fetches``) as its curl starts stops at once: that
+    curl is killed, and nothing more is fetched."""
+    fetches, started = previews.Fetches(), []
+
+    async def curl(media, ctx, *args, url="", kind="script"):
+        started.append(proc := _Curl([b"x" * 10] * 10))
+        fetches.kill()  # (meanwhile)
+        return proc
+
+    monkeypatch.setattr(previews, "_curl", curl)
+    fetching = previews.pieces(
+        Media("https://media.test/v.mp4"), ctx(tmp_path), 0, 99, fetches=fetches
+    )
+    with pytest.raises(previews.Unsent):
+        await anext(fetching)
+    assert [proc.returncode for proc in started] == [-9]
 
 
 async def test_a_file_is_fetched_from_where_its_run_has_it(tmp_path):

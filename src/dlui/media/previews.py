@@ -484,20 +484,53 @@ class Unsent(Exception):
         self.why = why
 
 
+class Fetches:
+    """The curl process of a ``pieces`` run (``proc``), so that its owner can stop it at once
+    (``kill``), whether or not the run is being read. No process is started after that."""
+
+    def __init__(self) -> None:
+        self.killed = False
+        self.proc: asyncio.subprocess.Process | None = None
+
+    def started(self, proc: asyncio.subprocess.Process) -> None:
+        self.proc = proc
+        if self.killed:  # (killed as it started)
+            _kill(proc)
+
+    def kill(self) -> None:
+        self.killed = True
+        if self.proc:
+            _kill(self.proc)
+
+
+def _kill(proc: asyncio.subprocess.Process) -> None:
+    if proc.returncode is None:
+        with contextlib.suppress(ProcessLookupError):  # (it ended meanwhile)
+            proc.kill()
+
+
 async def pieces(
-    media: Media, ctx: RunContext, start: int, end: int, patient: bool = False
+    media: Media,
+    ctx: RunContext,
+    start: int,
+    end: int,
+    patient: bool = False,
+    fetches: Fetches | None = None,
 ) -> AsyncGenerator[bytes]:
-    """Yield bytes ``start`` to ``end`` (inclusive) of a remote video as they arrive. They are
-    fetched with curl through the job's proxy profile (``_curl``); MEGA files in pieces, which
-    are decrypted. Each fetch may take at most 30 s; with ``patient``, it continues for as long
-    as data keeps arriving. Raises Unsent if the server stops sending. Closing the generator
-    stops curl."""
+    """Yield bytes ``start`` to ``end`` (inclusive) of a remote video as they arrive, never an
+    empty chunk. They are fetched with curl through the job's proxy profile (``_curl``); MEGA
+    files in pieces, which are decrypted. Each fetch may take at most 30 s; with ``patient``, it
+    continues for as long as data keeps arriving. ``fetches`` keeps the curl process, for the
+    caller to kill; once it has, the generator ends. Raises Unsent if the server stops sending.
+    Closing the generator stops curl."""
     wait = _PATIENT if patient else ()
     proc = None
     plain = _Decrypted(media.ctr, start) if media.ctr else None
     at, piece = (plain.first if plain else start), _PIECE
     try:
         while at <= end:
+            if fetches and fetches.killed:
+                return
             if plain:  # MEGA's: a piece at a time, by its place in the URL, decrypted
                 last, piece = min(at + piece - 1, end), min(2 * piece, _PIECES)
                 url = f"{media.url}/{at}-{last}"
@@ -505,12 +538,15 @@ async def pieces(
             else:  # as a page's video is played from there: on and on, till that's enough
                 last = end
                 proc = await _curl(media, ctx, *wait, "-r", f"{at}-", kind="video")
+            if fetches:
+                fetches.started(proc)
             assert proc.stdout and proc.stderr
             came, wants = 0, last - at + 1
             while came < wants and (chunk := await proc.stdout.read(1 << 16)):
                 chunk = chunk[: wants - came]
                 came += len(chunk)
-                yield plain(chunk) if plain else chunk
+                if data := (plain(chunk) if plain else chunk):  # (none before MEGA's ``start``)
+                    yield data
             code = await proc.wait() if plain or came < wants else 0
             if code:
                 raise Unsent(_why(code, await proc.stderr.read()))

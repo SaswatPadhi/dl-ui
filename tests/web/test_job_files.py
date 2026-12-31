@@ -909,6 +909,30 @@ def test_a_videos_window_streams_it_at_once(browser):
         assert not page.errors
 
 
+def test_a_stream_of_any_extension_the_browser_may_play_plays(browser):
+    """A stream whose extension, as the server finds it, is not one the browser is asked about
+    plays, whatever word it is: even the name of what every object has ("constructor")."""
+    if WEBKIT:
+        pytest.skip("its video player for Linux (not Safari's) at times hangs as a clip is closed")
+    files = [Item("0", "A title", duration=60.0)]
+    with serve(jobs=[gallery()], items={"done00": files}) as site:
+        page = open_page(browser, site.url, DESKTOP)
+        page.evaluate(MUTED_ALONE)
+        with_clips(page, 2, stream=True, kind="video")
+
+        def stream(route):
+            if route.request.method != "POST":
+                return route.fulfill(body=CLIP.read_bytes(), content_type="video/webm")
+            return route.fulfill(json={"ext": "constructor", "type": "video/webm"})
+
+        page.route("**/items/*/stream", stream)
+        page.click(CARD)
+        page.click("#files-list [data-idx='0'] .name")
+        until(page, f"() => ({STREAMED})() === 'jobs/done00/items/0/stream true true'")
+        page.context.close()
+        assert not page.errors
+
+
 def test_a_stream_that_stops_is_found_again_once(browser):
     """When a stream stops playing, the server is asked again: if it can stream the video, it is
     played once more; otherwise the reason is shown, and the clips play again. A video that the

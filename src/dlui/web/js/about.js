@@ -156,6 +156,7 @@ function draw(it) {
 // Media types to check with the browser (canPlayType), by file extension. QuickTime files are checked as MP4,
 // which they mostly are, and the server sends them as MP4 too (queue/streams.py).
 const PLAYED = {
+  __proto__: null, // (as OWN's)
   mp4: "video/mp4", m4v: "video/mp4", mov: "video/mp4", webm: "video/webm", mkv: "video/x-matroska",
   ogv: "video/ogg", "3gp": "video/3gpp", flv: "video/x-flv", avi: "video/x-msvideo", wmv: "video/x-ms-wmv",
 };
