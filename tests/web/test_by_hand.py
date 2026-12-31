@@ -186,7 +186,9 @@ def reviewed(
     page = solving.page(viewport)
     job = add(solving, page, link)
     page.click(f'.job[data-id="{job}"] :is([data-action="take"], [data-action="solve"])')
-    page.click(REVIEW.format(job), timeout=20_000)
+    # (it's there to review before its file is, whose size it says)
+    page.locator(f'.job[data-id="{job}"]', has_text="Finished").wait_for(timeout=20_000)
+    page.click(REVIEW.format(job))
     until(page, SHOWN)
     return page, job
 

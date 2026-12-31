@@ -26,7 +26,7 @@ export function openOptions(id) {
   if (!job) return;
   if (own) closed(); // (closed just now, but its close event not in yet: done with first)
   const tool = state.tools.find((t) => t.id === job.tool) || null;
-  const defaults = tool ? configured(tool, job.proxy_id) : {};
+  const defaults = tool ? configured(tool, job.proxy) : {};
   const vals = { ...defaults, ...(tool && job.options) };
   const hours = job.refresh_hours || 0;
   own = { id, url: job.url, tool, vals, defaults, was: JSON.stringify(vals), hours, files: Boolean(tool?.can_list && !tool.one_file) };

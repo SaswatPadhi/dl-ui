@@ -14,7 +14,7 @@ import pytest
 from dlui.filehosts import browser as the_browser
 from dlui.jail import sandbox
 from tests.support.browser import Shown, Visit
-from tests.web.conftest import DESKTOP, PHONE, until
+from tests.web.conftest import DESKTOP, PHONE, Hand, until
 from tests.web.test_solve import Solving, served
 
 RED, BLUE = (230, 20, 20), (20, 20, 230)
@@ -188,12 +188,16 @@ def test_back_closes_it_and_the_browser_sends_no_more(solving):
 
 
 def test_on_a_phone_it_fills_the_height_with_its_mouse_in_view(solving):
-    """And all of it is shown at once, as asked."""
+    """And all of it is shown at once, as asked. A pinch before there's a picture does nothing."""
     screen = Screen()
     solving.script = screen.script((1920, 1080), (1800, 500))
     page = solving.page(PHONE, has_touch=True, is_mobile=True)
     job = solving.add(page, "/three/a/a.rar")[0]
+    screen.go.clear()
     page.tap(GLASS.format(job))
+    until(page, OPEN)
+    Hand(page).two((60, 400), (330, 400), (60, 0), (-60, 0), steps=2)
+    screen.go.set()
     until(page, NEAR, [96, 32, BLUE])
     inside = """() => {
       const stage = document.querySelector('.inspect-stage').getBoundingClientRect();

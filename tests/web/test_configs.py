@@ -191,6 +191,36 @@ def test_a_profiles_config_goes_over_global_or_without_it(anywhere, site):
     assert config.read_text() == "--no-mtime\n" and not page.is_checked("#plugins-global")
 
 
+def test_a_downloads_sheet_goes_by_its_profiles_config(page):
+    """Its options are shown over what that says, not GLOBAL; one of its own that's as GLOBAL has it
+    stays its own."""
+    away = profile(page)
+    job = page.evaluate(
+        """async ([url, proxy]) => {
+             const send = (method, to, body) => fetch(to, {method,
+               headers: {'content-type': 'application/json'}, body: JSON.stringify(body)});
+             await send('PUT', `api/tools/ytdlp/config?profile=${proxy}`,
+               {text: '--embed-subs\\n--format-sort res:480\\n'});
+             await send('POST', 'api/queue/pause');
+             const res = await send('POST', 'api/jobs', {url, proxy, tool: 'ytdlp', paused: true,
+               options: {subtitles: false}});
+             return (await res.json())[0].id;
+           }""",
+        ["http://127.0.0.1:9/a", away],
+    )
+    chip = f'#jobs .job[data-id="{job}"] .job-tool'
+    page.wait_for_selector(chip)
+    page.click(chip)
+    page.wait_for_selector("#job-sheet[open]")
+    option = '#job-sheet-options [data-key="{}"]'
+    assert page.input_value(option.format("quality")) == "480"
+    assert not page.is_checked(option.format("subtitles"))
+    page.select_option(option.format("quality"), "720")
+    with page.expect_request(lambda r: r.method == "PATCH") as patch:
+        page.click("#job-sheet-save")
+    assert patch.value.post_data_json["options"] == {"quality": "720", "subtitles": False}
+
+
 def test_the_other_file_waits_for_whats_unsaved(anywhere, site):
     """Changed, another file opens once it's said what to do: Cancel leaves everything as it was."""
     page = anywhere

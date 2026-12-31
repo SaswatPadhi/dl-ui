@@ -47,9 +47,10 @@ const KINDS = [
   ["text", "bi-file-earmark-text", "txt md nfo srt vtt ass ssa log csv json xml yml yaml"],
   ["page", "bi-file-earmark-richtext", "html htm mhtml"],
 ];
-const NAMES = { jpg: "JPEG", tif: "TIFF", htm: "HTML", "7z": "7-Zip", gz: "Gzip", md: "Markdown", txt: "Plain", tar: "Tar",
+const NAMES = { __proto__: null, jpg: "JPEG", tif: "TIFF", htm: "HTML", "7z": "7-Zip", gz: "Gzip", md: "Markdown", txt: "Plain", tar: "Tar",
   webm: "WebM", opus: "Opus" };
 const OWN = {
+  __proto__: null, // (an extension may be the name of what every object has: "constructor")
   doc: ["Word document", "bi-file-earmark-word"], docx: ["Word document", "bi-file-earmark-word"],
   xls: ["Excel spreadsheet", "bi-file-earmark-excel"], xlsx: ["Excel spreadsheet", "bi-file-earmark-excel"],
   ppt: ["PowerPoint presentation", "bi-file-earmark-ppt"], pptx: ["PowerPoint presentation", "bi-file-earmark-ppt"],

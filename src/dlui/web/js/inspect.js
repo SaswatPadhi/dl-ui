@@ -250,6 +250,7 @@ async function watch(what, controller, asked) {
  * then it goes. */
 function farewell() {
   clearTimeout(hinting);
+  unflicked();
   guide.close();
   stage.classList.add("over");
   tell();
@@ -563,11 +564,11 @@ stage.addEventListener("pointerdown", (ev) => {
   if (fingers.size === 1) {
     const at = [ev.clientX, ev.clientY];
     gesture = { kind: "tap", at, when: ev.timeStamp, from: [offset, lift], stopped, moves: [[ev.timeStamp, at[1]]] };
-  } else if (fingers.size === 2) {
+  } else if (fingers.size === 2 && canvas.width) { // (none before its picture's there)
     const [x, y, apart] = midst(), box = stage.getBoundingClientRect(), { left, top, scale } = drawn();
     // (what's under them on its screen stays under them as it's zoomed, and as they move)
     const under = [(x - left) / scale, (y - top) / scale];
-    gesture = { kind: "pinch", apart, zoom, under, box };
+    gesture = { kind: "pinch", apart: Math.max(apart, 1), zoom, under, box };
   } else gesture = null;
 });
 
