@@ -1151,6 +1151,7 @@ def _formats_apart(download_dir: Path) -> list[str]:
     folder there (for 30 days, if it never ends), and a partial file of another one is deleted.
     (Formats to be merged are files of their own, named by them. The folder stays, empty: another
     video may be about to note its own there.)"""
+    # (%% is a % once yt-dlp hands it to the shell: ${file%.*}, all but the file's last extension)
     folder = shlex.quote(str(download_dir / ".dl-ui" / FORMATS)).replace("%", "%%")
     names = f'file=%(filepath,_filename)q; note={folder}/"$(basename "${{file%%.*}}")"'
     begins = (
