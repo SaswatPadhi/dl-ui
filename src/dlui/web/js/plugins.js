@@ -4,14 +4,16 @@
 // copy wraps like the textarea, numbers its lines and marks two kinds of line: a "# dl-ui: until <issue>" line
 // (amber, with the issue linked) and the line an error message names (red, until the text changes). Plugins that the
 // tool doesn't load are grayed out in the list. The server validates a save (Python must compile, a file host's must be a
-// JSON object); the reason a save failed, or a plugin isn't loaded, is shown below the editor. Also: creating a
+// JSON object); the reason a save failed, or a plugin isn't loaded, is shown below the editor, and so is how a file
+// host's plugin does on the recordings saved of its host, as it's typed (tried.js). Also: creating a
 // plugin by name, deleting with Undo, a save prompt when closing with unsaved changes, and Tab inserting two spaces.
 
 import { choose } from "./ask.js";
 import { opened } from "./back.js";
 import { closes } from "./sheet.js";
 import { toolBadge } from "./state.js";
-import { $, api, esc, toast, undoable } from "./util.js";
+import { Tried } from "./tried.js";
+import { $, api, debounce, esc, toast, undoable } from "./util.js";
 
 const sheet = $("#plugins-sheet");
 const list = $("#plugins-list");
@@ -20,6 +22,7 @@ const typed = $("#plugins-text");
 const shown = sheet.querySelector(".code-shown");
 const code = sheet.querySelector(".code");
 const said = $("#plugins-said");
+const tried = new Tried($("#plugins-tried"), () => tryIt());
 const saveBtn = $("#plugins-save");
 const deleteBtn = $("#plugins-delete");
 const shut = Object.getPrototypeOf(sheet).close; // The native close; sheet.close is overridden below.
@@ -74,6 +77,7 @@ export async function openPlugins(t, unsaved = null) {
   typed.value = unsaved.text;
   paint();
   draw();
+  tryIt();
 }
 
 export function loadPrism() {
@@ -119,6 +123,25 @@ function draw() {
   said.hidden = !words;
   said.classList.toggle("wrong", Boolean(wrong));
 }
+
+/** Show how the open plugin, as it's typed, does on its host's saved recordings. Text that isn't a plugin just now (it's
+ * being typed) leaves what there was, grayed out. */
+async function tryIt() {
+  const [at, text] = [path, typed.value];
+  if (tool?.plugin_kind !== "hosts" || !at) return tried.show([]);
+  const plugin = encodeURIComponent(at.replace(/\.json$/, ""));
+  let saved = null;
+  try {
+    saved = await api(`/plugins/${plugin}/check`, { method: "POST", body: { text } });
+  } catch {
+    // (not a plugin)
+  }
+  if (at !== path || text !== typed.value) return undefined; // (typed on meanwhile)
+  tried.el.classList.toggle("stale", !saved);
+  if (saved) tried.show(saved);
+  return undefined;
+}
+const tryLater = debounce(tryIt, 300);
 
 /** Render the highlighted copy of the text (plain until Prism loads), one element per line, numbered by CSS and
  * wrapped like the textarea. Marks ticket lines, linking their issue, and the line an error names, then aligns the
@@ -205,6 +228,8 @@ async function show(to) {
   flagged = flag(at?.why, text);
   paint();
   draw();
+  tried.show([]);
+  tryIt();
   return true;
 }
 
@@ -356,6 +381,7 @@ deleteBtn.addEventListener("click", () => remove());
 typed.addEventListener("input", () => {
   paint();
   saving();
+  tryLater();
 });
 typed.addEventListener("scroll", follow);
 // Make the highlighted copy as wide as the textarea minus its scrollbar (--bar), so both wrap at the same width

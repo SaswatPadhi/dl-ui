@@ -515,7 +515,8 @@
 
   <!-- Plugin editor (plugins.js), opened from a tool in Settings: the tool's plugin files on the left (a menu on
        phones, where the sheet is full screen), the selected file in a syntax-highlighting editor, and a status line
-       below it: why the file is read-only or isn't loaded, or why it couldn't be saved -->
+       below it: why the file is read-only or isn't loaded, or why it couldn't be saved. A file host's plugin has
+       another: how it does on its host's saved recordings (tried.js) -->
   <dialog id="plugins-sheet" class="sheet plugins" aria-labelledby="plugins-title">
     <div class="sheet-head">
       <h2 class="h6 m-0" id="plugins-title">Plugins</h2>
@@ -536,6 +537,7 @@
           <div class="code-shown" aria-hidden="true"></div>
         </div>
         <div class="plugins-said" id="plugins-said" hidden></div>
+        <div class="tried" id="plugins-tried" hidden></div>
       </div>
     </div>
     <div class="sheet-foot">
@@ -548,20 +550,24 @@
   <!-- A plugin learned from a download done by hand, to be looked through before it's used (review.js) -->
   <dialog id="review-sheet" class="sheet plugins review" aria-labelledby="review-title">
     <div class="sheet-head">
-      <h2 class="h6 m-0" id="review-title">Review plugin</h2>
-      <span class="font-monospace small text-body-secondary text-truncate" id="review-plugin"></span>
+      <h2 class="h6 m-0 text-truncate" id="review-title"></h2>
       <span class="badge rounded-pill text-bg-success" id="review-new">New</span>
       <button type="button" class="btn-close" data-close aria-label="Close"></button>
     </div>
-    <div class="plugins-body">
+    <div class="review-tabs" id="review-tabs" role="tablist" aria-labelledby="review-title">
+      <button type="button" role="tab" id="review-tab-plugin" data-tab="plugin" aria-controls="review-plugin" aria-selected="true">Plugin</button>
+      <button type="button" role="tab" id="review-tab-parts" data-tab="parts" aria-controls="review-parts" aria-selected="false">Recording</button>
+    </div>
+    <div class="plugins-body" id="review-plugin" role="tabpanel" aria-labelledby="review-tab-plugin">
       <div class="plugins-edit">
         <div class="code" tabindex="0"><div class="code-shown" id="review-code"></div></div>
-        <div class="plugins-said" id="review-left" hidden></div>
       </div>
     </div>
+    <div class="review-parts" id="review-parts" role="tabpanel" aria-labelledby="review-tab-parts" hidden></div>
+    <div class="tried" id="review-tried" hidden></div>
     <div class="sheet-foot">
-      <a class="btn btn-sm btn-outline-secondary me-auto" id="review-recording" download><i class="bi bi-download"
-        aria-hidden="true"></i> Recording</a>
+      <a class="btn btn-sm btn-outline-secondary me-auto" id="review-recording" title="Download the recording" download><i
+        class="bi bi-download" aria-hidden="true"></i> HAR</a>
       <button type="button" class="btn btn-sm btn-outline-danger" id="review-ignore">Ignore</button>
       <button type="button" class="btn btn-sm btn-outline-secondary" id="review-edit">Edit</button>
       <button type="button" class="btn btn-sm btn-primary" id="review-merge">Merge</button>

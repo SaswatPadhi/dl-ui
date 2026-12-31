@@ -54,6 +54,9 @@ A host without a plugin has none of its pages gone through by itself. Take over 
 - **Ads:** another site's page that would open in a new tab is closed before it loads. The window's menu (⋮) lists those, and opens one after all.
 - **A page that says no:** the menu has what it can mean (a download limit, a removed file, premium alone). Choose that, then tap the sentence that says so: the download goes by it, and it's in the plugin.
 - **A plugin that got stuck** is learned from in the same way, as you take over: it only gets lines added.
+- **What was what:** *Recording* has all that you did, page by page, and what each was taken for: a step, a captcha, a button that only closes what's over the page, a countdown, or nothing, and why. If one was something else, say so: the plugin is made again with it.
+- **Tried on the recording:** at each change, the plugin goes through the recorded pages, without asking the host for anything: what it gets past is ticked, and what it stops at says why. (A click left out that changed nothing to be seen can't be told from one that did nothing.)
+- **Saved recordings:** the one that each change of a plugin came from is saved, and that of a download which the plugin got through by another route than in any that is: other buttons, another order, another captcha. The last 20 of each host are, a few KB each, in `/config/file-host/recordings/<plugin>/`, with made-up names in place of the file's, its link's and other codes. *Review plugin* and the plugin editor try the plugin on all of them, as it's edited (*Works on 4 of 5*).
 - **The recording** is a HAR, as a browser's own developer tools save it, for you to look at or to mend a plugin by. The cookies' values, your address and what you typed aren't in it. It's kept with the download, till its plugin is merged or ignored.
 
 ## Communication protocol

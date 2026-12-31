@@ -1,17 +1,23 @@
 // A plugin learned from a download that was done by hand (its card's Review plugin): its host's plugin as it would
 // be, to be looked through before it's used (GET /api/jobs/{id}/plugin). Each part says where it's from. Of a
-// plugin that's there already, the lines added are marked, and those far from them folded. Merge saves it, Edit
-// opens the plugin editor with it, Ignore forgets it; Recording downloads what it was learned from.
+// plugin that's there already, the lines added are marked, and those far from them folded. Its Recording tab has all
+// that was done, to say what each was if it was taken for something else (recording.js). Merge saves it, Edit opens the
+// plugin editor with it, Ignore forgets it; HAR downloads what it was learned from.
 
 import { ask } from "./ask.js";
 import { opened } from "./back.js";
 import { loadPrism, openPlugins, rowsOf } from "./plugins.js";
+import { drawParts } from "./recording.js";
 import { closes } from "./sheet.js";
-import { on, state } from "./state.js";
+import { on, state, toolBadge } from "./state.js";
+import { Tried } from "./tried.js";
 import { $, api, esc, toast } from "./util.js";
 
 const sheet = $("#review-sheet");
+const tabs = $("#review-tabs");
 const code = $("#review-code");
+const parts = $("#review-parts");
+const tried = new Tried($("#review-tried"), () => load(job).then(draw, toast));
 const AROUND = 2; // lines shown around those added
 const FEW = 3; // lines that aren't worth folding
 const ICONS = {
@@ -22,36 +28,41 @@ const ICONS = {
 let job = null; // whose plugin it is
 let made = null; // and that, as dl-ui sent it
 
+/** Get it, or with what one of its recording's parts is said to be (``said``: {part, tag}). */
+async function load(id, said = null) {
+  const now = await api(`/jobs/${id}/plugin`, said ? { method: "PUT", body: said } : {});
+  if (said && id !== job) return; // (closed meanwhile)
+  [job, made] = [id, now];
+}
+
 export async function openReview(id) {
   try {
-    made = await api(`/jobs/${id}/plugin`);
+    await load(id);
   } catch (e) {
     return toast(e);
   }
-  job = id;
-  $("#review-plugin").textContent = made.plugin;
-  $("#review-new").hidden = !made.new;
   $("#review-recording").href = `api/jobs/${encodeURIComponent(id)}/recording`;
-  const left = $("#review-left");
-  left.textContent = leftOut(made);
-  left.hidden = !left.textContent;
   draw();
+  show("plugin");
   if (!sheet.open) {
     sheet.showModal();
     opened(sheet);
   }
-  code.parentElement.scrollTop = 0;
-  loadPrism().then(draw, () => {}); // (without it, plain)
-}
-
-/** What of the download isn't in the plugin, as it did nothing for the file. */
-function leftOut({ ads, nowhere }) {
-  const presses = (n) => `${n.toLocaleString()} press${n === 1 ? "" : "es"}`;
-  const all = [ads && `${presses(ads)} that only opened ads`, nowhere && `${ads ? nowhere.toLocaleString() : presses(nowhere)} that led nowhere`];
-  return all.some(Boolean) ? `Left out: ${all.filter(Boolean).join(", ")}` : "";
+  for (const body of [code.parentElement, parts]) body.scrollTop = 0;
+  loadPrism().then(drawText, () => {}); // (without it, plain)
 }
 
 function draw() {
+  if (!made) return;
+  $("#review-title").innerHTML = `Review Plugin ${toolBadge("filehost")} · ${esc(made.plugin.replace(/\.json$/, ""))}`;
+  $("#review-new").hidden = !made.new;
+  tabs.hidden = !made.parts.length;
+  drawText();
+  drawParts(parts, made, job);
+  tried.show(made.saved, made.check);
+}
+
+function drawText() {
   if (!made) return;
   const text = made.text.trimEnd(), grammar = window.Prism?.languages?.json;
   const rows = rowsOf(grammar ? window.Prism.highlight(text, grammar, "json") : esc(text));
@@ -86,6 +97,42 @@ code.addEventListener("click", (ev) => {
   button.remove();
 });
 
+// --- its recording ----------------------------------------------------------------------------------------
+
+/** Show one of the tabs: "plugin" or "parts". */
+function show(tab) {
+  for (const button of tabs.children) {
+    button.setAttribute("aria-selected", button.dataset.tab === tab);
+    $(`#review-${button.dataset.tab}`).hidden = button.dataset.tab !== tab;
+  }
+}
+tabs.addEventListener("click", (ev) => { if (ev.target.dataset.tab) show(ev.target.dataset.tab); });
+
+const toStop = () => parts.querySelector(".wrong")?.scrollIntoView({ block: "nearest" });
+$("#review-tried").addEventListener("click", (ev) => {
+  if (!ev.target.closest("[data-own]") || !made.parts.length) return;
+  show("parts");
+  toStop();
+});
+
+parts.addEventListener("click", async (ev) => {
+  const tag = ev.target.closest("[data-tag]")?.dataset.tag;
+  if (!tag) return;
+  const { id } = ev.target.closest(".part").dataset;
+  try {
+    await load(job, { part: Number(id), tag });
+  } catch (e) {
+    return toast(e);
+  }
+  draw();
+  parts.querySelector(`[data-id="${id}"] .tag`)?.focus({ preventScroll: true });
+  toStop();
+});
+// (the ticks fade by themselves: they don't again, as the tab's come back to)
+parts.addEventListener("animationend", (ev) => { if (ev.target.matches(".tick")) ev.target.remove(); });
+
+// --- what becomes of it ----------------------------------------------------------------------------------
+
 /** Save it as it was looked through; one that has changed since is shown as it is now. */
 $("#review-merge").addEventListener("click", async () => {
   const id = job;
@@ -98,13 +145,11 @@ $("#review-merge").addEventListener("click", async () => {
   }
 });
 
-const forget = (id) => api(`/jobs/${id}/plugin`, { method: "DELETE" });
-
 $("#review-ignore").addEventListener("click", async () => {
   const id = job;
   if (!await ask("Ignore this plugin? Its recording is deleted too.", { ok: "Ignore", danger: true })) return;
   try {
-    await forget(id);
+    await api(`/jobs/${id}/plugin`, { method: "DELETE" });
     sheet.close();
   } catch (e) {
     toast(e);
@@ -114,7 +159,7 @@ $("#review-ignore").addEventListener("click", async () => {
 $("#review-edit").addEventListener("click", () => {
   const [id, { plugin: path, text }] = [job, made];
   sheet.close();
-  const saved = () => forget(id).catch(toast); // (it's in the plugin, as edited)
+  const saved = () => api(`/jobs/${id}/plugin?merged=true`, { method: "DELETE" }).catch(toast); // (as edited)
   openPlugins(state.tools.find((tool) => tool.id === "filehost"), { path, text, saved });
 });
 

@@ -1494,6 +1494,48 @@ dialog.sheet.plugins { width: min(60rem, calc(100vw - 2rem));
 .review .fold { display: block; width: 100%; padding: .3rem 1rem .3rem var(--text); border: 0; text-align: start;
   font: .75rem/1.4 var(--bs-body-font-family); color: var(--bs-secondary-color); background: var(--bs-tertiary-bg); }
 .review .fold:hover { background: var(--bs-secondary-bg); }
+.review [role="tabpanel"][hidden], .review-tabs[hidden] { display: none; }
+.review-tabs { display: flex; gap: 1.25rem; padding: 0 1rem; border-bottom: var(--bs-border-width) solid var(--bs-border-color); }
+.review-tabs button { padding: .5rem 0; border: 0; background: none; font-size: .9rem; color: var(--bs-secondary-color); }
+.review-tabs [aria-selected="true"] { color: var(--bs-body-color); font-weight: 600; box-shadow: inset 0 -2px var(--bs-primary); }
+/* Its Recording tab (recording.js): a page's address over what was done there, a row for each: its icon (a tick over
+   it for two seconds, once the plugin has got past it), what it was, and what it's taken for, a menu's button */
+.review-parts { flex: 1; min-height: 0; overflow: auto; padding: .25rem 0 .75rem; }
+.review-parts .page { padding: .7rem 1rem .15rem; font: .72rem var(--bs-font-monospace); color: var(--bs-secondary-color);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.part { --tint: var(--bs-purple); --tag: #e2d9f3; --tag-text: #2c1a4d; display: flex; align-items: center; gap: .65rem; min-height: 2.6rem; padding: .2rem 1rem; font-size: .92rem; }
+[data-bs-theme="dark"] .part { --tint: #a98eda; --tag: #2b1a4a; --tag-text: #c9b6ee; }
+.part .at { display: grid; flex-shrink: 0; width: 1.1rem; place-items: center; color: var(--tint); }
+.part .at > * { grid-area: 1 / 1; }
+.part .tick { color: var(--bs-success); animation: tick-gone .4s 2s forwards; }
+.part .at:has(.tick) > :first-child { animation: tick-gone .4s 2s backwards reverse; }
+@keyframes tick-gone { to { opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { .part .tick, .part .at:has(.tick) > :first-child { animation-duration: 1ms; } }
+.part .what { flex: 1; min-width: 0; line-height: 1.25; overflow-wrap: anywhere; }
+:is(.part, .tried) small { display: block; color: var(--bs-secondary-color); font-size: .76rem; }
+.part.out:not(.wrong) :is(.at, .what) { opacity: .5; }
+.part.wrong .at { color: var(--bs-danger); }
+.part .tag { padding: .2rem .55rem; border: var(--bs-border-width) solid transparent; border-radius: 99px; white-space: nowrap; font-size: .76rem;
+  color: var(--tag-text); background: var(--tag); }
+.part.out .tag { color: var(--bs-secondary-color); background: none; border-color: var(--bs-border-color); }
+.part .dropdown-item { font-size: .9rem; }
+.part .dropdown-item .bi { margin-right: .5rem; }
+.part .dropdown-item[aria-current]::after { content: "\f26e"; float: right; margin-left: 1rem; font-family: bootstrap-icons; line-height: 1.5; }
+/* How a plugin does on recordings (tried.js): a line, and over it, once opened, those saved */
+.tried.stale .line { opacity: .5; }
+.tried { font-size: .85rem; border-top: var(--bs-border-width) solid var(--bs-border-color); }
+.tried .line { display: flex; justify-content: space-between; gap: 1rem; padding: 0 1rem; }
+.tried .line button { padding: .55rem 0; border: 0; background: none; color: var(--bs-secondary-color); text-align: start; white-space: nowrap; }
+.tried .line .own { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.tried .line .good { color: var(--bs-success-text-emphasis); }
+.tried .line .bad { color: var(--bs-danger-text-emphasis); }
+.tried .all { max-height: 35dvh; overflow: auto; padding: .35rem 0; border-bottom: var(--bs-border-width) solid var(--bs-border-color); }
+.tried .saved { display: flex; align-items: center; gap: .65rem; min-height: 2.25rem; padding: .1rem .5rem .1rem 1rem; }
+.tried .saved .what { flex: 1; min-width: 0; line-height: 1.25; overflow-wrap: anywhere; }
+.tried .saved.good > .bi { color: var(--bs-success); }
+.tried .saved.bad > .bi { color: var(--bs-danger); }
+.tried .saved .btn { color: var(--bs-secondary-color); }
+.tried .saved .btn:hover { color: var(--bs-danger-text-emphasis); }
 /* A captcha's (solve.js): its host and profile; its picture as big as it is there, or as fits (but where that's
    too small for a finger: scrolled to, beside it), the page not scrolling under a finger on it; the time left
    under it */

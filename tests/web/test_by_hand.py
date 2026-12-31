@@ -13,7 +13,7 @@ import pytest
 
 from dlui.filehosts.hosts import PLUGINS
 from tests.support.browser import Visit
-from tests.test_by_hand import FREE, gets
+from tests.test_by_hand import FREE, gets, goes_by
 from tests.web.conftest import DESKTOP, PHONE, Hand, until
 from tests.web.test_inspect import NEAR, RED, solving  # noqa: F401
 from tests.web.test_takeover import OPEN, TAKE, Stuck, on_window
@@ -87,15 +87,23 @@ def test_a_host_without_a_plugin_is_taken_over(solving, viewport):  # noqa: F811
     until(page, SAYS, [job, "Bandwidth limit reached"])
 
 
-def reviewed(solving: Any, link: str, viewport: dict = DESKTOP) -> tuple[Any, str]:  # noqa: F811
+def reviewed(
+    solving: Any,  # noqa: F811
+    link: str,
+    viewport: dict = DESKTOP,
+    ways: tuple[str, ...] = (),
+) -> tuple[Any, str]:
     """A download done by hand (its plugin, if its host has one, got stuck), what was learned of it
-    open to be looked through."""
+    open to be looked through. ``ways``: the buttons that it went by, each after the other."""
 
     def script(visit: Visit) -> None:
         if visit.order["plugin"]:
             why = "no plugin step matched this page"
             visit.say("stuck", why=why, page=None, picture=None, html=None)
-        gets(solving.files)(visit)
+        if ways:
+            goes_by(solving.files, visit, *ways)
+        else:
+            gets(solving.files)(visit)
 
     solving.script = script
     page = solving.page(viewport)
@@ -112,10 +120,8 @@ def test_a_learned_plugin_is_looked_through_then_merged(solving):  # noqa: F811
     page, job = reviewed(solving, "/page/9k2m7x4t1q", PHONE)
     text = page.inner_text("#review-code")
     assert "From the link you added" in text and f"You pressed “{FREE['says']}”" in text
-    assert page.inner_text("#review-plugin") == "127.json"
-    assert (
-        page.locator("#review-new").is_visible() and not page.locator("#review-left").is_visible()
-    )
+    assert page.inner_text("#review-title") == "Review Plugin file-host · 127"
+    assert page.locator("#review-new").is_visible()
     page.click("#review-merge")
     until(page, f"() => !({SHOWN})()")
     until(page, f"() => !document.querySelector('{REVIEW.format(job)}')")
@@ -137,6 +143,7 @@ def test_a_learned_plugin_is_edited_before_its_saved(solving, link, plugin):  # 
     page.click("#plugins-save")
     until(page, f"(id) => !({REVIEWS})(id)", job)
     assert (folder(solving) / plugin).read_text() == typed
+    assert [*(folder(solving).parent / "recordings").glob("*/*")]  # (as it is once merged)
 
 
 REVIEWS = "(id) => Boolean(document.querySelector(`.job[data-id='${id}'] [data-action=review]`))"
@@ -156,10 +163,75 @@ def test_what_a_plugin_gets_is_marked_and_the_rest_is_folded(solving):  # noqa: 
     lines = page.evaluate(f"{added}.map((line) => [line.textContent, line.checkVisibility()])")
     assert lines == [['    {"name": "free download", "press": "#free"}', True]]
     first = page.locator("#review-code .code-line").first
-    assert not first.is_visible() and "one.json" in page.inner_text("#review-plugin")
+    assert not first.is_visible() and "· one" in page.inner_text("#review-title")
     page.click("#review-code .fold")
     assert first.is_visible() and not page.locator("#review-new").is_visible()
     page.click("#review-ignore")
     page.click(".ask .btn-danger")
     until(page, f"(id) => !({SHOWN})() && !({REVIEWS})(id)", job)
     assert path.read_text() == text
+
+
+ROWS = """() => [...document.querySelectorAll('#review-parts .part')].map((row) =>
+  ['.what', '.tag'].map((part) => row.querySelector(part)?.innerText.trim() ?? ''))"""
+FOOT = "() => document.querySelector('#review-tried').innerText.trim()"
+
+
+@pytest.mark.parametrize("viewport", [DESKTOP, PHONE], ids=["desktop", "phone"])
+def test_what_each_part_was_is_said_in_a_menu(solving, viewport):  # noqa: F811
+    """The plugin's made anew as it's said, and tried on the recording: what it stops at says why,
+    there and at the foot, which leads to it."""
+    page, _ = reviewed(solving, "/page/9k2m7x4t1q", viewport, ("more", "free"))
+    assert page.evaluate(FOOT) == "Gets to the download link"
+    page.click("#review-tab-parts")
+    assert not page.locator("#review-code").is_visible()
+    as_it_was = [["“more”", "Step 1"], ["“free”", "Step 2"], ["a.rar\n4.9\u00a0KB", ""]]
+    assert page.evaluate(ROWS) == as_it_was
+    ticked = "() => document.querySelectorAll('#review-parts .tick').length"
+    assert page.evaluate(ticked) == 3
+    until(page, f"() => !({ticked})()")  # (for a moment)
+    first = "#review-parts .part:nth-of-type(2)"
+    page.click(f"{first} .tag")
+    page.click(f"{first} [data-tag=out]")
+    now = [["“more”", "Left out"], ["“free”\nOnly came after “more”", "Step 1"], as_it_was[2]]
+    until(page, f"(now) => JSON.stringify(({ROWS})()) === JSON.stringify(now)", now)
+    assert page.evaluate(FOOT) == "Stops at “free”" and page.evaluate(ticked) == 0
+    page.click("#review-tab-plugin")
+    assert "#more" not in page.inner_text("#review-code")
+    page.click("#review-tried [data-own]")
+    assert page.locator(f"{first} .tag").is_visible()
+    page.click(f"{first} .tag")
+    page.click(f"{first} [data-tag=step]")
+    until(page, f"(now) => JSON.stringify(({ROWS})()) === JSON.stringify(now)", as_it_was)
+    page.click("#review-tab-plugin")
+    assert "#more" in page.inner_text("#review-code")
+
+
+def test_a_plugin_is_tried_on_the_saved_recordings_as_its_edited(solving):  # noqa: F811
+    """In the plugin editor, where they're listed, and deleted. What isn't a plugin, as it's typed,
+    leaves what there was."""
+    page, _ = reviewed(solving, "/page/9k2m7x4t1q")
+    page.click("#review-merge")
+    until(page, f"() => !({SHOWN})()")
+    page.click("[data-bs-target='#settings-modal']")
+    page.click("#tab-btn-tools")
+    page.click("#tool-list [data-plugins=filehost]")
+    until(page, "() => document.querySelector('#plugins-text').value.includes('#free')")
+    said = "(text) => document.querySelector('#plugins-tried .line').innerText.trim() === text"
+    until(page, said, "Works on 1 of 1 saved recordings")
+    text = page.input_value("#plugins-text")
+    page.fill("#plugins-text", text.replace("#free", "#paid"))
+    until(page, said, "Works on 0 of 1 saved recordings")
+    page.click("#plugins-tried [data-saved]")
+    row = page.inner_text("#plugins-tried .saved")
+    assert "Stops at “Free download”: led to the file, and no step does" in row
+    page.fill("#plugins-text", text.replace("#free", "#paid")[:-3])
+    until(page, "() => document.querySelector('#plugins-tried').matches('.stale')")
+    assert page.evaluate(said, "Works on 0 of 1 saved recordings")
+    page.fill("#plugins-text", text)
+    until(page, said, "Works on 1 of 1 saved recordings")
+    page.click("#plugins-tried [data-delete]")
+    page.click(".ask .btn-danger")
+    until(page, "() => document.querySelector('#plugins-tried').hidden")
+    recordings = solving.container.folder.parent / "config/file-host/recordings/127"
+    assert [*recordings.iterdir()] == []
