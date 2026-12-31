@@ -17,6 +17,9 @@ let at = 0; // dl-ui's entries up to the one shown, as of the last step or the l
 let fitting = 0;
 const depth = () => history.state?.dialog || 0; // those up to the one shown, now
 
+/** Whether a window's open: what comes late, asked for before it was, isn't opened over it. */
+export const covered = () => Boolean(document.querySelector("body.modal-open, dialog[open]"));
+
 /** How many entries what's open needs. */
 function needed() {
   let n = windows.size + (over.size ? 1 : 0);

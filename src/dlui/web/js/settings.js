@@ -16,6 +16,7 @@ const settingsEl = $("#settings-modal");
 let editing = null; // id of the profile being edited (its form in its card's place)
 let adding = false; // or one being added (its form in the last row's place)
 let picked = false; // a color or icon picked for the profile being added
+let asked = new AbortController(); // what the form asks for (a test, a save): dropped once it's another's, or gone
 
 /** A proxy URL that wraps after its scheme and its credentials, where it must wrap. */
 const breakable = (url) => esc(url).replace("://", "://<wbr>").replace("@", "@<wbr>");
@@ -27,6 +28,7 @@ const testResult = (r) => (r.ok
 
 /** The form's Test: Bootstrap's spinner stands in for its icon meanwhile. */
 async function runTest(btn, out, body) {
+  const { signal } = asked;
   const icon = btn.querySelector("i");
   const spinner = Object.assign(document.createElement("span"), { className: "spinner-border spinner-border-sm" });
   spinner.setAttribute("aria-hidden", "true");
@@ -35,8 +37,9 @@ async function runTest(btn, out, body) {
   out.classList.add("opacity-50");
   let result;
   try {
-    result = testResult(await api("/proxies/test", { method: "POST", body }));
+    result = testResult(await api("/proxies/test", { method: "POST", body, signal }));
   } catch (e) {
+    if (signal.aborted) return;
     result = e.unreachable ? "" : testResult({ ok: false, error: e.message });
     if (e.unreachable) toast(e);
   } finally {
@@ -180,11 +183,18 @@ $("#tool-list").addEventListener("click", (ev) => {
   if (id) openConfigs(state.tools.find((t) => t.id === id));
 });
 
+/** The form is another's now, or gone: what the last one asked for is dropped, and what that said. */
+function dropAsked() {
+  asked.abort();
+  asked = new AbortController();
+  $("#proxy-form-result").innerHTML = "";
+}
+
 /** No profile in the form: none edited or added, and what was typed or picked gone. */
 function resetForm() {
   [editing, adding, picked] = [null, false, false];
   $("#proxy-form").reset();
-  $("#proxy-form-result").innerHTML = "";
+  dropAsked();
   renderPickers();
   previewed();
   renderProxies();
@@ -193,7 +203,7 @@ function resetForm() {
 /** The form, with a profile to edit (or a new one: ``null``), in its place: the name's to type in. */
 function opened(id) {
   const profile = id && state.proxies.profiles.find((p) => p.id === id);
-  if (editing !== id || adding === !id) $("#proxy-form-result").innerHTML = "";
+  dropAsked();
   [editing, adding] = [profile ? id : null, !profile];
   if (profile) {
     $("#proxy-name").value = profile.name;
@@ -275,12 +285,13 @@ $("#proxy-form").addEventListener("submit", async (ev) => {
     return;
   }
   saveBtn.disabled = true;
+  const { signal } = asked;
   try {
     if (editing) await api(`/proxies/${editing}`, { method: "PUT", body });
     else await api("/proxies", { method: "POST", body });
-    resetForm();
+    if (!signal.aborted) resetForm();
   } catch (e) {
-    if (e.unreachable) toast(e);
+    if (e.unreachable || signal.aborted) toast(e);
     else $("#proxy-form-result").innerHTML = `<span class="text-danger">${esc(e.message)}</span>`;
   } finally {
     saveBtn.disabled = false;

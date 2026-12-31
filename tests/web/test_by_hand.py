@@ -223,6 +223,22 @@ def test_a_learned_plugin_is_edited_before_its_saved(solving, link, plugin):  # 
     assert [*(folder(solving).parent / "recordings").glob("*/*")]  # (as it is once merged)
 
 
+def test_the_editor_closed_before_a_learned_plugin_is_in_it(solving):  # noqa: F811
+    """Nothing's left of it there, once what its file has comes."""
+    page, _ = reviewed(solving, "/one/a/a.rar")
+    held: list = []
+    page.route("**/plugins/one.json", held.append)
+    page.click("#review-edit")
+    with page.expect_request("**/plugins/one.json"):
+        pass
+    page.click("#plugins-sheet .btn-close")
+    with page.expect_response("**/plugins/one.json"):
+        held[0].continue_()
+    page.wait_for_timeout(100)
+    assert page.evaluate("() => document.querySelector('#plugins-text').value") == ""
+    assert not page.errors
+
+
 REVIEWS = "(id) => Boolean(document.querySelector(`.job[data-id='${id}'] [data-action=review]`))"
 
 

@@ -5,7 +5,7 @@
 // plugin editor with it, Ignore forgets it; HAR downloads what it was learned from.
 
 import { ask } from "./ask.js";
-import { opened } from "./back.js";
+import { covered, opened } from "./back.js";
 import { loadPrism, openPlugins, rowsOf } from "./plugins.js";
 import { drawParts } from "./recording.js";
 import { closes } from "./sheet.js";
@@ -27,23 +27,22 @@ const ICONS = {
 
 let job = null; // whose plugin it is
 let made = null; // and that, as dl-ui sent it
+let asks = 0; // how many times one was asked for: an earlier one's answer that comes later is dropped
 
-/** Get it, or with what one of its recording's parts is said to be (``said``: {part, tag}). */
+/** Get it, or with what one of its recording's parts is said to be (``said``: {part, tag}): false if another's
+ * been asked for since, or it was closed. */
 async function load(id, said = null) {
+  const mine = ++asks;
   const now = await api(`/jobs/${id}/plugin`, said ? { method: "PUT", body: said } : {});
-  if (said && id !== job) return; // (closed meanwhile)
+  if (mine !== asks) return false;
   [job, made] = [id, now];
+  return true;
 }
 
 /** The same, with one of its host's recordings less (deleted here): nothing if it's closed by now. */
 async function again() {
-  const id = job;
-  if (!id) return;
   try {
-    const now = await api(`/jobs/${id}/plugin`);
-    if (id !== job) return;
-    made = now;
-    draw();
+    if (job && await load(job)) draw();
   } catch (e) {
     toast(e);
   }
@@ -51,9 +50,13 @@ async function again() {
 
 export async function openReview(id) {
   try {
-    await load(id);
+    if (!await load(id)) return;
   } catch (e) {
     return toast(e);
+  }
+  if (!sheet.open && covered()) {
+    [job, made] = [null, null];
+    return;
   }
   $("#review-recording").href = `api/jobs/${encodeURIComponent(id)}/recording`;
   draw();
@@ -134,7 +137,7 @@ parts.addEventListener("click", async (ev) => {
   if (!tag) return;
   const { id } = ev.target.closest(".part").dataset;
   try {
-    await load(job, { part: Number(id), tag });
+    if (!await load(job, { part: Number(id), tag })) return;
   } catch (e) {
     return toast(e);
   }
@@ -152,10 +155,10 @@ $("#review-merge").addEventListener("click", async () => {
   const id = job;
   try {
     await api(`/jobs/${id}/plugin`, { method: "POST", body: { text: made.text } });
-    sheet.close();
+    if (id === job) sheet.close(); // (else it's closed already, and may show another's)
   } catch (e) {
     toast(e);
-    if (e.status === 409) await openReview(id);
+    if (e.status === 409 && id === job) await openReview(id);
   }
 });
 
@@ -164,7 +167,7 @@ $("#review-ignore").addEventListener("click", async () => {
   if (!await ask("Ignore this plugin? Its recording will also be deleted.", { ok: "Ignore", danger: true })) return;
   try {
     await api(`/jobs/${id}/plugin`, { method: "DELETE" });
-    sheet.close();
+    if (id === job) sheet.close();
   } catch (e) {
     toast(e);
   }
@@ -178,6 +181,9 @@ $("#review-edit").addEventListener("click", () => {
 });
 
 closes(sheet);
-sheet.addEventListener("close", () => { [job, made] = [null, null]; });
+sheet.addEventListener("close", () => {
+  asks++;
+  [job, made] = [null, null];
+});
 on("job", ({ job: now }) => { if (now.id === job && !now.learned) sheet.close(); }); // (merged elsewhere, say)
 on("job_removed", (id) => { if (id === job) sheet.close(); });

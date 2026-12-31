@@ -13,8 +13,9 @@ import { endsWithLink, startsWithLink } from "./links.js";
 /** ``box``, a links box (in a wrap of its own): ``button(text, row)`` says what the button of a line shows
  * ({tool, own, twice, label, title}; none for a line without a link), ``open(line)`` is called as one is
  * tapped (its line's number), ``apart(line)`` says a pasted line's links if it has several (each then on
- * a row of its own). Its ``lines()``, ``set(lines)``, ``caretLine()`` (null: not in it); ``paint()`` as
- * what its buttons show changes. */
+ * a row of its own). Its ``lines()``, ``set(lines)``, ``drop(lines)`` (those that still say so, and the
+ * empty ones; the others stay as they are, with the caret), ``caretLine()`` (null: not in it); ``paint()``
+ * as what its buttons show changes. */
 export function linkBox(box, { button, open, apart: several }) {
   const layer = document.createElement("div");
   layer.className = "urls-layer";
@@ -233,16 +234,26 @@ export function linkBox(box, { button, open, apart: several }) {
   tidy();
   draw();
 
+  const says = (el) => el.textContent.replace(/\u00a0/g, " ");
+  const caretRow = () => {
+    const sel = getSelection();
+    return sel.rangeCount && box.contains(sel.focusNode) ? rowOf(sel.focusNode) : null;
+  };
   return {
-    lines: () => [...box.children].map((el) => el.textContent.replace(/\u00a0/g, " ")),
+    lines: () => [...box.children].map(says),
     set(lines) {
       box.replaceChildren(...(lines.length ? lines : [""]).map(row));
       tidy();
       draw();
     },
+    drop(lines) {
+      const gone = new Set(lines), here = caretRow();
+      for (const el of [...box.children]) if (gone.has(says(el)) || !(says(el).trim() || el === here)) el.remove();
+      tidy();
+      draw();
+    },
     caretLine() {
-      const sel = getSelection();
-      const el = sel.rangeCount && box.contains(sel.focusNode) ? rowOf(sel.focusNode) : null;
+      const el = caretRow();
       return el ? [...box.children].indexOf(el) : null;
     },
     paint: schedule,

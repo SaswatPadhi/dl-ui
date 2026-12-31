@@ -55,6 +55,7 @@ const FLICK = 0.998; // share of a flick's speed kept per ms (iOS's normal decel
 const FLICKED = 0.05; // px/ms: the slowest lift that flicks, and the speed a flick stops at (Android's 50 dp/s)
 const FLICK_SPAN = 100; // ms of a drag's last moves that its speed at the lift is measured over
 
+let opening = 0; // how many times it was opened, or asked to be: an earlier one's, come later, isn't shown
 let shown = null; // what it shows: a download's browser ({ job }: its id), or a profile's ({ profile })
 let taking = false; // the user's hand goes to it (Take over)
 let awaited = false; // it isn't open yet: its screen's streamed once it is
@@ -120,15 +121,17 @@ export function openInspect(id, take = false) {
 
 /** A browser through a proxy profile, the user's from a blank page (in place of another profile's: one at a time). */
 export async function openBrowser(profile) {
+  const mine = ++opening;
   try {
     await api(`/proxies/${encodeURIComponent(profile.id)}/browser`, { method: "POST" });
   } catch (e) {
     return toast(e);
   }
-  show({ profile }, true);
+  if (mine === opening) show({ profile }, true);
 }
 
 function show(what, take) {
+  opening++;
   if (dialog.open) dialog.close();
   shown = what;
   taking = take;

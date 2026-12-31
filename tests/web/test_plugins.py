@@ -112,6 +112,33 @@ def test_closing_with_changes_asks_to_save_them(page, site):
     assert (plugins / "attic.py").read_text() == f"{MODULE}MORE = 3\n"
 
 
+def test_one_thats_slow_to_load_isnt_taken_for_another(page, site):
+    """The file that's open stays, read-only, until its text is there. Another picked meanwhile is
+    shown, its own text under its name, and nothing is asked: neither has changes."""
+    plugins = folder(site)
+    (plugins / "attic.py").write_text(MODULE)
+    (plugins / "crate.py").write_text("VALUE = 2\n")
+    plugins_of(page, "crate.py")
+    until(page, f"() => ({TYPED})() === 'VALUE = 2\\n'")
+    held = []
+    page.route("**/plugins/attic.py", held.append)
+    page.click("#plugins-list [data-path='attic.py']")
+    until(page, "() => document.querySelector('#plugins-text').readOnly")
+    assert page.evaluate(TYPED) == "VALUE = 2\n"
+    page.click("#plugins-list [data-path='config ']")
+    until(
+        page,
+        f"() => ({TYPED})().includes('dl-ui') && !document.querySelector('#plugins-text').readOnly",
+    )
+    with page.expect_response("**/plugins/attic.py"):
+        held[0].continue_()
+    page.wait_for_timeout(100)  # Time for its text to be shown, if it's going to be
+    assert "dl-ui" in page.evaluate(TYPED)
+    page.click("#plugins-sheet .btn-close")
+    until(page, f"() => !({OPEN})()")
+    assert (plugins / "attic.py").read_text() == MODULE
+
+
 def test_one_deleted_comes_back_with_undo(page, site):
     """Deleting a plugin removes its file and opens the next one; Undo restores the file."""
     plugins = folder(site)

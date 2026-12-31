@@ -17,6 +17,7 @@ const KEYS = { ArrowLeft: -1, ArrowUp: -1, ArrowRight: 1, ArrowDown: 1 };
 let chosen = "ytdlp"; // the tool of the next site added
 let dragging = null; // the chip being dragged, where in it the pointer took it, and the order it was in
 let keeping = 0; // orders on their way to be saved
+let saves = Promise.resolve(); // changes are saved one after another, each made of what those before it left
 
 const apart = (text) => text.split(/[\s,]+/).filter(Boolean);
 const named = () => [...GIVEN].sort((a, b) => toolName(a).localeCompare(toolName(b)));
@@ -41,16 +42,19 @@ function show() {
 
 const sitesOf = (tool) => Object.keys(state.auto.exceptions).filter((at) => state.auto.exceptions[at] === tool);
 
-/** Whether a change was saved (else it says why). */
-async function save(body) {
-  try {
-    const { auto } = await api("/settings", { method: "PUT", body: { auto: body } });
-    state.auto = auto;
-    return true;
-  } catch (e) {
-    toast(e);
-    return false;
-  }
+/** Whether a change (what ``changes`` returns, as its turn comes) was saved (else it says why). */
+function save(changes) {
+  saves = saves.then(async () => {
+    try {
+      const { auto } = await api("/settings", { method: "PUT", body: { auto: changes() } });
+      state.auto = auto;
+      return true;
+    } catch (e) {
+      toast(e);
+      return false;
+    }
+  });
+  return saves;
 }
 
 // --- the order ---------------------------------------------------------------------
@@ -60,7 +64,7 @@ const ordered = () => [...order.querySelectorAll(".auto-rank")].map((rank) => ra
 /** The tools in the order that their chips are in, saved. */
 async function keepOrder() {
   keeping++;
-  await save({ priority: ordered() });
+  await save(() => ({ priority: ordered() }));
   keeping--;
   show();
 }
@@ -169,7 +173,7 @@ lines.addEventListener("click", async (ev) => {
   const away = ev.target.closest("button[data-site]");
   if (!away) return;
   const at = [...lines.querySelectorAll("button[data-site]")].indexOf(away);
-  await save({ exceptions: without([away.dataset.site]) });
+  await save(() => ({ exceptions: without([away.dataset.site]) }));
   show();
   (lines.querySelectorAll("button[data-site]")[at] || site).focus(); // (the next one's ×, else the field)
 });
@@ -177,11 +181,14 @@ lines.addEventListener("click", async (ev) => {
 // The sites typed, with the tool chosen (those that had another, too: the last said is theirs)
 $("#auto-add").addEventListener("submit", async (ev) => {
   ev.preventDefault();
-  const added = apart(site.value);
+  const text = site.value, added = apart(text);
   if (!added.length) return site.focus();
-  const saved = await save({ exceptions: { ...without(added), ...Object.fromEntries(added.map((at) => [at, chosen])) } });
-  if (saved) clear();
-  site.classList.toggle("is-invalid", !saved);
+  const its = Object.fromEntries(added.map((at) => [at, chosen]));
+  const saved = await save(() => ({ exceptions: { ...without(added), ...its } }));
+  if (site.value === text) { // (else it's another's by now)
+    if (saved) clear();
+    site.classList.toggle("is-invalid", !saved);
+  }
   show();
   site.focus();
 });
@@ -209,7 +216,7 @@ $("#auto-tools").addEventListener("click", (ev) => {
 });
 
 $("#auto-reset").addEventListener("click", async () => {
-  if (await save({ priority: null, exceptions: null })) clear();
+  if (await save(() => ({ priority: null, exceptions: null }))) clear();
   show();
 });
 

@@ -65,6 +65,7 @@ let saved = null;
 let wrong = "";
 let flagged = null; // The line an error names and the text it refers to; marked only while that text is unchanged
 let digits = 3; // Width of the line-number gutter in digits (--digits), at least 3
+let picked = 0; // Number of the file, or tool, last picked: what comes later than that of another isn't shown
 let given = null; // What the editor was opened with, to be changed and saved: its path, its text, and what's called then
 let prism = null; // Promise for Prism, once loading has started
 let under = null; // Promise for the save under way: a config's takes as long as its tool does to check it
@@ -76,6 +77,7 @@ export const openConfigs = (t) => open(t);
 export const openPlugins = (t, unsaved) => open(t, unsaved);
 
 async function open(t, unsaved = null) {
+  const mine = ++picked;
   tool = t;
   files = [];
   path = null;
@@ -83,6 +85,7 @@ async function open(t, unsaved = null) {
   try {
     const [configs, plugins] = await Promise.all([
       t.config ? api(`/tools/${t.id}/configs`) : null, t.plugin_kind ? api(`/tools/${t.id}/plugins`) : null]);
+    if (mine !== picked) return;
     if (configs) took(configs);
     if (plugins) took(plugins);
   } catch (e) {
@@ -93,8 +96,7 @@ async function open(t, unsaved = null) {
   sheet.showModal();
   opened(sheet);
   loadPrism().then(paint, () => {}); // Without Prism, the text stays plain.
-  await show(unsaved?.path ?? files[0]?.path ?? null);
-  if (!unsaved) return;
+  if (!await show(unsaved?.path ?? files[0]?.path ?? null) || !unsaved) return;
   given = unsaved;
   typed.value = unsaved.text;
   paint();
@@ -237,7 +239,7 @@ function tell() {
 /** Show how the open file, as it's typed, does: a plugin on its host's saved recordings; of a config, the lines that do
  * nothing. Text that isn't one just now (it's being typed) leaves what there was, a plugin's grayed out. */
 async function tryIt() {
-  const [at, file, text] = [path, current(), typed.value];
+  const [t, at, file, text] = [tool, path, current(), typed.value];
   if (!file || (!file.config && tool.plugin_kind !== "hosts")) return;
   let answer = null;
   try {
@@ -246,7 +248,7 @@ async function tryIt() {
   } catch {
     // (not a plugin)
   }
-  if (at !== path || text !== typed.value) return; // (typed on meanwhile)
+  if (t !== tool || at !== path || text !== typed.value) return; // (typed on meanwhile)
   if (file.config) {
     const now = current();
     for (const kind of ["beaten", "unknown"]) now[kind] = answer?.[kind] ?? file[kind];
@@ -326,24 +328,25 @@ const flag = (said, text) => {
 };
 
 /** Open file to (null for none), loading its current text (a new file's initial text), after resolving unsaved
- * changes in the open file. Returns false if the user cancels, and the open file stays open. */
+ * changes in the open file, which stays open until then, read-only. Returns false if the user cancels, and the open
+ * file stays open, or if another was picked, or the editor closed, before the text was there. */
 async function show(to) {
   if (!await settled()) return false;
-  path = to;
-  wrong = "";
-  saved = null;
-  let text = "";
-  const at = current();
-  if (at?.config) saved = text = at.text;
-  else if (at && !at.fresh && at.editable) {
+  const mine = ++picked;
+  const at = files.find((file) => file.path === to) ?? null;
+  let text = at?.text ?? "";
+  if (at?.editable && !at.config && !at.fresh) {
+    typed.readOnly = true;
     try {
       text = (await api(address(tool, at))).text;
     } catch (e) {
       Object.assign(at, { editable: false, locked: e.message }); // Never overwrite a file that failed to load.
-      text = "";
     }
-    saved = text;
-  } else if (at?.fresh) text = at.text;
+    if (mine !== picked) return false;
+  }
+  path = to;
+  wrong = "";
+  saved = at?.fresh ? null : text;
   useGlobal.checked = at?.use_global ?? true;
   typed.value = text;
   typed.scrollTop = 0;
@@ -416,15 +419,21 @@ async function remove() {
     return;
   }
   const [text, t] = [saved ?? "", tool];
+  let now;
   try {
-    took(await api(address(t, at), { method: "DELETE" }));
+    now = await api(address(t, at), { method: "DELETE" });
   } catch (e) {
     toast(e);
     return;
   }
-  path = null;
-  typed.value = "";
-  await show(at.config ? at.path : others());
+  if (tool === t) { // Otherwise, the editor was closed meanwhile.
+    took(now);
+    if (path === at.path) {
+      path = null;
+      typed.value = "";
+      await show(at.config ? at.path : others());
+    } else draw(); // Another file was picked meanwhile, and stays open.
+  }
   undoable(`Deleted ${named(at)}`, async () => {
     try {
       const now = await api(address(t, at), { method: "PUT", body: { text, ...(at.profile && { use_global: at.use_global }) } });
@@ -498,6 +507,7 @@ sheet.addEventListener("cancel", (ev) => {
   sheet.close();
 });
 sheet.addEventListener("close", () => {
+  picked++;
   path = null;
   saved = null;
   given = null;

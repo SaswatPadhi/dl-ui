@@ -9,6 +9,7 @@
 // https://…!"), several pasted on a line each put on a line of its own; lines without one stay in the
 // box as the links are queued. A link needn't have its scheme ("example.com/page": links.js).
 
+import { covered } from "./back.js";
 import { linkBox } from "./linkbox.js";
 import { hasLink, LINK, SCHEMES, withScheme } from "./links.js";
 import { dot } from "./live.js";
@@ -29,6 +30,7 @@ const own = new Map();
 let stale = false; // Auto's choices, or the queue, changed since the server was asked: about all of them again
 let epoch = 0; // how many times Auto's choices have: picks asked for before then are dropped
 let unsaved = false; // the box changed since it was last kept (keep)
+let opening = 0; // how many times a line's sheet was asked for: an earlier one's, come later, doesn't open
 let proxyChosen = saved.proxy || null; // explicit pick; null = follow the default
 let proxyShown = null; // as shown: the pick, else the default
 let cookiesChosen = saved.cookies || ""; // as picked, whether the list has it or not (yet)
@@ -345,6 +347,7 @@ async function openLine(i) {
   const found = linesNow()[i];
   if (!found?.length || !state.tools.length) return;
   const [first] = found;
+  const mine = ++opening;
   if (!picks.has(first)) {
     try {
       const [answer] = await api("/resolve", { method: "POST", body: { urls: [first] } });
@@ -354,6 +357,7 @@ async function openLine(i) {
       return toast(e);
     }
     show();
+    if (mine !== opening || covered()) return;
   }
   const defaults = Object.fromEntries(state.tools.map((t) => [t.id, configured(t, proxyShown)]));
   openLink(found, picks.get(first), own.get(first), defaults, (tool, options) => {
@@ -377,8 +381,11 @@ function apart(line) {
 
 async function submit(ev, paused = false) {
   ev?.preventDefault();
-  const { urls: found, other } = parse();
-  const urls = [...new Set(found)];
+  const { found, urls: all } = parse();
+  const urls = [...new Set(all)];
+  // (as they're now, whatever changes till they're all in)
+  const lines = links.lines().filter((_, i) => found[i].length);
+  const [proxy, cookies] = [proxyShown, $("#cookies-select").value || null];
   if (!urls.length) {
     box.focus();
     return;
@@ -392,8 +399,8 @@ async function submit(ev, paused = false) {
           method: "POST",
           body: {
             urls: urls.slice(i, i + AT_ONCE),
-            proxy: proxyShown,
-            cookies: $("#cookies-select").value || null,
+            proxy,
+            cookies,
             own: Object.fromEntries(urls.slice(i, i + AT_ONCE).filter((url) => own.has(url)).map((url) => {
               const { tool, options } = own.get(url);
               return [url, { ...(tool && { tool }), ...(options && { options }) }];
@@ -407,7 +414,7 @@ async function submit(ev, paused = false) {
     }
     if (!jobs.length) throw new Error("Already in the queue");
     emit("added", jobs);
-    links.set(other);
+    links.drop(lines); // (those: what's been typed since stays)
     for (const url of urls) own.delete(url);
     renderCounts();
     remember();
