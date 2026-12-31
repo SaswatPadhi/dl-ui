@@ -21,7 +21,7 @@ _NAME = r"(?:\\.|[A-Za-z0-9_-]|[^\x00-\x7f])+"  # (each letter in one way: no ba
 _SIMPLE = re.compile(
     rf"""(?P<tag>\*|{_NAME}) | \#(?P<id>{_NAME}) | \.(?P<cls>{_NAME})
     | \[\s*(?P<attr>[\w-]+)\s*(?:(?P<how>[~|^$*]?=)\s*
-        (?:"(?P<double>[^"]*)"|'(?P<single>[^']*)'|(?P<bare>{_NAME}))\s*(?P<case>[isIS])?\s*)?\]
+        (?:"(?P<double>[^"]*)"|'(?P<single>[^']*)'|(?P<bare>{_NAME}))\s*(?:(?P<case>[isIS])\s*)?)?\]
     | :(?P<of>not|is|where)\(""",
     re.X,
 )

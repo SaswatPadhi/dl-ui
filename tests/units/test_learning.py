@@ -461,7 +461,10 @@ def test_a_har_of_it_has_nothing_of_the_users(monkeypatch):
         {"k": "page", "t": 1, "doc": "d", "tab": 1, "url": LINK},
         {"k": "typed", "t": 2, "name": "code", **field},
         {"k": "ask", **about, **first, "method": "POST", "url": url, "form": form},
-        {"k": "sent", **about, "headers": [["Cookie", "sid=abc; lang=en"], ["X-A", "203.0.113.9"]]},
+        {"k": "sent", **about, "headers": [
+            ["Cookie", "sid=abc; lang=en"], ["X-A", "203.0.113.9"], ["X-Auth-Token", "jkl"],
+            ["x-api-key", "mno"], ["X-XSRF-TOKEN", "pqr"],
+        ]},
         {"k": "answer", **about, "t": 1500, "status": 200, "headers": [
             ["Content-Type", "text/html"], ["Set-Cookie", "sid=def; Path=/; HttpOnly\nb=ghi"],
         ]},
@@ -474,7 +477,8 @@ def test_a_har_of_it_has_nothing_of_the_users(monkeypatch):
         assert one.add(said) is not None, said
     har = one.har("4.0", "162.0.2", "203.0.113.9")
     text = json.dumps(har, ensure_ascii=False)
-    for secret in ("203.0.113.9", "me@mail", "me%40mail", "abc", "def", "ghi", "7Kq"):
+    those = ("abc", "def", "ghi", "jkl", "mno", "pqr")
+    for secret in ("203.0.113.9", "me@mail", "me%40mail", "7Kq", *those):
         assert secret not in text, secret
     before, asked, picture = har["log"]["entries"]
     assert (before["request"]["url"], before["response"]["status"]) == (LINK, 503)
@@ -498,7 +502,9 @@ def test_what_was_typed_is_left_out_of_a_har_wherever_it_is(typed):
     told.say("typed", n=9, name="my code", type="text", by="#code", up=[])
     told.press("free")
     told.page(f"{LINK}?my+code=7K&q={quote_plus(typed)}", get=f"Hello {typed}")
-    for n, sent in enumerate((json.dumps({"my code": 7, "all": [{"q": typed}]}), f"q={typed}")):
+    first_sent = "my%20code=7K&q=1"
+    in_json = json.dumps({"my code": 7, "all": [{"q": typed}]})
+    for n, sent in enumerate((in_json, f"q={typed}", first_sent)):
         ask = {"id": f"raw{n}", "tab": 1, "type": "xmlhttprequest", "method": "POST"}
         told.say("ask", **ask, url="https://vault.example/api", raw=sent)
     ctrl_a = ("key", "a", True, False)
@@ -507,11 +513,12 @@ def test_what_was_typed_is_left_out_of_a_har_wherever_it_is(typed):
     )
     assert told.recording.typed == ["old", typed]
     har = json.loads(json.dumps(told.recording.har("4.0", "162.0.2", None)))["log"]
-    first, *_, one, other = [entry["request"] for entry in har["entries"]]
+    first, *_, one, other, last = [entry["request"] for entry in har["entries"]]
     second = har["entries"][1]["request"]
     assert (first["url"], second["url"]) == (LINK, f"{LINK}?my+code=***&q=***")
     assert json.loads(one["postData"]["text"]) == {"my code": "***", "all": [{"q": "***"}]}
     assert other["postData"]["text"] == "q=***"
+    assert last["postData"]["text"] == "my%20code=***&q=1"
     pages = [event["url"] for event in har["_events"] if event["k"] == "page"]
     assert pages == [LINK, second["url"]] and "Hello ***" in json.dumps(har["_events"])
     assert [event["t"] for event in har["_events"]] == [one.t for one in told.recording.events]

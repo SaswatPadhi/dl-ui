@@ -29,13 +29,13 @@ from pydantic import (
     ValidationError,
 )
 
-from dlui.filehosts.anonymous import each
+from dlui.filehosts.anonymous import each, texts
 
 WORDS = 10 << 20  # bytes of what's told, without the answers' bodies
 BODIES = 30 << 20  # bytes of those
 BLANK = "***"  # in place of what isn't kept
 SHORT = 4  # characters: something shorter that the user typed isn't looked for everywhere
-SECRET = ("cookie", "set-cookie", "authorization", "proxy-authorization")  # headers
+SECRET = re.compile("auth|cookie|token|key|secret|session|[cx]srf")  # in headers' names
 DOCUMENTS = ("main_frame", "sub_frame", "other")  # requests that may be a file's (or a page's)
 
 Text = Annotated[str, StringConstraints(max_length=500)]
@@ -185,7 +185,7 @@ class Marked(_Event):
     k: Literal["mark"]
     doc: Text
     n: int
-    up: list[Around]  # it, and what it's in
+    up: Annotated[list[Around], Field(min_length=1)]  # it, and what it's in
     nodes: dict[int, Node] = {}
 
 
@@ -292,7 +292,9 @@ class Recording:
         self.events: list[Event] = []  # what the pages told
         self.requests: list[Request] = []
         self.mine = 0  # where in ``events`` what the user did begins (before it: its plugin)
-        self.typed: list[str] = [""]  # what the user typed, a field's at a time: none of it is kept
+        self.typed: list[str] = [
+            ""
+        ]  # what the user typed, a field's at a time (never kept as such)
         self._last: dict[str, Request] = {}  # by their ids
         self._words, self._bodies = WORDS, BODIES
 
@@ -352,13 +354,17 @@ class Recording:
     # --- kept -----------------------------------------------------------------------------------
 
     def kept(self) -> dict[str, Any]:
-        """All of it that's learned from, or tried on: no headers, bodies or forms."""
+        """All of it that's learned from, or tried on: no headers, bodies or forms; and which of
+        what's there the user had ``typed`` (their name, which a page greets them by, say)."""
         asked = [one.asked for one in self.requests if one.asked.type in DOCUMENTS]
         seen = [
             event.model_dump(mode="json", by_alias=True, exclude_none=True, exclude={"form", "raw"})
             for event in (*self.events, *asked)
         ]
-        return {"link": self.link, "mine": self.mine, "seen": seen}
+        # (a "/": an address, in the browser's bar)
+        typed = [text for text in self.typed if len(text) >= SHORT and "/" not in text]
+        there = [text for text in typed if any(text.lower() in one.lower() for one in texts(seen))]
+        return {"link": self.link, "mine": self.mine, "seen": seen, "typed": there}
 
     @classmethod
     def again(cls, kept: dict[str, Any]) -> Recording:
@@ -366,7 +372,7 @@ class Recording:
         one = cls(kept["link"])
         for said in kept["seen"]:
             one.add(said)
-        one.mine = kept["mine"]
+        one.mine, one.typed = kept["mine"], kept.get("typed", [])
         return one
 
     # --- as a HAR -------------------------------------------------------------------------------
@@ -407,9 +413,10 @@ class _Blanks:
         written |= {json.dumps(s, ensure_ascii=a)[1:-1] for s in long for a in (True, False)}
         self.secrets = sorted(written, key=len, reverse=True)
         self.fields = fields
-        names = "|".join(re.escape(form) for name in fields for form in {name, quote_plus(name)})
-        # What an address has of those fields
-        self._sent = re.compile(rf"([?&](?:{names})=)[^&#\s\"'<>]+") if names else None
+        forms = {form for name in fields for form in (name, quote(name), quote_plus(name))}
+        names = "|".join(map(re.escape, forms))
+        # What an address, or what was sent, has of those fields
+        self._sent = re.compile(rf"((?:^|[?&])(?:{names})=)[^&#\s\"'<>]+") if names else None
 
     def text(self, text: str) -> str:
         for secret in self.secrets:
@@ -449,7 +456,7 @@ class _Blanks:
                 f"{line.split('=', 1)[0]}={BLANK}{''.join(line.partition(';')[1:])}"
                 for line in value.split("\n")
             )
-        return BLANK if name in SECRET else self.text(value)
+        return BLANK if SECRET.search(name) else self.text(value)
 
 
 def _when(t: int) -> str:

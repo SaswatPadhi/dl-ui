@@ -83,6 +83,9 @@ def test_a_plugin_does_on_it_as_it_did(told):
         ("/get?Kd8RtPqW", "Kd8RtPqW"),
         ("/get?of=My+own+holiday%3f", "holiday"),
         ("https://Kd8RtPqW:x@vault.example/f", "Kd8RtPqW"),
+        ("https://admin:hunter2@vault.example/f", "admin"),
+        ("https://admin:hunter2@vault.example/f", "hunter2"),
+        ("https://me@vault.example/f", "//me@"),
         ("/get?pass=holiday&op=next", "holiday"),  # (typed in a field of that name)
         ("/a1b2c", "a1b2c"),  # its link's own code
         ("the file a1B2C, of 3 MB", "a1B2C"),
@@ -102,6 +105,30 @@ def test_nor_however_its_written(said, secret):
     (free,) = next(event for event in kept["seen"] if event["k"] == "look")["fresh"].values()
     assert secret.lower() not in free["says"].lower() and len(free["says"]) == len(said)
     assert re.findall("%..", free["says"]) == re.findall("%..", said)
+    assert ("vault.example" in free["says"]) == ("vault.example" in said)
+
+
+def test_what_the_user_typed_isnt_in_it_nor_a_name_written_as_a_form_sends_it():
+    """Where a page says it: their name, say. Not known as typed any more, once it's saved."""
+    told = Told("https://vault.example/a1b2c")
+    told.page(told.recording.link, free="Free download", me="Hello, Swordfish")
+    told.page("https://vault.example/get?of=My+own+holiday", get="Get My own holiday")
+    told.recording.hand([("text", "swordfish"), ("key", "Tab", False, False), ("text", "unseen")])
+    kept = told.recording.kept()
+    assert kept["typed"] == ["swordfish"]
+    again = Recording.again(json.loads(json.dumps(kept)))
+    saved = anonymous({**again.kept(), "file": FILE}, ["a1b2c"])
+    text = json.dumps(saved)
+    assert "Free download" in text and "Hello, " in text and "Get My" not in text
+    assert "swordfish" not in text.lower() and "holiday" not in text and not saved["typed"]
+
+
+def test_addresses_in_one_another():
+    """However many: a page can make up any."""
+    told = Told("https://vault.example/a1b2c")
+    told.page("https://vault.example/" + "?x=/" * 1500 + "Kd8RtPqW", free="Free download")
+    kept = anonymous({**told.recording.kept(), "file": FILE}, ["a1b2c"])
+    assert "Kd8RtPqW" not in json.dumps(kept) and "Free download" in json.dumps(kept)
 
 
 @pytest.mark.parametrize(

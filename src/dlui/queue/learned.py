@@ -196,7 +196,10 @@ class LearnedPlugins:
         packed = await asyncio.to_thread(safefs.read, folder / HAR, folder)
         if packed is None:
             raise JobError("No recording for this download", 404)
-        return await asyncio.to_thread(_unzipped, packed, safefs.LIMIT)
+        try:
+            return await asyncio.to_thread(_unzipped, packed, safefs.LIMIT)
+        except ValueError as exc:
+            raise JobError(f"Cannot read the recording: {exc}") from None
 
     async def _drop(self, job_id: str) -> None:
         """A job has none to look through any more."""

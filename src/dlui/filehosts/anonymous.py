@@ -16,12 +16,14 @@ from urllib.parse import SplitResult, quote, quote_plus, unquote, unquote_plus, 
 SHORTEST = 6  # characters of a code in an address
 KNOWN = 4  # and of what's known to be one: if it's shorter than SHORTEST, where it's by itself
 START = 10  # characters of a file's name that tell it, where a page has only a part of it
+DEEP = 5  # addresses in one another, at most: what's in the last is taken for parts of its
 _ADDRESS = re.compile(r"^(https?:/)?/\S*$")
 _PEOPLES = re.compile(
     r"(?<![\w:])(?P<v6>(?:[0-9a-f]{0,4}:){2,7}[0-9a-f]{0,4})(?![\w:]|\.\d)|"
     r"\b\d{1,3}(?:\.\d{1,3}){3}\b|[\w.+-]+@[\w-]+(?:\.[\w-]+)+",
     re.I,
 )
+_CREDENTIALS = re.compile(r"(?<=//)[^\s/?#]*@")
 _ENDING = re.compile(r"(?<=.)(\.\w{2,5})?(\.(html?|php|aspx?))?$", re.I)  # a file's
 # A name given by a person ("download2", "free-user"), as record.js has it: words, each with a
 # number of one or two digits after it, if any
@@ -32,9 +34,10 @@ _ONE = re.compile(r"%[0-9a-f]{2}|(?P<digit>\d)|(?P<letter>[^\W_])", re.I)  # (es
 def anonymous(kept: dict[str, Any], names: Iterable[str]) -> dict[str, Any]:
     """A recording as it's saved (``Recording.kept``), and its ``file``; ``names``: its link's code,
     and its file's name, as far as they're known."""
+    names = [*names, *kept.get("typed", ())]
     known, hosts = {form for name in names for form in _forms(name)}, set[str | None]()
     typed = {event.get("name") for event in kept["seen"] if event["k"] == "typed"}  # in fields
-    for text in _texts(kept):
+    for text in texts(kept):
         known |= {*_codes(text, typed), *_peoples(text)}
         if url := _address(text):
             hosts.add(url.hostname)
@@ -55,17 +58,18 @@ def anonymous(kept: dict[str, Any], names: Iterable[str]) -> dict[str, Any]:
             lines = [one for one in event["lines"] if not any(s in one.lower() for s in starts)]
             event = {**event, "lines": lines}
         seen.append(event)
-    return each({**kept, "seen": seen}, lambda text: find.sub(other, text))
+    return each({**kept, "seen": seen, "typed": []}, lambda text: find.sub(other, text))
 
 
 def _any_of(known: Collection[str]) -> re.Pattern[str]:
-    """The pattern of what's to be another, the longest there: anywhere, or by itself if it's short.
-    (By how they start: a page may have thousands.)"""
+    """The pattern of what's to be another, the longest there: anywhere, or by itself if it's short
+    (but credentials, which are before a host). (By how they start: a page may have thousands.)"""
     those: dict[str, list[str]] = {}
     for name in sorted(filter(None, known), key=len, reverse=True):
         pattern = re.escape(name)
-        alone = pattern if len(name) >= SHORTEST else rf"(?<![\w-]){pattern}(?![\w-])"
-        those.setdefault(name[0].lower(), []).append(alone)
+        if len(name) < SHORTEST and not name.endswith("@"):
+            pattern = rf"(?<![\w-]){pattern}(?![\w-])"
+        those.setdefault(name[0].lower(), []).append(pattern)
     parts = (f"(?={re.escape(start)})(?:{'|'.join(all_)})" for start, all_ in those.items())
     return re.compile("|".join(parts) or "(?!)", re.I)
 
@@ -83,8 +87,8 @@ def _written(text: str) -> set[str]:
 
 
 def _peoples(text: str) -> Iterator[str]:
-    """People's addresses in a text."""
-    for found in _PEOPLES.finditer(text):
+    """People's addresses in a text (not credentials in another's, which look like one)."""
+    for found in _PEOPLES.finditer(_CREDENTIALS.sub("", text)):
         with contextlib.suppress(ValueError):  # (a time of day, say)
             if not (one := found["v6"]) or int(IPv6Address(one)):
                 yield found[0]
@@ -97,24 +101,28 @@ def _address(text: str) -> SplitResult | None:
     return None
 
 
-def _codes(text: str, typed: Collection[str | None] = ()) -> Iterator[str]:
-    """The parts of an address that nobody named: a file's code, a key; and what the user typed, in
-    the fields that they ``typed`` in. Each as it's written there, and as it may be elsewhere."""
+def _codes(text: str, typed: Collection[str | None] = (), deep: int = DEEP) -> Iterator[str]:
+    """The parts of an address that nobody named: a file's code, a key; what the user typed, in the
+    fields that they ``typed`` in; and its credentials, whatever they are. Each as it's written
+    there, and as it may be elsewhere."""
     if not (url := _address(text)):
         return
+    credentials, at, _ = url.netloc.rpartition("@")
+    yield credentials + at
     parts = [*url.path.split("/"), url.username or "", url.password or ""]
     parts += re.split(r"[/&=?!]", url.fragment)
+    values = []
     for pair in re.split(r"[&;]", url.query):
         name, has_value, value = pair.partition("=")
-        parts.append(value if has_value else name)
+        values.append(value if has_value else name)
         if unquote_plus(name) in typed and len(value) >= KNOWN:
             yield from (value, *_written(unquote_plus(value)))
-    for part in parts:
-        if _address(said := unquote_plus(part)):  # (an address in one)
-            yield from _codes(said, typed)
+    for part, read in [*((part, unquote) for part in parts), *((v, unquote_plus) for v in values)]:
+        if deep and _address(said := unquote_plus(part)):  # (an address in one)
+            yield from _codes(said, typed, deep - 1)
             continue
         for piece in re.split(r"/|%2f", part, flags=re.I):
-            said = unquote(piece)
+            said = read(piece)
             words = re.findall(r"[A-Z]?[a-z]+|[A-Z]+", said)
             given = _GIVEN.fullmatch(said) and any(len(word) > 2 for word in words)
             if len(said) >= SHORTEST and not (given and all(map(_said, words))):
@@ -143,12 +151,12 @@ def _like(name: str) -> str:
     return made + name[len(start) :]
 
 
-def _texts(value: Any) -> Iterator[str]:
+def texts(value: Any) -> Iterator[str]:
     if isinstance(value, str):
         yield value
     elif isinstance(value, dict | list):
         for one in value.values() if isinstance(value, dict) else value:
-            yield from _texts(one)
+            yield from texts(one)
 
 
 def each(value: Any, text: Callable[[str], str]) -> Any:

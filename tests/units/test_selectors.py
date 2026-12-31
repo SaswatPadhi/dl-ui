@@ -54,10 +54,13 @@ def test_what_a_selector_names(selector, named):
 
 
 def test_its_told_at_once_whatever_is_asked():
-    """Names that aren't in English, and not closed; elements that are in one another, as only a
-    browser gone wrong says; and many words, for elements that are deep in others."""
-    with pytest.raises(Unknown):
-        matches("[title=" + "\u00e9" * 200, 6, NODES)
+    """Names that aren't in English, and not closed, or much space; elements that are in one
+    another, as only a browser gone wrong says; and many words, for elements that are deep in
+    others."""
+    for endless in ("[title=" + "\u00e9" * 200, "[title=a" + " " * 200_000 + "!"):
+        with pytest.raises(Unknown):
+            matches(endless, 6, NODES)
+    assert matches("[lang = en-us i ]", 6, NODES)
     assert matches("#\u00e9t\u00e9-1", 1, {1: (0, "a", {"id": "\u00e9t\u00e9-1"})})
     around = {1: (2, "a", {}), 2: (3, "div", {}), 3: (2, "div", {})}
     assert matches("div div a", 1, around) and not matches("p a", 1, around)
