@@ -2,21 +2,23 @@
 // archive of its, not downloaded: inside.js): what's known of it, in a window over the picker. Above, a
 // video's clips play one after another, as its tile's do (its strip under them: a segment tapped, that clip
 // over and over), else its picture shows, whole, else an icon of its kind (an archive's that can't be opened,
-// with why); under that, what's known of it: its name, its folder, its kind, size, length,
-// resolution and date; a picture's EXIF (when it was taken, by which camera and lens, its exposure,
+// with why). A video that is a single file with video and audio is streamed from its site in their place as
+// soon as the window shows it (see stream(), below). Under that, what's known of it: its name, its folder,
+// its kind, size, length, resolution and date; a picture's EXIF (when it was taken, by which camera and lens, its exposure,
 // where), as the server says (GET .../about: kept, else looked at as it's asked for, first); what's
 // become of it (failed; unavailable, and why; deleted; in the trash; new), and its duplicates (tapped:
 // their window). At its foot, Choose (as its box) and Download now (as its ⚡). ←/→,
-// a swipe sideways or the arrows at its sides (where there's a mouse) go through the others the picker
-// shows whose windows these are, in its order. ✕, Esc, back or a click beside it close it: the file shown
-// last has the focus in the picker then (in view).
+// a horizontal swipe anywhere in the window or the arrows at its sides (where there's a mouse) go through the
+// others the picker shows whose windows these are, in its order (except that ←/→ seek in a focused stream,
+// and touches on a playing stream go to its player). ✕, Esc, back or a click beside it close it: the file
+// shown last has the focus in the picker then (in view).
 
 import { opened } from "./back.js";
 import { dotsOf } from "./clips.js";
 import { openDupes } from "./dupes.js";
 import { baseName, clips, noPreview, tiles } from "./files.js";
 import { copiesOf } from "./layers.js";
-import { $, api, bytes, day, duration, esc, format } from "./util.js";
+import { $, api, bytes, day, duration, esc, format, toast } from "./util.js";
 
 const dialog = $("#about");
 const title = $("#about-name");
@@ -32,6 +34,7 @@ let at = 0; // the one shown
 const asked = new Set(); // those downloaded now (⚡) since it opened: its ⚡ is gone
 const known = new Map(); // idx -> what the server knows of it past its listing (its about), since it opened
 let learning = null; // the asking for that of the file shown: one at a time (learn)
+let streaming = null; // the stream of the file shown: {idx, url, finding (AbortController), video, again}
 
 // A file's kind, by its name's extension: its word and its icon (as Downloads' for the same kinds); a few
 // formats by their own names
@@ -116,8 +119,10 @@ function show(i) {
   const it = files?.entry(list[i]);
   if (!it) return;
   at = i;
+  stopStream();
   title.textContent = baseName(it.name);
   draw(it);
+  stream(it);
   tell(it);
   foot(it);
   learn(it);
@@ -145,6 +150,111 @@ function draw(it) {
       : icon}</span>${video ? dotsOf(it) : ""}`;
   if (video) clips.show(stage);
   else clips.stop(); // (another's: a tile's, or the file's before)
+}
+
+// Media types to check with the browser (canPlayType), by file extension. QuickTime files are checked as MP4,
+// which they mostly are, and the server sends them as MP4 too (queue/streams.py).
+const PLAYED = {
+  mp4: "video/mp4", m4v: "video/mp4", mov: "video/mp4", webm: "video/webm", mkv: "video/x-matroska",
+  ogv: "video/ogg", "3gp": "video/3gpp", flv: "video/x-flv", avi: "video/x-msvideo", wmv: "video/x-ms-wmv",
+};
+const tester = document.createElement("video");
+/** Whether the browser may be able to play a video with extension ``ext`` (true for an unknown one). */
+const plays = (ext) => !PLAYED[ext] || tester.canPlayType(PLAYED[ext]) !== "";
+
+/** Stream a video that is a single file with video and audio (``it.stream``) and play it at once with the
+ * browser's own controls, muted if the browser blocks autoplay with sound. Its clips play, with a spinner in a
+ * corner, while the server finds the stream (yt-dlp extracts it); the stream then replaces them. If the browser
+ * cannot play the format (checked by extension before anything is requested, or by the extension the server
+ * finds), or the server cannot stream the video, a toast gives the reason and the clips play on. */
+function stream(it) {
+  const url = it.stream && files.streamOf?.(it);
+  if (!url) return;
+  const ext = it.kind ? "" : /\.([a-z0-9]+)$/i.exec(it.name)?.[1].toLowerCase() || ""; // (titles: as found)
+  if (!plays(ext)) return toast(`Cannot stream: this browser does not support ${kindOf(`.${ext}`)[0]}`);
+  const one = (streaming = { idx: it.idx, url, finding: new AbortController(), video: null, again: false });
+  spin(true);
+  find(one).then((said) => {
+    if (!said) return;
+    if (plays(said.ext)) return play(one);
+    stopStream();
+    toast(`Cannot stream: this browser does not support ${kindOf(`.${said.ext}`)[0]}`);
+  });
+}
+
+/** The server's lookup of a stream (``POST``: its extension), or null if the file is no longer shown or
+ * cannot be streamed (a toast gives the server's reason, and its clips play on). */
+async function find(one) {
+  try {
+    const said = await api(one.url, { method: "POST", signal: one.finding.signal });
+    return streaming === one ? said : null;
+  } catch (e) {
+    if (e.name === "AbortError" || streaming !== one) return null;
+    stopStream(true);
+    toast(e);
+    return null;
+  }
+}
+
+/** Play a stream that was found, in place of the clips, from ``from`` seconds (when played again). */
+function play(one, from = 0) {
+  spin(false);
+  if (clips.tile() === stage) clips.stop();
+  stage.classList.add("streaming"); // (hides the clip strip)
+  const video = Object.assign(document.createElement("video"), { className: "about-stream", controls: true,
+    playsInline: true, preload: "auto" });
+  video.poster = stage.querySelector(".pic > img")?.src || "";
+  video.addEventListener("error", () => failed(one), { once: true });
+  if (from) video.addEventListener("loadedmetadata", () => { video.currentTime = from; }, { once: true });
+  video.src = `api${one.url}`;
+  one.video?.remove();
+  one.video = video;
+  stage.querySelector(".pic").append(video);
+  video.play().catch((e) => {
+    if (e.name !== "NotAllowedError" || streaming !== one) return;
+    video.muted = true; // (autoplay with sound is blocked: play muted)
+    video.play().catch(() => {});
+  });
+}
+
+/** Handle a stream that stopped playing by asking the server again (which asks the video's server again). If it
+ * cannot stream the video now, a toast gives the reason. If it can, the video is played once more from where it
+ * stopped (its link may have expired and been found again); if it stops again, the browser cannot play it. The
+ * clips play again in either case. */
+async function failed(one) {
+  if (streaming !== one) return;
+  const from = one.video.currentTime;
+  spin(true);
+  if (!(await find(one))) return;
+  if (!one.again) {
+    one.again = true;
+    return play(one, from);
+  }
+  stopStream(true);
+  toast("Cannot stream: this browser does not support this video");
+}
+
+/** Show or hide the spinner in the picture's corner, shown while a stream is being found. */
+function spin(on) {
+  stage.querySelector(".about-spin")?.remove();
+  if (on) stage.querySelector(".pic")?.insertAdjacentHTML("beforeend",
+    '<span class="about-spin spinner-border spinner-border-sm" aria-hidden="true"></span>');
+}
+
+/** Stop the stream of the file shown, if any. With ``back`` (it cannot be streamed), its clips play again if
+ * the stream had replaced them. */
+function stopStream(back = false) {
+  const one = streaming;
+  streaming = null;
+  if (!one) return;
+  one.finding.abort();
+  spin(false);
+  if (!one.video) return;
+  one.video.removeAttribute("src"); // and stop loading it
+  one.video.load();
+  one.video.remove();
+  stage.classList.remove("streaming");
+  if (back && stage.querySelector(".clip-dots")) clips.show(stage);
 }
 
 /** What the server knows of a picture or a video past its listing, asked for once (where it knows of it;
@@ -257,22 +367,24 @@ dialog.addEventListener("click", (ev) => {
 dialog.addEventListener("keydown", (ev) => {
   ev.stopPropagation(); // (its keys: not the picker's under it)
   if (ev.altKey || ev.ctrlKey || ev.metaKey || !["ArrowLeft", "ArrowRight"].includes(ev.key)) return;
+  if (streaming?.video && ev.target === streaming.video) return; // (the focused stream seeks)
   ev.preventDefault();
   go(ev.key === "ArrowLeft" ? -1 : 1);
 });
-// A swipe sideways on what it shows (one finger, not on its strip): the next file, or the one before
+// A horizontal swipe anywhere in the window (one finger; not on the clip strip, nor on a playing stream, whose
+// player handles touches) shows the next file, or the one before
 let touch = null; // where the finger came down
-stage.addEventListener("pointerdown", (ev) => {
-  if (ev.pointerType !== "touch" || ev.target.closest(".clip-dot")) return;
+dialog.addEventListener("pointerdown", (ev) => {
+  if (ev.pointerType !== "touch" || ev.target.closest(".clip-dot") || ev.target === streaming?.video) return;
   touch = touch ? null : { id: ev.pointerId, x: ev.clientX, y: ev.clientY }; // (a second finger: none)
 });
-stage.addEventListener("pointerup", (ev) => {
+dialog.addEventListener("pointerup", (ev) => {
   if (ev.pointerId !== touch?.id) return;
   const [dx, dy] = [ev.clientX - touch.x, ev.clientY - touch.y];
   touch = null;
   if (Math.abs(dx) > 50 && Math.abs(dx) > 2 * Math.abs(dy)) go(dx < 0 ? 1 : -1);
 });
-stage.addEventListener("pointercancel", () => { touch = null; });
+dialog.addEventListener("pointercancel", () => { touch = null; });
 // A picture that can't be had: its kind's icon instead
 stage.addEventListener("error", (ev) => {
   if (ev.target.tagName === "IMG") ev.target.outerHTML = '<i class="bi bi-image" aria-hidden="true"></i>';
@@ -280,6 +392,7 @@ stage.addEventListener("error", (ev) => {
 // Its picker closed under it (signed out, say): it closes too
 $("#files-modal").addEventListener("hidden.bs.modal", closeAbout);
 dialog.addEventListener("close", () => {
+  stopStream();
   learning?.abort();
   if (clips.tile() === stage) clips.stop();
   stage.replaceChildren();

@@ -846,6 +846,9 @@ dialog.about { width: min(45rem, calc(100vw - 2rem)); max-height: calc(100dvh - 
 dialog.about[open] { display: flex; flex-direction: column; }
 dialog.about::backdrop { background: rgba(0, 0, 0, .5); }
 [data-bs-theme="dark"] dialog.about { background: var(--bs-tertiary-bg); }
+/* Horizontal swipes are the window's (about.js), in its scrolling body too; vertical scrolling and pinch zoom
+   are the browser's */
+dialog.about, .about-body { touch-action: pan-y pinch-zoom; }
 .about-body { display: flex; flex-direction: column; flex: 1 1 auto; min-height: 0; overflow-y: auto; }
 .about-view { position: relative; display: flex; flex-direction: column; flex-shrink: 0; }
 .about-stage { display: flex; flex-direction: column; flex: 1 1 auto; min-height: 0; touch-action: pan-y; } /* (a swipe sideways: its own) */
@@ -857,6 +860,12 @@ dialog.about::backdrop { background: rgba(0, 0, 0, .5); }
 .about-cant { display: flex; flex-direction: column; align-items: center; padding: 0 1rem; text-align: center; }
 .about-why { margin-top: .75rem; font-size: .875rem; color: var(--bs-danger-text-emphasis); }
 .about-stage .clip-dots { --strip: .45rem; --strip-gap: 0px; margin: .5rem .75rem 0; }
+/* A streamed video replaces the clips and has the browser's own controls; the clip strip is hidden meanwhile.
+   While the stream is being found, a spinner shows in the picture's top right corner. */
+.about-stage .pic > .about-stream { background: #000; }
+.about-stage.streaming .clip-dots { display: none; }
+.about-spin { position: absolute; top: .5rem; right: .5rem; z-index: 1; color: #fff; filter: drop-shadow(0 0 .125rem rgba(0, 0, 0, .6)); }
+.about-stage.plain .about-spin { color: var(--bs-secondary-color); filter: none; }
 .about-props { margin: 0; font-size: .875rem; }
 .about-props > div { display: flex; gap: 1rem; padding: .45rem 1rem; }
 .about-props > div + div { border-top: var(--bs-border-width) solid var(--bs-border-color); }

@@ -619,6 +619,9 @@ class JobFiles extends Files {
   /** Where the server's asked what's known of a file, for its window. */
   aboutOf(it) { return `/jobs/${this.jobId}/items/${it.idx}/about`; }
 
+  /** The address a video is streamed from, for its window (``stream``). */
+  streamOf(it) { return `/jobs/${this.jobId}/items/${it.idx}/stream`; }
+
   /** Why an archive can't be opened, if the server said so. */
   why(it) { return this.cant.get(it.idx) ?? null; }
 

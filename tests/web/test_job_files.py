@@ -717,14 +717,22 @@ def test_pictures_that_come_together_are_shown_together(browser):
         assert not page.errors
 
 
-def with_clips(page: Any, count: int) -> None:
-    """The job's files as videos in the grid, the first ``count`` of each one's clips there (each
-    a half-second one that every browser plays: VP8)."""
-    video = (Path(__file__).parents[1] / "support" / "clip.webm").read_bytes()
+# A half-second VP8 video, which every browser plays
+CLIP = Path(__file__).parents[1] / "support" / "clip.webm"
+
+
+def with_clips(page: Any, count: int, **more: Any) -> None:
+    """Show the job's files as videos in the grid, with the first ``count`` clips of each (``CLIP``
+    each time), and the fields in ``more`` added to each file (a callable value is called with
+    the file)."""
+    video = CLIP.read_bytes()
+
+    def told(item: dict) -> dict:  # (callable values are called with the file)
+        return {key: value(item) if callable(value) else value for key, value in more.items()}
 
     def items(route):
         said = route.fetch().json()
-        route.fulfill(json=[item | {"preview": "v", "clips": []} for item in said])
+        route.fulfill(json=[item | {"preview": "v", "clips": [], **told(item)} for item in said])
 
     def clip(route):
         n = int(route.request.url.split("/preview/")[1][0])
@@ -791,5 +799,159 @@ def test_a_videos_window_plays_its_clips_one_after_another(browser):
         page.keyboard.press("Escape")
         until(page, f"() => ({ABOUT})() === null")
         until(page, "() => !document.querySelector('#about video, #files-list video')")
+        page.context.close()
+        assert not page.errors
+
+
+STREAM = "#about .about-stream"
+# The stream in the window: its address, whether it has played, and whether it is muted
+STREAMED = """() => { const video = document.querySelector('#about .about-stream');
+  return video ? [video.src.split('/api/')[1], video.played.length > 0 || video.ended, video.muted]
+    .filter(Boolean).join(' ') : null; }"""
+SPINNING = "() => document.querySelector('#about .about-spin') !== null"
+CLIPPING = """() => {
+  const video = document.querySelector('#about .about-stage video:not(.about-stream)');
+  return video !== null && !video.paused; }"""
+TOASTED = """(said) => [...document.querySelectorAll('#toasts .toast-text')]
+  .some((toast) => toast.textContent === said)"""
+# As a browser that blocks autoplay with sound: only muted media play. Each element played is kept.
+MUTED_ALONE = """() => { const play = HTMLMediaElement.prototype.play;
+  window.played = [];
+  HTMLMediaElement.prototype.play = function () {
+    window.played.push(this);
+    const no = new DOMException('aloud', 'NotAllowedError');
+    return this.muted ? play.call(this) : Promise.reject(no);
+  }; }"""
+
+
+# No stream plays on out of sight: a removed stream is paused, with no source
+STOPPED = """() => window.played.filter((video) => video.classList.contains('about-stream'))
+  .every((video) => video.isConnected || (video.paused && !video.getAttribute('src')))"""
+
+
+def held_one(page: Any, held: list) -> Any:
+    """The first request held in ``held``, once it arrives."""
+    for _ in range(100):
+        if held:
+            return held.pop(0)
+        page.wait_for_timeout(50)
+    raise AssertionError("never asked")
+
+
+def test_a_videos_window_streams_it_at_once(browser):
+    """A video that can be streamed plays in its window at once, in place of its clips, with the
+    browser's own controls (muted where the browser blocks autoplay with sound). Its clips play,
+    with a spinner in a corner, while the server finds the stream. ←/→ seek in a focused stream;
+    otherwise they go to the next file, which stops the stream. A video that the server cannot
+    stream shows the reason, and its clips play on. A format that this browser does not play (AVI,
+    in Chromium) shows a toast too, without a request to the server when the name has the
+    extension (a title is checked once the server finds the extension). Closed, nothing plays."""
+    if WEBKIT:
+        pytest.skip("its video player for Linux (not Safari's) at times hangs as a clip is closed")
+    names = ("0.webm", "1.webm", "2.avi", "A title")
+    files = [Item(str(n), name, duration=60.0) for n, name in enumerate(names)]
+    with serve(jobs=[gallery()], items={"done00": files}) as site:
+        page = open_page(browser, site.url, DESKTOP)
+        page.evaluate(MUTED_ALONE)
+        with_clips(page, 2, stream=True, kind=lambda item: "." not in item["name"] and "video")
+        found, held = [], []
+
+        def stream(route):
+            if route.request.method != "POST":
+                return route.fulfill(body=CLIP.read_bytes(), content_type="video/webm")
+            found.append(route.request.url.split("/items/")[1])
+            held.append(route)
+
+        page.route("**/items/*/stream", stream)
+        page.click(CARD)
+        page.click("#files-list [data-idx='0'] .name")
+        asked = held_one(page, held)
+        until(page, f"() => ({ABOUT})() === '0.webm' && ({CLIPPING})() && ({SPINNING})()")
+        assert page.evaluate(STREAMED) is None
+        asked.fulfill(json={"ext": "webm", "type": "video/webm"})
+        until(page, f"() => ({STREAMED})() === 'jobs/done00/items/0/stream true true'")
+        assert not page.evaluate(SPINNING) and not page.evaluate(CLIPPING)
+        assert page.is_hidden("#about .clip-dots")
+        page.focus(STREAM)
+        page.keyboard.press("ArrowRight")  # (seeks)
+        page.wait_for_timeout(300)
+        assert page.evaluate(ABOUT) == "0.webm"
+        page.focus("#about .btn-close")
+        page.keyboard.press("ArrowRight")
+        until(page, f"() => ({ABOUT})() === '1.webm' && ({STREAMED})() === null")
+        assert page.evaluate(STOPPED)
+        why = "Cannot stream: the site serves this video in segments"
+        held_one(page, held).fulfill(status=409, json={"detail": why})
+        until(page, TOASTED, why)
+        until(page, CLIPPING)
+        assert not page.evaluate(SPINNING) and page.evaluate(STREAMED) is None
+        page.keyboard.press("ArrowRight")
+        until(page, f"() => ({ABOUT})() === '2.avi'")
+        until(page, TOASTED, "Cannot stream: this browser does not support AVI video")
+        assert found == ["0/stream", "1/stream"]  # (no request for the AVI)
+        page.evaluate(
+            "() => document.querySelectorAll('#toasts .toast').forEach((t) => t.remove())"
+        )
+        page.keyboard.press("ArrowRight")
+        until(page, f"() => ({ABOUT})() === 'A title'")
+        held_one(page, held).fulfill(json={"ext": "avi", "type": "video/x-msvideo"})
+        until(page, TOASTED, "Cannot stream: this browser does not support AVI video")
+        assert page.evaluate(STREAMED) is None and found[-1] == "3/stream"
+        page.keyboard.press("ArrowLeft")
+        page.keyboard.press("ArrowLeft")
+        held_one(page, held).fulfill(json={"ext": "webm", "type": "video/webm"})
+        until(page, f"() => ({STREAMED})() === 'jobs/done00/items/1/stream true true'")
+        page.keyboard.press("Escape")
+        until(page, f"() => ({ABOUT})() === null")
+        until(page, "() => !document.querySelector('#about video, #files-list video')")
+        assert page.evaluate(STOPPED)
+        page.context.close()
+        assert not page.errors
+
+
+def test_a_stream_that_stops_is_found_again_once(browser):
+    """When a stream stops playing, the server is asked again: if it can stream the video, it is
+    played once more; otherwise the reason is shown, and the clips play again. A video that the
+    browser cannot play shows that after it is played again."""
+    if WEBKIT:
+        pytest.skip("its video player for Linux (not Safari's) at times hangs as a clip is closed")
+    files = [Item(str(n), f"{n}.webm", duration=60.0) for n in range(3)]
+    with serve(jobs=[gallery()], items={"done00": files}) as site:
+        page = open_page(browser, site.url, DESKTOP)
+        with_clips(page, 2, stream=True)
+        asked: dict[str, list[str]] = {"0": [], "1": [], "2": []}
+        why = "Cannot stream: the video server returned 403 Forbidden"
+
+        def stream(route):
+            n = route.request.url.split("/items/")[1].split("/")[0]
+            asked[n].append(route.request.method)
+            if route.request.method == "POST":  # (the second file: refused when asked again)
+                no = n == "1" and asked[n].count("POST") > 1
+                return route.fulfill(
+                    **(
+                        {"status": 409, "json": {"detail": why}}
+                        if no
+                        else {"json": {"ext": "webm", "type": "video/webm"}}
+                    )
+                )
+            if n == "2":
+                return route.fulfill(body=b"not a video" * 100, content_type="video/webm")
+            if asked[n].count("GET") == 1:
+                return route.abort("failed")
+            route.fulfill(body=CLIP.read_bytes(), content_type="video/webm")
+
+        page.route("**/items/*/stream", stream)
+        page.click(CARD)
+        page.click("#files-list [data-idx='0'] .name")
+        until(page, f"() => ({STREAMED})() === 'jobs/done00/items/0/stream true'")
+        assert asked["0"] == ["POST", "GET", "POST", "GET"]
+        page.keyboard.press("ArrowRight")
+        until(page, TOASTED, why)
+        until(page, f"() => ({STREAMED})() === null && ({CLIPPING})()")
+        assert asked["1"] == ["POST", "GET", "POST"]
+        page.keyboard.press("ArrowRight")
+        until(page, TOASTED, "Cannot stream: this browser does not support this video")
+        until(page, f"() => ({STREAMED})() === null && ({CLIPPING})()")
+        assert asked["2"].count("POST") == 3
         page.context.close()
         assert not page.errors

@@ -7,7 +7,7 @@ from __future__ import annotations
 from dlui.downloaders import Item
 from tests.support.servers import picture
 from tests.web.conftest import DESKTOP, NAMES, PHONE, Hand, gallery, open_page, serve, until
-from tests.web.test_job_files import CARD, SAVE, row, with_clips
+from tests.web.test_job_files import CARD, CLIP, SAVE, STREAM, STREAMED, row, with_clips
 
 # (no fading in or out: a window that's on its way takes no Back, nor ✕)
 TOUCH = {"has_touch": True, "is_mobile": True, "reduced_motion": "reduce"}
@@ -177,5 +177,53 @@ def test_back_with_a_choice_not_saved_keeps_the_window(browser):
         hand.waits(asks)
         hand.tap("dialog.ask button[value=ok]")
         hand.waits(f"!{window} && !history.state?.dialog")
+        page.context.close()
+        assert not page.errors
+
+
+def test_a_swipe_anywhere_in_a_files_window_but_on_its_stream(browser):
+    """A horizontal swipe anywhere in a file's window shows the next file, or the one before: on the
+    file's details or the title bar too. Not on a playing stream, whose player handles touches
+    (Chromium's player takes them all, so a synthetic swipe stands in for them here)."""
+    about = """() => document.querySelector('#about').open
+      ? document.querySelector('#about-name').textContent : null"""
+    swiped = """(selector) => { const el = document.querySelector(selector);
+      const { x, y, width, height } = el.getBoundingClientRect();
+      const at = { pointerType: 'touch', pointerId: 77, bubbles: true, clientY: y + height / 2 };
+      el.dispatchEvent(new PointerEvent('pointerdown', { ...at, clientX: x + width * 0.8 }));
+      el.dispatchEvent(new PointerEvent('pointerup', { ...at, clientX: x + width * 0.2 })); }"""
+    files = [Item(str(n), name, duration=60.0) for n, name in enumerate(("0.webm", "1.webm"))]
+    files.append(Item("2", "2.jpg"))
+    with serve(jobs=[gallery()], items={"done00": files}) as site:
+        page = open_page(browser, site.url, PHONE, **TOUCH)
+        hand = Hand(page)
+        with_clips(page, 1, stream=lambda item: item["name"].endswith(".webm"))
+        page.route(
+            "**/items/*/stream",
+            lambda route: route.fulfill(
+                **(
+                    {"json": {"ext": "webm", "type": "video/webm"}}
+                    if route.request.method == "POST"
+                    else {"body": CLIP.read_bytes(), "content_type": "video/webm"}
+                )
+            ),
+        )
+        page.evaluate("() => localStorage.setItem('dlui.files.view', '\"list\"')")
+        page.tap(CARD)
+        until(page, f"() => ({SAVE})() === 'Save 3 files'")
+        page.tap(f"{row('0.webm')} .name-clamp")
+        until(page, f"() => ({STREAMED})() !== null && ({about})() === '0.webm'")
+        page.evaluate(swiped, STREAM)
+        page.wait_for_timeout(300)
+        assert page.evaluate(about) == "0.webm"
+        for on, then in (("#about .about-props", "1.webm"), ("#about .sheet-head", "2.jpg")):
+            hand.down(on)
+            hand.move(-150, 0)
+            hand.up()
+            until(page, f"(then) => ({about})() === then", then)
+        hand.down("#about .about-props")
+        hand.move(150, 0)
+        hand.up()
+        until(page, f"() => ({about})() === '1.webm'")
         page.context.close()
         assert not page.errors

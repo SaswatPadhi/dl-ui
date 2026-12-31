@@ -209,6 +209,8 @@ class Inside extends FolderFiles {
 
   aboutOf() { return null; }
 
+  streamOf() { return null; }
+
   why() { return null; }
 
   play(it) {
