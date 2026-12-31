@@ -28,6 +28,7 @@ OURS = ("name", "links", "between", "alone", "no_resume", "like", "notes")
 LONGEST = 7 * 86400  # seconds between two downloads
 LONGEST_NAME = 40  # characters
 BIGGEST = 1 << 20  # bytes of a plugin
+TOO_BIG = f"file exceeds {BIGGEST >> 20} MB"
 # A link that ends as a file's name does (not as a page's), with ".html" after it or not
 _NAMED = re.compile(
     r"/(?P<name>[^/?#]+?\.(?!html?\b|php|aspx?\b)\w{2,5})(\.html?)?/?([?#]|$)", re.I
@@ -117,7 +118,7 @@ def _read(files: dict[str, tuple[Path, int, int]]) -> tuple[dict[str, Host], dic
     for id_, (path, size, _) in files.items():
         try:
             if size > BIGGEST:
-                raise NotOne(f"file exceeds {BIGGEST >> 20} MB")
+                raise NotOne(TOO_BIG)
             given[id_] = json.loads(path.read_text("utf-8"))
             if not isinstance(given[id_], dict):
                 raise NotOne("top level must be an object")
@@ -176,6 +177,10 @@ class Hosts:
     def edited(self, plugin: str, text: str) -> dict[str, Host]:
         """The hosts that go by a plugin, by their names, as they'd be if it had that text: its own,
         and those of the plugins that are like it. A NotOne if it's no plugin."""
+        if not plugin or plugin[0] == "." or re.search(r"[/\x00]", plugin):
+            raise NotOne("invalid name")  # (none that's there has one like it)
+        if len(text.encode()) > BIGGEST:
+            raise NotOne(TOO_BIG)
         given = {}
         for id_, (path, *_) in self._files.items():
             with contextlib.suppress(OSError, ValueError, RecursionError):

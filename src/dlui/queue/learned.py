@@ -16,6 +16,7 @@ import gzip
 import json
 import logging
 import re
+import zlib
 from collections.abc import Collection, Iterator, Mapping
 from dataclasses import asdict
 from datetime import UTC, datetime
@@ -29,7 +30,7 @@ from dlui.filehosts.checking import Checked, check
 from dlui.filehosts.hosts import KNOWN, PLUGINS, Host
 from dlui.filehosts.learning import COUNTED, PRESSED, Learned, Step, file_name, learn
 from dlui.filehosts.proposals import Proposal, extended, new
-from dlui.filehosts.recording import Recording
+from dlui.filehosts.recording import WORDS, Recording
 from dlui.store import Job
 
 if TYPE_CHECKING:
@@ -41,6 +42,7 @@ log = logging.getLogger(__name__)
 # other tools read it
 PLUGIN, RECORDING, HAR = "plugin.json", "recording.json.gz", "recording.har.gz"
 ENDING = ".json.gz"
+BIGGEST = 4 * WORDS  # bytes of a recording, at most: what was told, with what's left out as usual
 TRIES = 20  # to make up codes that are ones for the host's links too ("[a-z2-7]{16}", say)
 MEANINGS = "page_meanings"  # the setting: what the user said that hosts' pages mean, by domain
 
@@ -155,7 +157,10 @@ class LearnedPlugins:
         self, job: Job, site: str, kept: dict[str, Any], said: tuple[int, str] | None
     ) -> dict[str, Any] | None:
         folder, file = self.settings.jobs_dir / job.id, kept["file"]
-        recording = Recording.again(_unpacked(safefs.read(folder / RECORDING, folder)))
+        try:
+            recording = Recording.again(_unpacked(safefs.read(folder / RECORDING, folder)))
+        except ValueError as exc:
+            raise JobError(f"Cannot read its recording: {exc}") from None
         tags = _tags(kept)
         if said:
             tags = _tagged(tags, said, learn(recording, file) if file else None)
@@ -171,7 +176,7 @@ class LearnedPlugins:
             found = name, False, Proposal(text, [], [])
         name, is_new, made = found
         host = next((h for h in KNOWN.edited(name, made.text).values() if h.of(job.url)), None)
-        done = check(recording, host.plugin or {}, file, tags) if host and file else None
+        done = check(recording, _plugin(host), file, tags) if host and file else None
         return {
             "plugin": f"{name}.json",
             "new": is_new,
@@ -188,7 +193,7 @@ class LearnedPlugins:
         packed = await asyncio.to_thread(safefs.read, folder / HAR, folder)
         if packed is None:
             raise JobError("No recording for this download", 404)
-        return await asyncio.to_thread(gzip.decompress, packed)
+        return await asyncio.to_thread(_unzipped, packed, safefs.LIMIT)
 
     async def drop(self, job_id: str) -> None:
         """A job has none to look through any more."""
@@ -244,11 +249,11 @@ class LearnedPlugins:
             host = KNOWN.of(job.url)
             if not host or host.id != host_id or not host.plugin:  # (edited meanwhile)
                 return False
-            took = check(recording, host.plugin, file)
+            took = check(recording, plugin := _plugin(host), file)
             if took.why is not None:
                 return False
             for _, kept in self._saved(host.id):
-                done = check(Recording.again(kept), host.plugin, kept["file"], _tags(kept))
+                done = check(Recording.again(kept), plugin, kept["file"], _tags(kept))
                 if done.why is None and done.way == took.way:
                     return False
             return self._save(host, job, recording, file, {})
@@ -267,7 +272,7 @@ class LearnedPlugins:
         title = job.title if re.search(r"\.\w{2,5}$", job.title or "") else None
         link = host.of(job.url) or {}
         names = [link.get("id"), link.get("name"), file_name(file), title]
-        plugin = host.plugin or {}
+        plugin = _plugin(host)
         did = check(recording, plugin, file, tags)
         for _ in range(TRIES):
             kept = anonymous({**recording.kept(), "file": file}, [name for name in names if name])
@@ -297,10 +302,10 @@ class LearnedPlugins:
 
     def _saved(self, host: str) -> Iterator[tuple[str, dict[str, Any]]]:
         """A host's, the newest first, by their names."""
-        folder = self.settings.recordings_dir / host
-        for path in sorted(folder.glob(f"*{ENDING}"), reverse=True):
-            with contextlib.suppress(OSError, ValueError, EOFError):
-                yield path.name.removesuffix(ENDING), _unpacked(safefs.read(path, folder))
+        top = self.settings.recordings_dir
+        for path in sorted((top / host).glob(f"*{ENDING}"), reverse=True):
+            with contextlib.suppress(OSError, ValueError):
+                yield path.name.removesuffix(ENDING), _unpacked(safefs.read(path, top))
 
     def _tried(self, plugin: str, text: str) -> list[dict[str, Any]]:
         """A plugin with that text, tried on each of the recordings saved of the hosts that go by
@@ -309,7 +314,7 @@ class LearnedPlugins:
         for host in KNOWN.edited(plugin, text).values():
             for name, kept in self._saved(host.id):
                 recording, tags = Recording.again(kept), _tags(kept)
-                done = check(recording, host.plugin or {}, kept["file"], tags)
+                done = check(recording, _plugin(host), kept["file"], tags)
                 found.append({"host": host.id, "name": name, "at": kept["at"], **_result(done)})
         return sorted(found, key=lambda one: one["name"], reverse=True)
 
@@ -325,6 +330,11 @@ class LearnedPlugins:
         if path not in top.glob(f"*/*{ENDING}"):
             raise JobError("Recording not found", 404)
         await asyncio.to_thread(safefs.unlink, path, top)
+
+
+def _plugin(host: Host) -> dict[str, Any]:
+    """A host's plugin, as it's tried: the browser's part, and which links are its."""
+    return {**(host.plugin or {}), "links": host.links.pattern}
 
 
 def _result(done: Checked) -> dict[str, Any]:
@@ -354,7 +364,20 @@ def _packed(what: dict[str, Any]) -> bytes:
 def _unpacked(packed: bytes | None) -> dict[str, Any]:
     if packed is None:
         raise ValueError("no recording")
-    return json.loads(gzip.decompress(packed))
+    return json.loads(_unzipped(packed, BIGGEST))
+
+
+def _unzipped(packed: bytes, most: int) -> bytes:
+    """What was packed; a ValueError if it's over ``most`` bytes (a job's folder is its tool's to
+    write in too), or not all there."""
+    unpack = zlib.decompressobj(wbits=31)  # (gzip's)
+    try:
+        data = unpack.decompress(packed, most)
+    except zlib.error as exc:
+        raise ValueError(f"cannot unpack: {exc}") from None
+    if not unpack.eof:
+        raise ValueError(f"over {most >> 20} MB, or cut short")
+    return data
 
 
 def _unused(site: str, names: Collection[str]) -> str:

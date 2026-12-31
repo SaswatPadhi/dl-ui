@@ -23,7 +23,8 @@ import pytest
 from dlui.disk.temporaries import CHOICES
 from dlui.downloaders.auto import Preference
 from dlui.downloaders.filehost import FileHost
-from dlui.filehosts.hosts import PLUGINS
+from dlui.filehosts.hosts import BIGGEST, PLUGINS
+from dlui.queue import learned
 from tests.conftest import wait_job
 from tests.support.browser import StandIn, Visit
 from tests.support.recorded import Told
@@ -417,7 +418,19 @@ def test_a_plugins_recording_is_saved_for_the_next_time_its_edited(
     assert datetime.now(UTC) - datetime.fromisoformat(one["at"]) < timedelta(minutes=5)
     (other,) = http.post(tried, json={"text": text.replace("#free", "#paid")}).json()
     assert (other["where"], other["name"]) == ("“Free download”", one["name"])
-    assert http.post(tried, json={"text": "{"}).status_code == 422
+    others = json.dumps({**json.loads(text), "links": "^https://other/(?<id>.+)"})
+    (other,) = http.post(tried, json={"text": others}).json()
+    assert other["why"] == "“links” doesn't match this link"
+    big = json.dumps({**json.loads(text), "notes": "n" * BIGGEST})
+    assert [http.post(tried, json={"text": wrong}).status_code for wrong in ("{", big)] == [422] * 2
+    # None but a host's own, by its name; nor one that isn't what it was, or is far too big
+    outside = settings.config_dir / "file-host/x.json.gz"
+    outside.write_bytes(files[0].read_bytes())
+    assert http.post("/api/plugins/%2e%2e/check", json={"text": text}).status_code == 422
+    huge = json.dumps({**json.loads(saved), "more": "n" * learned.BIGGEST}).encode()
+    for n, wrong in enumerate((files[0].read_bytes()[:-20], gzip.compress(huge))):
+        (files[0].parent / f"{n}.json.gz").write_bytes(wrong)
+    assert http.post(tried, json={"text": text}).json() == [one]
     gone = f"/api/plugins/127/recordings/{one['name']}"
     assert http.delete(gone.replace("127/", "128/")).status_code == 404
     assert [http.delete(gone).status_code for _ in range(2)] == [204, 404]
