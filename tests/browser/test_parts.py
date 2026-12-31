@@ -21,6 +21,7 @@ import struct
 import subprocess
 import sys
 import threading
+import time
 from collections import Counter
 from pathlib import Path
 from types import SimpleNamespace
@@ -624,6 +625,47 @@ async def test_a_run_the_plugin_gets_stuck_in_is_held_for_the_users_hand_on_its_
     assert (ended["how"], ended["link"]["url"]) == ("link", the_file["url"])
     told = {"say": "fields", "run": "a1", "boxes": [[5, 5, 300, 30]]}
     assert pointer.did == [] and said[1:] == [told]
+
+
+async def test_what_the_user_does_while_the_mouse_glides_keeps_its_own_timing(monkeypatch):
+    """A tap's press waits for the mouse to glide there; its drag's moves and its release, which
+    come meanwhile, follow it with the gaps they came with, not all at once. After a pause, what
+    comes is played as it comes."""
+    one, pointer, said = held()
+    following = asyncio.create_task(one._follow())
+    heard = one.browser.heard.put_nowait
+    heard({"page": {"address": "https://media.test/file/abc", "title": "part1.rar"}})
+    heard({"stuck": "free: another element covers it", "html": "<p>A wall</p>"})
+    for _ in range(500):
+        if said:
+            break
+        await asyncio.sleep(0.01)
+    played: list[float] = []
+    point = pointer.point
+
+    def timed(x: int, y: int, down: bool) -> None:
+        point(x, y, down)
+        played.append(time.monotonic())
+
+    async def glide(x: int, y: int) -> None:
+        await asyncio.sleep(0.3)
+        pointer.at = (x, y)
+
+    monkeypatch.setattr(pointer, "point", timed)
+    monkeypatch.setattr(pointer, "glide", glide)
+    doing = [asyncio.create_task(one.mouse(10, 20, True))]
+    for x, down, gap in ((30, True, 0.08), (40, True, 0.05), (40, False, 0.05)):
+        await asyncio.sleep(gap)
+        doing.append(asyncio.create_task(one.mouse(x, 20, down)))
+    await asyncio.gather(*doing)
+    gaps = [after - before for before, after in itertools.pairwise(played)]
+    assert len(gaps) == 3 and gaps[0] > 0.07 and min(gaps[1:]) > 0.04, gaps
+    await asyncio.sleep(0.6)  # (longer than the glide, and GAP)
+    asked = time.monotonic()
+    await one.mouse(50, 20, False)
+    assert played[-1] - asked < 0.03
+    following.cancel()
+    await asyncio.gather(following, return_exceptions=True)
 
 
 async def test_what_the_user_does_in_a_run_of_theirs_is_told_as_the_extension_records_it():

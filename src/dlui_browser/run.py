@@ -43,6 +43,7 @@ LONGEST = 2 * 3600  # seconds a run may last
 LOOK = 0.25  # seconds between two looks at the captcha
 ANOTHER = 5  # seconds without any, from which on the next is another, with its own time
 SETTLE = 0.1  # seconds after the user's mouse is moved, before it's pressed (50 ms will do)
+GAP = 0.25  # longest gap kept between two of the user's inputs that had to wait (dl-ui's PAUSE)
 WEEK = 7 * 86400
 
 
@@ -64,6 +65,8 @@ class Run:
         self._answer_by: float | None = None  # when it's too late to answer it
         self._gone = 0.0  # when there was none any more
         self._hands = asyncio.Lock()  # one thing pressed or typed at a time
+        self._came = 0.0  # when the user's last input arrived (time.monotonic())
+        self._played = 0.0  # when it was played
         self._task: asyncio.Task | None = None
         self._stopped = False
         self._shown = asyncio.Event()  # its display's there
@@ -324,12 +327,24 @@ class Run:
         left, top, width, height = self.browser.desktop.window
         return left + int(protocol.number(x, width - 1)), top + int(protocol.number(y, height - 1))
 
+    async def _due(self, came: float) -> None:
+        """Waits until an input of the user's that arrived at ``came`` is due: as long after the
+        previous one was played as it arrived after it (``GAP`` at most). Input that waited behind
+        a glide or a press's pause keeps its own gaps (a click's release, a drag's moves) instead
+        of following all at once; after a pause of the user's, it is played as it arrives."""
+        due = self._played + min(came - self._came, GAP)
+        if (wait := due - time.monotonic()) > 0:
+            await asyncio.sleep(wait)
+        self._came, self._played = came, time.monotonic()
+
     async def mouse(self, x: object, y: object, down: bool) -> None:
         """Their mouse, moved there, its button down or up. Pressed where the mouse isn't (a
         phone's tap), it glides there first, as a hand moves a mouse: a mouse that jumps to where
         it clicks is a script's. Pressed where it is already, it's moved aside and back, and Firefox
         given a moment: a page that's new to the mouse takes no press that comes with its first
-        move, nor one that comes with none."""
+        move, nor one that comes with none. Either way, what arrives meanwhile keeps its own
+        timing (``_due``)."""
+        came = time.monotonic()
         async with self._hands:
             if not (self._stuck and (screen := self.browser.screen)):
                 return
@@ -341,28 +356,35 @@ class Run:
                     screen.point(spot[0] - 1 if spot[0] else 1, spot[1], False)
                     screen.point(*spot, False)
                     await asyncio.sleep(SETTLE)
+            await self._due(came)
             screen.point(*spot, down)
 
     async def wheel(self, x: object, y: object, down: int, right: int) -> None:
         """Their wheel, turned there: so many clicks down (or up), and right (or left). Turned
         where the mouse isn't (a phone's two fingers), the mouse glides there first."""
+        came = time.monotonic()
         async with self._hands:
             if self._stuck and (screen := self.browser.screen):
                 spot = self._on(x, y)
                 if spot != screen.at and not screen.pressed:
                     await screen.glide(*spot)
+                await self._due(came)
                 await screen.wheel(*spot, down, right)
 
     async def key(self, name: str, ctrl: bool, shift: bool) -> None:
         """A key they pressed (``protocol.key``)."""
+        came = time.monotonic()
         async with self._hands:
             if self._stuck and (screen := self.browser.screen):
+                await self._due(came)
                 await screen.key(name, ctrl, shift)
 
     async def typed(self, text: str) -> None:
         """What they typed, where the page's cursor is."""
+        came = time.monotonic()
         async with self._hands:
             if self._stuck and (screen := self.browser.screen):
+                await self._due(came)
                 await screen.write(text)
 
     def open(self, link: str) -> None:
