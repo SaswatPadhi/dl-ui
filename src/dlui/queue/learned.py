@@ -41,6 +41,7 @@ log = logging.getLogger(__name__)
 # other tools read it
 PLUGIN, RECORDING, HAR = "plugin.json", "recording.json.gz", "recording.har.gz"
 ENDING = ".json.gz"
+TRIES = 20  # to make up codes that are ones for the host's links too ("[a-z2-7]{16}", say)
 MEANINGS = "page_meanings"  # the setting: what the user said that hosts' pages mean, by domain
 
 
@@ -264,12 +265,16 @@ class LearnedPlugins:
         """Save a recording as a host's, unless a plugin does otherwise on it once it's anonymous.
         Whether it has been."""
         title = job.title if re.search(r"\.\w{2,5}$", job.title or "") else None
-        names = [*(host.of(job.url) or {}).values(), file_name(file), title]
-        kept = anonymous({**recording.kept(), "file": file}, [name for name in names if name])
+        link = host.of(job.url) or {}
+        names = [link.get("id"), link.get("name"), file_name(file), title]
         plugin = host.plugin or {}
         did = check(recording, plugin, file, tags)
-        does = check(Recording.again(kept), plugin, kept["file"], tags)
-        if (did.stop, did.way) != (does.stop, does.way):
+        for _ in range(TRIES):
+            kept = anonymous({**recording.kept(), "file": file}, [name for name in names if name])
+            does = check(Recording.again(kept), plugin, kept["file"], tags)
+            if (did.stop, did.way) == (does.stop, does.way):
+                break
+        else:
             log.warning("Job %s: its recording was not saved: it cannot be anonymized", job.id)
             return False
         folder, at = self.settings.recordings_dir / host.id, datetime.now(UTC)

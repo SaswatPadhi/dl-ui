@@ -4,6 +4,7 @@ whose; and a plugin does on them as it did."""
 from __future__ import annotations
 
 import json
+import re
 
 import pytest
 
@@ -71,3 +72,43 @@ def test_a_plugin_does_on_it_as_it_did(told):
         done = check(told.recording, plugin, FILE)
         assert check(again, plugin, saved["file"]) == done
         assert (done.why is None) == (len(steps) == 2)
+
+
+@pytest.mark.parametrize(
+    ("said", "secret"),
+    [
+        ("https://vault.example/f/x#!/dl/Kd8RtPqW", "Kd8RtPqW"),
+        ("/get?sig=Abc12345%2Fxyz67890%3d%3d", "Abc12345"),
+        ("/get?sig=Abc12345%2Fxyz67890%3d%3d", "xyz67890"),
+        ("/get?Kd8RtPqW", "Kd8RtPqW"),
+        ("/get?of=My+own+holiday%3f", "holiday"),
+        ("https://Kd8RtPqW:x@vault.example/f", "Kd8RtPqW"),
+        ("/get?pass=holiday&op=next", "holiday"),  # (typed in a field of that name)
+        ("/a1b2c", "a1b2c"),  # its link's own code
+        ("the file a1B2C, of 3 MB", "a1B2C"),
+        ("/get/my%20own%20file.rar", "own%20file"),  # its name, in another case
+        ("MY.OWN.FILE.RAR", "OWN.FILE"),
+        ("Скачать мой отпуск", "отпуск"),
+        ("From 2001:db8::1.", "2001:db8"),
+        ("From ::ffff:203.0.113.9", "113.9"),
+    ],
+)
+def test_nor_however_its_written(said, secret):
+    told = Told("https://vault.example/a1b2c")
+    told.page(told.recording.link, free=said)
+    told.say("typed", n=9, name="pass", type="password", by="#pass", up=[])
+    names = ["a1b2c", "My.Own.File.rar", "Мой_отпуск.rar"]
+    kept = anonymous({**told.recording.kept(), "file": FILE}, names)
+    (free,) = next(event for event in kept["seen"] if event["k"] == "look")["fresh"].values()
+    assert secret.lower() not in free["says"].lower() and len(free["says"]) == len(said)
+    assert re.findall("%..", free["says"]) == re.findall("%..", said)
+
+
+@pytest.mark.parametrize(
+    "said", ["At 12:34:56, 3 of a1b2cd", "a::before", "/get?type=video/mp4&op=download2#top", "Ⅷ"]
+)
+def test_what_is_nobodys_stays(said):
+    told = Told("https://vault.example/a1b2c")
+    told.page(told.recording.link, free=said)
+    kept = anonymous({**told.recording.kept(), "file": FILE}, ["a1b2c", "Ⅷ Ⅷ Ⅷ"])
+    assert said in json.dumps(kept, ensure_ascii=False)
