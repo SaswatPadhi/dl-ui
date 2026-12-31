@@ -369,12 +369,16 @@ def _status(answer: tuple[dict[str, Any], str] | None) -> int:
         return 0
 
 
-def _configs(ctx: RunContext) -> list[tuple[Path, str]]:
-    """The user's config files for the run, each with its text."""
+def _configs(ctx: RunContext) -> list[tuple[str, str]]:
+    """The user's config files for the run, as curl is given them, each with its text: a copy
+    without the byte order mark of one that has it, which curl takes for a part of its first
+    option."""
     found = []
     for path in ctx.configs(CONFIG):
         with contextlib.suppress(OSError):
-            found.append((path, path.read_text("utf-8", "replace")))
+            text = path.read_text("utf-8", "replace")
+            bare = text.removeprefix("\ufeff")
+            found.append((str(path) if bare == text else Secret("curlrc", bare), bare))
     return found
 
 
@@ -382,10 +386,10 @@ def user_config(ctx: RunContext) -> list[str]:
     """curl's options for the user's config files (``curl/curlrc``); a copy of one without a
     pre-proxy where the job has a proxy, which it would be reached through."""
     argv: list[str] = []
-    for path, text in _configs(ctx):
+    for given, text in _configs(ctx):
         if ctx.proxy and _PREPROXY.search(text):  # (curl turns down an empty --preproxy)
-            path = Secret("curlrc", _PREPROXY.sub("", text))
-        argv += ["-K", str(path)] if isinstance(path, Path) else ["-K", path]
+            given = Secret("curlrc", _PREPROXY.sub("", text))
+        argv += ["-K", given]
     return argv
 
 
@@ -513,6 +517,18 @@ class Curl(OneFile):
                 return at_line(line[2], int(line[1]))
             if code:
                 return said.splitlines()[0].removeprefix("curl: ")
+        # A link of its own would be asked for with each download's; and what's before a "next", a
+        # link too, without dl-ui's options, which come after it (its proxy, say). It has a link if
+        # another "next" can follow it; and a "next" if none can, though a link came before it.
+        for name, first, can in (
+            ("url", (), True),
+            ("next", ("--url", "http://a.example/"), False),
+        ):
+            argv = [curl, "-q", *first, "-K", Secret("curlrc", text), "--next", "--version"]
+            if ((await self.asked(argv, read))[0] == 0) is can:
+                lines = enumerate(text.split("\n"), 1)
+                its = (n for n, line in lines if re.match(rf"[ \t]*(--)?{name}\b(?!-)", line))
+                return at_line(f"option not supported in a config file: {name}", next(its, None))
         return None
 
     def beaten(self, text: str, limit: int | None = None) -> list[int]:

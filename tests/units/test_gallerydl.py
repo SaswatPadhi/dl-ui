@@ -12,6 +12,8 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
+from gallery_dl.config import interpolate
+from gallery_dl.util import combine_dict
 
 from dlui.downloaders import Item, RunContext, default_registry, gallerydl
 from dlui.downloaders.base import JobState, told
@@ -687,11 +689,17 @@ def test_gallerydl_paths_found_by_listing(tmp_path):
     }
 
 
-def test_gallerydl_pins_embedded_ytdl_proxy_and_cachedir(tmp_path):
-    """gallery-dl pins embedded yt-dlp proxy (even in Direct) and profile cachedir."""
+@pytest.mark.parametrize("theirs", ["none", "downloader", "extractor", "top"])
+def test_gallerydl_pins_embedded_ytdl_proxy_and_cachedir(tmp_path, theirs):
+    """gallery-dl pins embedded yt-dlp proxy (even in Direct) and profile cachedir, wherever the
+    user's config has options for it (which stay, else): as gallery-dl itself has it."""
     gdl = default_registry().get("gallerydl")
     opts = gdl.validate({})
     cache = tmp_path / "cache" / "p1"
+    config = tmp_path / "cfg" / "gallery-dl" / "config.json"
+    config.parent.mkdir(parents=True)
+    own = {"raw-options": {"proxy": "http://theirs", "cachedir": "/theirs", "retries": 7}}
+    config.write_text(json.dumps({"none": {}, "top": own}.get(theirs, {theirs: {"ytdl": own}})))
     for proxy, expected in (
         (ProxyProfile("p1", "P1", "socks5h://10.0.0.1:1080"), "socks5h://10.0.0.1:1080"),
         (None, ""),
@@ -706,11 +714,12 @@ def test_gallerydl_pins_embedded_ytdl_proxy_and_cachedir(tmp_path):
         )
         argv = gdl._shared(opts, ctx)
         secret = next(a for a in argv if isinstance(a, sandbox.Secret) and a == "<proxy.json>")
-        data = json.loads(secret.text)
-        raw = data["downloader"]["ytdl"]["raw-options"]
-        assert raw["proxy"] == expected
-        assert raw["geo_verification_proxy"] == expected
-        assert f"downloader.ytdl.raw-options.cachedir={cache / 'yt-dlp'}" in argv
+        both = combine_dict(json.loads(config.read_text()), json.loads(secret.text))
+        for group in ("downloader", "extractor"):
+            raw = interpolate((group, "ytdl"), "raw-options", conf=both)
+            assert raw["proxy"] == raw["geo_verification_proxy"] == expected
+            assert raw["cachedir"] == str(cache / "yt-dlp")
+            assert (raw.get("retries") == 7) is (theirs in (group, "top"))
 
 
 @pytest.mark.parametrize(

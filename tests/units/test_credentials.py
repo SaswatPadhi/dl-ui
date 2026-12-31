@@ -49,14 +49,13 @@ async def test_ytdlp_and_gallerydl_keep_a_links_credentials_off_their_command_li
                 assert argv[-2:] == ["--", "https://ex.com/a/pic.jpg"], argv
     told = json.loads(secret(GDL.build_command(url, GDL.validate({}), c), "-c"))
     auth = "Basic " + base64.b64encode(b"me:s3cret").decode()
-    assert told["extractor"] == {"directlink": {"headers": {"Authorization": auth}}}
+    assert told["extractor"]["directlink"] == {"headers": {"Authorization": auth}}
     plain = ctx(tmp_path, url="https://ex.com/a/pic.jpg")  # (none: as it is, named as it was)
     for tool in (YT, GDL):
         argv = tool.build_command(plain.url, tool.validate({}), plain)
         assert argv[-2:] == ["--", "https://ex.com/a/pic.jpg"]
-    assert "extractor" not in json.loads(
-        secret(GDL.build_command(plain.url, GDL.validate({}), plain), "-c")
-    )
+    told = json.loads(secret(GDL.build_command(plain.url, GDL.validate({}), plain), "-c"))
+    assert "directlink" not in told["extractor"]
 
 
 def test_what_cyberdrop_dl_says_of_a_file_is_a_web_link_and_headers(tmp_path):

@@ -12,12 +12,14 @@ from typing import Any
 
 import pytest
 import yt_dlp
+from yt_dlp.utils.networking import HTTPHeaderDict
 
-from dlui.downloaders import Downloader, RunContext
+from dlui.downloaders import Downloader, RunContext, curl
 from dlui.downloaders.configs import PROFILES, Refused, json_keys, values_of, yaml_keys
+from dlui.downloaders.megatools import megarc
 from dlui.jail.sandbox import Secret
 from tests.conftest import enabled
-from tests.units.common import CURL, GDL, MEGA, MEGA_FILE, REG, YT, ctx, flag, secret, values
+from tests.units.common import CURL, GDL, MEGA, MEGA_FILE, REG, SOCKS, YT, ctx, flag, secret, values
 
 ROOT = Path(__file__).parents[2]
 HOST, DIR, CYBER = REG.get("filehost"), REG.get("opendir"), REG.get("cyberdl")
@@ -49,7 +51,7 @@ def ytdlp(tmp_path: Path, text: str | None, its: str | None = None, **own: Any) 
             argv[n] = str(tmp_path / f"secret{n}")
     found = yt_dlp.parse_options(argv[1:])
     after = [step["key"] for step in found.ydl_opts["postprocessors"]]
-    return {**vars(found.options), **found.ydl_opts, "after": after}
+    return {**vars(found.options), **found.ydl_opts, "after": after, "urls": found.urls}
 
 
 def test_the_first_config_has_downloads_as_they_were(tmp_path):
@@ -110,17 +112,25 @@ def test_a_downloads_own_options_go_over_its_config_files(tmp_path):
     assert not {"FFmpegEmbedSubtitle", "FFmpegMetadata", "EmbedThumbnail"} & set(none["after"])
     assert not (none["writesubtitles"] or none["writeautomaticsub"])
     assert none["sponsorblock_remove"] == {"selfpromo"}
-    assert none["headers"] == {"referer": "https://mine.example/"}
+    assert HTTPHeaderDict(none["http_headers"])["Referer"] == "https://mine.example/"
     # Other languages: theirs aren't asked for too (yt-dlp takes them one after another)
     assert ytdlp(tmp_path, FIRST, ALL_ON, sub_langs="es")["subtitleslangs"][-2:] == ["-all", "es"]
 
 
-def test_a_video_where_a_config_file_has_the_sound_alone(tmp_path):
-    """No option of yt-dlp's undoes --extract-audio: it's left out of what that download has."""
-    sound = "--extract-audio\n--no-mtime\n-t mp3\n"
+@pytest.mark.parametrize(
+    "sound",
+    [
+        "--extract-audio\n--no-mtime\n-t mp3\n",
+        "\ufeff-x\n--no-mtime\n-tmp3\n",
+        "--extract-audi\n--preset-alias=aac\n--no-mtime\n",
+    ],
+)
+def test_a_video_where_a_config_file_has_the_sound_alone(tmp_path, sound):
+    """No option of yt-dlp's undoes --extract-audio, however it's written: it's left out of what
+    that download has."""
     assert ytdlp(tmp_path, FIRST, sound)["extractaudio"] is True
     has = ytdlp(tmp_path, FIRST, sound, quality="1080")
-    assert (has["extractaudio"], has["updatetime"]) == (False, False)
+    assert (has["extractaudio"], has["updatetime"], has["urls"]) == (False, False, [URL])
     assert has["format_sort"][0] == "res:1080"
 
 
@@ -183,7 +193,11 @@ def test_what_a_config_says_of_the_other_tools_options():
     assert GDL.configured(['{"extractor": {"referer": "https://a.example/"}}']) == {
         "referer": "https://a.example/"
     }
+    theirs = '{"extractor": {"referer": "https://a.example/"}}'
     assert GDL.configured(['{"extractor": {"referer": false}}', "{}"]) == {}
+    assert GDL.configured([theirs, '{"extractor": {"referer": false}}']) == {}
+    top = '{"referer": "https://top.example/"}'  # (over any extractor's, a profile's too)
+    assert GDL.configured([top, theirs]) == {"referer": "https://top.example/"}
     # dl-ui's own: what they write first is what the options were before there were any
     assert HOST.configured([HOST.config.first]) == {"take_over": "300", "limit_wait": "3600"}
     assert DIR.configured([DIR.config.first, "depth = 5\n"]) == {
@@ -192,6 +206,21 @@ def test_what_a_config_says_of_the_other_tools_options():
         "folders": "5000",
         "ftp_tls": "offered",
     }
+
+
+def test_a_byte_order_mark_is_no_part_of_a_config(tmp_path):
+    """Tools that take it for a part of the first line are given a copy without it."""
+    c, _ = set_up(tmp_path, CURL, '\ufeffpreproxy = "x"\nretry = 3\n')
+    assert curl.user_config(c)[1].text == 'preproxy = "x"\nretry = 3\n'
+    c.proxy = SOCKS  # (which a pre-proxy would be before)
+    assert curl.user_config(c)[1].text == "retry = 3\n"
+    c, _ = set_up(tmp_path, GDL, "{}")
+    (c.config_dir / "gallery-dl" / "config.json").write_text('\ufeff{"sleep": 1}')
+    given = values(GDL.build_command(URL, GDL.validate({}), c), "-c")[0]
+    assert isinstance(given, Secret) and given.text == '{"sleep": 1}'
+    rc = tmp_path / "megarc"
+    rc.write_text("\ufeff[Login]\nUsername = me\n")
+    assert megarc([rc], None).startswith("[Login]\n")
 
 
 def test_dl_uis_own_configs_say_what_is_wrong_and_where():
@@ -225,6 +254,10 @@ def test_lines_that_dl_uis_own_options_go_over():
     assert YT.beaten(FIRST) == YT.beaten(FIRST, limit=1000) == []
     # What isn't an option (yet: it's being typed) is no reason to say nothing of the others
     assert YT.beaten('--proxy http://p\n--no-suc\n-o "open\n-P /elsewhere\n') == [1, 4]
+    assert YT.beaten("--proxy http://p\n" + "--no-mtime\n" * 1000) == []  # (it'd take too long)
+    assert YT.beaten("--alia mine -x\n") == []
+    with pytest.raises(Refused):  # (one config's alias is no option in another)
+        YT.configured(["--mine\n"])
     theirs = {"extractor": {"proxy": "x", "base-directory": "/", "pixiv": {"referer": "x"}}}
     assert GDL.beaten(json.dumps(theirs, indent=1)) == [3, 4]
     curl = 'proxy = "x"\nheader = "a: b"\n--retry 9\nuser-agent = me\nlimit-rate = 5M\n'
@@ -322,11 +355,16 @@ def test_a_downloads_own_referer(tmp_path):
     assert given["referer"] == page  # (at the top level: over any site's own)
     assert given["extractor"]["directlink"]["http"]["headers"] == {"Referer": page}
     given = json.loads(secret(GDL.build_command(c.url, GDL.validate({}), c), "-c"))
-    assert "referer" not in given and "extractor" not in given
+    assert "referer" not in given and "directlink" not in given["extractor"]
     c, said = set_up(tmp_path, CURL, 'referer = "https://theirs.example/"\n')
     none = CURL.build_command(URL, CURL.over({"referer": ""}, said), c)
     assert flag(none, "--referer") == "" and none.index("--referer") > none.index("-K", 5)
     assert flag(CURL.build_command(URL, CURL.over({}, said), c), "--referer") is None
+    # (yt-dlp's --referer goes over its --add-headers, whichever comes last)
+    theirs = '--referer https://r.example/\n--add-headers "Referer:https://h.example/"\n'
+    assert YT.configured([theirs])["referer"] == "https://r.example/"
+    for own, sent in (({}, "https://r.example/"), ({"referer": page}, page)):
+        assert HTTPHeaderDict(ytdlp(tmp_path, theirs, **own)["http_headers"])["Referer"] == sent
 
 
 @pytest.mark.parametrize("tls", ["offered", "required"])

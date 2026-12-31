@@ -18,6 +18,7 @@ import json
 import logging
 import os
 import shutil
+import stat
 from collections.abc import Awaitable, Callable
 from pathlib import Path
 from typing import Any
@@ -68,7 +69,7 @@ class Configs:
                 had = safefs.read(path, self.config_dir)
                 if had is None and os.path.lexists(path):
                     raise OSError("symbolic link")
-                self.write(path, first + (f"\n{_BEFORE}{had.decode()}" if had else ""))
+                self.write(path, first + (f"\n{_BEFORE}{had.decode('utf-8-sig')}" if had else ""))
                 if not had:
                     self.took(tool, GLOBAL, None)  # (its tool isn't asked)
             except (OSError, ValueError) as exc:
@@ -144,10 +145,14 @@ class Configs:
 
     # --- whether their tools take them ------------------------------------------------------------
 
-    async def refused(self, tool: Downloader, profile: str, text: str) -> str | None:
+    async def refused(
+        self, tool: Downloader, profile: str, text: str, use_global: bool
+    ) -> str | None:
         """Why a tool doesn't take a profile's config file of this text, as it's run on it; None: it
-        does. Raises TimeoutError if it doesn't say in time."""
-        read = [self.path(tool, its).parent for its in dict.fromkeys((GLOBAL, profile))]
+        does. ``use_global``: its downloads go by GLOBAL too, and can read what's beside that.
+        Raises TimeoutError if it doesn't say in time."""
+        whose = dict.fromkeys((GLOBAL, profile) if use_global else (profile,))
+        read = [self.path(tool, its).parent for its in whose]
         try:
             why = await tool.refuses_config(text, read)
         except TimeoutError:  # (an OSError too)
@@ -190,7 +195,8 @@ class Configs:
             was = self.problems.get(tool.id, {}).get(profile)
             text = await asyncio.to_thread(self._text, path)
             try:
-                why = await self.refused(tool, profile, text) if text else None
+                also = self.uses_global(tool, profile)
+                why = await self.refused(tool, profile, text, also) if text else None
             except TimeoutError:  # (asked again the next time)
                 log.warning("Could not check %s: %s timed out", path, tool.name)
                 return
@@ -218,6 +224,8 @@ class Configs:
             await self._save()
         for said in self.problems.values():
             said.pop(profile, None)
+        if self.changed:  # (a new one of its name has its id: the pages have what this one's said)
+            await self.changed()
 
     async def stop(self) -> None:
         if self._looking:
@@ -226,10 +234,10 @@ class Configs:
 
 
 def _seen(path: Path) -> tuple[int, int] | None:
-    """Which version of a file is there; None: none."""
+    """Which version of a file is there; None: none (nor something else than a file)."""
     with contextlib.suppress(OSError):
-        info = path.stat()
-        return info.st_mtime_ns, info.st_size
+        if stat.S_ISREG((info := path.stat()).st_mode):
+            return info.st_mtime_ns, info.st_size
     return None
 
 

@@ -111,6 +111,24 @@ def test_a_config_that_its_tool_doesnt_take_isnt_saved(client, settings, tool_id
     assert tool(client, tool_id)["config_problems"] == {}
 
 
+def test_a_curlrc_asks_for_nothing_by_itself(client, settings):
+    """A link in it would be asked for with each download's; before a "next", not through its proxy.
+    In a file that it names too."""
+    theirs = 'url = "http://a.example/"\n'
+    (settings.config_dir / "curl" / "more").write_text(f"{theirs}--next\n")
+    for text, why in (
+        (f"retry = 3\n{theirs}", "url (line 2)"),
+        (f"{theirs}next\nretry = 3\n", "next (line 2)"),
+        (f"{theirs}-:\n", "next"),
+        (f'config = "{settings.config_dir}/curl/more"\n', "next"),
+    ):
+        answer = put(client, "curl", text)
+        assert answer.status_code == 422, answer.text
+        said = answer.json()["detail"]
+        assert said == f"curl: option not supported in a config file: {why}"
+    assert put(client, "curl", 'url-query = "a=1"\nretry = 3\n').status_code == 200
+
+
 @pytest.mark.parametrize("tool_id", ["ytdlp", "gallerydl", "curl", "filehost", "opendir"])
 def test_a_first_config_is_taken_as_it_is_and_with_all_of_it_on(client, tool_id):
     for text in (FIRSTS[tool_id], enabled(FIRSTS[tool_id])):
@@ -130,6 +148,8 @@ def test_the_lines_that_do_nothing_as_a_config_is_typed(client):
     ]
     assert [said["beaten"] for said in answers] == [[' "proxy": "x"']] * 2
     assert [said["unknown"] for said in answers] == [None, [' "extarctor": {},']]
+    answer = client.post("/api/tools/curl/configs/check", json={"text": "#" * (1 << 20) + "\n"})
+    assert (answer.status_code, answer.json()["detail"]) == (422, "File exceeds 1 MB")
 
 
 def test_a_tool_that_doesnt_say_in_time_whether_it_takes_a_config(client, settings, monkeypatch):
@@ -227,39 +247,60 @@ def test_a_config_that_names_another_file(client, settings, tool_id, text, other
         file.write_text(other)
         answer = put(client, tool_id, text.format(file), near)
         assert answer.status_code == (200 if taken else 422), answer.text
+        # (without GLOBAL, what's beside that isn't its runs' to read either)
+        answer = put(client, tool_id, text.format(file), near, use_global=False)
+        assert answer.status_code == (200 if taken and whose else 422), answer.text
 
 
-def test_a_config_is_never_written_through_a_link(client, settings, tmp_path):
-    """It's another's, wherever it is: read alone."""
-    elsewhere = tmp_path / "elsewhere"
-    elsewhere.write_text("retry = 3\n")
-    path = settings.config_dir / "curl" / "curlrc"
-    path.unlink()
+@pytest.mark.parametrize("what", ["curl/curlrc", "curl"])
+def test_a_config_is_never_written_through_a_link(client, settings, tmp_path, what):
+    """It's another's, wherever it is, or its folder: read alone."""
+    path = settings.config_dir / what
+    elsewhere = path.rename(tmp_path / "elsewhere")
     path.symlink_to(elsewhere)
+    file = settings.config_dir / "curl" / "curlrc"
+    file.write_text("retry = 3\n")
     assert "symbolic link" in listed(client, "curl")["configs"][""]["locked"]
     assert put(client, "curl", "retry = 9\n").status_code == 409
     assert client.delete("/api/tools/curl/config").status_code == 409
-    assert elsewhere.read_text() == "retry = 3\n" and path.is_symlink()
+    assert file.read_text() == "retry = 3\n" and path.is_symlink()
+
+
+@pytest.mark.parametrize("make", [os.mkdir, os.mkfifo])
+def test_what_isnt_a_file_in_a_configs_place(client, settings, make):
+    """It's said so, and nothing waits for what a named pipe would have."""
+    path = settings.config_dir / "curl" / "curlrc"
+    path.unlink()
+    make(path)
+    there = listed(client, "curl")["configs"][""]
+    assert (there["text"], there["locked"]) == ("", "Read-only: not a file")
+    assert tool(client, "curl")["defaults"][""]["referer"] == ""
 
 
 def test_a_profiles_configs_go_with_it(client, settings):
+    """And the pages are told: a new profile of its name would have what this one's said, there."""
     away = profile(client, "Away")
     put(client, "ytdlp", "--no-mtime\n", away, use_global=False)
     folder = settings.config_dir / "profiles" / away
     assert (folder / "yt-dlp" / "config").is_file()
+    events = client.portal.call(client.app.state.services.bus.subscribe)
     assert client.delete(f"/api/proxies/{away}").status_code == 204
     assert not folder.exists()
     assert list(tool(client, "ytdlp")["defaults"]) == [""]
+    told = [events.get_nowait() for _ in range(events.qsize())]
+    (tools,) = [said for name, said in told if name == "tools"]
+    assert [list(one["defaults"]) for one in tools if one["id"] == "ytdlp"] == [[""]]
 
 
 def test_what_a_config_said_before_goes_over_dl_uis_defaults(settings, registry, tmp_path):
     """dl-ui's options' defaults are a config's from now on: where yt-dlp had a config already,
-    they're written above it, once; not over a link. Another tool's stays as it was."""
+    they're written above it (its byte order mark, if any, is no part of it), once; not over a
+    link. Another tool's stays as it was."""
     path, host = settings.config_dir / "yt-dlp/config", settings.config_dir / "file-host/config"
     rc = settings.config_dir / "curl/curlrc"
     for one in (path, host, rc):
         one.parent.mkdir(parents=True)
-    path.write_text("--format-sort res:720\n")
+    path.write_text("\ufeff--format-sort res:720\n")
     host.symlink_to(tmp_path / "nowhere")
     rc.write_text("retry = 3\n")
     with TestClient(create_app(settings, registry)) as c:

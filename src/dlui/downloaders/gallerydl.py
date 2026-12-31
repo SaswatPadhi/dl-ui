@@ -207,12 +207,12 @@ class GalleryDl(Downloader):
     # --- its config file --------------------------------------------------------------------------
 
     def configured(self, texts: Sequence[str]) -> dict[str, Any]:
-        found = {}
-        for text in texts:
-            page = (json.loads(text).get("extractor") or {}).get("referer")
-            if isinstance(page, str):  # (every site's; true, false: gallery-dl's own way)
-                found["referer"] = page
-        return found
+        """Its Referer for every site: at the top level, which goes over any other, or among the
+        extractors' (true, false: gallery-dl's own way)."""
+        top = [json.loads(text) for text in texts]
+        groups = [*(said.get("extractor") or {} for said in top), *top]
+        pages = [group["referer"] for group in groups if "referer" in group]
+        return {"referer": pages[-1]} if pages and isinstance(pages[-1], str) else {}
 
     async def refuses_config(self, text: str, read: Sequence[Path] = ()) -> str | None:
         file = Secret("config.json", text)
@@ -317,8 +317,9 @@ class GalleryDl(Downloader):
         if ctx.ids and (its := _its_id(ctx.url)):
             names = {"extractor": {"filename": _named(its)}}
             argv += ["-c", Secret("filename.json", json.dumps(names))]
-        for path in ctx.configs(self.config):
-            argv += ["-c", str(path)]
+        theirs = [_given(path) for path in ctx.configs(self.config)]
+        for config, _ in theirs:
+            argv += ["-c", config]
         # The user's extractors (each *.py there), tried before gallery-dl's own, but those fixed
         # upstream
         plugins = ctx.config_dir / "gallery-dl" / "plugins"
@@ -338,10 +339,21 @@ class GalleryDl(Downloader):
         # The profile's proxy (null: Direct), in a config file of its own (a command line
         # is anyone's to read), after the user's: its top-level key beats any extractor's.
         # Some sites' videos go to yt-dlp, which gallery-dl gives its proxy; its geo checks
-        # and its FFmpeg keep to it too, whatever the config file says.
+        # and its FFmpeg keep to it too, whatever the config file says: by options that it has as
+        # gallery-dl's downloader, and as its extractor (of a video that a post links to). Were
+        # some at the top level, those alone would count.
         proxy = ctx.proxy.url if ctx.proxy else None
-        raw = {"proxy": proxy or "", "geo_verification_proxy": proxy or ""}
-        settings: dict[str, Any] = {"proxy": proxy, "downloader": {"ytdl": {"raw-options": raw}}}
+        raw: dict[str, Any] = {"proxy": proxy or "", "geo_verification_proxy": proxy or ""}
+        if ctx.cache_dir:
+            raw["cachedir"] = str(ctx.cache_dir / "yt-dlp")
+        if ctx.ffmpeg:
+            raw["ffmpeg_location"] = str(ctx.ffmpeg)
+        if ctx.proxy and not ctx.proxy.ffmpeg_can_use:
+            raw["external_downloader"] = {"dash": "native", "m3u8": "native"}
+        its = {"ytdl": {"raw-options": raw}}
+        settings: dict[str, Any] = {"proxy": proxy, "downloader": its, "extractor": {**its}}
+        if any("raw-options" in said for _, said in theirs):
+            settings["raw-options"] = raw
         # A link's credentials, for its server alone: a direct link's request has them, and
         # requests drops them as it's sent to another (the link goes without them: ``_link``)
         direct: dict[str, Any] = {}
@@ -351,21 +363,12 @@ class GalleryDl(Downloader):
             settings["referer"] = page = options["referer"] or True
             direct["http"] = {"headers": {"Referer": page}} if options["referer"] else {}
         if direct:
-            settings["extractor"] = {"directlink": direct}
+            settings["extractor"]["directlink"] = direct
         argv += ["-c", Secret("proxy.json", json.dumps(settings))]
         # A protected folder's password, as --password gives it (top-level: it beats any
         # extractor's), in a file of its own too
         if password := options.get("password"):
             argv += ["-c", Secret("password.json", json.dumps({"password": password}))]
-        ytdl = {}
-        if ctx.cache_dir:
-            ytdl["cachedir"] = str(ctx.cache_dir / "yt-dlp")
-        if ctx.ffmpeg:
-            ytdl["ffmpeg_location"] = str(ctx.ffmpeg)
-        if ctx.proxy and not ctx.proxy.ffmpeg_can_use:
-            ytdl["external_downloader"] = '{"dash": "native", "m3u8": "native"}'
-        for key, value in ytdl.items():
-            argv += ["-o", f"downloader.ytdl.raw-options.{key}={value}"]
         return argv
 
     def build_command(self, url: str, options: dict[str, Any], ctx: RunContext) -> list[str]:
@@ -831,6 +834,18 @@ def plugin_modules(folder: Path) -> dict[str, Path]:
             e.name[:-3]: folder / e.name for e in entries if e.name.endswith(".py") and e.is_file()
         }
     return {}
+
+
+def _given(path: Path) -> tuple[str, dict[str, Any]]:
+    """A config file as gallery-dl is given it (a copy without its byte order mark, if it has one,
+    which gallery-dl takes for a mistake), and what it says."""
+    config, said = str(path), None
+    with contextlib.suppress(OSError, ValueError):  # (gallery-dl says so)
+        text = path.read_text("utf-8", "replace")
+        if text.startswith("\ufeff"):
+            config = Secret(path.name, text := text[1:])
+        said = json.loads(text)
+    return config, said if isinstance(said, dict) else {}
 
 
 def _part_file(key: str, ctx: RunContext) -> tuple[str | None, int | None]:

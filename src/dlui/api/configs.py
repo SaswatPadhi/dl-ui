@@ -9,13 +9,14 @@ listed but read-only.
 from __future__ import annotations
 
 import asyncio
+from pathlib import Path
 from typing import Any
 
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
 
 from dlui.api.common import Route, Svc
-from dlui.api.plugins import LIMIT, LINK_NOTE, decoded, read_whole, writable
+from dlui.api.plugins import LIMIT, LINK_NOTE, decoded, linked, read_whole, writable
 from dlui.api.system import publish_tools
 from dlui.configs import GLOBAL
 from dlui.downloaders.base import Downloader
@@ -47,6 +48,11 @@ async def _profiles(svc: Services) -> list[str]:
     return [DIRECT_ID, *(profile.id for profile in await svc.store.list_proxies())]
 
 
+def _fits(text: str) -> None:
+    if len(text.encode()) > BIGGEST:
+        raise HTTPException(422, f"File exceeds {LIMIT}")
+
+
 def _unused(svc: Services, tool: Downloader, text: str) -> dict[str, list[str] | None]:
     """The lines of a config that do nothing, as they are, each once: those that dl-ui's own options
     go over (``beaten``), and those of settings that its tool doesn't know (``unknown``)."""
@@ -59,13 +65,19 @@ def _unused(svc: Services, tool: Downloader, text: str) -> dict[str, list[str] |
     }
 
 
+def _at(svc: Services, tool: Downloader, profile: str) -> tuple[Path, str]:
+    """A config file by its path in /config, whose links are found on the way (``linked``)."""
+    config = svc.settings.config_dir
+    return config, svc.manager.configs.path(tool, profile).relative_to(config).as_posix()
+
+
 def _config(svc: Services, tool: Downloader, profile: str) -> dict[str, Any]:
     configs = svc.manager.configs
     path = configs.path(tool, profile)
     text, locked = "", None
     if exists := path.exists() or path.is_symlink():
         try:
-            text = decoded(read_whole(path.parent, path.name))
+            text = decoded(read_whole(*_at(svc, tool, profile)))
         except HTTPException as exc:
             locked = exc.detail
     return {
@@ -112,8 +124,10 @@ async def list_configs(tool_id: str, svc: Svc) -> dict[str, Any]:
 @router.post("/tools/{tool_id}/configs/check")
 async def check_config(tool_id: str, body: ConfigText, svc: Svc) -> dict[str, list[str] | None]:
     """Return the lines of a config's ``text`` that do nothing, as it's typed: ``beaten`` and
-    ``unknown``, as in the list. (Whether its tool takes it is asked as it's saved.)"""
+    ``unknown``, as in the list. (Whether its tool takes it is asked as it's saved.) 422 if it's
+    too large to be saved."""
     tool = await _tool(svc, tool_id)
+    _fits(body.text)
     return await asyncio.to_thread(_unused, svc, tool, body.text)
 
 
@@ -129,10 +143,10 @@ async def write_config(
     (their files are listed again if that changes them), running ones as they next start. Returns
     the updated listing and republishes the tools."""
     tool, configs = await _tool(svc, tool_id, profile), svc.manager.configs
-    if len(body.text.encode()) > BIGGEST:
-        raise HTTPException(422, f"File exceeds {LIMIT}")
+    _fits(body.text)
     try:
-        why = await configs.refused(tool, profile, body.text) if body.text else None
+        use = body.use_global
+        why = await configs.refused(tool, profile, body.text, use) if body.text else None
     except TimeoutError:
         why = f"{tool.name}: timed out while checking the config"
     if why:
@@ -140,7 +154,7 @@ async def write_config(
 
     def write() -> None:
         path = configs.path(tool, profile)
-        if path.is_symlink():
+        if linked(*_at(svc, tool, profile)):
             raise HTTPException(409, LINK_NOTE)
         try:
             configs.write(path, body.text)
@@ -165,7 +179,7 @@ async def delete_config(tool_id: str, svc: Svc, profile: str = GLOBAL) -> dict[s
 
     def delete() -> None:
         path = configs.path(tool, profile)
-        if path.is_symlink():
+        if linked(*_at(svc, tool, profile)):
             raise HTTPException(409, "Cannot delete a symbolic link")
         try:
             path.unlink()

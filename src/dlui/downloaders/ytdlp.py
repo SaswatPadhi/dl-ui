@@ -361,7 +361,8 @@ class YtDlp(Downloader):
             "auto_subs": bool(said["writeautomaticsub"]) if subs else True,
             "embed_metadata": bool(said["addmetadata"]),
             "embed_thumbnail": bool(said["embedthumbnail"]),
-            "referer": headers.get("referer") or said["referer"] or "",
+            # (--referer goes over --add-headers, whichever comes last)
+            "referer": headers.get("referer", "") if said["referer"] is None else said["referer"],
         }
         found |= {f"cut_{category}": category in cuts for category, *_ in _CUTS}
         found |= {"sort": sort, "format": said["format"], "extract": extract}
@@ -381,20 +382,22 @@ class YtDlp(Downloader):
         proxy = next(arg for arg in argv if isinstance(arg, Secret))  # (its --config-locations)
         at = argv.index(proxy)
         ours = [*_args(proxy.text), *argv[: at - 1], *argv[at + 1 : argv.index("--")]]
-        lines = text.split("\n")
-        for number, line in enumerate(lines):
-            try:
-                _parsed(_args(line))
-            except ValueError:  # (half typed, say: what the others do is known all the same)
-                lines[number] = ""
+        lines: list[list[str]] = []  # each one's options
+        for line in text.split("\n"):
+            lines.append([])
+            with contextlib.suppress(ValueError):  # (half typed, say: the others are known)
+                _parsed(args := _args(line))
+                lines[-1] = args
 
-        def differs(number: int, *more: str) -> bool:
-            without = "\n".join([*lines[:number], *lines[number + 1 :]])
-            whole = "\n".join(lines)
-            return _parsed([*_args(without), *more]) != _parsed([*_args(whole), *more])
+        def makes(without: int, *more: str) -> dict[str, Any]:
+            its = [arg for n, args in enumerate(lines) if n != without for arg in args]
+            return _parsed([*its, *more])
 
-        its = [number for number, line in enumerate(lines) if _args(line)]
-        return [n + 1 for n in its if differs(n) and not differs(n, *ours)]
+        its = [number for number, args in enumerate(lines) if args]
+        if len(its) > MANY:
+            return []
+        alone, together = makes(-1), makes(-1, *ours)
+        return [n + 1 for n in its if makes(n) != alone and makes(n, *ours) == together]
 
     def score(self, url: str) -> int:
         if not is_web_url(url):
@@ -439,7 +442,8 @@ class YtDlp(Downloader):
         # check where a download comes from with their own proxy: the same one.
         proxy = ctx.proxy.url if ctx.proxy else ""
         settings = ["--proxy", proxy, "--geo-verification-proxy", proxy]
-        if "referer" in own(options):
+        if "referer" in own(options):  # (over both of theirs: see ``configured``)
+            settings += ["--referer", options["referer"]]
             settings += ["--add-headers", f"Referer:{options['referer']}"]
         argv += ["--config-locations", Secret("proxy.conf", f"{shlex.join(settings)}\n")]
         for path in reversed(ctx.configs(self.config)):
@@ -1109,6 +1113,10 @@ def _added(options: dict[str, Any]) -> list[str]:
 # --- its config file ------------------------------------------------------------------------------
 
 
+MANY = 1000  # lines of a config, at most, to say which do nothing: with more, it takes seconds
+_ALIAS = re.compile(r"--ali(as?)?(=|$)")  # (its parser takes the start of a name)
+
+
 @functools.cache
 def _parser() -> Any:
     from yt_dlp.options import create_parser
@@ -1119,7 +1127,7 @@ def _parser() -> Any:
 def _parsed(args: list[str]) -> dict[str, Any]:
     """What yt-dlp makes of options, by its own parser."""
     # (one that's told of an alias has it from then on)
-    parser = _parser.__wrapped__() if "--alias" in args else _parser()
+    parser = _parser.__wrapped__() if any(map(_ALIAS.match, args)) else _parser()
     try:
         return vars(parser.parse_args(args)[0])
     except (optparse.OptParseError, SystemExit) as exc:  # (SystemExit: --version, say)
@@ -1132,14 +1140,18 @@ def _args(text: str) -> list[str]:
 
 
 def _with_video(path: Path) -> Secret:
-    """A config file without what has only the sound saved, which no other option undoes."""
+    """A config file without what has only the sound saved, which no other option undoes: ``-x``,
+    or a preset that has it, however they're written."""
     kept: list[str] = []
-    args = iter(_args(path.read_text("utf-8", "replace")))
-    for arg in args:
-        if arg in ("-t", "--preset-alias") and (preset := next(args, "")):
-            kept += [] if preset in ("mp3", "aac") else [arg, preset]
-        elif arg not in ("-x", "--extract-audio"):
-            kept.append(arg)
+    args = _args(path.read_text("utf-8-sig", "replace"))
+    while args:
+        for many in range(1, len(args) + 1):  # an option, with as many values as it takes
+            with contextlib.suppress(Refused):
+                kept += [] if _parsed(args[:many])["extractaudio"] else args[:many]
+                break
+        else:  # (one that yt-dlp doesn't know)
+            kept += args
+        args = args[many:]
     return Secret(path.name, f"{shlex.join(kept)}\n")
 
 

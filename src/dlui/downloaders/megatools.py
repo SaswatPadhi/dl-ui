@@ -100,7 +100,7 @@ def megarc(users: Iterable[Path], proxy: str | None) -> str:
     lines: list[str] = []
     for user in users:
         group = None
-        for line in user.read_bytes().decode("utf-8", "replace").split("\n"):  # (as GLib)
+        for line in user.read_bytes().decode("utf-8-sig", "replace").split("\n"):  # (as GLib)
             if head := _GROUP.fullmatch(line):
                 group = head[1]
             elif (

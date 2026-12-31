@@ -168,22 +168,14 @@ def test_every_command_goes_only_through_its_profile(tmp_path, proxy):
             assert flag(argv, "--ffmpeg-location") == str(c.ffmpeg)
             assert (flag(argv, "--downloader") == "dash,m3u8:native") is native
         elif tool == "gallery-dl":
-            ytdl = {
-                "proxy": url or "",
-                "geo_verification_proxy": url or "",
-            }  # the yt-dlp it hands videos to
-            settings = {"proxy": url, "downloader": {"ytdl": {"raw-options": ytdl}}}
+            its = {"proxy": url or "", "geo_verification_proxy": url or ""}
+            its |= {"ffmpeg_location": str(c.ffmpeg)}  # the yt-dlp it hands videos to
+            its |= {"external_downloader": {"dash": "native", "m3u8": "native"}} if native else {}
+            ytdl = {"ytdl": {"raw-options": its}}
+            settings = {"proxy": url, "downloader": ytdl, "extractor": ytdl}
             assert json.loads(secret(argv, "-c")) == settings
             configs = values(argv, "-c")
             assert configs[:2] == [str(c.config_dir / "gallery-dl" / "config.json"), "<proxy.json>"]
-            ytdl = {
-                a.removeprefix("downloader.ytdl.raw-options.")
-                for a in argv
-                if a.startswith("downloader.ytdl.raw-options.")
-            }
-            assert f"ffmpeg_location={c.ffmpeg}" in ytdl
-            native_hls = 'external_downloader={"dash": "native", "m3u8": "native"}'
-            assert (native_hls in ytdl) is native
         else:  # curl: after any config file, clearing its no-proxy list
             assert argv[1] == "-q"
             blank = {argv[i - 1] for i, arg in enumerate(argv) if arg == ""}

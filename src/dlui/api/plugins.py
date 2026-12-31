@@ -65,7 +65,7 @@ def _folder(svc: Services, tool: Downloader) -> Path:
     return svc.settings.config_dir.joinpath(*tool.plugin_folder)
 
 
-def _linked(folder: Path, path: str) -> bool:
+def linked(folder: Path, path: str) -> bool:
     """Return whether any existing component of ``path`` (relative to ``folder``) is a symlink."""
     at = folder
     for part in path.split("/"):
@@ -141,14 +141,18 @@ def read_whole(folder: Path, path: str) -> bytes:
     """Return a plugin or config file's bytes, never following a symlink.
 
     Raises 404 if the file does not exist, 409 for a symlink, 403 if it can't be read and 422 if
-    it is too large to edit."""
-    if _linked(folder, path):
+    it is not a regular file, or too large to edit."""
+    if linked(folder, path):
         raise HTTPException(409, LINK_NOTE)
     try:
-        fd = os.open(folder / path, os.O_RDONLY | os.O_NOFOLLOW)
+        # (O_NONBLOCK: opening a named pipe would wait for a writer.)
+        fd = os.open(folder / path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            os.close(fd)
+            raise HTTPException(422, "Read-only: not a file")
         with os.fdopen(fd, "rb") as file:
             data = file.read(BIGGEST + 1)
-    except (FileNotFoundError, IsADirectoryError, NotADirectoryError):
+    except (FileNotFoundError, NotADirectoryError):
         raise HTTPException(404, "Plugin not found") from None
     except OSError as exc:  # E.g. owned by another user.
         raise HTTPException(403, f"Cannot read file: {exc.strerror}") from None
@@ -171,11 +175,11 @@ def write(folder: Path, path: str, text: str) -> None:
     over it, so a tool that loads it reads either the old or the new version. Missing folders are
     created. Neither the file nor any folder on its path may be a symlink."""
     target = folder / path
-    if _linked(folder, path):
+    if linked(folder, path):
         raise HTTPException(409, LINK_NOTE)
     try:
         target.parent.mkdir(parents=True, exist_ok=True)
-        if _linked(folder, path):  # A symlink created in the meantime.
+        if linked(folder, path):  # A symlink created in the meantime.
             raise HTTPException(409, LINK_NOTE)
         fd, temp = tempfile.mkstemp(prefix=f".{target.name}.", suffix=".part", dir=target.parent)
         try:
@@ -309,7 +313,7 @@ async def delete_plugin(tool_id: str, path: str, svc: Svc) -> dict[str, Any]:
         raise HTTPException(422, locked)
 
     def delete() -> None:
-        if _linked(folder, path):
+        if linked(folder, path):
             raise HTTPException(409, "Cannot delete a symbolic link")
         target = folder / path
         try:
