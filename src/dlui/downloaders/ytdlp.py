@@ -1149,7 +1149,8 @@ def _formats_apart(download_dir: Path) -> list[str]:
     video that comes as one file has the same name in every format, so it would end up as the start
     of one and the rest of another. The format is noted as the download begins, in dl-ui's own
     folder there (for 30 days, if it never ends), and a partial file of another one is deleted.
-    (Formats to be merged are files of their own, named by them.)"""
+    (Formats to be merged are files of their own, named by them. The folder stays, empty: another
+    video may be about to note its own there.)"""
     folder = shlex.quote(str(download_dir / ".dl-ui" / FORMATS)).replace("%", "%%")
     names = f'file=%(filepath,_filename)q; note={folder}/"$(basename "${{file%%.*}}")"'
     begins = (
@@ -1159,7 +1160,7 @@ def _formats_apart(download_dir: Path) -> list[str]:
         f"mkdir -p {folder}; find {folder} -type f -mtime +30 -delete; "
         'printf %%s %(format_id)q >"$note"'
     )
-    ends = f'{names}; rm -f "$note"; rmdir {folder} 2>/dev/null; true'
+    ends = f'{names}; rm -f "$note"; true'
     return ["--exec", f"before_dl:{begins}", "--exec", f"after_move:{ends}"]
 
 

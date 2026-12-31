@@ -679,7 +679,8 @@ def test_a_video_goes_on_in_its_quality_alone(client, settings, file_server, how
     assert list(files(settings)) == [saved := settings.download_dir / done["files"][0]]
     assert saved.read_bytes() == high
     assert "deleted the partial file, as it was of another format" in log and "[Exec]" not in log
-    assert not (settings.download_dir / ".dl-ui" / "formats").exists()
+    # (its note's gone; not the folder, where another video may be about to note its own)
+    assert not list((settings.download_dir / ".dl-ui" / "formats").iterdir())
 
 
 def test_restart_resumes_download(settings, registry, file_server):
