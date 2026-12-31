@@ -170,6 +170,13 @@ def test_what_a_tool_left_of_files_it_didnt_finish_is_found(tmp_path):
         "b": ["B [b].mp4.part"],
         "c": ["C [x] D [c].mp4.part"],
     }
+    # ... and what goes with a video not finished, as noted: its picture and subtitles
+    (channel / "B [b].webp").write_bytes(b"y")
+    (yt.download_dir / ".dl-ui" / "formats").mkdir(parents=True)
+    (yt.download_dir / ".dl-ui" / "formats" / "A [a]").write_text("137+140")
+    left = YT.leftovers(yt, videos, {"downloading": ["b", "https://y/b"]})
+    assert str(channel / "A [a].en.vtt") in left["a"] and len(left["a"]) == 8
+    assert left["b"] == [str(channel / "B [b].mp4.part")]
     (yt.job_dir / "files.tsv").write_text(f"z\thttps://y/z\t{yt.download_dir}/Other/Z [z].mp4\n")
     assert YT.leftovers(yt, videos, {}) == {}  # (where its videos went: elsewhere)
 

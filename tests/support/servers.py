@@ -165,9 +165,11 @@ class _FileHandler(http.server.BaseHTTPRequestHandler):
             feed = _feed(self.headers["Host"], query)
             self._send_bytes(feed.encode(), "application/rss+xml", head)
             return
-        if parts.path == "/episode.html":  # an episode's page: its video, and its picture
+        if parts.path == "/episode.html":  # an episode's page: its video, and its picture (with
+            # ?late=1, once the test lets it: ``held``)
             n = query.get("n", ["1"])[0]
             image = f"http://{self.headers['Host']}/pics/red/ep{n}.png"  # (not picture())
+            image += "?hold=1" if "late" in query else ""
             page = (
                 f'<title>Episode {n}</title><meta property="og:image" content="{image}">'
                 f'<video src="/videos/ep{n}.mp4?seconds=2"></video>'

@@ -62,9 +62,10 @@ async def list_folder(
     Hidden ones (a name starting with ".", and "film.rar_<ID>.id", there for the ID of the
     archive beside it, which goes where that goes) are listed with ``hidden``, each saying so
     (``"hidden": true``), and the files the tools are still writing or working on with
-    ``partial`` ("x.mp4.part"; yt-dlp's streams, till they're merged: ``browse.partials``), and
-    a folder holding only those, each saying so (``"partial": true``). A file a download is
-    writing now says so (``"writing": true``: Delete leaves it; curl's has its finished name),
+    ``partial`` ("x.mp4.part"; yt-dlp's streams, till they're merged, and a video's picture and
+    subtitles, till it's done: ``browse.partials``), and a folder holding only those, each saying
+    so (``"partial": true``). A file a download is writing now says so (``"writing": true``:
+    Delete leaves it; curl's has its finished name),
     and where the tools' partial files are shown, so does one of the same file's as that, or as
     one that's changed in the last minute (``browse.busy``). ``counts``, how many there are,
     shown or not: ``all``, and of those, ``hidden`` ones and ``partial`` ones.

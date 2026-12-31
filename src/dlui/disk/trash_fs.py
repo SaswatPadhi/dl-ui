@@ -22,7 +22,7 @@ from typing import Any
 
 from dlui import safefs
 from dlui.disk import browse, storage
-from dlui.downloaders import ids
+from dlui.downloaders import ids, ytdlp
 
 TRASH = ".trash"  # in the downloads: one of dl-ui's own folders there (browse.OURS)
 _READ = os.O_RDONLY | os.O_DIRECTORY  # a folder, to list
@@ -135,13 +135,15 @@ def _listed(fd: int) -> tuple[list[str], list[str]]:
     return files, folders
 
 
-def _staying(at: int, files: list[str], partial: bool, writing: set[str]) -> set[str]:
+def _staying(
+    at: int, files: list[str], partial: bool, writing: set[str], undone: Collection[str]
+) -> set[str]:
     """Of a folder's ``files`` (the folder ``at``), those that stay as it's deleted: what running
     tools are writing now (``writing``), and their partial files, as the explorer tells them
-    (``browse.partials``: it hides them); where those are shown (``partial``), only those still
-    being written (``browse.busy``), the others left over (a download's that stopped, failed, or
-    was removed)."""
-    own = browse.partials(files)
+    (``browse.partials``, with yt-dlp's videos ``undone``: it hides them); where those are shown
+    (``partial``), only those still being written (``browse.busy``), the others left over (a
+    download's that stopped, failed, or was removed)."""
+    own = browse.partials(files, undone)
     if partial and own:
         stamps = {}
         for each in own:
@@ -168,12 +170,14 @@ def still_written(
     folder that can't be read, as it is (nothing of it kept: there's something)."""
     kept: set[str] = set()
     other = False
-    if not folder and name not in writing and browse.finished(name):
+    undone = ytdlp.undone(base)
+    if not folder and name not in writing and browse.finished(name, undone):
         return kept, True
     with _closing(safefs.opened(real, base, _READ)) as top:
         if not folder:
             files, _ = _listed(top)
-            if name in _staying(top, files, True, {each for each in files if each in writing}):
+            now = {each for each in files if each in writing}
+            if name in _staying(top, files, True, now, undone):
                 return {name}, False
             return kept, True
         levels = [[safefs.openat2(top, name, _READ), name, None]]  # (each: a folder open, its
@@ -185,7 +189,7 @@ def still_written(
                     files, level[2] = _listed(here)
                     left = level[2]
                     now = {each for each in files if f"{path}/{each}" in writing}
-                    own = _staying(here, files, partial, now)
+                    own = _staying(here, files, partial, now, undone)
                     kept.update(f"{path}/{each}" for each in own)
                     other = other or len(own) < len(files)
                 if left:
@@ -212,6 +216,7 @@ def _moved_but(
     kept: set[str],
     ways: set[str],
     partial: bool,
+    undone: Collection[str],
 ) -> None:
     """The folder ``name`` (in the folder ``src``; ``path``, its path, as ``kept`` and ``ways``
     have theirs) made again in ``dst``, and what's in it moved there, all the way down, but
@@ -223,7 +228,7 @@ def _moved_but(
         with _closing(safefs.openat2(dst, name, _PATH)) as there:
             files, folders = _listed(here)
             held = {each for each in files if f"{path}/{each}" in kept}
-            staying = _staying(here, files, partial, held)
+            staying = _staying(here, files, partial, held, undone)
             for each in files:
                 if each not in staying:
                     with contextlib.suppress(FileNotFoundError):  # (gone meanwhile)
@@ -231,7 +236,7 @@ def _moved_but(
             for each in folders:
                 with contextlib.suppress(FileNotFoundError):
                     if (inner := f"{path}/{each}") in ways:
-                        _moved_but(here, there, each, inner, kept, ways, partial)
+                        _moved_but(here, there, each, inner, kept, ways, partial, undone)
                     else:
                         safefs.rename_new(here, each, there, each)
 
@@ -263,7 +268,7 @@ def move_except(
                 raise OSError(errno.EXDEV, "on another file system", name)
             if _holds_mount(real / name):
                 raise OSError(errno.EBUSY, "contains another file system", name)
-            _moved_but(src, dst, name, name, set(kept), ways, partial)
+            _moved_but(src, dst, name, name, set(kept), ways, partial, ytdlp.undone(base))
     except BaseException:
         with contextlib.suppress(Exception):  # (none of it moved: nothing to put back)
             put_back(base, trash_id, path)

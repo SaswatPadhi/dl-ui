@@ -25,7 +25,7 @@ from pathlib import Path, PurePosixPath
 from typing import Any, NamedTuple
 
 from dlui import safefs
-from dlui.downloaders import ids
+from dlui.downloaders import ids, ytdlp
 from dlui.media import unpack
 
 log = logging.getLogger(__name__)
@@ -230,7 +230,9 @@ def resolve(base: Path, rel: str) -> Path | None:
 #                        or "hls-", "dash-", "http_", ...; else a finished file): beside another
 #                        of <S>'s, <S>'s download or FFmpeg's <S>.temp.<ext> (as dl-ui names it:
 #                        alone too, as a merge that failed leaves it)
-# (a video's picture and subtitles, to be embedded, are listed: they're whole files)
+# And what goes with a video that yt-dlp has begun and not finished (as dl-ui's note of it says:
+# ``ytdlp.undone``), whatever's beside it: its picture and subtitles, which come first, to be
+# embedded (<S>.webp, <S>.en.vtt), but no video or sound.
 # (yt-dlp: utils.prepend_extension, downloader/common.py and fragment.py, postprocessor/; a
 # format id has no spaces, ",", "/", "+", brackets or parentheses: YoutubeDL._sanitize_format)
 _TAGGED = re.compile(r"\.[0-9a-f]{10}$")  # (dl-ui's own mark of whose a partial file is)
@@ -293,13 +295,18 @@ def _work(name: str) -> _Work | None:
 OWN, SURE = 0, 1  # (a name by itself: one of the tools' own partial files'; a finished file's)
 
 
-def _by_itself(name: str) -> int | _Work:
+def _by_itself(name: str, undone: Collection[str] = ()) -> int | _Work:
     """What a name is by itself: the tools' work, whatever's beside it (``OWN``: their own
-    partial files, and yt-dlp's streams and FFmpeg's as dl-ui names them), a finished file's
-    whatever's beside it (``SURE``), or what of yt-dlp's work on a video it may be."""
+    partial files, yt-dlp's streams and FFmpeg's as dl-ui names them, and what goes with a video
+    ``undone``), a finished file's whatever's beside it (``SURE``), or what of yt-dlp's work on a
+    video it may be."""
     if name[0] == "." and name.startswith(_OWN_HIDDEN):
         return OWN
     last = name[name.rfind(".") :].lower()
+    if undone and last not in _MEDIA:
+        stem = name.rpartition(".")[0]
+        if stem in undone or stem.rpartition(".")[0] in undone:
+            return OWN
     if (known := _LASTS.get(last)) is None:  # (but _OWN's .part-FragN, and curl's time)
         if (last[9:10] == "-" or last.startswith(".part-frag")) and _OWN.search(
             name, max(0, len(name) - _OWN_TAIL)
@@ -318,21 +325,21 @@ def _by_itself(name: str) -> int | _Work:
     return work
 
 
-def finished(name: str) -> bool:
+def finished(name: str, undone: Collection[str] = ()) -> bool:
     """Whether a file's name says by itself that it's finished, whatever's beside it (else it
     takes the names there: ``partials``)."""
-    return _by_itself(name) == SURE
+    return _by_itself(name, undone) == SURE
 
 
-def partials(names: Iterable[str]) -> set[str]:
+def partials(names: Iterable[str], undone: Collection[str] = ()) -> set[str]:
     """Those of a folder's ``names`` (its files, hidden ones too) that the tools are still
-    writing, or working on, as the comment above says: all at once, as some are told by what's
-    beside them."""
+    writing, or working on, as the comment above says (``undone``: yt-dlp's videos): all at once,
+    as some are told by what's beside them."""
     own: list[str] = []
     others: list[str] = []
     seen: list[tuple[str, _Work]] = []
     for name in names:
-        if (sort := _by_itself(name)) == OWN:
+        if (sort := _by_itself(name, undone)) == OWN:
             own.append(name)
         else:
             others.append(name)
@@ -401,8 +408,12 @@ def _stem(name: str) -> str:
     if name.startswith(_OWN_HIDDEN):
         return name
     whole = _OWN.sub("", name)
-    work = _work(whole)
-    return work.stem if work else whole.rpartition(".")[0] or whole
+    if work := _work(whole):
+        return work.stem
+    stem, _, ext = whole.rpartition(".")
+    if f".{ext.lower()}" in _SUBTITLES:  # ("T [id].en.vtt")
+        stem = stem.rpartition(".")[0] or stem
+    return stem or whole
 
 
 def busy(partial: dict[str, float], writing: Collection[str], now: float) -> set[str]:
@@ -422,7 +433,9 @@ def hides(name: str) -> bool:
     return name[0] == "." or ids.whose(name) is not None
 
 
-def _partial_only(base: Path, path: Path, hidden: bool = False) -> bool:
+def _partial_only(
+    base: Path, path: Path, hidden: bool = False, undone: Collection[str] = ()
+) -> bool:
     """Whether ``path`` (a real folder in ``base``) holds only what the tools are still writing
     (``partials``), in it and in its folders all the way down: something, and no finished file
     (looked for no further than the first that's surely one); a hidden file is one only where
@@ -456,7 +469,7 @@ def _partial_only(base: Path, path: Path, hidden: bool = False) -> bool:
                             stack.append(cur / name)
                         elif entry.is_file(follow_symlinks=False):
                             anything = True
-                            if (sort := _by_itself(name)) == SURE:
+                            if (sort := _by_itself(name, undone)) == SURE:
                                 return False
                             if sort == OWN:
                                 own.append(name)
@@ -480,7 +493,12 @@ def _partial_only(base: Path, path: Path, hidden: bool = False) -> bool:
 
 
 def _unfinished(
-    base: Path, path: Path, rel: str, finished: dict[str, str] | None, hidden: bool = False
+    base: Path,
+    path: Path,
+    rel: str,
+    finished: dict[str, str] | None,
+    hidden: bool = False,
+    undone: Collection[str] = (),
 ) -> bool:
     """Whether a folder holds only what the tools are still writing (``_partial_only``, as it's
     shown: ``hidden`` ones too, or not): not looked in where a finished file the downloads' last
@@ -490,7 +508,7 @@ def _unfinished(
         with contextlib.suppress(OSError, ValueError):
             if safefs.exists(base / file, base):
                 return False
-    return _partial_only(base, path, hidden)
+    return _partial_only(base, path, hidden, undone)
 
 
 HIDDEN, PARTIAL = 1, 2  # what's listed when asked for: hidden names, what the tools still write
@@ -555,6 +573,7 @@ def folder(
         if found is None:
             return None
         fd, real = found
+        undone = ytdlp.undone(base)
         everything: list[tuple[dict[str, Any], int]] = []  # (each, and what it is: listed_as)
         own: list[str] = []
         others: list[str] = []
@@ -582,11 +601,11 @@ def folder(
                     known = None if linked else finished  # (the walk goes through no link)
                     inner = f"{walked}/{name}" if walked else name
                     unfinished = target is not None and _unfinished(
-                        base, target, inner, known, hidden
+                        base, target, inner, known, hidden, undone
                     )
                     everything.append((described(name, info), dot | PARTIAL * unfinished))
                 elif stat.S_ISREG(info.st_mode):  # (no pipes, sockets or devices)
-                    if (sort := _by_itself(name)) == OWN:
+                    if (sort := _by_itself(name, undone)) == OWN:
                         own.append(name)
                         stamps[name] = info.st_mtime
                         everything.append((described(name, info), dot | PARTIAL))
@@ -733,6 +752,7 @@ def totals(base: Path, keep: Callable[[str], bool] | None = None) -> Walked:
     unread: set[str] = set()  # (Walked.unread)
     order: list[str] = []  # each folder before those in it
     hid: set[str] = set()  # (the folders in a hidden one, or hidden themselves)
+    undone = ytdlp.undone(base)
     stack = [""]
     while stack:
         rel = stack.pop()
@@ -759,7 +779,7 @@ def totals(base: Path, keep: Callable[[str], bool] | None = None) -> Walked:
                             if name[0] == "." or not shown:
                                 hid.add(inner)
                         elif entry.is_file(follow_symlinks=False):
-                            if (sort := _by_itself(name)) == SURE:
+                            if (sort := _by_itself(name, undone)) == SURE:
                                 info = entry.stat(follow_symlinks=False)
                                 if keep and keep(name):
                                     path = f"{rel}/{name}" if rel else name
@@ -788,7 +808,7 @@ def totals(base: Path, keep: Callable[[str], bool] | None = None) -> Walked:
             if maybe:  # (finished, or not, by what's beside them: the folder's files, again)
                 with os.scandir(fd) as listed:
                     names = [e.name for e in listed if _is_file(e)]
-                work = partials(name for name in names if _named(name))
+                work = partials((name for name in names if _named(name)), undone)
                 for entry in maybe:
                     with contextlib.suppress(OSError):  # (gone meanwhile)
                         info = entry.stat(follow_symlinks=False)
@@ -879,6 +899,7 @@ def search(
             return None
         top = found[1]
     walked = "" if top == base else top.relative_to(base).as_posix()  # (as walks name it)
+    undone = ytdlp.undone(base)
     needle = needle.casefold()
     shows = HIDDEN * hidden | PARTIAL * partial
     hits = Listed()
@@ -911,17 +932,17 @@ def search(
                             continue  # (not looked through, nor found)
                         inner = f"{sub}/{name}" if sub else name
                         whole = f"{walked}/{inner}" if walked else inner
-                        if _unfinished(base, cur / name, whole, finished, hidden):
+                        if _unfinished(base, cur / name, whole, finished, hidden, undone):
                             what |= PARTIAL
                         if not what & ~shows:
                             queue.append((inner, what))
                     elif not entry.is_file(follow_symlinks=False):
                         continue
-                    elif (sort := _by_itself(name)) == OWN:
+                    elif (sort := _by_itself(name, undone)) == OWN:
                         what |= PARTIAL
                     elif sort != SURE:  # (yt-dlp's work, or a finished file?)
                         if work is None:
-                            work = partials(e.name for e in here if _is_file(e))
+                            work = partials((e.name for e in here if _is_file(e)), undone)
                         if name in work:
                             what |= PARTIAL
                     if not found_it:
@@ -941,7 +962,7 @@ def search(
                     written = _writing_in(writing, "/".join(part for part in (walked, sub) if part))
                     if partial:  # (and of the tools' partial files, those of the same file's)
                         if work is None:
-                            work = partials(e.name for e in here if _is_file(e))
+                            work = partials((e.name for e in here if _is_file(e)), undone)
                         written |= _busy_among(here, work, written)
                 hits.append(_marked(entry_found, what, written or set()))
         except OSError:

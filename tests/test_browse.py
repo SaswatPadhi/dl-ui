@@ -12,7 +12,7 @@ import pytest
 
 from dlui import safefs
 from dlui.api.common import Opened
-from dlui.disk import browse, peeks
+from dlui.disk import browse, peeks, trash_fs
 from dlui.media import previews
 from tests.support.servers import picture, video
 
@@ -491,7 +491,7 @@ def test_partial_files_and_partial_only_folders_are_hidden_and_uncounted(tmp_pat
 # are theirs, still being written or worked on (all others: finished files, to be listed)
 FOLDERS = [
     # yt-dlp: a video and its audio, downloaded to be merged, the picture to embed beside them
-    # (listed: a whole file)
+    # (a whole file, but for dl-ui's note: test_a_videos_picture_comes_as_its_done)
     (["T [id].f137.mp4.part", "T [id].webp"], {"T [id].f137.mp4.part"}),
     (
         ["T [id].f137.mp4", "T [id].f140.m4a.part", "T [id].webp"],
@@ -607,6 +607,45 @@ def test_what_the_tools_are_still_writing(names, theirs):
     curl's, megatools'), and finished files that are named like them, which stay listed."""
     assert browse.partials(names) == theirs
     assert browse.partials(reversed(names)) == theirs  # (whatever order they're listed in)
+
+
+def test_a_videos_picture_comes_as_its_done(tmp_path):
+    """yt-dlp writes a video's picture and subtitles first, to embed last: they're the tools' work,
+    whatever's beside them, while dl-ui's note says that the video isn't finished (``undone``)."""
+    base = tmp_path.resolve()
+    notes, folder = base / ".dl-ui" / "formats", base / "site" / "Someone"
+    folder.mkdir(parents=True)
+    notes.mkdir(parents=True)
+    its = ["Talk 2.0 [a].en.vtt", "Talk 2.0 [a].webp"]
+    others = ["Talk 2.0 [a].mp4", "Talk 2.0 [b].webp", "Talk 2.jpg"]
+    for name in (*its, *others):
+        (folder / name).write_bytes(b"x")
+
+    def seen(**eyes) -> list[str]:
+        return [entry["name"] for entry in browse.folder(base, "site/Someone", **eyes)]
+
+    def stays(partial: bool = False) -> list[str]:
+        """What's left as its folder is deleted."""
+        kept, _ = trash_fs.still_written(base, base / "site", "Someone", True, set(), partial)
+        return sorted(path.removeprefix("Someone/") for path in kept)
+
+    assert seen() == sorted((*its, *others), key=str.casefold) and not stays()
+    (notes / "Talk 2.0 [a]").write_text("137+140")
+    assert seen() == others and seen(partial=True) == sorted((*its, *others), key=str.casefold)
+    assert browse.totals(base)["site/Someone"][:2] == (3, 3)
+    assert [hit["name"] for hit in browse.search(base, "", "talk 2.0")[0]] == others[:2]
+    assert stays() == stays(partial=True) == its  # (just written: with its video, still)
+    for name in its:  # (some time ago; its video's being written)
+        os.utime(folder / name, (1, 1))
+    writing = ["site/Someone/Talk 2.0 [a].f137.mp4.part"]
+    shown = browse.folder(base, "site/Someone", partial=True, writing=writing)
+    assert [entry["name"] for entry in shown if entry.get("writing")] == its
+    assert stays() == its and not stays(partial=True)
+    for name in others:
+        (folder / name).unlink()
+    assert browse.folder(base, "site") == []  # (nothing finished in it)
+    (notes / "Talk 2.0 [a]").unlink()
+    assert seen() == its
 
 
 def test_a_folder_with_a_finished_file_still_there_isnt_looked_through(tmp_path, monkeypatch):

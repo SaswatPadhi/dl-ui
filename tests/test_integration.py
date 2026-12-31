@@ -670,6 +670,39 @@ def test_a_video_goes_on_in_its_quality_alone(client, settings, file_server, how
     assert not list((settings.download_dir / ".dl-ui" / "formats").iterdir())
 
 
+def test_a_videos_picture_goes_with_it(client, settings, file_server, monkeypatch):
+    """Its picture, written first, to be embedded, isn't listed till the video's done (as noted
+    before it comes): not even alone, as a video that's refused leaves it. It's held as the
+    download is removed."""
+    monkeypatch.setattr(runs, "RETRIES", (0, 1))
+    url = file_server.url("/episode.html?n=1&late=1")
+    notes = settings.download_dir / ".dl-ui" / "formats"
+
+    def ended() -> dict:
+        job = client.post("/api/jobs", json={"url": url, "tool": "ytdlp"}).json()[0]
+        wait_until(lambda: any("ep1.png" in path for _, path, _ in file_server.requests))
+        if not file_server.held.is_set():
+            assert len(list(notes.iterdir())) == 1
+            file_server.held.set()
+        return wait_job(client, job["id"], timeout=60)
+
+    def listed(**eyes) -> list[str]:
+        found = client.get("/api/files", params={"search": "Episode", **eyes}).json()
+        return [Path(entry["name"]).suffix for entry in found["entries"]]
+
+    file_server.refused["/videos/ep1.mp4"] = 403
+    job = ended()
+    assert job["status"] == "failed" and listed() == [] and listed(partial=True) == [".png"]
+    log = client.get(f"/api/jobs/{job['id']}/log").text
+    assert "\n[dl-ui] deleted" not in log and "Writing ''" not in log
+    client.delete(f"/api/jobs/{job['id']}")
+    assert [path.name.startswith(".dl-ui-held-") for path in files(settings)] == [True]
+    file_server.refused.clear()
+    job = ended()
+    assert job["status"] == "completed", client.get(f"/api/jobs/{job['id']}/log").text
+    assert listed(partial=True) == [".mp4"] and len(files(settings)) == 1
+
+
 def test_restart_resumes_download(settings, registry, file_server):
     url = file_server.url("/files/resume.bin?size=3000000&rate=600000")
     with TestClient(create_app(settings, registry)) as c:

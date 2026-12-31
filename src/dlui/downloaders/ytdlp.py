@@ -12,7 +12,7 @@ import re
 import shlex
 import sys
 import zipfile
-from collections.abc import Awaitable, Callable, Sequence
+from collections.abc import Awaitable, Callable, Collection, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -165,10 +165,17 @@ _LEFT = re.compile(
     r" \[(?P<id>[^\]]+)\]\.(?:(?:f[\w+=-]+\.)?\w+\.(?:part(?:-Frag\d+(?:\.part)?)?|ytdl)"
     r"|f[\w+=-]+\.\w+|temp\.\w+)$"
 )
+# And what it writes first, to embed: the video's picture and its subtitles (".webp", ".en.vtt")
+_LEFT_BESIDE = re.compile(
+    r"(?P<named>.* \[(?P<id>[^\]]+)\])\.(?:[\w-]+\.)?"
+    r"(?:webp|jpe?g|png|avif|vtt|srt|ass|ssa|lrc|ttml|json3?|srv\d|description)"
+)
 
-# The formats of partial files (``_formats_apart``): a file each, in the downloads' .dl-ui
+_NAMED = "%(title).150B [%(id).40B]"  # a video's files, but for what follows (".mp4", ".webp")
+# The videos begun and not finished (``_formats_apart``): a file each, in the downloads' .dl-ui
 FORMATS = "formats"
 _APART = "[Exec] Executing command: file="  # (its commands, as yt-dlp says them)
+_BEGUN = "[info] Writing '' to: "  # (its note)
 
 _decoder = json.JSONDecoder()
 # yt-dlp appends bug-report instructions to many errors; they don't help here.
@@ -480,7 +487,7 @@ class YtDlp(Downloader):
 
         site = self.save_root(url)
         # Names are cut to fit file systems' 255 bytes, with room for ".f137.mp4.part".
-        template = f"{site}/%(uploader,channel|Unknown).100B/%(title).150B [%(id).40B].%(ext)s"
+        template = f"{site}/%(uploader,channel|Unknown).100B/{_NAMED}.%(ext)s"
         argv += ["-P", str(ctx.download_dir), "-o", template]
         if ctx.selection and ctx.selection[0].data is not None:
             return [*argv, *_playlist_of(ctx.selection, ctx, "selection.json")]
@@ -703,8 +710,9 @@ class YtDlp(Downloader):
         self, ctx: RunContext, items: list[Item], stats: dict[str, Any]
     ) -> dict[str, list[str]]:
         """Of the videos listed, and of the one it was on (by their ids, as their files are
-        named: links aren't), what it leaves of them (``_LEFT``): in the folders that its
-        videos went to, else in any of the link's site's (an uploader's: ``build_command``)."""
+        named: links aren't), what it leaves of them (``_LEFT``; ``_LEFT_BESIDE``, of one not
+        finished): in the folders that its videos went to, else in any of the link's site's (an
+        uploader's: ``build_command``)."""
         on = [key for key in stats.get("downloading") or () if isinstance(key, str)]
         named = {_named_id(key): key for key in (*(i.key for i in items), *on) if "/" not in key}
         if not named:
@@ -719,13 +727,18 @@ class YtDlp(Downloader):
                     str(site / name) for name, kind in listed.items() if kind == safefs.FOLDER
                 }
         found: dict[str, list[str]] = {}
+        begun = undone(root)
         for folder in folders:
             try:
                 names = safefs.listed(Path(folder), root) or {}
             except OSError:
                 continue
             for name in names:
-                if (match := _LEFT.search(name)) and (key := named.get(match["id"])):
+                if not (match := _LEFT.search(name)):
+                    match = _LEFT_BESIDE.fullmatch(name)
+                    if not match or match["named"] not in begun:
+                        continue
+                if key := named.get(match["id"]):
                     found.setdefault(key, []).append(os.path.join(folder, name))
         return found
 
@@ -857,7 +870,7 @@ class YtDlp(Downloader):
             if pp.get("status") == "started" and name != "Exec":  # (_formats_apart's, or last)
                 state.step(_PP_STEPS.get(name, "Finishing"))
             return True
-        if line.startswith(_APART):
+        if line.startswith((_APART, _BEGUN)):
             return True
         if line.startswith(mark := _mark(ctx, "size")):
             video, _, size = line[len(mark) :].rpartition(" ")
@@ -1323,25 +1336,36 @@ def _sized(info: dict[str, Any]) -> dict[str, int]:
     return {"width": int(wide), "height": int(high)} if wide and high else {}
 
 
+def undone(download_dir: Path) -> Collection[str]:
+    """The videos that yt-dlp has begun and not finished, as noted (``_formats_apart``): by their
+    files' names, without what follows ("<title> [<id>]")."""
+    with contextlib.suppress(OSError):
+        return safefs.listed(download_dir / ".dl-ui" / FORMATS, download_dir) or ()
+    return ()
+
+
 def _formats_apart(download_dir: Path) -> list[str]:
-    """Return options that keep yt-dlp from continuing a video's partial file in another format. A
-    video that comes as one file has the same name in every format, so it would end up as the start
-    of one and the rest of another. The format is noted as the download begins, in dl-ui's own
-    folder there (for 30 days, if it never ends), and a partial file of another one is deleted.
-    (Formats to be merged are files of their own, named by them. The folder stays, empty: another
-    video may be about to note its own there.)"""
+    """Return options that note each video, from before anything of it is written till it's done
+    (``undone``), and keep yt-dlp from continuing its partial file in another format. A video that
+    comes as one file has the same name in every format, so it would end up as the start of one and
+    the rest of another. The format is noted as the download begins, in dl-ui's own folder there
+    (for 30 days, if it never ends), and a partial file of another one is deleted. (Formats to be
+    merged are files of their own, named by them. The folder stays, empty: another video may be
+    about to note its own there.)"""
     # (%% is a % once yt-dlp hands it to the shell: ${file%.*}, all but the file's last extension)
-    folder = shlex.quote(str(download_dir / ".dl-ui" / FORMATS)).replace("%", "%%")
+    notes = str(download_dir / ".dl-ui" / FORMATS).replace("%", "%%")
+    folder = shlex.quote(notes)
     names = f'file=%(filepath,_filename)q; note={folder}/"$(basename "${{file%%.*}}")"'
-    begins = (
-        f'{names}; [ ! -f "$note" ] || [ "$(cat "$note")" = %(format_id)q ] || '
-        '{ rm -f "$file".part* "$file".ytdl; '
+    begins = (  # (no format in the note yet: an empty line, as the video was begun)
+        f'{names}; was="$(cat "$note" 2>/dev/null)"; '
+        '[ -z "$was" ] || [ "$was" = %(format_id)q ] || { rm -f "$file".part* "$file".ytdl; '
         "echo '[dl-ui] deleted the partial file, as it was of another format'; }; "
         f"mkdir -p {folder}; find {folder} -type f -mtime +30 -delete; "
         'printf %%s %(format_id)q >"$note"'
     )
     ends = f'{names}; rm -f "$note"; true'
-    return ["--exec", f"before_dl:{begins}", "--exec", f"after_move:{ends}"]
+    begun = ["--print-to-file", "video:", f"{notes}/{_NAMED}"]
+    return [*begun, "--exec", f"before_dl:{begins}", "--exec", f"after_move:{ends}"]
 
 
 def _item(info: dict[str, Any], data: dict[str, Any] | None = None, picture: bool = True) -> Item:
