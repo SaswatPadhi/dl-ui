@@ -178,13 +178,13 @@ main *:not(.urls *, .urls-layer *) { scroll-margin-top: calc(var(--banner-height
    buttons (for a tool's options). A tool's chip with no color of its own (a link's tool not yet known) is black on
    gray. */
 .tool { background: var(--tool, #e2e3e5); color: var(--tool-ink, #000); font-weight: 500; }
-.tool-ytdlp { --tool: #be185d; --tool-ink: #fff; }
-.tool-gallerydl { --tool: #0f766e; --tool-ink: #fff; }
-.tool-curl { --tool: #0e7490; --tool-ink: #fff; }
-.tool-megatools { --tool: #a21caf; --tool-ink: #fff; }
-.tool-opendir { --tool: #c2410c; --tool-ink: #fff; }
-.tool-filehost { --tool: #475569; --tool-ink: #fff; }
-.tool-cyberdl { --tool: #4d7c0f; --tool-ink: #fff; }
+.tool-ytdlp { --tool: #831843; --tool-ink: #fff; }
+.tool-gallerydl { --tool: #134e4a; --tool-ink: #fff; }
+.tool-curl { --tool: #164e63; --tool-ink: #fff; }
+.tool-megatools { --tool: #701a75; --tool-ink: #fff; }
+.tool-opendir { --tool: #7c2d12; --tool-ink: #fff; }
+.tool-filehost { --tool: #334155; --tool-ink: #fff; } /* (one shade less deep: darker, it's lost on the dark theme's page) */
+.tool-cyberdl { --tool: #365314; --tool-ink: #fff; }
 
 /* Proxy profiles are shown as color, not as chips. Inline, a profile is its icon in its color and its name in
    the text's color. A queue tab, a Settings row and a Tasks heading have the profile's color along their top
