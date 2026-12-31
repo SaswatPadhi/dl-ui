@@ -167,12 +167,16 @@ class Screen:
                 self.x.sync()
                 await asyncio.sleep(random.uniform(0.01, 0.02))
 
-    async def press(self, x: int, y: int) -> None:
-        """Move there as a hand would, then click, as long as one lasts."""
+    async def glide(self, x: int, y: int) -> None:
+        """Move there as a hand would: along a gentle curve, then a moment's pause."""
         for px, py in _curve(self.at, (x, y)):
             self.point(px, py, False)
             await asyncio.sleep(random.uniform(0.008, 0.018))
         await asyncio.sleep(random.uniform(0.04, 0.12))
+
+    async def press(self, x: int, y: int) -> None:
+        """Move there as a hand would, then click, as long as one lasts."""
+        await self.glide(x, y)
         self.point(x, y, True)
         try:
             await asyncio.sleep(random.uniform(0.06, 0.14))
