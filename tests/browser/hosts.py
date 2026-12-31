@@ -56,22 +56,25 @@ const ticked = (e) => { if (e.isTrusted && !navigator.webdriver) parent.postMess
  style="width:24px;height:24px"> I am human</label>"""
 
 
-# A host that gets in the way of its own buttons. The first asks to send notifications, and opens an
-# ad by way of the host's own address: by a redirect, and the next time by a script. The second,
-# which is where Firefox's question comes up, leads to an ad, and the next time to a new tab, whose
-# page the host's service worker answers with. It also asks whether it's really to be left.
+# A host that gets in the way of its own buttons. The first says something in a box, asks to send
+# notifications, and opens an ad by way of the host's own address: by a redirect, and the next time
+# by a script. The second, which is where Firefox's question comes up, asks something in a box, and
+# leads to an ad, and the next time to a new tab, whose page the host's service worker answers with.
+# It also asks whether it's really to be left.
 PUSHY = """<button id=first style="position:absolute;left:420px;top:300px">First</button>
 <button id=second hidden style="position:absolute;left:400px;top:60px">Second</button><script>
 navigator.serviceWorker.register("/worker.js");
 addEventListener("beforeunload", (e) => e.preventDefault());
 const again = sessionStorage.length > 0;
 first.onclick = () => {
+  alert("Free downloads are slow");
   Notification.requestPermission();
   open(again ? "/leads" : "/out");
   first.remove();
   setTimeout(() => { second.hidden = false; }, 2000);
 };
 second.onclick = () => {
+  if (!confirm("Go on?")) return;
   if (again) return open("/worked");
   sessionStorage.ad = 1;
   location = "https://ads.test/stay";

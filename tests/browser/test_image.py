@@ -308,10 +308,10 @@ def test_a_host_goes_on_in_a_new_tab(half, hosts):
 
 
 def test_a_host_that_gets_in_the_way_is_got_past(half, hosts):
-    """What Firefox asks for a page isn't over its buttons, nor is leaving one asked about. A tab
-    that the host's own address opens for an ad is closed, whichever way it's led there, and the
-    run goes on where it was; its own tab, led to an ad, is gone back from, whatever that ad does
-    about it. (``hosts.PUSHY``)"""
+    """What Firefox asks for a page isn't over its buttons, nor is leaving one asked about; what a
+    page itself says or asks in a box is answered with OK. A tab that the host's own address opens
+    for an ad is closed, whichever way it's led there, and the run goes on where it was; its own
+    tab, led to an ad, is gone back from, whatever that ad does about it. (``hosts.PUSHY``)"""
     steps = [{"refused": "Premium only"}]
     steps += [{"name": name, "press": f"#{name}"} for name in ("first", "second")]
     plugin = {"pages": SCRIPTED["pages"], "steps": steps}

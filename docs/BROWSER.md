@@ -46,6 +46,7 @@ How to go about a host: dl-ui's plugins for them, `/config/file-host/plugins/<ho
   - `in`, with any of these three or `wait`: the element that has the words, by a selector: they're looked for in it alone. How long it says is read from its text then, however that's written ("1 hour, 5 minutes", "2h 5m", "an hour", "1:05:00"), with no groups; of several times, the shortest. A countdown's number by itself (`"wait": "^\\d+$"`) is of seconds, and one of more than 5 minutes is taken for a limit, not waited for.
   - `on`: only at these addresses. `name`: what it's called in `pressed`, and where it fails.
 - **`captcha`**: Cloudflare's, hCaptcha's and Google's are found by themselves, on any page, and nothing's pressed until one is answered (nor before it has come, where the page has its place). `box`: another kind's, with its own button in it; what the selector names is shown, all of it together. A button alone will do, on a host that wants a person's own press. `within`: how many seconds an answer is good for; then the browser is closed, before anything is sent. `typing`: `true` for one that's typed into in another site's frame, which can't be seen from the page (a field of the page's own is found by itself).
+- **What a page says or asks in a box** of its own (`alert`, `confirm`, `prompt`) is answered with OK after 2 to 3 seconds, as nothing on it can be pressed till then. Where there's no plugin yet, and it's all done by hand, that's yours to answer.
 
 ## By hand
 

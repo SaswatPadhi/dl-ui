@@ -134,6 +134,8 @@ class Browser:
         )
         await self.screen.window(desktop, START)
         await debugger.install(str(debugging), folder / "extension", START)
+        if not self.order.taken:  # (else the user's at it, who answers what a page asks)
+            await asyncio.wait_for(debugger.agree(str(debugging)), START)
         if self.order.browse:  # (where a link is typed, for a phone's keyboard)
             found = await asyncio.wait_for(debugger.bar(str(debugging)), START)
             self.bar = protocol.within(found, desktop.window)

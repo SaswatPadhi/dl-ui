@@ -2,7 +2,8 @@
 Mozilla's build takes no unsigned one from a folder. A page can't tell that the socket is there
 (``navigator.webdriver`` stays false), and nothing in the run's jail can connect to it. In a
 profile's browser, where its address bar is is read through it too, as its toolbox would; and a link
-that's said to come from a page is opened through it.
+that's said to come from a page is opened through it. So is what a page says in a box over itself
+seen to, as no extension can.
 """
 
 from __future__ import annotations
@@ -67,6 +68,24 @@ FROM = """((link, page) => {
 async def follow(socket: str, link: str, page: str) -> None:
     """Open a link as if it were clicked on the page at that address, which isn't asked for."""
     await evaluated(socket, f"{FROM}({json.dumps(link)}, {json.dumps(page)})")
+
+
+# What a page says or asks in a box over itself (alert, confirm, prompt) is answered with OK, after
+# as long as a person takes to read it: the page stands still till then, page.js too. (Not a site's
+# question for a password, which is another kind of box.)
+AGREE = """(() => {
+  const { setTimeout } = ChromeUtils.importESModule("resource://gre/modules/Timer.sys.mjs");
+  Services.obs.addObserver((box) => {
+    if (!/^(alert|confirm|prompt)(Check)?$/.test(box.args?.promptType)) return;
+    setTimeout(() => box.closed || box.Dialog.ui.button0.click(), 2000 + 1000 * Math.random());
+  }, "common-dialog-loaded");
+  return "true";
+})()"""
+
+
+async def agree(socket: str) -> None:
+    """Have pages' own boxes answered with OK from now on."""
+    await evaluated(socket, AGREE)
 
 
 async def evaluated(socket: str, script: str) -> object:

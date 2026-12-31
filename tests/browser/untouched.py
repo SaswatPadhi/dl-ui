@@ -23,6 +23,10 @@ async def install(*_: object) -> None:
     firefox.heard.put_nowait({"ready": True})
 
 
+async def agree(*_: object) -> None:
+    """Nothing's done about pages' own boxes."""
+
+
 async def main() -> None:
     await firefox.start()
     await firefox.screen.open(LINK)
@@ -40,7 +44,8 @@ settings.EVERY = {
 }
 # (The processors alone are the desktop's: the machine may have more of them)
 desktops.Desktop.settings = lambda desktop, _: {"dom.maxHardwareConcurrency": desktop.processors}
-debugger.install = install
+settings.UNASKED, settings.CHROME = {}, ""
+debugger.install, debugger.agree = install, agree
 order = protocol.Order("untouched", LINK, RELAY, plugin={}, timezone="Europe/Amsterdam")
 firefox = browser.Browser(order, slot=1)
 firefox.desktop = desktops.Desktop(**json.loads(DESKTOP))
