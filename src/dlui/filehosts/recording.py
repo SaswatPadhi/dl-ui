@@ -1,6 +1,7 @@
-"""What happened in a run that the user went through by hand, as the browser's container tells it
-(docs/BROWSER.md, ``seen``): each request with its answer, and what each page had to be pressed and
-what was done on it. A plugin is learned from it (``filehosts.learning``), and it's kept as a HAR.
+"""What happened in a run, as the browser's container tells it (docs/BROWSER.md, ``seen``): each
+request with its answer, and what each page had to be pressed and what was done on it. A plugin is
+learned from one that the user went through by hand (``filehosts.learning``), which is kept as a
+HAR too; and plugins are tried on it (``filehosts.checking``).
 
 It's a web page's word, more or less: what isn't as it should be is left out, and what's kept is
 limited (``WORDS``, ``BODIES``).
@@ -11,6 +12,7 @@ from __future__ import annotations
 import base64
 import contextlib
 import json
+import re
 from collections.abc import Iterable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
@@ -32,6 +34,7 @@ BODIES = 30 << 20  # bytes of those
 BLANK = "***"  # in place of what isn't kept
 SHORT = 4  # characters: something shorter that the user typed isn't looked for everywhere
 SECRET = ("cookie", "set-cookie", "authorization", "proxy-authorization")  # headers
+DOCUMENTS = ("main_frame", "sub_frame", "other")  # requests that may be a file's (or a page's)
 
 Text = Annotated[str, StringConstraints(max_length=500)]
 Url = Annotated[str, StringConstraints(max_length=20_000)]
@@ -60,9 +63,19 @@ class Element(_Said):
 
     tag: Text
     says: Text = ""  # its words
+    label: Text | None = None  # or, an icon's, what describes it
     type: Text | None = None
     names: list[Text] = []  # CSS selectors it answers to, the most telling first
     leads: Url | None = None  # where its link goes ("": a script's)
+
+    @property
+    def words(self) -> str:
+        """What it says, or stands for: its first line."""
+        return " ".join((self.says.strip() or self.label or "").split("\n")[0].split())
+
+    def says_as(self, other: Element) -> bool:
+        """Whether it says the same as another, but for its numbers."""
+        return re.sub(r"\d+", "0", self.words) == re.sub(r"\d+", "0", other.words)
 
 
 class Around(_Said):
@@ -84,6 +97,11 @@ class Page(_Event):
     url: Url
 
 
+# An element's place in its page: its parent's number (0: none), its tag, and its attributes. Those
+# of what's told of, and of all that they're in, come once, and again as their attributes change.
+Node = tuple[int, Text, dict[Text, Text]]
+
+
 class Look(_Event):
     """What there is to be pressed: ``on``, by numbers; and those that are new, or say something
     else now."""
@@ -92,6 +110,7 @@ class Look(_Event):
     doc: Text
     on: Annotated[list[int], Field(max_length=400)]
     fresh: dict[int, Element]
+    nodes: dict[int, Node] = {}
 
 
 class Pressed(_Event):
@@ -105,7 +124,9 @@ class Pressed(_Event):
     picture: bool  # it's a picture
     by: list[Finder]  # those that find it, and no other, the most telling first
     known: Text | None = None  # the step of the plugin that would
+    under: Text | None = None  # it says nothing, and was over a button that says this (an ad's)
     up: list[Around]  # it, and what it's in
+    nodes: dict[int, Node] = {}
 
 
 class After(_Event):
@@ -127,6 +148,15 @@ class Typed(_Event):
     type: Text
     by: Text
     up: list[Around]
+    nodes: dict[int, Node] = {}
+
+
+class Lines(_Event):
+    """Lines of the page's text that are new, but for their numbers."""
+
+    k: Literal["text"]
+    doc: Text
+    lines: list[Text]
 
 
 class Count(_Event):
@@ -145,7 +175,7 @@ class Captcha(_Event):
 
     k: Literal["captcha"]
     doc: Text
-    kind: Text | None
+    kind: Text | None = None
     answered: bool = False
 
 
@@ -217,7 +247,7 @@ class Over(_Event):
 
 
 Event = Annotated[
-    Page | Look | Pressed | After | Typed | Count | Captcha | Names | Tab | Ad
+    Page | Look | Pressed | After | Typed | Lines | Count | Captcha | Names | Tab | Ad
     | Asked | Sent | Answered | Body | Over,
     Field(discriminator="k"),
 ]  # fmt: skip
@@ -236,13 +266,13 @@ class Request:
 
 
 class Recording:
-    """A run of a link's, from when it was the user's. ``html``: the source of the page it was at,
-    if its plugin got it there."""
+    """A run of a link's."""
 
-    def __init__(self, link: str, page: dict[str, Any] | None = None, html: str = "") -> None:
-        self.link, self.page, self.html = link, page or {}, html
+    def __init__(self, link: str) -> None:
+        self.link = link
         self.events: list[Event] = []  # what the pages told
         self.requests: list[Request] = []
+        self.mine = 0  # where in ``events`` what the user did begins (before it: its plugin)
         self.typed: list[str] = [""]  # what the user typed, a field's at a time: none of it is kept
         self._last: dict[str, Request] = {}  # by their ids
         self._words, self._bodies = WORDS, BODIES
@@ -276,6 +306,14 @@ class Recording:
             self.events.append(event)
         return event
 
+    def handed(self, html: str) -> None:
+        """It's the user's from now on. ``html``: the source of the page that it's at, if its
+        plugin got it there (answers have no bodies before)."""
+        self.mine = len(self.events)
+        pages = [request for request in self.requests if request.asked.type == "main_frame"]
+        if html and pages:
+            pages[-1].body = html.encode("utf-8", "replace")
+
     def hand(self, did: Iterable[tuple[Any, ...]]) -> None:
         """What the user's hand did, as it's sent to the browser (``queue.solving.played``)."""
         for kind, *what in did:
@@ -290,6 +328,26 @@ class Recording:
             elif kind == "key" or (kind == "mouse" and what[2]):  # (another field, maybe)
                 self.typed.append("")
 
+    # --- kept -----------------------------------------------------------------------------------
+
+    def kept(self) -> dict[str, Any]:
+        """All of it that's learned from, or tried on: no headers, bodies or forms."""
+        asked = [one.asked for one in self.requests if one.asked.type in DOCUMENTS]
+        seen = [
+            event.model_dump(mode="json", by_alias=True, exclude_none=True, exclude={"form", "raw"})
+            for event in (*self.events, *asked)
+        ]
+        return {"link": self.link, "mine": self.mine, "seen": seen}
+
+    @classmethod
+    def again(cls, kept: dict[str, Any]) -> Recording:
+        """One that was kept."""
+        one = cls(kept["link"])
+        for said in kept["seen"]:
+            one.add(said)
+        one.mine = kept["mine"]
+        return one
+
     # --- as a HAR -------------------------------------------------------------------------------
 
     def har(self, made_by: str, firefox: str, address: str | None) -> dict[str, Any]:
@@ -297,8 +355,6 @@ class Recording:
         and what the user typed."""
         blank = _Blanks([*self.typed, *([address] if address else [])], self._fields())
         entries = [_entry(request, blank) for request in self.requests]
-        if self.html:
-            entries.insert(0, self._stuck_page(blank))
         first = entries[0]["startedDateTime"] if entries else _when(0)
         events = [event.model_dump(by_alias=True, exclude_none=True) for event in self.events]
         page = {"id": "page_1", "title": self.link, "startedDateTime": first, "pageTimings": {}}
@@ -316,22 +372,6 @@ class Recording:
     def _fields(self) -> set[str]:
         """The names of the fields that the user typed in."""
         return {event.name for event in self.events if isinstance(event, Typed) and event.name}
-
-    def _stuck_page(self, blank: _Blanks) -> dict[str, Any]:
-        """The page that it was at, which was asked for before the recording began."""
-        t = self.events[0].t if self.events else 0
-        url = str(self.page.get("address") or self.link)
-        asked = Asked.model_validate(
-            {"k": "ask", "t": t, "id": "", "tab": 0, "type": "main_frame", "method": "GET"}
-            | {"url": url[:20_000]}
-        )
-        headers = [("Content-Type", "text/html; charset=utf-8")]
-        status = self.page.get("status")
-        answered = Answered(
-            k="answer", t=t, id="", status=status if type(status) is int else 200, headers=headers
-        )
-        body = self.html.encode("utf-8", "replace")
-        return _entry(Request(asked, answered=answered, body=body), blank)
 
 
 class _Blanks:

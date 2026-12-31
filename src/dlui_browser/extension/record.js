@@ -1,18 +1,21 @@
 "use strict";
-// Records what happens on the pages of a run that the user goes through by hand, so that dl-ui can make a plugin of
-// it (docs/BROWSER.md, "seen"): the buttons and links there are, as they come and go; what the user presses, and
-// what that takes off the page; which fields they type in, never what; countdowns; known captchas; and elements
-// that show a file's name. It looks at the page a few times a second and changes nothing on it. It also reads the
-// sentence at a place on the page, when the user says what that page means.
+// Records what happens on the pages of a run, whoever goes through them, so that dl-ui can make a plugin of what the
+// user did, and try plugins on it (docs/BROWSER.md, "seen"): the buttons and links there are, with what they're in,
+// as they come and go; what's pressed, and what that takes off the page; which fields are typed in, never what; the
+// page's text; countdowns; known captchas; and elements that show a file's name. It looks at the page a few times a
+// second and changes nothing on it. It also reads the sentence at a place on the page, when the user says what that
+// page means.
 /* global RUN */
 
 (() => {
-  if (!RUN.record) return;
+  if (RUN.browse) return;
   const TICK = 250; // ms between two looks
   const SETTLED = 700; // ms after a press until what it took off the page is told
   const MOST = 400; // buttons and links in a look, at most
   const DEEP = 12; // ancestors described, at most
-  const LONG = 200; // characters of a sentence, at most
+  const LONG = 200; // characters of a sentence, or of an attribute, at most
+  const LINES = 2000; // of a page's text, at most
+  const CHANGES = 8; // times that an element's told anew as its attributes change, at most
   const BUTTONS = `a, button, summary, label, input:is([type="submit"], [type="button"], [type="image"], [type="radio"],
     [type="checkbox"]), [role="button"], [role="link"], [onclick]`;
   const FIELDS = `input:not([type]), input:is([type="text"], [type="number"], [type="tel"], [type="email"], [type="url"],
@@ -118,8 +121,28 @@
     } catch {
       // (its address isn't one)
     }
-    const type = element.getAttribute("type") ?? undefined;
-    return { tag: element.localName, type, says: words(element).slice(0, 120), names: selectors(element), leads };
+    const type = element.getAttribute("type") ?? undefined, says = printed(element).slice(0, 120);
+    const label = says ? undefined : words(element).slice(0, 120) || undefined;
+    return { tag: element.localName, type, says, label, names: selectors(element), leads };
+  }
+
+  const TOLD = ({ name, value }) => !/^(style$|on)/.test(name) && value.length <= LONG; // (attributes)
+  let placed = new WeakMap(); // elements told as `nodes`: how many times
+  const moved = new WeakSet(); // those whose attributes have changed since
+  new MutationObserver((all) => {
+    for (const { target, attributeName: name } of all) if (name !== "style" && placed.get(target) < CHANGES) moved.add(target);
+  }).observe(document, { attributes: true, subtree: true });
+
+  /** What's to be told of where an element is: the number of its parent, its tag and its attributes, and the same of
+   * all that it's in, but for those told already. */
+  function place(element, nodes = {}) {
+    for (let at = element; at; at = at.parentElement) {
+      if (placed.has(at) && !moved.delete(at)) continue;
+      placed.set(at, (placed.get(at) ?? 0) + 1);
+      const attributes = Object.fromEntries([...at.attributes].filter(TOLD).map(({ name, value }) => [name, value]));
+      nodes[number(at)] = [at.parentElement ? number(at.parentElement) : 0, at.localName, attributes];
+    }
+    return nodes;
   }
 
   /** An element and those it's in, below the page's body: where one is over the page, whether it covers the middle
@@ -146,7 +169,7 @@
   let shown = "";
 
   function look() {
-    const on = [], fresh = {};
+    const on = [], fresh = {}, nodes = {};
     for (const element of document.querySelectorAll(BUTTONS)) {
       if (!enabled(element) || !box(element)) continue;
       const n = number(element), says = words(element).slice(0, 120);
@@ -155,16 +178,18 @@
         told.set(n, says);
         fresh[n] = about(element);
       }
+      place(element, nodes);
       if (on.length === MOST) break;
     }
-    const now = JSON.stringify([on, Object.keys(fresh)]);
-    if (now === shown) return;
-    shown = JSON.stringify([on, []]);
-    say({ k: "look", on, fresh });
+    const now = on.join();
+    if (now === shown && !Object.keys(fresh).length && !Object.keys(nodes).length) return;
+    shown = now;
+    say({ k: "look", on, fresh, nodes });
   }
 
-  // --- countdowns ---------------------------------------------------------------------------------
+  // --- the page's text, and countdowns ------------------------------------------------------------
 
+  const read = new Set(); // lines told, but for their numbers
   const lines = new Map(); // a line of the page's text, by its words: the number it had, and since when
   const falling = new Set(); // those that turned out to count down
 
@@ -179,12 +204,17 @@
     return all?.length === 1 ? Number(all[0]) : null;
   }
 
-  /** Tell of a line whose number goes down by about one a second. */
-  function countdowns() {
-    const now = Date.now();
+  /** Tell the lines of text that are new, and one whose number goes down by about one a second. */
+  function text() {
+    const now = Date.now(), fresh = [];
     for (const line of (document.body?.innerText ?? "").split("\n")) {
-      if (line.length > LONG || !/\d/.test(line)) continue;
-      const key = line.replace(/\d+/g, "#").trim(), value = seconds(line), before = lines.get(key);
+      const key = line.replace(/\d+/g, "#").trim();
+      if (!key || line.length > LONG) continue;
+      if (!read.has(key) && read.size < LINES) {
+        read.add(key);
+        fresh.push(line.trim());
+      }
+      const value = seconds(line), before = lines.get(key);
       if (value === null || falling.has(key)) continue;
       if (!before || value > before.last) lines.set(key, { line: line.trim(), from: value, last: value, at: now, falls: 0 });
       else if (value < before.last) {
@@ -197,6 +227,7 @@
         say({ k: "count", line: before.line, from: before.from, at: before.at, id: own?.id || undefined });
       }
     }
+    if (fresh.length) say({ k: "text", lines: fresh });
   }
 
   // --- known captchas -----------------------------------------------------------------------------
@@ -244,14 +275,22 @@
 
   // --- what the user does ---------------------------------------------------------------------------
 
+  /** What the button under something says, at a place on the page: an ad's empty layer was pressed in its stead. */
+  function under(element, { clientX, clientY }) {
+    const those = document.elementsFromPoint(clientX, clientY).map((e) => e.closest(BUTTONS));
+    const other = those.find((e) => e && e !== element && words(e));
+    return other && words(other).slice(0, 120);
+  }
+
   /** An element pressed (``target``: what the mouse was on), told at once, as the page may go; and a moment later,
    * what of it, and of what it's in, that took off the page. */
-  function pressed(element, target) {
+  function pressed(element, target, e) {
     look(); // (what else was there then)
     const all = chain(target), at = element ?? target;
     const picture = target.matches("img, canvas, svg, svg *, input[type=image]");
     const by = element ? steps(element) : [], known = element ? step(element) : undefined;
-    say({ k: "press", n: number(at), button: element !== null, picture, el: about(at), by, known, up: all });
+    const below = words(at) || !("clientX" in e) ? undefined : under(element, e);
+    say({ k: "press", n: number(at), button: element !== null, picture, el: about(at), by, known, under: below, up: all, nodes: place(target) });
     const those = [];
     for (let e = target; e && e !== document.body && those.length < DEEP; e = e.parentElement) those.push(e);
     setTimeout(() => say({ k: "after", n: number(at), gone: those.filter((e) => !e.isConnected || !box(e)).map(number) }), SETTLED);
@@ -262,16 +301,17 @@
     const target = e.composedPath()[0];
     if (!(target instanceof Element) || e.timeStamp < last + 50) return; // (a label's presses its field too)
     last = e.timeStamp;
-    pressed(target.closest(BUTTONS), target);
+    pressed(target.closest(BUTTONS), target, e);
   }
 
   /** Enter in a form's field presses its button. */
-  function entered({ key, target, timeStamp }) {
+  function entered(e) {
+    const { key, target, timeStamp } = e;
     if (key !== "Enter" || !target.form || !target.matches(FIELDS)) return;
     const button = [...target.form.querySelectorAll('button:not([type]), [type="submit"], [type="image"]')].find(box);
     if (!button) return;
     last = timeStamp; // (its click is told of here)
-    pressed(button, button);
+    pressed(button, button, e);
   }
 
   const typed = new WeakSet();
@@ -279,7 +319,7 @@
     if (!target.matches?.(FIELDS) || typed.has(target)) return;
     typed.add(target);
     const { name, type } = target;
-    say({ k: "typed", n: number(target), name: name || undefined, type, by: selectors(target)[0], up: chain(target) });
+    say({ k: "typed", n: number(target), name: name || undefined, type, by: selectors(target)[0], up: chain(target), nodes: place(target) });
   }
 
   // --- the sentence at a place ------------------------------------------------------------------------
@@ -323,7 +363,7 @@
       try {
         look();
         captcha();
-        if (n % 2 === 0) countdowns();
+        if (n % 2 === 0) text();
         if (n % 4 === 0) names();
       } catch {
         // (the page changed under it: the next look's)
@@ -332,26 +372,18 @@
     }
   }
 
-  let recording = false;
-  function record() {
-    if (recording) return;
-    recording = true;
-    say({ k: "page", url: location.href });
-    for (const [type, done] of [["click", clicked], ["keydown", entered], ["input", wrote]]) {
-      addEventListener(type, (e) => { if (e.isTrusted) done(e); }, true);
-    }
-    addEventListener("pageshow", (e) => { // (gone back to: as it was left, and said anew)
-      if (!e.persisted) return;
-      told.clear();
-      shown = "";
-      say({ k: "again", url: location.href });
-    });
-    if (document.readyState === "loading") addEventListener("DOMContentLoaded", watch);
-    else watch();
+  say({ k: "page", url: location.href });
+  for (const [type, done] of [["click", clicked], ["keydown", entered], ["input", wrote]]) {
+    addEventListener(type, (e) => { if (e.isTrusted) done(e); }, true);
   }
-  browser.runtime.onMessage.addListener((what) => {
-    if (what.record) record(); // (its plugin got stuck: the user's from now on)
-    return what.read ? Promise.resolve(sentence(...what.read)) : undefined;
+  addEventListener("pageshow", (e) => { // (gone back to: as it was left, and said anew)
+    if (!e.persisted) return;
+    for (const all of [told, read]) all.clear();
+    placed = new WeakMap();
+    shown = "";
+    say({ k: "again", url: location.href });
   });
-  browser.runtime.sendMessage({ taken: true }).then((taken) => taken && record(), () => {});
+  if (document.readyState === "loading") addEventListener("DOMContentLoaded", watch);
+  else watch();
+  browser.runtime.onMessage.addListener((what) => (what.read ? Promise.resolve(sentence(...what.read)) : undefined));
 })();

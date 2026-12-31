@@ -500,6 +500,9 @@ def test_a_download_done_by_hand_is_recorded_and_its_plugin_does_it_again(half, 
         run.click(*middle(desktop, places["at"], places["#free"]))
         places |= found(hosts, ".get-link")
         time.sleep(0.5)  # (nobody presses what's only just there)
+        run.click(*middle(desktop, places["at"], places[".get-link"]))  # (on an ad's layer)
+        assert run.seen("ad")["url"] == "https://more-ads.test/win"
+        time.sleep(0.5)
         run.click(*middle(desktop, places["at"], places[".get-link"]))
         ended = run.next("ended")
         for said in run.recorded:
@@ -508,6 +511,13 @@ def test_a_download_done_by_hand_is_recorded_and_its_plugin_does_it_again(half, 
     page = next(one for one in recording.requests if one.asked.url == link)
     assert page.answered.status == 200 and b"Free users" in page.body
     learned = learn(recording, ended["link"]["url"])
+    states = [
+        attributes.get("data-state")
+        for event in recording.events
+        for _, _, attributes in getattr(event, "nodes", {}).values()
+        if attributes.get("id") == "free"
+    ]
+    assert states == [None, "counting"]  # (told again, once it's another)
     text = new(learned).text
     made = json.loads(text)
     assert [step["name"] for step in made["steps"]] == [
@@ -515,12 +525,17 @@ def test_a_download_done_by_hand_is_recorded_and_its_plugin_does_it_again(half, 
     ], text
     assert made["steps"][2] == {"name": "get link", "press": "button.get-link", "says": "^Get link"}
     assert made["title"] == "h1.file-name" and made["alone"] is True
+    by_itself = Recording(link)
     with half.run(link, {k: v for k, v in made.items() if k not in OURS}, hosts.port) as run:
         assert run.next("pressed")["step"] == "close offer"  # (an icon: its words aren't on it)
         assert run.next("pressed")["step"] == "free download"
         assert run.next("wait")["seconds"] == 3
         ended = run.next("ended")
+        for said in run.recorded:
+            assert by_itself.add(said) is not None, said
     assert (ended["how"], ended["link"]["asked"]) == ("link", False)
+    asked = [request for request in by_itself.requests if request.asked.type == "main_frame"]
+    assert asked and not any(request.sent or request.body for request in asked)
 
 
 def test_what_goes_wrong_is_said(half, hosts):

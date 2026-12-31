@@ -10,8 +10,10 @@ A run that the plugin gets stuck in (``stuck``) has failed; or, if dl-ui says to
 user's to take over: dl-ui is told how it is, as it would be of its failure, and the browser waits,
 till dl-ui ends it, for the user's hand, anywhere on its window (``mouse``, ``wheel``, ``key``,
 ``type``). Nothing of the plugin's is done from then on but what ends it: the file's request, or
-the host's word that there's none. What they do is recorded, and dl-ui told as it happens
-(``seen``), for a plugin to be made of it. A run without a plugin is theirs from the start.
+the host's word that there's none. A run without a plugin is theirs from the start.
+
+What happens in a run is recorded (``extension/record.js``), and dl-ui told as it does (``seen``),
+for a plugin to be made of what the user did, and for plugins to be tried on it.
 
 A profile's browser (``browse``) is the user's from the start too, at a blank page, till dl-ui
 ends it: no plugin, no file, nothing but where they go and what they type, Firefox's address bar
@@ -131,6 +133,9 @@ class Run:
                     return {"how": "late"}
                 why = f"the host cannot be reached ({lost})" if lost else "the page is empty"
                 return self._failed(why)
+            if "seen" in said:  # (it's record.js's: nothing to go by here)
+                self.say("seen", seen=said["seen"])
+                continue
             if self._stuck:
                 if (ended := self._yours(said)) is not None:
                     return ended
@@ -169,12 +174,10 @@ class Run:
 
     def _yours(self, said: dict) -> dict | None:
         """What the extension says while the run's the user's, as they take it over: where the
-        page's text fields are, what's recorded, the sentence they asked for, and what ends it
-        (how it ended, then)."""
+        page's text fields are, the sentence they asked for, and what ends it (how it ended,
+        then)."""
         if "fields" in said:
             self._fields(said["fields"])
-        elif "seen" in said:
-            self.say("seen", seen=said["seen"])
         elif "read" in said:
             self.say("read", text=protocol.words(said["read"]))
         elif "page" in said:

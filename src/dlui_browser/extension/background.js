@@ -61,7 +61,7 @@ browser.runtime.onMessage.addListener((what, sender) => {
   if ("taken" in what) return Promise.resolve(taken); // (a page asks, as it comes)
   if ("stuck" in what) {
     taken = true;
-    if (RUN.record) record();
+    obey();
   }
   tell("page" in what ? { page: { ...what.page, status } } : what);
   return undefined;
@@ -216,14 +216,15 @@ browser.webRequest.onBeforeRequest.addListener(
 
 // --- the recording ----------------------------------------------------------------------------
 
-// What happens in a run while it's the user's, for dl-ui to make a plugin of, and to keep: what its
-// pages say (record.js), and each request with what it was answered, as a HAR has them.
+// What happens in a run, for dl-ui to make a plugin of, and to try others on: what its pages say
+// (record.js), and each request; and while it's the user's, with what it was sent and answered, as a
+// HAR has them.
 const KEPT = /^(text\/|image\/|application\/(xhtml\+xml|xml|json|(x-)?javascript|ld\+json)\b)/i;
 const MOST = 3 << 20; // bytes of an answer that are kept, at most: none of a longer one
 let room = 30 << 20; // and of all of them
 
 function see(what) {
-  if (RUN.record && taken) tell({ seen: { t: Date.now(), ...what } });
+  if (!RUN.browse) tell({ seen: { t: Date.now(), ...what } });
 }
 
 /** An answer's body, read as it passes on to the page. */
@@ -246,7 +247,7 @@ function keep(requestId) {
 
 function record() {
   const { webRequest } = browser;
-  const listed = (headers) => (headers ?? []).map(({ name, value }) => [name, value ?? ""]);
+  const listed = (headers) => (taken ? headers ?? [] : []).map(({ name, value }) => [name, value ?? ""]);
   const hear = (event, what, ...more) =>
     event.addListener((r) => void (tabs.has(r.tabId) && see({ id: r.requestId, ...what(r) })), ALL, ...more);
   hear(webRequest.onBeforeRequest, ({ tabId, type, method, url, originUrl, requestBody }) => {
@@ -257,13 +258,11 @@ function record() {
   hear(webRequest.onSendHeaders, ({ requestHeaders }) => ({ k: "sent", headers: listed(requestHeaders) }), ["requestHeaders"]);
   hear(webRequest.onHeadersReceived, ({ requestId, statusCode, responseHeaders }) => {
     const type = responseHeaders.find(({ name }) => name.toLowerCase() === "content-type")?.value;
-    if (KEPT.test(type) && (statusCode < 300 || statusCode >= 400)) keep(requestId);
+    if (taken && KEPT.test(type) && (statusCode < 300 || statusCode >= 400)) keep(requestId);
     return { k: "answer", status: statusCode, headers: listed(responseHeaders) };
   }, ["blocking", "responseHeaders"]);
   hear(webRequest.onCompleted, () => ({ k: "done" }));
   hear(webRequest.onErrorOccurred, ({ error }) => ({ k: "failed", error }));
-  browser.tabs.sendMessage(ours, { record: true }).catch(() => {}); // (the page that's there already)
-  obey();
 }
 
 /** What the driver has for the extension to do: it's asked for, and answered once there's something. */
@@ -285,7 +284,8 @@ async function obey() {
 browser.tabs.query({}).then(([tab]) => {
   ours = tab.id;
   tabs.add(ours);
-  if (RUN.record && taken) record();
+  if (!RUN.browse) record();
+  if (taken && !RUN.browse) obey();
   try {
     files = RUN.plugin.file.map((pattern) => new RegExp(pattern, "i"));
     pages = new RegExp(RUN.plugin.pages, "i");

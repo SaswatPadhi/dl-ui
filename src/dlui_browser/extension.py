@@ -33,7 +33,6 @@ def write(folder: Path, order: Order, driver: str) -> None:
         "patterns": PATTERNS,
         "taken": order.taken,
         "browse": order.browse,
-        "record": order.record,
     }
     (folder / "run.js").write_text(f'"use strict";\nconst RUN = {json.dumps(run)};\n')
 

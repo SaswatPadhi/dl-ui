@@ -12,8 +12,8 @@ themselves then, in the queue's order, as any other's. A captcha that comes all 
 the user for a while; and one left unanswered has the next wait for them too, till one's solved.
 
 A host without a plugin has its downloads done by hand: none is in line there, and nothing's opened
-till the user takes one over. What they do is recorded, and a plugin learned from it
-(``queue.learned``), as it is where a plugin got stuck and they took over.
+till the user takes one over. Every run's recorded: a plugin's learned from what the user did
+(``queue.learned``), where there was none, or it got stuck and they took over.
 """
 
 from __future__ import annotations
@@ -90,7 +90,7 @@ class Going:
     holds: float = 0.0  # seconds it waits for them then, from when they've left it
     takers: int = 0  # windows that have it taken over: it doesn't close while one does
     told: float = 0.0  # when that wait ends, as its card was told last
-    recording: Recording | None = None  # what's done in it, once it's theirs
+    recording: Recording | None = None  # what's done in it
     popups: dict[str, tuple[str, int]] = field(default_factory=dict)  # those closed, by their
     # domains: the last one's link, and how many
     said: list[Step] = field(default_factory=list)  # what they said that its pages mean
@@ -725,6 +725,7 @@ class Solving:
             elif host := said.get("own"):
                 going.say(f"-> {host}: Firefox's own service, blocked")
 
+        going.recording = Recording(run.job.url)
         relay = self.settings.browser_dir / f"{name}.sock"
         order = {
             "relay": relay.name,
@@ -811,19 +812,20 @@ class Solving:
                 site = domain_of(urlsplit(event.url).hostname or "")
                 times = going.popups.get(site, ("", 0))[1]
                 going.popups[site] = (event.url, times + 1)
-                self.manager.publish(run.job)
+                if going.stuck is not None:
+                    self.manager.publish(run.job)
         elif what == "fields" and going.session:
             going.session.type_at(boxes(said.get("boxes")))
 
     def _hand_over(self, run: Run, going: Going, said: dict[str, Any], why: str) -> None:
         """A browser is the user's from now on, to be taken over for a while: its plugin is stuck
-        (``said``: how), or there's none. What they do in it is recorded."""
+        (``said``: how), or there's none."""
         going.stuck, going.holds = said, FileHost.waits(run.job.options)
         if not going.host.plugin:
             going.holds = going.holds or BY_HAND
-        page, html = said.get("page"), said.get("html")
-        page = page if isinstance(page, dict) else None
-        going.recording = Recording(run.job.url, page, html if isinstance(html, str) else "")
+        elif going.recording:
+            html = said.get("html")
+            going.recording.handed(html if isinstance(html, str) else "")
         going.stay()
         waits = f"; waiting {going.holds / 60:.0f} min for you to take over" if going.holds else ""
         going.say(f"{why}{waits}")
@@ -851,7 +853,8 @@ class Solving:
         if run.told_to_stop.is_set():  # (how it ends is the run's to say)
             return Outcome(ok=False, again=True), "Stopped by dl-ui"
         found = link(ended.get("link")) if how == "link" else None
-        if going.recording and (found or going.said) and await self._learned(run.job, going, found):
+        theirs = going.stuck is not None and (found or going.said)
+        if theirs and await self._learned(run.job, going, found):
             going.say("a plugin to review was learned")
         if how == "link" or (how == "limit" and not going.asking):
             self._asked.discard((host.id, profile))  # (it goes on without the user again)

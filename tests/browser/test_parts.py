@@ -94,19 +94,11 @@ def test_a_profiles_browser_has_no_link_nor_plugin():
     assert not protocol.order(ORDER).browse
 
 
-def test_whose_a_run_is_and_whats_recorded_of_it():
-    """A link without a plugin is the user's from the start; what they do in one is recorded, and in
-    one that's held for them; in a profile's browser it isn't."""
+def test_whose_a_run_is():
+    """A link without a plugin is the user's from the start."""
     given = {key: value for key, value in ORDER.items() if key != "plugin"}
-    for changed, taken, record in (
-        (ORDER, False, False),
-        ({**ORDER, "hold": True}, False, True),
-        (given, True, True),
-        ({**given, "plugin": None}, True, True),
-        ({**given, "browse": True}, True, False),
-    ):
-        order = protocol.order(changed)
-        assert (order.taken, order.record) == (taken, record), changed
+    for changed, taken in ((ORDER, False), (given, True), ({**given, "plugin": None}, True)):
+        assert protocol.order(changed).taken is taken, changed
 
 
 @pytest.mark.parametrize(
@@ -655,6 +647,24 @@ async def test_what_the_user_does_in_a_run_of_theirs_is_told_as_the_extension_re
     ]
 
 
+async def test_whats_seen_in_a_plugins_run_is_told_too_and_is_no_sign_of_life(monkeypatch):
+    """Its page has come to nothing still, whatever's asked for on it."""
+    monkeypatch.setattr("dlui_browser.run.SILENCE", 0.3)
+    one, _, said = held()
+    seen = {"k": "ask", "t": 1, "id": "1", "url": "https://ads.test/"}
+
+    async def goes_on() -> None:
+        while True:
+            one.browser.heard.put_nowait({"seen": seen})
+            await asyncio.sleep(0.05)
+
+    asking = asyncio.create_task(goes_on())
+    ended = await asyncio.wait_for(one._follow(), 20)
+    asking.cancel()
+    assert ended["how"] == "failed" and ended["why"] == "the page is empty"
+    assert {"say": "seen", "run": "a1", "seen": seen} in said
+
+
 async def test_the_extension_asks_what_there_is_for_it_to_do(tmp_path, monkeypatch):
     """It's answered once there's something; or with nothing, after a while, to ask anew. What it
     says meanwhile, on another connection, is heard."""
@@ -1165,11 +1175,11 @@ def test_a_runs_extension_has_its_plugin_and_its_sockets(tmp_path):
     given = json.loads(text[text.index("{") : text.rindex("}") + 1])
     assert given["relay"] == f"file://{order.relay}"
     assert given["driver"] == "file:///runs/1/driver"
-    assert given["plugin"] == order.plugin and given["taken"] is given["record"] is False
+    assert given["plugin"] == order.plugin and given["taken"] is given["browse"] is False
     extension.write(tmp_path / "y", protocol.order({**ORDER, "plugin": None}), "/d")
     text = (tmp_path / "y/run.js").read_text()
     given = json.loads(text[text.index("{") : text.rindex("}") + 1])
-    assert given["taken"] is given["record"] is True
+    assert given["taken"] is True
     manifest = json.loads((tmp_path / "x/manifest.json").read_text())
     named = {*manifest["background"]["scripts"], *manifest["content_scripts"][0]["js"]}
     assert named <= {path.name for path in (tmp_path / "x").iterdir()}

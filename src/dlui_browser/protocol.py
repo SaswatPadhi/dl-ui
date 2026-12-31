@@ -50,11 +50,6 @@ class Order:
     taken: bool = False  # no plugin: the user's from the start
     browse: bool = False  # nor a link: a profile's browser
 
-    @property
-    def record(self) -> bool:
-        """Whether what the user does in it is recorded, for a plugin to be made of."""
-        return self.hold or (self.taken and not self.browse)
-
 
 def order(message: dict, shared: Path = SHARED) -> Order:
     relay = message.get("relay")

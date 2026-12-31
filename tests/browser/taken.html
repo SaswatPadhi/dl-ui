@@ -15,7 +15,8 @@
   <script>
     // A host's page for a download done by hand, and then by the plugin that's learned of it
     // (test_image.py): under an offer, its first click opening an ad; a countdown, and then the button
-    // that leads to the file. Where things are on the display is sent to /found.
+    // that leads to the file, at first under an ad's empty layer. Where things are on the display is
+    // sent to /found.
     document.cookie = "session=1"; // (the file's, for this browser alone)
     const tell = (what) => fetch("/found", { method: "POST", body: JSON.stringify(what) });
     const place = (selector) => {
@@ -29,12 +30,17 @@
       close.parentElement.remove();
       tell({ closed: true });
     });
+    const layer = Object.assign(document.createElement("a"), { href: "https://more-ads.test/win", target: "_blank" });
+    layer.style = "position: fixed; inset: 0";
+    layer.addEventListener("click", () => setTimeout(() => layer.remove()));
     free.addEventListener("click", () => {
+      free.dataset.state = "counting";
       let n = 3;
       const count = () => {
         left.textContent = `Please wait ${n} seconds`;
         if (n--) return setTimeout(count, 1000);
         got.hidden = false;
+        document.body.append(layer);
         return tell(place(".get-link"));
       };
       count();

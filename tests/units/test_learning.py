@@ -367,7 +367,7 @@ def test_a_har_of_it_has_nothing_of_the_users(monkeypatch):
     """Their cookies' values, their address and what they typed aren't in it, however it's written;
     nor are more bodies than there's room for."""
     monkeypatch.setattr(recording, "BODIES", 400)
-    one = Recording(LINK, {"address": LINK, "status": 503}, "<p>Hello 203.0.113.9</p>")
+    one = Recording(LINK)
     one.typed += ["me@mail.example", "7Kq"]
     about, then = {"t": 1000, "id": "1"}, {"t": 1000, "id": "2"}
     first = {"tab": 1, "type": "main_frame"}
@@ -375,6 +375,11 @@ def test_a_har_of_it_has_nothing_of_the_users(monkeypatch):
     url = "https://vault.example/in?mail=me%40mail.example&ip=203.0.113.9"
     field = {"n": 1, "type": "text", "by": "input", "up": [], "doc": "d"}
     page = b"<h1>me@mail.example</h1>caf\xc3\xa9 at 203.0.113.9"
+    stuck = {"t": 1, "id": "0", **first, "method": "GET", "url": LINK}
+    assert one.add({"k": "ask", **stuck}) and one.add(
+        {"k": "answer", "t": 1, "id": "0", "status": 503, "headers": []}
+    )
+    one.handed("<p>Hello 203.0.113.9</p>")
     for said in (
         {"k": "page", "t": 1, "doc": "d", "tab": 1, "url": LINK},
         {"k": "typed", "t": 2, "name": "code", **field},

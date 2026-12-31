@@ -76,7 +76,7 @@ dl-ui listens on `control.sock` in the folder they share, and the browser's cont
 | `captcha` | Its `picture` (PNG, base64), each time it changes, `width` by `height`; `typing`: it has a text field; `seconds` left to answer it, if the plugin has a limit. No `picture`: it's answered, or gone |
 | `stuck` | The plugin's stuck, and the run held for the user (`hold`): `why`, `page`, `picture` and `html`, as `failed` has them. Its browser waits for them till dl-ui ends it, on the pages they go to too; nothing of the plugin's is done from then on but what ends it: the file's request, or the host's `limit`, `gone` or `refused` |
 | `fields` | While it's held: where the page's text fields are on its window, as it's sent (below), each time that changes: `boxes`, each its x, y, width and height (32 at most). Those a tap reaches alone: in view, and not under anything else. In a profile's browser (`browse`), Firefox's address bar first, from the start |
-| `seen` | While the run is the user's, what happens in it, each thing as it does, for dl-ui to learn a plugin from (`seen`: its kind is `k`, its time `t`, in milliseconds since 1970; below) |
+| `seen` | What happens in a run, each thing as it does, for dl-ui to learn a plugin from what the user did, and to try plugins on (`seen`: its kind is `k`, its time `t`, in milliseconds since 1970; below). Nothing of a profile's browser |
 | `read` | The sentence at a place, as dl-ui asked (`read`, below): `text` (`null`: there's none) |
 | `ended` | `how`, below. Nothing's left of that browser by then |
 
@@ -92,15 +92,16 @@ dl-ui listens on `control.sock` in the folder they share, and the browser's cont
 | `k` | |
 |---|---|
 | `page`, `again` | A page came, or was gone back to: its `url`, its `tab`, and `doc`, a name of its own, which all that it tells after that has too |
-| `look` | What there is on it to be pressed, each time that changes: `on`, by numbers, and `fresh`, what each new one is, or says now: its `tag`, `type`, words (`says`), where it `leads`, and `names`, the CSS selectors it answers to |
-| `press` | The user pressed one of them (`n`, and `el`, as `fresh` has it), or another part of the page (`button`: `false`); on a `picture` or not. `by`: the steps that would press it and no other, the most telling first; `known`: the plugin's own that would; `up`: it and what it's in, each with its `size`, whether it's `over` the page, and `by`, a selector for it |
+| `look` | What there is on it to be pressed, each time that changes: `on`, by numbers, and `fresh`, what each new one is, or says now: its `tag`, `type`, words (`says`; an icon's `label`), where it `leads`, and `names`, the CSS selectors it answers to. `nodes`: where they are, by numbers: what each is in (`0`: nothing), its tag and its attributes, and the same of all that it's in; each once, and again as its attributes change (8 times at most) |
+| `press` | One of them was pressed, by the plugin or the user (`n`, and `el`, as `fresh` has it), or another part of the page (`button`: `false`); on a `picture` or not. `by`: the steps that would press it and no other, the most telling first; `known`: the plugin's own that would; `up`: it and what it's in, each with its `size`, whether it's `over` the page, and `by`, a selector for it. `under`: it says nothing, and was over a button that says this (an ad's empty layer). `nodes`, as `look` has them |
 | `after` | 0.7 s later: which of those had `gone` |
 | `typed` | They typed in a field: which, and never what |
+| `text` | `lines` of the page's text that are new, but for their numbers |
 | `count` | A `line` of the page counts down, `from` so many seconds |
 | `captcha` | One of a `kind` known has come, is `answered`, or is gone (`null`) |
 | `names` | What there is on the page that looks like a file's name, and a selector for each |
 | `tab`, `ad` | A page opened another in a new tab: the host's own, which the run goes on in, or another site's (`url`), closed before it was asked for |
-| `ask`, `sent`, `answer`, `body`, `done`, `failed` | A request, by its `id`: what was asked for and by which page, the headers sent, the answer's, its body (text and pictures, base64: 3 MB each at most, 30 MB in all), and how it ended |
+| `ask`, `sent`, `answer`, `body`, `done`, `failed` | A request, by its `id`: what was asked for and by which page, the headers sent, the answer's, its body (text and pictures, base64: 3 MB each at most, 30 MB in all), and how it ended. No headers or bodies before the run is the user's |
 
 **dl-ui** says (`do`):
 
