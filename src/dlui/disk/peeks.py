@@ -443,11 +443,15 @@ class Peeks:
                     if os.stat(name, dir_fd=kept, follow_symlinks=False).st_mtime < before:
                         os.unlink(name, dir_fd=kept)
                         gone = True
-        if gone:  # (found again as it's next asked of)
-            self._lengths.clear()
-            self._clips.clear()
-            self._unpictured.clear()
-            self._kept = None
+        if gone:
+            self.again()
+
+    def again(self) -> None:
+        """What's kept is found again, as it's next asked of: some of it was deleted."""
+        self._lengths.clear()
+        self._clips.clear()
+        self._unpictured.clear()
+        self._kept = None
 
     def _listed_in(self, key: str) -> set[str]:
         """What's kept of the files in the archive whose name is ``key``, by their names

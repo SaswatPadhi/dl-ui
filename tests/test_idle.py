@@ -75,6 +75,22 @@ def test_each_download_gets_some_before_any_gets_all(client, file_server, monkey
     assert len(fetched(file_server)) == 7  # (there already)
 
 
+def test_purged_ones_are_fetched_again_only_as_theyre_shown(client, file_server, monkeypatch):
+    """Thumbnails purged in Settings: not while the profile's idle, but as their window asks."""
+    begin(monkeypatch)
+    client.post("/api/queue/pause")
+    job = queued(client, "https://a.b/c", file_server.url("/pics/red/{name}.png"), files="a,b")
+    items = f"/api/jobs/{job['id']}/items"
+    wait_until(lambda: all(item["pictured"] for item in client.get(items).json()), timeout=60)
+    assert client.delete("/api/storage/thumbnails").status_code == 204
+    first, second = client.get(items).json()
+    assert not first["pictured"] and not second["pictured"]
+    its = client.app.state.services.manager.idle
+    assert not client.portal.call(its._look, job["id"]).left
+    assert client.get(f"{items}/{first['idx']}/thumb").status_code == 200
+    assert [item["pictured"] for item in client.get(items).json()] == [True, False]
+
+
 def test_only_what_goes_through_the_same_profile_holds_them_up(
     client, settings, file_server, socks_proxy, monkeypatch
 ):

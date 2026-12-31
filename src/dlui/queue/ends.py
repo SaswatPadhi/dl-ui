@@ -15,6 +15,7 @@ import asyncio
 import contextlib
 import hashlib
 import logging
+import math
 import os
 import time
 from dataclasses import dataclass
@@ -103,6 +104,14 @@ class Ends:
             self._drop(key)
         self._tell()
 
+    def purged(self) -> None:
+        """Those kept were deleted (Settings' Storage): each is fetched again only as someone opens
+        its file (``now``)."""
+        for key in self.kept:
+            self._seen[key] = math.inf
+            self._fetching.pop(key, None)
+        self.kept.clear()
+
     def cancel(self) -> None:
         """Stop fetching: the run is about to stop its tool."""
         for task in self._fetching.values():
@@ -153,9 +162,11 @@ class Ends:
             return None
         once, stats = tool.one_connection, run.state.stats
         if once:
-            if "file_end" in stats:  # (by an earlier run: kept, or nothing if it failed)
-                if end := stats["file_end"]:
+            if end := stats.get("file_end"):  # (by an earlier run)
+                if await asyncio.to_thread(safefs.exists, self._path(key), self.root):
                     self.kept[key] = End(self._path(key), *end)
+                    return None  # (else it was purged since)
+            elif "file_end" in stats:  # (it failed)
                 return None
             if not tool.resumable(job.url, job.options, stats):
                 return None

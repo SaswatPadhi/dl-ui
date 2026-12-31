@@ -1156,6 +1156,33 @@ def test_a_host_that_never_resumes(client, settings, file_server):
     assert file_server.broken == []
 
 
+def test_the_end_of_its_file_purged_as_its_paused_is_fetched_once_more(
+    client, settings, file_server, monkeypatch
+):
+    monkeypatch.setattr(queue_ends, "AFTER", 0.0)
+    file = file_server.url("/given/clip.mp4?single=1&pause=200000")
+    file_server.given["/given/clip.mp4"] = video(20, index_last=True)
+
+    def kept() -> list[bytes]:
+        return [end.read_bytes() for end in settings.previews_dir.glob("*/ends/[!.]*")]
+
+    with StandIn(settings.browser_dir, solved(lambda visit: file)):
+        url = file_server.url("/stand/c/clip.mp4.html")
+        job = client.post("/api/jobs", json={"url": url}).json()[0]
+        solve(client, job)
+        tap(client, job)
+        until(client, job, lambda now: kept())
+        client.post(f"/api/jobs/{job['id']}/pause")
+        until(client, job, lambda now: now["status"] == "paused")
+        was = kept()
+        assert client.delete("/api/storage/ends").status_code == 204
+        assert was and not kept()
+        client.post(f"/api/jobs/{job['id']}/resume")
+        until(client, job, lambda now: kept() == was)
+        file_server.held.set()
+        assert wait_job(client, job["id"])["status"] == "completed", log(client, job)
+
+
 def test_paused_while_the_end_of_its_file_is_fetched(client, settings, file_server, monkeypatch):
     """It's paused at once: the fetch is given up, not waited for."""
 

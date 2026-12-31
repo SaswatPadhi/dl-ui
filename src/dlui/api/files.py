@@ -219,8 +219,8 @@ async def get_download(path: str, request: Request, svc: Svc, size: Size = None)
 @router.delete("/files/{path:path}")
 async def delete_download(path: str, svc: Svc, partial: bool = False) -> dict[str, Any]:
     """Move a file or folder of the download folder (``path`` in it, e.g. "site/gallery") to the
-    trash: an entry of its own there (as ``GET /trash`` lists them), for 30 days, until it's
-    put back (``POST /trash/{id}/restore``) or purged. A link is moved itself, never
+    trash: an entry of its own there (as ``GET /trash`` lists them), till it's put back
+    (``POST /trash/{id}/restore``) or purged. A link is moved itself, never
     what it points to. What's downloaded alone: a job's downloaded files in it are no longer
     downloaded, nor chosen (``trashed``); what the tools are still writing, or working on (their
     partial files, which the folder's listing hides, and a file a running download is writing),

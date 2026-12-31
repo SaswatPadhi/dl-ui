@@ -9,7 +9,7 @@ import { on, state } from "./state.js";
 import { $, api, bytes, esc, failures, toast } from "./util.js";
 
 const DOWNLOADS = "downloads"; // (out of the trash, on the way there)
-let kept = 0; // days things stay in the trash (as the server keeps them)
+let kept = 0; // days things stay in the trash (as the server keeps them; Infinity: till they're purged)
 
 /** The folder above a place in the trash (above an entry's own: the trash's list). */
 const aboveIt = (place) => (place.inner ? { ...place, inner: parentOf(place.inner) } : null);
@@ -51,7 +51,10 @@ export class Trash extends FolderFiles {
     }
     if (!this.shown || ask !== this.asks) return;
     const { entries } = answer;
-    if (!at) kept = entries[0] && Math.round((Date.parse(entries[0].expires_at) - Date.parse(entries[0].deleted_at)) / 864e5);
+    if (!at) {
+      const { deleted_at: deleted, expires_at: expires } = entries[0] ?? {};
+      kept = !deleted ? 0 : expires ? Math.round((Date.parse(expires) - Date.parse(deleted)) / 864e5) : Infinity;
+    }
     this.heading();
     this.take(entries.map((e) => {
       if (!at) return { ...e, idx: numberOf(`trash:${e.id}`), key: e.id, where: parentOf(e.path) || "Downloads", deleted: e.deleted_at, trash: e.id, inner: "" };
@@ -130,7 +133,8 @@ export class Trash extends FolderFiles {
 
   heading() {
     super.heading();
-    if (this.shown) put("#files-via", kept ? `Kept for ${plural(kept, "day")}, then purged` : "");
+    const until = kept === Infinity ? "Kept until purged" : `Kept for ${plural(kept, "day")}, then purged`;
+    if (this.shown) put("#files-via", kept ? until : "");
   }
 
   marks() { return { keys: ' tabindex="0"' }; } // (nothing plays: for Space, and Delete)

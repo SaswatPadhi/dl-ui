@@ -274,15 +274,16 @@ class Reader:
         """What's still to be made of a file of the download folder's (``name``: its pictures' name
         there, among those ``kept``; ``moving``: a video): its picture (PICTURES), what it looks
         like with it; then a video's clips (CLIPS), if Settings has them ahead of time. None if
-        there's nothing, or no picture to be had of it."""
+        there's nothing, or no picture to be had of it. What was purged (``Temporaries.purge``)
+        has its fingerprint still, and isn't made again till a window asks for it."""
         if f"{name}.none" in kept:
             return None
-        if f"{name}.webp" not in kept or not (moving or f"{name}.phash" in kept):
+        if f"{name}.phash" not in kept and not (moving and f"{name}.webp" in kept):
             return PICTURES
         if not (moving and previews.chosen.clips_ahead):
             return None
         clips, most = previews.clips_id(name), len(previews.chosen.clip_places)
-        there = sum(f"{clips}-{n}.mp4" in kept for n in range(most))
+        there = sum(bool({f"{clips}-{n}.mp4", f"{clips}-{n}.phash"} & kept) for n in range(most))
         if there == most:
             return None
         if there:  # (a short one has one alone)

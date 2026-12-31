@@ -14,13 +14,14 @@ from dlui.api import (
     plugins,
     proxies,
     settings,
+    storage,
     system,
     trash,
 )
 
 router = APIRouter(prefix="/api")
 for part in (
-    *(system, captchas, learned, jobs, items, dupes, files, trash, proxies, settings, plugins),
-    auth,
+    *(system, captchas, learned, jobs, items, dupes, files, trash, storage, proxies, settings),
+    *(plugins, auth),
 ):
     router.include_router(part.router)

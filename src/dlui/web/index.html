@@ -643,6 +643,10 @@
                 data-bs-toggle="pill" data-bs-target="#tab-proxies" aria-controls="tab-proxies" aria-selected="false">
                 <i class="bi bi-shield-lock" aria-hidden="true"></i><span>Proxies</span>
               </button>
+              <button id="tab-btn-storage" title="Storage" aria-label="Storage" class="nav-link" type="button" role="tab"
+                data-bs-toggle="pill" data-bs-target="#tab-storage" aria-controls="tab-storage" aria-selected="false">
+                <i class="bi bi-database" aria-hidden="true"></i><span>Storage</span>
+              </button>
               <button id="tab-btn-account" title="Account" aria-label="Account" class="nav-link d-none" type="button" role="tab"
                 data-bs-toggle="pill" data-bs-target="#tab-account" aria-controls="tab-account" aria-selected="false">
                 <i class="bi bi-person-lock" aria-hidden="true"></i><span>Account</span>
@@ -1045,6 +1049,17 @@
                       <span id="proxy-form-result" class="proxy-test"></span>
                     </form>
                   </div>
+                </section>
+              </div>
+
+              <!-- What dl-ui keeps besides the downloads: how much, until when, and all of it purged (storage.js) -->
+              <div id="tab-storage" class="tab-pane set-pane" role="tabpanel" aria-labelledby="tab-btn-storage">
+                <section>
+                  <div class="set-head">
+                    <h3 class="h6 mb-0">Storage</h3>
+                    <span id="storage-total" class="set-summary"></span>
+                  </div>
+                  <div id="storage-list" class="list-group set-card"></div>
                 </section>
               </div>
 

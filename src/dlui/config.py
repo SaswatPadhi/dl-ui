@@ -83,6 +83,11 @@ class Settings(BaseSettings):
         return self.download_dir / ".dl-ui"
 
     @property
+    def recordings_dir(self) -> Path:
+        """File hosts' recordings, a folder for each host, by its plugin's name."""
+        return self.config_dir / "file-host" / "recordings"
+
+    @property
     def cookies_dir(self) -> Path:
         return self.config_dir / "cookies"
 

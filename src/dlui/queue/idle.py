@@ -151,7 +151,9 @@ class Idle:
         left = {}
         for item in (*previews.firsts(its), *its):
             site, own = thumb_id(item.thumb or ""), thumb_id(f"file:{item.key}")
-            if not kept & {f"{site}.webp", f"{site}.none", f"{own}.webp"}:
+            there = {f"{site}.webp", f"{site}.none", f"{own}.webp"}
+            there |= {f"{site}.phash", f"{own}.phash"}  # (purged since: not ahead of time again)
+            if not kept & there:
                 left[item.idx] = True
         had = sum(name.endswith(".webp") for name in kept)
         return _Download(deque(left), had, (job.listing or {}).get("listed_at", ""))

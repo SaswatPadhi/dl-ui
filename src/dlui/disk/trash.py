@@ -1,5 +1,5 @@
 """The trash: files and folders deleted from the downloads, kept in their ``.trash`` (hidden, as
-``.dl-ui`` is) for 30 days, until they're put back or purged.
+``.dl-ui`` is) until they're put back or purged, by itself after 30 days (or as Settings has it).
 
 Each deletion is a folder of its own there, ``.trash/<id>/<name>``: what was deleted, moved
 whole under its own name (a rename on the same file system: at once, nothing copied), so that
@@ -42,7 +42,6 @@ if TYPE_CHECKING:
 
 log = logging.getLogger(__name__)
 
-KEEP = timedelta(days=30)  # how long what's in the trash stays there
 PURGE_INTERVAL = 3600.0  # seconds between looks for what's been there that long
 # Seconds at least between looks for where jobs' files are, ahead of a deletion: the download
 # folder's window lists its folder every second or so, and each look loads every job (and finds
@@ -85,7 +84,7 @@ def _refused(exc: OSError) -> UserError:
 
 class Trash:
     """The trash, for the API: deleting, putting back, purging, and what's there. One change
-    at a time; what's been there for KEEP is purged every hour."""
+    at a time; what's been there for as long as Settings has it kept is purged every hour."""
 
     def __init__(self, manager: JobManager) -> None:
         self.manager = manager
@@ -121,10 +120,15 @@ class Trash:
 
     # --- what's there --------------------------------------------------------
 
-    @staticmethod
-    def _api(entry: dict[str, Any]) -> dict[str, Any]:
+    @property
+    def keep(self) -> timedelta | None:
+        """How long what's in it stays there (None: till it's purged)."""
+        days = self.manager.keep.trash
+        return None if days is None else timedelta(days=days)
+
+    def _api(self, entry: dict[str, Any]) -> dict[str, Any]:
         name = PurePosixPath(entry["path"]).name
-        expires = datetime.fromisoformat(entry["deleted_at"]) + KEEP
+        expires = self.keep and datetime.fromisoformat(entry["deleted_at"]) + self.keep
         return {
             "id": entry["id"],
             "name": name,
@@ -134,7 +138,7 @@ class Trash:
             "size": entry["size"],  # once counted
             "files": entry["files"],
             "deleted_at": entry["deleted_at"],
-            "expires_at": expires.isoformat(timespec="seconds"),
+            "expires_at": expires and expires.isoformat(timespec="seconds"),
         }
 
     async def entries(self) -> list[dict[str, Any]]:
@@ -608,11 +612,11 @@ class Trash:
         await self._publish()
 
     async def purge(self) -> None:
-        """What's been in the trash for KEEP, purged; and what was taken out of it
+        """What's been in the trash for as long as it's kept, purged; and what was taken out of it
         by hand, forgotten. Not while the trash isn't there (the downloads' drive isn't
         mounted, say: everything would seem gone). What's there that dl-ui didn't put there (or
-        didn't note, stopped as it did), deleted KEEP after it last changed."""
-        long_ago = datetime.now(UTC) - KEEP
+        didn't note, stopped as it did), deleted so long after it last changed."""
+        long_ago = datetime.now(UTC) - self.keep if self.keep else datetime.min.replace(tzinfo=UTC)
         async with self._lock:
             if (held := await asyncio.to_thread(trash_fs.contents, self.base)) is None:
                 return

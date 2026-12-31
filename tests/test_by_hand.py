@@ -20,10 +20,10 @@ from urllib.parse import urlsplit
 import httpx2
 import pytest
 
+from dlui.disk.temporaries import CHOICES
 from dlui.downloaders.auto import Preference
 from dlui.downloaders.filehost import FileHost
 from dlui.filehosts.hosts import PLUGINS
-from dlui.queue import learned
 from tests.conftest import wait_job
 from tests.support.browser import StandIn, Visit
 from tests.support.recorded import Told
@@ -427,7 +427,8 @@ def test_a_plugins_recording_is_saved_for_the_next_time_its_edited(
 def test_a_run_that_took_a_new_route_is_saved(http, settings, file_server, monkeypatch):
     """One of each: that a plugin gets through by itself, by other buttons than in any that are.
     Of too many, the oldest go. A plugin's tried on those of the hosts that are like it, too."""
-    monkeypatch.setattr(learned, "MOST", 2)
+    monkeypatch.setitem(CHOICES, "recordings", (2,))
+    assert http.put("/api/settings", json={"keep": {"recordings": 2}}).status_code == 200
     folder = settings.config_dir / PLUGINS
     steps = [{"name": name, "press": f"#{name}"} for name in ("free", "more", "code")]
     (folder / "stand.json").write_text(text := json.dumps({**PLUGIN, "steps": steps}))

@@ -304,6 +304,15 @@ main *:not(.urls *, .urls-layer *) { scroll-margin-top: calc(var(--banner-height
 .form-range + .dd-balance-head { margin-top: .35rem; } /* (another slider's, under one) */
 .dd-balance-head .dd-value { min-width: 0; color: var(--bs-body-color); font-weight: 500; }
 .dd-value { min-width: 2.6rem; text-align: end; font-size: .8125rem; font-weight: 500; font-variant-numeric: tabular-nums; }
+/* Storage's rows (storage.js): how much each kind takes, in a column, and its time or number, a menu in its line (a
+   finger's button reaches past it) */
+.set-row.stored { flex-wrap: nowrap; }
+.stored > .set-meta { flex: 1 1 auto; }
+.stored .size { min-width: 3.6rem; font-size: .8125rem; font-variant-numeric: tabular-nums; text-align: end; white-space: nowrap; }
+.stored .pick { position: relative; padding: 0; border: 0; background: none; color: var(--bs-link-color); font: inherit; white-space: nowrap; }
+.stored .pick::after { margin-left: .2em; }
+.stored .pick::before { content: ""; position: absolute; inset: -.6rem -.5rem; }
+.stored .btn { min-width: 3.6rem; }
 .set-foot { font-size: .78rem; color: var(--bs-secondary-color); margin-top: .4rem; padding-inline: .15rem; }
 .settings-sub { font-size: .8125rem; font-weight: 600; color: var(--bs-secondary-color); margin: .75rem 0 .45rem; }
 .set-fold:not([open]) > summary { margin-bottom: 0; }

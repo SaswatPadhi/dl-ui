@@ -242,6 +242,7 @@ def test_settings_default_proxy(client):
         "previews": previews.Choice().public(),
         "duplicates": alike.Rules().public(),
         "retries": {"max": 3, "every": 300},
+        "keep": {"trash": 30, "partials": 7, "recordings": 20},
         "restarting": 0,  # (no new speed limit)
     }
 

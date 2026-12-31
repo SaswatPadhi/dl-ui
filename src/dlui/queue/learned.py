@@ -40,9 +40,7 @@ log = logging.getLogger(__name__)
 # In a job's folder: what it's of and what the user said of its parts, its recording, and that as
 # other tools read it
 PLUGIN, RECORDING, HAR = "plugin.json", "recording.json.gz", "recording.har.gz"
-SAVED = Path("file-host", "recordings")  # in /config: a folder for each host, by its plugin's name
 ENDING = ".json.gz"
-MOST = 20  # recordings saved of a host, at most: the newest
 MEANINGS = "page_meanings"  # the setting: what the user said that hosts' pages mean, by domain
 
 
@@ -274,18 +272,27 @@ class LearnedPlugins:
         if (did.stop, did.way) != (does.stop, does.way):
             log.warning("Job %s: its recording was not saved: it cannot be anonymized", job.id)
             return False
-        folder, at = self.settings.config_dir / SAVED / host.id, datetime.now(UTC)
+        folder, at = self.settings.recordings_dir / host.id, datetime.now(UTC)
         folder.mkdir(parents=True, exist_ok=True)
         path = folder / f"{at:%Y%m%d-%H%M%S-%f}{ENDING}"
         kept |= {"at": at.isoformat(timespec="seconds"), "tags": tags}
         safefs.write(path, folder, _packed(kept))
-        for old in sorted(folder.glob(f"*{ENDING}"), reverse=True)[MOST:]:
-            safefs.unlink(old, folder)
+        self._prune(folder)
         return True
+
+    def _prune(self, folder: Path) -> None:
+        """Delete a host's oldest, but for as many as Settings has kept."""
+        for old in sorted(folder.glob(f"*{ENDING}"), reverse=True)[self.manager.keep.recordings :]:
+            safefs.unlink(old, folder)
+
+    async def prune(self) -> None:
+        """Settings may have fewer kept now."""
+        folders = self.settings.recordings_dir.glob("*")
+        await asyncio.to_thread(lambda: [self._prune(folder) for folder in folders])
 
     def _saved(self, host: str) -> Iterator[tuple[str, dict[str, Any]]]:
         """A host's, the newest first, by their names."""
-        folder = self.settings.config_dir / SAVED / host
+        folder = self.settings.recordings_dir / host
         for path in sorted(folder.glob(f"*{ENDING}"), reverse=True):
             with contextlib.suppress(OSError, ValueError, EOFError):
                 yield path.name.removesuffix(ENDING), _unpacked(safefs.read(path, folder))
@@ -308,7 +315,7 @@ class LearnedPlugins:
 
     async def forget(self, host: str, name: str) -> None:
         """Delete one of a host's."""
-        top = self.settings.config_dir / SAVED
+        top = self.settings.recordings_dir
         path = top / host / f"{name}{ENDING}"
         if path not in top.glob(f"*/*{ENDING}"):
             raise JobError("Recording not found", 404)

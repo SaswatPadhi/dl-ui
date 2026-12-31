@@ -120,6 +120,39 @@ def test_whats_kept_of_files_purged_goes_with_them(client, settings):
     assert not _of(settings, *keys.values())
 
 
+def test_whats_purged_is_made_again_only_as_its_looked_at(settings, registry, monkeypatch):
+    """Files' thumbnails and clips, purged in Settings: not made ahead of time again, as those of
+    a file that's new are, but as a window shows them. Their fingerprints stay."""
+    monkeypatch.setattr(dupes_folder, "FIRST_WALK", 0)
+    monkeypatch.setattr(previews, "chosen", previews.Choice(clip_places=(0.25, 0.75)))
+    (folder := settings.download_dir / "x").mkdir(parents=True)
+    scene(1).save(folder / "a.png")
+    (folder / "clip.mp4").write_bytes(video(20))
+    with TestClient(create_app(settings, registry)) as client:
+        its = client.app.state.services.manager.copies.folder
+
+        def ends(*exts: str) -> list[str]:
+            return [name for name in _kept(settings) if name.rpartition(".")[2] in exts]
+
+        def cut() -> list[int]:
+            entries = client.get("/api/files?path=x").json()["entries"]
+            return next(entry["clips"] for entry in entries if entry["name"] == "clip.mp4")
+
+        async def lacking() -> set[str]:
+            await its.read(dict(its.files))
+            return {*its.unmade} | its.making
+
+        wait_until(lambda: len(ends("webp", "mp4")) == 4 and len(ends("phash")) == 4, timeout=60)
+        assert cut() == [0, 1]
+        for kind in ("thumbnails", "clips"):
+            assert client.delete(f"/api/storage/{kind}").status_code == 204
+        assert not ends("webp", "mp4") and len(ends("phash")) == 4 and cut() == []
+        assert client.portal.call(lacking) == set()
+        for path in ("thumbs/x/a.png", "thumbs/x/clip.mp4", "clips/1/x/clip.mp4"):
+            assert client.get(f"/api/{path}").status_code == 200
+        assert len(ends("webp")) == 2 and cut() == [1]
+
+
 def test_whats_kept_of_an_archives_files_goes_with_it(settings, registry, monkeypatch):
     """What's kept of the files in an archive (their pictures) goes with it, as the folder's walked
     next: deleted, or another archive in its place; that of another archive's files stays."""

@@ -24,10 +24,10 @@ if TYPE_CHECKING:
 log = logging.getLogger(__name__)
 
 # An unfinished download's partial files, as it's removed, are held, hidden beside where they were
-# (named HELD and a token), for HOLD seconds: a download of the same link with the same tool
-# carries on from them. What's been held that long is deleted every HOLD_INTERVAL seconds.
+# (named HELD and a token), for some days (Settings': ``Keep.partials``): a download of the same
+# link with the same tool carries on from them. What's been held that long is deleted every
+# HOLD_INTERVAL seconds.
 HELD = ".dl-ui-held-"
-HOLD = 7 * 86400  # (30 days till 3.9)
 HOLD_INTERVAL = 3600.0
 
 
@@ -165,7 +165,7 @@ class Partials:
             await self._hold(doomed)
 
     async def _hold(self, doomed: list[tuple[str, str, str]]) -> None:
-        """Partial files of removed downloads, ``(path, tool, link)``, held for HOLD: each hidden
+        """Partial files of removed downloads, ``(path, tool, link)``, held for a while: each hidden
         beside where it was, for a download of the same link with the same tool to carry on from
         (``put_back``). One held before at the same path gives way to it (deleted)."""
         root = self.settings.download_dir
@@ -260,10 +260,11 @@ class Partials:
                 else:
                     await self.store.unhold([path])
 
-    async def purge(self) -> None:
-        """The partial files held for HOLD, purged. Not while the downloads aren't there
-        (their drive isn't mounted, say: they'd seem gone)."""
-        root, long_ago = self.settings.download_dir, now(-HOLD)
+    async def purge(self, days: int | None = None) -> None:
+        """The partial files held for so many ``days`` (as Settings has it), purged. Not while the
+        downloads aren't there (their drive isn't mounted, say: they'd seem gone)."""
+        days = self.manager.keep.partials if days is None else days
+        root, long_ago = self.settings.download_dir, now(-days * 86400)
         if await asyncio.to_thread(safefs.empty, root):
             return
         async with self._holding:
@@ -274,7 +275,7 @@ class Partials:
                 return
             await asyncio.to_thread(lambda: [_drop_held(row["hidden"], root) for row in old])
             await self.store.unhold(row["path"] for row in old)
-        log.info("Deleted %d partial file(s) set aside for %d days", len(old), HOLD // 86400)
+        log.info("Deleted %d partial file(s) of removed downloads", len(old))
 
     async def purge_hourly(self) -> None:
         while True:

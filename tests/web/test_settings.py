@@ -6,7 +6,7 @@ from __future__ import annotations
 import json
 
 from dlui.downloaders import Item
-from tests.web.conftest import DESKTOP, PHONE, Hand, gallery, open_page, serve, until
+from tests.web.conftest import DESKTOP, PHONE, Hand, close_files, gallery, open_page, serve, until
 
 RULES = "async () => (await (await fetch('api/state')).json()).queue.duplicates"
 # What's shown: each dropdown's and slider's value, in order, then whether each switch is on
@@ -360,3 +360,54 @@ def test_file_ends_are_chosen_under_prefetch(page):
     page.click('#fe-most [data-value="20"]')
     until(page, shows, ["20 MB", False, False, True, False, True, False])
     assert page.evaluate(previews)["ends_most"] == 20
+
+
+def test_storage_is_kept_as_chosen_and_purged_as_asked(page, site):
+    """Storage: how much each kind takes, measured as it's opened; for how long it's kept, saved as
+    it's chosen (the trash: forever, as its own window says then). A kind purged, after a question
+    where it isn't made again: nothing left to purge. One that couldn't be: said, and as it was."""
+    for name in ("a.bin", "b.bin", "c.bin"):
+        (site.downloads / name).write_bytes(b"x" * 2048)
+    (pictures := site.downloads / ".dl-ui" / "files").mkdir(parents=True, exist_ok=True)
+    (pictures / "a.webp").write_bytes(b"x" * 4096)
+    delete = "async (name) => (await fetch(`api/files/${name}`, {method: 'DELETE'})).status"
+    assert page.evaluate(delete, "a.bin") == 200
+    # A kind's size and whether there's something to purge; and all of them
+    row = """([kind, size, some]) => {
+      const row = document.querySelector(`#storage-list [data-kind=${kind}]`);
+      return row?.querySelector('.size').innerText.replace('\\u00a0', ' ') === size
+        && row.querySelector('[data-purge]').disabled !== some;
+    }"""
+    page.click('[data-bs-target="#settings-modal"]')
+    page.click("#tab-btn-storage")
+    until(page, row, ["thumbnails", "4.0 KB", True])
+    page.click("#storage-list [data-kind=trash] .pick")
+    page.click("#storage-list [data-kind=trash] [data-keep=null]")
+    until(page, "async () => (await (await fetch('api/storage')).json()).keep.trash === null")
+    until(page, "() => document.querySelector('[data-kind=trash] .pick').innerText === 'forever'")
+    page.keyboard.press("Escape")
+    page.click("#open-downloads")
+    page.click("#files-trash")
+    until(page, "() => document.querySelector('#files-via').innerText === 'Kept until purged'")
+    close_files(page)
+    assert page.evaluate(delete, "b.bin") == 200
+    (pictures / "b.webp").write_bytes(b"x" * 4096)
+    page.click('[data-bs-target="#settings-modal"]')
+    until(page, row, ["trash", "4.0 KB", True])
+    until(page, row, ["thumbnails", "8.0 KB", True])
+    page.click("#storage-list [data-kind=trash] [data-purge]")
+    page.click("dialog.ask .btn-danger")
+    until(page, row, ["trash", "0 B", False])
+    assert page.evaluate("async () => (await (await fetch('api/trash')).json()).count") == 0
+    assert page.evaluate(delete, "c.bin") == 200
+    until(page, row, ["trash", "2.0 KB", True])  # (the trash's: as it changes)
+    page.route(
+        "**/api/storage/thumbnails",
+        lambda route: route.fulfill(status=409, json={"detail": "Cannot purge them"}),
+        times=1,
+    )
+    page.click("#storage-list [data-kind=thumbnails] [data-purge]")
+    until(page, "() => document.querySelector('.toast')?.innerText.includes('Cannot purge them')")
+    until(page, row, ["thumbnails", "8.0 KB", True])
+    page.click("#storage-list [data-kind=thumbnails] [data-purge]")
+    until(page, row, ["thumbnails", "0 B", False])

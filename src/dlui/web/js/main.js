@@ -18,6 +18,7 @@ import "./settings.js";
 import { closeSolve } from "./solve.js";
 import "./tasks.js";
 import { came, emit, state } from "./state.js";
+import "./storage.js";
 import { $, api, storage } from "./util.js";
 import { closeViewer } from "./viewer.js";
 

@@ -54,7 +54,7 @@ const tool = (act, icon, title, tone = "secondary") => `<button type="button" cl
 
 /** The focus, lost with what had it (a list drawn again: a token revoked, a profile made the
  * default): back on Settings, so that keys work there still (Esc, Tab). */
-function refocus() {
+export function refocus() {
   if (settingsEl.classList.contains("show") && (!document.activeElement || document.activeElement === document.body)) {
     settingsEl.focus({ preventScroll: true });
   }

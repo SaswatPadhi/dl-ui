@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import asdict
 from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, HTTPException
@@ -81,6 +82,16 @@ class RetriesIn(BaseModel):
     every: int | None = None
 
 
+class KeepIn(BaseModel):
+    """How long what goes by itself is kept (``temporaries.Keep``: one of its CHOICES each): days in
+    the trash (null: till it's purged), days that removed downloads' partial files are, and how
+    many recordings of each file host. What's given changes."""
+
+    trash: int | None = None
+    partials: int | None = None
+    recordings: int | None = None
+
+
 class SettingsIn(BaseModel):
     default_proxy: str | None = None
     # Each download's, unless it has a limit of its own: "5M"; "" or null: none. Moved from
@@ -96,6 +107,7 @@ class SettingsIn(BaseModel):
     previews: PreviewsIn | None = None
     duplicates: DuplicatesIn | None = None
     retries: RetriesIn | None = None
+    keep: KeepIn | None = None
 
 
 def speed(value: str | int | None) -> int | None:
@@ -110,8 +122,9 @@ def speed(value: str | int | None) -> int | None:
 async def update_settings(body: SettingsIn, svc: Svc) -> dict[str, Any]:
     """Change the settings given: the default profile, the speed limit of each download,
     how many downloads run at once (overall and per profile), Auto's, how previews are
-    fetched, when files are copies, and how a download that fails is tried again. ``restarting``:
-    how many running downloads start over (where they stopped) to take a new speed limit."""
+    fetched, when files are copies, how a download that fails is tried again, and how long what goes
+    by itself is kept. ``restarting``: how many running downloads start over (where they stopped)
+    to take a new speed limit."""
     manager = svc.manager
     restarting = 0
     rules = None  # (first: none of the others changes if these are refused)
@@ -131,6 +144,12 @@ async def update_settings(body: SettingsIn, svc: Svc) -> dict[str, Any]:
             rules = (DEFAULT if body.duplicates.reset else manager.copies.rules).changed(changes)
         except (TypeError, ValueError) as exc:
             raise HTTPException(422, str(exc)) from None
+    if body.keep is not None:
+        try:
+            keep = manager.keep.changed(body.keep.model_dump(exclude_unset=True))
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from None
+        await manager.set_keep(keep)
     if body.previews is not None:
         try:
             choice = previews.chosen.changed(body.previews.model_dump(exclude_unset=True))
@@ -171,6 +190,7 @@ async def update_settings(body: SettingsIn, svc: Svc) -> dict[str, Any]:
         "previews": previews.chosen.public(),
         "duplicates": manager.copies.rules.public(),
         "retries": manager.retry_choice(),
+        "keep": asdict(manager.keep),
         "restarting": restarting,  # running downloads starting over to take the new limit
     }
 

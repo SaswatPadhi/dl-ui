@@ -199,10 +199,11 @@ def test_a_files_size_is_counted_once_and_never_through_a_link(tmp_path):
     outside = write(tmp_path / "outside" / "big", 8 << 20)
     (top / "folder").symlink_to(outside.parent)
     (top / "link").symlink_to(outside)
-    folders = [top, tmp_path / "nowhere"]
-    inside = [top, top / "a", file, top / "hole", top / "link"]
-    assert taken(folders, [tmp_path / "gone"]) == sum(map(on_disk, inside))
-    assert taken([top], [outside]) == sum(map(on_disk, [*inside, outside]))
+    folders = dict.fromkeys([top, tmp_path / "nowhere"], lambda inner, name: ("logs", ""))
+    inside = [file, top / "hole", top / "link"]
+    kinds = {"": sum(map(on_disk, [top, top / "a"])), "logs": sum(map(on_disk, inside))}
+    assert taken(folders, [tmp_path / "gone"]) == kinds
+    assert taken(folders, [outside]) == {**kinds, "partials": on_disk(outside)}
     over = threading.Event()
     over.set()
-    assert taken([top], [], over) == 0  # (dl-ui stops: it's cut short)
+    assert not taken(folders, [], over)  # (dl-ui stops: it's cut short)

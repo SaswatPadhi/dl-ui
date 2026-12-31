@@ -10,7 +10,7 @@ import logging
 import shutil
 import stat
 from collections.abc import AsyncIterator, Collection
-from dataclasses import replace
+from dataclasses import asdict, replace
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -19,6 +19,7 @@ from dlui import safefs
 from dlui.alike import Rules
 from dlui.config import Settings
 from dlui.disk import peeks, storage
+from dlui.disk.temporaries import Keep
 from dlui.downloaders import AUTO, Downloader, Item, Registry
 from dlui.downloaders.auto import Preference
 from dlui.downloaders.base import forget_failed, forget_gone
@@ -132,6 +133,7 @@ class JobManager:
         # Settings' Retries: how many times a download that fails is tried again by itself (None:
         # no end), and how many seconds apart; None till they're set (runs.RETRIES)
         self.retries: tuple[int | None, int] | None = None
+        self.keep = Keep()  # Settings' Storage: how long what goes by itself is kept
         self._turn = 0  # where round-robin proxies carry on
         self._refresher: asyncio.Task | None = None  # lists jobs' files again, now and then
         # A job claimed (Dispatcher._claim), or another tool taking one over (Hunches.fall_back):
@@ -165,6 +167,7 @@ class JobManager:
         await self.lookup_turns.start()
         self.speed_limit = kept_rate(await self.store.get_setting("speed_limit"))
         self.retries = kept_retries(await self.store.get_setting("retries"))
+        self.keep = Keep.loaded(await self.store.get_setting("keep"))
         await self.quotas.start()
         if saved := await self.store.get_setting("previews"):  # (else as it is: by default)
             previews.choose(Choice.loaded(saved))
@@ -294,6 +297,13 @@ class JobManager:
         self.retries = (most, every)
         await self.store.set_setting("retries", json.dumps([most, every]))
         self.publish_queue()
+
+    async def set_keep(self, keep: Keep) -> None:
+        """Settings' Storage changed: what's kept longer now goes as it's looked for next (hourly);
+        recordings over their number, at once."""
+        self.keep = keep
+        await self.store.set_setting("keep", json.dumps(asdict(keep)))
+        await self.learned.prune()
 
     async def set_speed_limit(self, rate: int | None) -> None:
         """Set the speed limit of each download without a limit of its own. Moved from one
