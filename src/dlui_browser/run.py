@@ -325,25 +325,33 @@ class Run:
         return left + int(protocol.number(x, width - 1)), top + int(protocol.number(y, height - 1))
 
     async def mouse(self, x: object, y: object, down: bool) -> None:
-        """Their mouse, moved there, its button down or up. Before it's pressed, it's moved there
-        (aside and back, if it's there already), and Firefox given a moment: a page that's new to
-        the mouse takes no press that comes with its first move, nor one that comes with none."""
+        """Their mouse, moved there, its button down or up. Pressed where the mouse isn't (a
+        phone's tap), it glides there first, as a hand moves a mouse: a mouse that jumps to where
+        it clicks is a script's. Pressed where it is already, it's moved aside and back, and Firefox
+        given a moment: a page that's new to the mouse takes no press that comes with its first
+        move, nor one that comes with none."""
         async with self._hands:
             if not (self._stuck and (screen := self.browser.screen)):
                 return
             spot = self._on(x, y)
             if down and not screen.pressed:
-                if spot == screen.at:
+                if spot != screen.at:
+                    await screen.glide(*spot)
+                else:
                     screen.point(spot[0] - 1 if spot[0] else 1, spot[1], False)
-                screen.point(*spot, False)
-                await asyncio.sleep(SETTLE)
+                    screen.point(*spot, False)
+                    await asyncio.sleep(SETTLE)
             screen.point(*spot, down)
 
     async def wheel(self, x: object, y: object, down: int, right: int) -> None:
-        """Their wheel, turned there: so many clicks down (or up), and right (or left)."""
+        """Their wheel, turned there: so many clicks down (or up), and right (or left). Turned
+        where the mouse isn't (a phone's two fingers), the mouse glides there first."""
         async with self._hands:
             if self._stuck and (screen := self.browser.screen):
-                await screen.wheel(*self._on(x, y), down, right)
+                spot = self._on(x, y)
+                if spot != screen.at and not screen.pressed:
+                    await screen.glide(*spot)
+                await screen.wheel(*spot, down, right)
 
     async def key(self, name: str, ctrl: bool, shift: bool) -> None:
         """A key they pressed (``protocol.key``)."""

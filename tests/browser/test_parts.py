@@ -481,6 +481,10 @@ class Pointer:
     async def press(self, x: int, y: int) -> None:
         self.did.append(("press", x, y))
 
+    async def glide(self, x: int, y: int) -> None:
+        self.at = (x, y)
+        self.did.append(("glide", x, y))
+
     async def wheel(self, x: int, y: int, down: int, right: int) -> None:
         self.did.append(("wheel", x, y, down, right))
 
@@ -588,7 +592,7 @@ async def test_a_run_the_plugin_gets_stuck_in_is_held_for_the_users_hand_on_its_
     assert stuck["page"]["address"] == "https://media.test/file/abc"
     assert base64.b64decode(stuck["picture"]).startswith(b"\x89PNG")
     await asyncio.sleep(0.1)  # (past its silence)
-    await one.mouse(10, 20, True)  # (moved there first: a new page takes no press before)
+    await one.mouse(10, 20, True)  # (not where the mouse is: it glides there first)
     await one.mouse(99_999, -5, False)
     await one.mouse(99_999, -5, True)  # (there already: aside and back)
     await one.mouse(99_999, -5, False)
@@ -597,13 +601,14 @@ async def test_a_run_the_plugin_gets_stuck_in_is_held_for_the_users_hand_on_its_
     await one.typed("7Kq")
     right = left + width - 1
     assert pointer.did == [
-        (left + 10, top + 20, False),
+        ("glide", left + 10, top + 20),
         (left + 10, top + 20, True),
         (right, top, False),
         (right - 1, top, False),
         (right, top, False),
         (right, top, True),
         (right, top, False),
+        ("glide", left + 5, top + 6),
         ("wheel", left + 5, top + 6, 3, -1),
         ("key", "a", True, False),
         ("in", "7Kq"),
