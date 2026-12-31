@@ -7,6 +7,7 @@ import base64
 import json
 import re
 from typing import Any
+from urllib.parse import quote_plus
 
 import pytest
 
@@ -432,3 +433,32 @@ def test_a_har_of_it_has_nothing_of_the_users(monkeypatch):
     assert asked["response"]["content"]["text"] == "<h1>***</h1>café at ***"
     assert (asked["time"], asked["timings"]) == (800, {"send": 0, "wait": 500, "receive": 300})
     assert "text" not in picture["response"]["content"]  # (no room for it)
+
+
+@pytest.mark.parametrize("typed", ["true", "1798", 'me & "you" caf\u00e9'])
+def test_what_was_typed_is_left_out_of_a_har_wherever_it_is(typed):
+    """It may be in a time as well, or a word of JSON's own; and what was typed in a field is known
+    by its name too, in an address or in JSON, however short."""
+    told = Told()
+    told.t = 1_798_000_000_000
+    told.page(LINK, free="Free download")
+    told.say("typed", n=9, name="my code", type="text", by="#code", up=[])
+    told.press("free")
+    told.page(f"{LINK}?my+code=7K&q={quote_plus(typed)}", get=f"Hello {typed}")
+    for n, sent in enumerate((json.dumps({"my code": 7, "all": [{"q": typed}]}), f"q={typed}")):
+        ask = {"id": f"raw{n}", "tab": 1, "type": "xmlhttprequest", "method": "POST"}
+        told.say("ask", **ask, url="https://vault.example/api", raw=sent)
+    ctrl_a = ("key", "a", True, False)
+    told.recording.hand(
+        [("text", "old"), ctrl_a, ("text", f"{typed}x"), ("key", "Backspace", 0, 0)]
+    )
+    assert told.recording.typed == ["old", typed]
+    har = json.loads(json.dumps(told.recording.har("4.0", "162.0.2", None)))["log"]
+    first, *_, one, other = [entry["request"] for entry in har["entries"]]
+    second = har["entries"][1]["request"]
+    assert (first["url"], second["url"]) == (LINK, f"{LINK}?my+code=***&q=***")
+    assert json.loads(one["postData"]["text"]) == {"my code": "***", "all": [{"q": "***"}]}
+    assert other["postData"]["text"] == "q=***"
+    pages = [event["url"] for event in har["_events"] if event["k"] == "page"]
+    assert pages == [LINK, second["url"]] and "Hello ***" in json.dumps(har["_events"])
+    assert [event["t"] for event in har["_events"]] == [one.t for one in told.recording.events]

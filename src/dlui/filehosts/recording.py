@@ -29,6 +29,8 @@ from pydantic import (
     ValidationError,
 )
 
+from dlui.filehosts.anonymous import each
+
 WORDS = 10 << 20  # bytes of what's told, without the answers' bodies
 BODIES = 30 << 20  # bytes of those
 BLANK = "***"  # in place of what isn't kept
@@ -321,6 +323,8 @@ class Recording:
                 first, *more = what[0].split("\n")
                 self.typed[-1] += first
                 self.typed += more
+            elif kind == "key" and what[1]:  # (with Ctrl: all of it is chosen, say, not typed)
+                self.typed.append("")
             elif kind == "key" and what[0] == "Backspace":
                 self.typed[-1] = self.typed[-1][:-1]
             elif kind == "key" and len(what[0]) == 1:
@@ -356,7 +360,9 @@ class Recording:
         blank = _Blanks([*self.typed, *([address] if address else [])], self._fields())
         entries = [_entry(request, blank) for request in self.requests]
         first = entries[0]["startedDateTime"] if entries else _when(0)
-        events = [event.model_dump(by_alias=True, exclude_none=True) for event in self.events]
+        events = [
+            event.model_dump(mode="json", by_alias=True, exclude_none=True) for event in self.events
+        ]
         page = {"id": "page_1", "title": self.link, "startedDateTime": first, "pageTimings": {}}
         return {
             "log": {
@@ -365,7 +371,7 @@ class Recording:
                 "browser": {"name": "Firefox", "version": firefox},
                 "pages": [page],
                 "entries": entries,
-                "_events": json.loads(blank.text(json.dumps(events))),
+                "_events": each(events, blank.text),
             }
         }
 
@@ -376,18 +382,36 @@ class Recording:
 
 class _Blanks:
     """What isn't kept, taken out: each of the ``secrets`` wherever it is, as it's written in an
-    address too; and all that's in the ``fields`` that the user typed in."""
+    address and in JSON too; and all that's in the ``fields`` that the user typed in."""
 
     def __init__(self, secrets: Iterable[str], fields: set[str]) -> None:
-        long = {secret for secret in secrets if len(secret) >= SHORT}
+        long = [secret for secret in secrets if len(secret) >= SHORT]
         written = {form for secret in long for form in (secret, quote(secret), quote_plus(secret))}
+        written |= {json.dumps(s, ensure_ascii=a)[1:-1] for s in long for a in (True, False)}
         self.secrets = sorted(written, key=len, reverse=True)
         self.fields = fields
+        names = "|".join(re.escape(form) for name in fields for form in {name, quote_plus(name)})
+        # What an address has of those fields
+        self._sent = re.compile(rf"([?&](?:{names})=)[^&#\s\"'<>]+") if names else None
 
     def text(self, text: str) -> str:
         for secret in self.secrets:
             text = text.replace(secret, BLANK)
-        return text
+        return self._sent.sub(rf"\g<1>{BLANK}", text) if self._sent else text
+
+    def raw(self, text: str) -> str:
+        """What a request sent, other than a form: JSON has the fields by their names too."""
+        with contextlib.suppress(ValueError, RecursionError):
+            sent = json.loads(text)
+            if (without := self._without(sent)) != sent:
+                text = json.dumps(without, ensure_ascii=False)
+        return self.text(text)
+
+    def _without(self, sent: Any) -> Any:
+        if isinstance(sent, dict):
+            fields = self.fields
+            return {k: BLANK if k in fields else self._without(v) for k, v in sent.items()}
+        return [self._without(one) for one in sent] if isinstance(sent, list) else sent
 
     def bytes(self, data: bytes) -> bytes:
         for secret in self.secrets:
@@ -443,7 +467,7 @@ def _entry(request: Request, blank: _Blanks) -> dict[str, Any]:
     elif asked.raw is not None:
         sent = {name.lower(): text for name, text in request.sent}
         mime = sent.get("content-type", "")
-        said["postData"] = {"mimeType": mime, "text": blank.text(asked.raw)}
+        said["postData"] = {"mimeType": mime, "text": blank.raw(asked.raw)}
     content: dict[str, Any] = {"size": len(request.body or b""), "mimeType": type_}
     if request.body is not None:
         content |= _content(request.body, type_, blank)
