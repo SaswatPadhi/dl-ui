@@ -243,6 +243,7 @@ def test_a_video_its_site_has_in_parts_or_apart_cannot_be_streamed(client, file_
     ):
         body = {"url": file_server.url(page), "tool": "ytdlp", "paused": True}
         job = wait_listed(client, client.post("/api/jobs", json=body).json()[0]["id"])
+        wait_tasks(client)  # (its thumbnail, fetched ahead of time, asks for the page too)
         res = client.post(f"/api/jobs/{job['id']}/items/0/stream")
         assert res.status_code == 409, client.get(f"/api/jobs/{job['id']}/log").text
         assert res.json()["detail"] == f"Cannot stream: {why}"

@@ -917,7 +917,7 @@ def test_a_videos_window_streams_it_at_once(browser):
 
 
 # What the file window has instead of a clip playing: "picture" or its kind's "icon"
-SHOWN = """() => document.querySelector('#about .about-stage video:not(.about-stream)') ? 'clip'
+INSTEAD = """() => document.querySelector('#about .about-stage video:not(.about-stream)') ? 'clip'
   : document.querySelector('#about .pic > img') ? 'picture'
   : document.querySelector('#about .pic > .bi-film') ? 'icon' : null"""
 
@@ -975,15 +975,15 @@ def test_a_streamed_videos_window_has_no_clip_cut_for_it(browser):
         page.focus("#about .btn-close")
         page.keyboard.press("ArrowRight")
         lookup = held_one(page, held)
-        until(page, f"() => ({ABOUT})() === '1.webm' && ({SHOWN})() === 'picture'")
+        until(page, f"() => ({ABOUT})() === '1.webm' && ({INSTEAD})() === 'picture'")
         page.keyboard.press("ArrowRight")
-        until(page, f"() => ({ABOUT})() === '2.webm' && ({SHOWN})() === 'icon'")
+        until(page, f"() => ({ABOUT})() === '2.webm' && ({INSTEAD})() === 'icon'")
         page.click("#about .clip-dot[data-n='1']")
         page.wait_for_timeout(500)
         assert not [url for url in asked if "/items/1/" in url or "/items/2/" in url]
         why = "Cannot stream: the site serves this video in segments"
         held_one(page, held).fulfill(status=409, json={"detail": why})
-        until(page, f"() => ({SHOWN})() === 'clip'")
+        until(page, f"() => ({INSTEAD})() === 'clip'")
         assert [url for url in asked if "/items/2/preview/0" in url]
         page.context.close()
         assert not page.errors
