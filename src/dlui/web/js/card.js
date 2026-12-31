@@ -6,7 +6,7 @@
 
 import { needsYou } from "./solve.js";
 import {
-  ACTIVE, endedWell, here, leftOut, profile, proxyBadge, secondsLeft, siteBadge, state, toolName, UNTITLED,
+  ACTIVE, endedWell, here, leftOut, profile, proxyBadge, secondsLeft, siteBadge, state, toolButton, UNTITLED,
 } from "./state.js";
 import {
   bytes, clock, duration, esc, eta, format, stamp,
@@ -514,10 +514,7 @@ export function render(job) {
   // open, it hides the job from the queue; shut (a hidden job, shown as the navbar's eye is open), it shows
   // it again. (Its profile, its tab says.)
   const when = esc(stamp(job.added_at));
-  const toolText = esc(toolName(job.tool));
-  const tool = `<button type="button" class="badge rounded-pill tool tool-${esc(job.tool)} job-tool" data-action="options"
-    data-id="${esc(job.id)}" title="Options and log" aria-label="${toolText}: options and log" aria-haspopup="dialog"><i
-    class="bi bi-gear" aria-hidden="true"></i>${toolText}</button>`;
+  const tool = toolButton(job);
   const inspect = watched(job) ? `<button type="button" class="badge rounded-pill job-inspect" data-action="inspect"
     data-id="${esc(job.id)}" title="Inspect browser" aria-label="Inspect browser" aria-haspopup="dialog"><i
     class="bi bi-window" aria-hidden="true"></i>Inspect</button>` : job.learned ? `<button type="button"

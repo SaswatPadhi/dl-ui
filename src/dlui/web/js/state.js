@@ -72,6 +72,15 @@ export const UNTITLED = "No title yet";
 export const toolBadge = (id, titled = false, within = String) =>
   `<span class="badge rounded-pill tool tool-${esc(id)}"${titled ? ` title="${esc(toolName(id))}"` : ""}>${within(esc(toolName(id)))}</span>`;
 
+/** A job's tool's chip as a button, its cog before the name, that opens the job's options and its log
+ * (``data-action="options"``, its ``data-id``). */
+export const toolButton = (job) => {
+  const toolText = esc(toolName(job.tool));
+  return `<button type="button" class="badge rounded-pill tool tool-${esc(job.tool)} job-tool" data-action="options"
+    data-id="${esc(job.id)}" title="Options and log" aria-label="${toolText}: options and log" aria-haspopup="dialog"><i
+    class="bi bi-gear" aria-hidden="true"></i>${toolText}</button>`;
+};
+
 /** Whether a chip's text is centered as a number's is, on a 3's middle (app.css): no small letter in
  * it, as in an address (127.0.0.1). */
 export const numeric = (text) => !/\p{Ll}/u.test(text);
