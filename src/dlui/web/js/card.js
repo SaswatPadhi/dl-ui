@@ -521,7 +521,7 @@ export function render(job) {
     data-id="${esc(job.id)}" title="Inspect browser" aria-label="Inspect browser" aria-haspopup="dialog"><i
     class="bi bi-window" aria-hidden="true"></i>Inspect</button>` : job.learned ? `<button type="button"
     class="badge rounded-pill job-inspect" data-action="review" data-id="${esc(job.id)}" aria-haspopup="dialog"><i
-    class="bi bi-file-earmark-diff" aria-hidden="true"></i>Review plugin</button>` : "";
+    class="bi bi-file-earmark-diff" aria-hidden="true"></i>${job.improves ? "Improve" : "Review"} plugin</button>` : "";
   const starts = "Cannot resume: pausing restarts the current file";
   const restarts = job.resumable === false && !over(job)
     ? `<i class="bi bi-exclamation-triangle-fill text-warning restarts" role="img" title="${starts}" aria-label="${starts}"></i>` : "";

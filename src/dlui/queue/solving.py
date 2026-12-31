@@ -952,8 +952,10 @@ class Solving:
         if run.told_to_stop.is_set():  # (how it ends is the run's to say)
             return Outcome(ok=False, again=True), "Stopped by dl-ui"
         found = link(ended.get("link")) if how == "link" else None
-        if (found or going.said) and (what := await self._learned(run.job, going, found)):
-            going.say(what)
+        seen = how in MEANINGS and ended.get("text") and ended.get("by")
+        if found or going.said or seen:
+            for what in await self._learned(run.job, going, found, ended if seen else {}):
+                going.say(what)
         if how == "link" or (how == "limit" and not going.asking):
             self._asked.discard((host.id, profile))  # (it goes on without the user again)
         if how == "link":
@@ -995,19 +997,28 @@ class Solving:
             run.state.update(page=True)
         return self._failed(why), "the last page was saved" if kept else None
 
-    async def _learned(self, job: Job, going: Going, found: dict[str, Any] | None) -> str | None:
-        """What comes of a browser's recording, up to its file or to what the user said that a page
-        means: a plugin of what they did, or more of their host's. Or, where the plugin did it all,
-        the recording's saved, if there's none like it."""
+    async def _learned(
+        self, job: Job, going: Going, found: dict[str, Any] | None, ended: dict[str, Any]
+    ) -> list[str]:
+        """What comes of a browser's recording, up to its file, or to what a page means, by the user
+        or the plugin (``ended``): a plugin of what they did, or more of their host's. Or, where the
+        plugin did it all, the recording's saved, if there's none like it, and what it shows to be
+        better in the plugin is theirs to look through. In words, for the log."""
         learned, recording, file = self.manager.learned, going.recording, found and found["url"]
         assert recording
-        if going.stuck is None:
-            if file and await learned.by_itself(job, going.host.id, recording, file):
-                return "recording saved: the plugin took a new route"
-            return None
         firefox = (self.browser.hello or {}).get("firefox", "")
-        made = await learned.by_hand(job, recording, file, going.said, firefox, going.address)
-        return "plugin learned: ready for review" if made else None
+        if going.stuck is not None:
+            made = await learned.by_hand(job, recording, file, going.said, firefox, going.address)
+            return ["plugin learned: ready for review"] if made else []
+        said = []
+        if file and await learned.by_itself(job, going.host.id, recording, file):
+            said.append("recording saved: the plugin took a new route")
+        how = (
+            (ended["how"], words(ended["text"]) or "", words(ended["by"]) or "") if ended else None
+        )
+        if await learned.improve(job, recording, file, how, firefox, going.address):
+            said.append("plugin improvements found: ready for review")
+        return said
 
     @staticmethod
     def _failed(why: str) -> Outcome:

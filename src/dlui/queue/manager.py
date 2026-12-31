@@ -418,6 +418,7 @@ class JobManager:
             data["options"] = {key: MASK if value else value for key, value in job.options.items()}
         data["solve"] = self.solving.shown(job)  # its captcha: whose turn, how far (None: none)
         data["learned"] = job.id in self.learned.sites  # one learned from it, to be looked through
+        data["improves"] = job.id in self.learned.better  # (its host's works, but could be better)
         return data
 
     def publish(self, job: Job) -> None:

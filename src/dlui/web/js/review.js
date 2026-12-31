@@ -23,6 +23,8 @@ const FEW = 3; // lines that aren't worth folding
 const ICONS = {
   link: "bi-link-45deg", file: "bi-link-45deg", captcha: "bi-puzzle-fill", counted: "bi-hourglass-split",
   pressed: "bi-hand-index-thumb-fill", closed: "bi-hand-index-thumb-fill", said: "bi-hand-index-thumb-fill",
+  wait: "bi-stopwatch", limit: "bi-hourglass-split", gone: "bi-file-earmark-x", refused: "bi-gem", // (of one that works)
+  pages: "bi-link-45deg", alone: "bi-puzzle-fill", no_resume: "bi-exclamation-triangle-fill",
 };
 
 let job = null; // whose plugin it is
@@ -72,7 +74,7 @@ export async function openReview(id) {
 
 function draw() {
   if (!made) return;
-  $("#review-title").innerHTML = `Review Plugin ${toolBadge("filehost")} · ${esc(made.plugin.replace(/\.json$/, ""))}`;
+  $("#review-title").innerHTML = `${made.improves ? "Improve" : "Review"} Plugin ${toolBadge("filehost")} · ${esc(made.plugin.replace(/\.json$/, ""))}`;
   $("#review-new").hidden = !made.new;
   tabs.hidden = !made.parts.length;
   drawText();
@@ -83,7 +85,8 @@ function draw() {
 function drawText() {
   if (!made) return;
   const text = made.text.trimEnd(), grammar = window.Prism?.languages?.json;
-  const rows = rowsOf(grammar ? window.Prism.highlight(text, grammar, "json") : esc(text));
+  const colored = (json) => rowsOf(grammar ? window.Prism.highlight(json, grammar, "json") : esc(json));
+  const rows = colored(text);
   const notes = new Map(made.notes.map((note) => [note.line, note])), added = new Set(made.added);
   const near = (n) => made.new || made.added.some((line) => Math.abs(line - n) <= AROUND);
   let html = "", far = []; // (the lines not near any that's added, till one is)
@@ -98,7 +101,9 @@ function drawText() {
   rows.forEach((row, i) => {
     const n = i + 1, note = notes.get(n), mark = added.has(n) ? " added" : "";
     const said = note ? `<div class="note${mark}"><i class="bi ${ICONS[note.about] ?? ""}" aria-hidden="true"></i><span>${esc(note.text)}</span></div>` : "";
-    const line = `${said}<div class="code-line${mark}" data-n="${n}">${row}</div>`;
+    const was = made.removed[n]; // (the lines that this one, and those added after it, take the place of)
+    const gone = was ? colored(was).map((line) => `<div class="code-line removed" data-n="">${line}</div>`).join("") : "";
+    const line = `${gone}${said}<div class="code-line${mark}" data-n="${n}">${row}</div>`;
     if (!near(n)) return far.push(line);
     fold();
     html += line;
@@ -165,7 +170,8 @@ $("#review-merge").addEventListener("click", async () => {
 
 $("#review-ignore").addEventListener("click", async () => {
   const id = job;
-  if (!await ask("Ignore this plugin? Its recording will also be deleted.", { ok: "Ignore", danger: true })) return;
+  const question = made.improves ? "Ignore these improvements? They will not be suggested again." : "Ignore this plugin? Its recording will also be deleted.";
+  if (!await ask(question, { ok: "Ignore", danger: true })) return;
   try {
     await api(`/jobs/${id}/plugin`, { method: "DELETE" });
     if (id === job) sheet.close();

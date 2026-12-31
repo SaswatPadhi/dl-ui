@@ -281,6 +281,8 @@ class FileHost(OneFile):
         ranges = bool(said.get("ranges")) and not _no_resume(ctx.url)
         state.notes["size"] = size
         state.update(ranges=ranges, partial=part, bytes_total=size)
+        if said.get("refused"):
+            state.update(refused=True)
         state.set_title(self.named(part, ctx.url))
         self._how_far(state, had, None)
         if link := self.kept_link(ctx):

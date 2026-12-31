@@ -19,6 +19,7 @@ import threading
 import time
 from collections.abc import Callable, Iterator
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -452,6 +453,9 @@ class _Handler(http.server.BaseHTTPRequestHandler):
         if what == "/named":
             name = "attachment; filename=\"x\"; filename*=UTF-8''Caf%C3%A9%20%281%29.rar"
             return self.say(200, FILE, Content_Disposition=name)
+        if what == "/none":  # (no part of it, though it says that it sends them)
+            said = {"Content_Type": "application/x-rar", "Accept_Ranges": "bytes"}
+            return self.say(416) if at else self.say(200, FILE, **said)
         if what in ("/block", "/mute"):  # (its parts: from a block's start; or not a word of where)
             start = int(at[6:-1]) // (2 * MB) * 2 * MB if at else 0
             said = {"Content_Type": "application/x-rar", "Accept_Ranges": "bytes"}
@@ -725,6 +729,25 @@ def test_another_part_than_the_rest_is_never_taken_for_the_file(fetch, host, tmp
     tool, state = default_registry().get("filehost"), JobState()
     tool.parse_line(f"{NOTE}{json.dumps(said[0])}", "out", state, None)
     assert kept_stats(state.stats) == {"ranges": False}
+
+
+def test_a_host_that_sends_no_part_of_a_file_is_known_for_it(fetch, host, tmp_path):
+    """Whatever its server says: a part that the file has was refused. It isn't asked for one again,
+    and its plugin could say so (``queue.learned``)."""
+    (folder := tmp_path / "a.test").mkdir()
+    (folder / "told.rar.0123456789.part").write_bytes(FILE[:4_000_000])
+    code, said = fetch("/none")
+    assert code == 0 and (folder / "told.rar").read_bytes() == FILE
+    begun = next(line for line in said if "file" in line)
+    assert (begun["ranges"], begun["refused"]) == (False, True)
+    tool, state = default_registry().get("filehost"), JobState()
+    ctx = SimpleNamespace(url="http://a.test/none", job_dir=tmp_path, via=None)
+    tool.parse_line(f"{NOTE}{json.dumps(begun)}", "out", state, ctx)
+    assert state.stats["refused"] is True and state.stats["ranges"] is False
+    (folder / "told.rar").unlink()
+    (folder / "told.rar.0123456789.part").write_bytes(FILE + JUNK[:3_500_000])
+    code, said = fetch("/part")  # (what's asked for is past the file's end, at first)
+    assert code == 0 and not next(line for line in said if "file" in line)["refused"]
 
 
 JUNK = random.Random(3).randbytes(4_000_000)

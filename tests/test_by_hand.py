@@ -567,7 +567,8 @@ def test_a_run_that_took_a_new_route_is_saved(http, settings, file_server, monke
     assert http.put("/api/settings", json={"keep": {"recordings": 2}}).status_code == 200
     folder = settings.config_dir / PLUGINS
     steps = [{"name": name, "press": f"#{name}"} for name in ("free", "more", "code")]
-    (folder / "stand.json").write_text(text := json.dumps({**PLUGIN, "steps": steps}))
+    given = {**PLUGIN, "steps": steps, "file": ["/files/"]}
+    (folder / "stand.json").write_text(text := json.dumps(given))
     like = {"like": "stand", "name": "Like", "links": "/like/", "pages": "/like/"}
     (folder / "like.json").write_text(json.dumps(like))
     ways = [
@@ -590,3 +591,96 @@ def test_a_run_that_took_a_new_route_is_saved(http, settings, file_server, monke
     assert [(one["host"], one["why"]) for one in tried] == [
         *(("like", None), ("stand", None), ("stand", None))
     ]
+
+
+def counted(file_server, visit: Visit) -> None:
+    """A plugin gets through by itself: a button that starts a countdown, then the file."""
+    file, told = file_server.url("/files/a.rar?size=5000"), Told(visit.order["link"])
+    told.page(told.recording.link, free="Free download")
+    told.press("free", known="free")
+    told.counts(30)
+    told.t += 30_000
+    told.ask(file)
+    for seen in told.recording.kept()["seen"]:
+        visit.say("seen", seen=seen)
+    visit.leads_to(file)
+
+
+def test_a_plugin_that_works_could_be_better(http, settings, file_server):
+    """What its run showed is the user's to look through: one download of a host's has it at a time.
+    Merged, it's the host's plugin; ignored, it isn't said again."""
+    path = settings.config_dir / PLUGINS / "stand.json"
+    free = {"name": "free", "press": "#free"}
+    old = json.dumps({**PLUGIN, "file": ["/files/"], "steps": [{**free, "wait": "x"}]})
+    path.write_text(old)
+
+    def done(n: int) -> dict:
+        job = wait_job(http, add(http, file_server.url(f"/stand/{n}/a{n}.rar.html"))["id"])
+        assert job["learned"] is job["improves"]
+        return job
+
+    with StandIn(settings.browser_dir, lambda visit: counted(file_server, visit)):
+        first = done(1)
+        assert first["improves"] and not done(2)["improves"]
+        made = review(http, first)
+        assert (made["plugin"], made["new"], made["improves"]) == ("stand.json", False, True)
+        assert made["check"]["why"] is None and made["better"] == ["wait"]
+        merge = http.post(f"/api/jobs/{first['id']}/plugin", json={"text": made["text"]})
+        assert merge.status_code == 204
+        wait = {"name": "countdown", "wait": r"^\d+$", "in": "#left"}
+        assert json.loads(path.read_text())["steps"] == [wait, free]
+        assert not done(3)["improves"]
+        path.write_text(old)
+        fourth = done(4)
+        assert fourth["improves"]
+        assert http.delete(f"/api/jobs/{fourth['id']}/plugin").status_code == 204
+        assert path.read_text() == old and not done(5)["improves"]
+        assert not http.get(f"/api/jobs/{fourth['id']}").json()["learned"]
+
+
+def test_how_a_run_ended_could_be_told_better(http, settings, file_server):
+    """By a limit that its plugin looked for on the whole page. The download waits as it says; what
+    its next run shows goes with that."""
+    path = settings.config_dir / PLUGINS / "stand.json"
+    later = {"name": "later", "limit": r"Wait (\d+) s"}
+    steps = [later, {"name": "free", "press": "#free", "wait": "x"}]
+    path.write_text(json.dumps({**PLUGIN, "file": ["/files/"], "steps": steps}))
+    left = iter([True, False])
+
+    def script(visit: Visit) -> None:
+        if next(left):
+            visit.ends("limit", text="Wait 1 s", seconds=1, by="#sorry")
+        else:
+            counted(file_server, visit)
+
+    with StandIn(settings.browser_dir, script):
+        job = add(http, file_server.url("/stand/1/a.rar.html"))
+        until(http, job, lambda now: now["improves"])
+        assert review(http, job)["better"] == ["limit"]
+        assert wait_job(http, job["id"])["improves"]
+        made = review(http, job)
+        assert made["better"] == ["wait", "limit"] and made["parts"]
+        first = json.loads(made["text"])["steps"][0]
+        assert first == {"name": "later", "limit": "Wait", "in": "#sorry"}
+
+
+def test_a_host_that_sent_no_part_of_a_file_could_say_so(http, settings, file_server, monkeypatch):
+    """Known only as its file comes: its plugin gets it then."""
+    path = settings.config_dir / PLUGINS / "stand.json"
+    path.write_text(json.dumps({**PLUGIN, "file": ["/files/"]}))
+    begins = FileHost._begins
+    monkeypatch.setattr(
+        FileHost,
+        "_begins",
+        lambda self, said, *rest: begins(self, {**said, "refused": True}, *rest),
+    )
+
+    def script(visit: Visit) -> None:
+        visit.leads_to(file_server.url("/files/a.rar?size=5000"))
+
+    with StandIn(settings.browser_dir, script):
+        job = wait_job(http, add(http, file_server.url("/stand/1/a.rar.html"))["id"])
+        assert job["status"] == "completed" and job["improves"]
+        made = review(http, job)
+        assert made["better"] == ["no_resume"] and made["check"] is None and made["parts"] == []
+        assert json.loads(made["text"])["no_resume"] is True

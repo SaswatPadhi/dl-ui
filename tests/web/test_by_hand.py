@@ -241,6 +241,37 @@ def test_the_editor_closed_before_a_learned_plugin_is_in_it(solving):  # noqa: F
     assert not page.errors
 
 
+def test_a_plugin_that_works_is_improved_from_its_downloads_card(solving):  # noqa: F811
+    """What's in place of a line is under it, and says why. Ignored, it stays as it was."""
+    path = folder(solving) / "three.json"
+    free = {"name": "free", "press": "#free", "wait": "x"}
+    given = {**json.loads(path.read_text()), "file": ["/files/"], "steps": []}
+    text = json.dumps(given, indent=2).replace("[]", f"[\n    {json.dumps(free)}\n  ]")
+    path.write_text(text)
+    solving.script = lambda visit: counted(solving.files, visit)
+    page = solving.page(DESKTOP)
+    job = add(solving, page, "/three/a/a.rar")
+    chip = REVIEW.format(job)
+    page.wait_for_selector(chip)
+    assert page.inner_text(chip) == "Improve plugin"
+    page.click(chip)
+    until(page, SHOWN)
+    assert page.inner_text("#review-title") == "Improve Plugin file-host · three"
+    code = page.inner_text("#review-code")
+    assert "Reads the countdown from its own element, not the whole page" in code
+    lines = """() => [...document.querySelectorAll('#review-code :is(.added, .removed).code-line')]
+      .map((line) => [line.classList.contains('removed'), line.textContent.replace(/,$/, '')])
+      .map(([removed, text]) => [removed, JSON.parse(text)])"""
+    wait = {"name": "countdown", "wait": r"^\d+$", "in": "#left"}
+    rest = {"name": "free", "press": "#free"}
+    assert page.evaluate(lines) == [[True, free], [False, wait], [False, rest]]
+    page.click("#review-ignore")
+    assert "will not be suggested again" in page.inner_text("dialog.ask")
+    page.click(".ask .btn-danger")
+    until(page, f"(id) => !({SHOWN})() && !({REVIEWS})(id)", job)
+    assert path.read_text() == text
+
+
 REVIEWS = "(id) => Boolean(document.querySelector(`.job[data-id='${id}'] [data-action=review]`))"
 
 

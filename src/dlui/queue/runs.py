@@ -275,6 +275,8 @@ class Run:
             outcome, returncode = await self._get()
             if not outcome.ok and await self._by_hand(outcome.error or ""):
                 outcome = Outcome(ok=False, again=True)
+            if self.state.stats.get("refused"):  # (a file host sent no part of its file)
+                await manager.learned.improve(job, whole=True)
             # Till how it ended is saved, it's still running, as far as anything asked of its job
             # goes (a cancel, a pause, its removal: they wait for it, JobManager._settled)
             self.finishing = True

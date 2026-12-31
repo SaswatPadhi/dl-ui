@@ -14,7 +14,7 @@ import pytest
 from dlui.filehosts import recording
 from dlui.filehosts.hosts import Host
 from dlui.filehosts.learning import Learned, meaning
-from dlui.filehosts.proposals import extended, new
+from dlui.filehosts.proposals import extended, improved, new
 from dlui.filehosts.recording import Recording
 from tests.support.recorded import FILE, LINK, Told
 
@@ -414,6 +414,82 @@ def test_a_plugin_on_one_line_is_added_to_too():
 def test_a_file_that_isnt_a_plugin_isnt_added_to():
     for text in ("", "[]", "{}", '{"steps": 1}', '{"steps": [}'):
         assert extended(text, stuck()) is None
+
+
+BY_HAND = """{
+  "name": "Vault",
+  "links": "^https?://vault\\\\.example/",
+  "pages": "^https?://vault\\\\.example/",
+  "steps": [
+    {"name": "missing", "gone": "File Not Found|No such file"},
+    {"name": "between", "limit": "Come back in (\\\\d+) minutes", "seconds": 3600},
+    {"name": "free", "press": "#free", "wait": "id=\\"left\\"[^>]*>(\\\\d+)"},
+    {"name": "get", "press": "#get"}
+  ]
+}
+"""
+
+
+def works(text: str = BY_HAND, **more: Any) -> Any:
+    """What a run of a plugin that works shows to be better in it."""
+    told = Told()
+    told.page(LINK, free="Free download")
+    told.press("free", known="free")
+    told.counts(30, by="#left")
+    told.t += 30_000
+    told.shows(get="Get it")
+    told.press("get", known="get")
+    host = Host.made("vault", json.loads(text))
+    return improved(text, host, told.learned("https://cdn.example/a/Night.Sky.mkv"), **more)
+
+
+def test_a_plugin_that_works_is_made_better_by_what_its_run_showed():
+    """What it looks for on the whole page is read from its own element: a countdown that a button
+    starts, in a step by itself, as it isn't there before; a pattern that's for more than was seen
+    stays, after a step for that. And what else it lacks. Each says why; its buttons stay as they
+    are, as does all else."""
+    limit = ("limit", "Come back in 45 minutes", "#sorry")
+    made = works(ended=limit, whole=True)
+    given, now = json.loads(BY_HAND), json.loads(made.text)
+    assert now["steps"] == [
+        given["steps"][0],
+        {**given["steps"][1], "limit": "Come back in", "in": "#sorry"},
+        {"name": "countdown", "wait": r"^\d+$", "in": "#left"},
+        {"name": "free", "press": "#free"},
+        given["steps"][3],
+    ]
+    assert (now["alone"], now["no_resume"]) == (True, True)
+    assert now["file"] == [r"^https?://([\w-]+\.)*cdn\.example/"]
+    assert {k: now[k] for k in ("name", "links", "pages")} == {
+        k: given[k] for k in ("name", "links", "pages")
+    }
+    assert sorted(made.better) == ["alone", "file", "limit", "no_resume", "wait"]
+    lines, old = made.text.split("\n"), BY_HAND.split("\n")
+    kept = [line for n, line in enumerate(lines, 1) if n not in made.added]
+    taken = "\n".join(made.removed.values()).split("\n")
+    assert kept == [line for line in old if line not in taken]
+    assert {note["about"] for note in made.notes} == {*made.better}
+    for note in made.notes:
+        assert note["line"] in made.added
+    said = {note["about"]: lines[note["line"] - 1] for note in made.notes}
+    assert '"#sorry"' in said["limit"] and '"#left"' in said["wait"] and '"file"' in said["file"]
+    gone = works(ended=("gone", "No such file here", "#sorry"), ignored=made.better)
+    first, second, *_ = json.loads(gone.text)["steps"]
+    assert first == {"name": "file removed", "gone": "No such file here", "in": "#sorry"}
+    assert second == given["steps"][0] and gone.better == ["gone"] and not gone.removed
+
+
+def test_a_plugin_that_lacks_nothing_is_left_as_it_is():
+    """Nor is one for what the user has ignored, or what's nowhere but on the whole page; nor what
+    a plugin has from the one that it's like."""
+    limit = ("limit", "Come back in 45 minutes", "#sorry")
+    made = works(ended=limit, whole=True)
+    assert works(made.text, ended=limit, whole=True) is None
+    assert works(ended=limit, whole=True, ignored=made.better) is None
+    assert works(ended=("limit", limit[1], "body"), ignored=["alone", "file", "wait"]) is None
+    assert improved("[]", Host.made("vault", json.loads(BY_HAND)), None, limit) is None
+    like = Host.made("like", {**json.loads(BY_HAND), "alone": True, "no_resume": True})
+    assert improved(BY_HAND, like, None, None, whole=True) is None
 
 
 # --- the recording --------------------------------------------------------------------------------

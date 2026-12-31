@@ -250,6 +250,8 @@ class Run:
     def _told(self, said: dict) -> dict:
         """In the host's own words, why there's no file: not now (a limit), or not at all."""
         ended = {"how": said["ended"], "text": protocol.words(said.get("text"))}
+        if by := protocol.words(said.get("by")):  # (what has them, where the plugin doesn't say)
+            ended["by"] = by
         if ended["how"] == "limit":
             ended["seconds"] = protocol.number(said.get("seconds"), WEEK) or None
         return ended

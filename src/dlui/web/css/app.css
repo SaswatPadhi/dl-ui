@@ -1547,6 +1547,7 @@ dialog.sheet.plugins { width: min(60rem, calc(100vw - 2rem));
 .review .note .bi { color: var(--bs-purple); }
 [data-bs-theme="dark"] .review .note .bi { color: #a98eda; }
 .review .added { background: rgba(var(--bs-success-rgb), .16); box-shadow: inset 3px 0 var(--bs-success); }
+.review .removed { background: rgba(var(--bs-danger-rgb), .14); box-shadow: inset 3px 0 var(--bs-danger); }
 .review .fold { display: block; width: 100%; padding: .3rem 1rem .3rem var(--text); border: 0; text-align: start;
   font: .75rem/1.4 var(--bs-body-font-family); color: var(--bs-secondary-color); background: var(--bs-tertiary-bg); }
 .review .fold:hover { background: var(--bs-secondary-bg); }

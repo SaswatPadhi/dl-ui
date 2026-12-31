@@ -211,6 +211,7 @@ class Download:
         self.mismatches = 0
         self._resume_at(self._size() if spec["resume"] else 0)
         self.resumes = True  # its host sends the rest of a file, asked for that
+        self.refused = 0  # the first byte of a part that it didn't send
         self.out: int | None = None  # the part, open
         self.body: bytes | None = None  # what's sent
         self.curl: Curl | None = None  # as it asks
@@ -289,7 +290,7 @@ class Download:
                     self.body, headers = None, plain(headers)  # (a form's answer: looked at)
                 url, headers = sent_on(url, headers, onward)
             elif self._not_the_rest(answer):
-                self.resumes = False
+                self.resumes, self.refused = False, self.start
                 note(anew=True)
                 self._resume_at(0)
             else:
@@ -317,7 +318,10 @@ class Download:
             raise self.trouble
         if (answer := self.answer) is None:
             raise Failed("no response")
-        if self.start and answer.status == 416:  # (the partial file is longer than the file)
+        if (
+            self.start and answer.status == 416
+        ):  # (the partial file is longer than the file; or not)
+            self.refused = self.start
             raise Mismatch
         if answer.onward or self._not_the_rest(answer):
             return answer
@@ -426,6 +430,7 @@ class Download:
             self.curl.setopt(CurlOpt.VERBOSE, 0)  # (it'd say each piece of it)
         ranges = answer.status == 206 or answer.headers.get("accept-ranges", "").lower() == "bytes"
         if self.start and answer.status != 206:  # (all of it is sent again)
+            self.refused = self.start
             self._resume_at(0)
             ranges = False
         if self.part is None:
@@ -435,7 +440,10 @@ class Download:
         self.out = os.open(self.part, flags, 0o666)
         os.ftruncate(self.out, self.had)
         size = None if answer.length is None else self.start + answer.length
-        note(file=str(self.part), had=self.had, size=size, ranges=ranges and self.resumes)
+        # (it wouldn't send a part that the file has: so none, whatever its server says)
+        refused = not self.start and 0 < self.refused < (size or 0)
+        ranges = ranges and self.resumes and not refused
+        note(file=str(self.part), had=self.had, size=size, ranges=ranges, refused=refused)
 
     def _write(self, data: bytes) -> None:
         assert self.out is not None

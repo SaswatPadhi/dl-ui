@@ -1,6 +1,7 @@
 """Plugins learned from what the user did by hand in a file host's browser (``filehosts.learning``).
 Each is kept in its job's folder, with the recording that it's from, till they've looked through it:
-then it's merged into their plugins, or ignored. It's used for nothing before.
+then it's merged into their plugins, or ignored. It's used for nothing before. So is what a run
+that a host's plugin did by itself showed to be better in it (``improve``).
 
 And recordings, saved for good (anonymous: ``filehosts.anonymous``), for a host's plugin to be tried
 on whenever it's edited (``filehosts.checking``): the one that each change of it came from; and that
@@ -29,7 +30,7 @@ from dlui.filehosts.anonymous import anonymous
 from dlui.filehosts.checking import Checked, check
 from dlui.filehosts.hosts import KNOWN, PLUGINS, Host
 from dlui.filehosts.learning import COUNTED, PRESSED, Learned, Step, file_name, learn
-from dlui.filehosts.proposals import Proposal, extended, new
+from dlui.filehosts.proposals import Ended, Proposal, extended, improved, new
 from dlui.filehosts.recording import WORDS, Recording
 from dlui.store import Job
 
@@ -45,6 +46,7 @@ ENDING = ".json.gz"
 BIGGEST = 4 * WORDS  # bytes of a recording, at most: what was told, with what's left out as usual
 TRIES = 20  # to make up codes that are ones for the host's links too ("[a-z2-7]{16}", say)
 MEANINGS = "page_marks"  # the setting: what the user said that hosts' pages mean, by domain
+IGNORED = "plugin_ignored"  # and what's better in their plugins, but not for the user
 
 
 class LearnedPlugins:
@@ -53,18 +55,25 @@ class LearnedPlugins:
         self.settings = manager.settings
         self.store = manager.store
         self.sites: dict[str, str] = {}  # the jobs that have one to look through: its host's domain
+        self.better: set[str] = (
+            set()
+        )  # those of them whose host's plugin works, but could be better
         self._said: dict[str, list[dict[str, Any]]] = {}  # MEANINGS
+        self._ignored: dict[str, list[str]] = {}  # IGNORED, by plugins' names
         self._turn = asyncio.Lock()  # one thing after another: what's learned, said, or settled
 
     async def start(self) -> None:
         with contextlib.suppress(ValueError):
             self._said = json.loads(await self.store.get_setting(MEANINGS) or "{}")
-        self.sites = await asyncio.to_thread(lambda: dict(self._kept()))
+            self._ignored = json.loads(await self.store.get_setting(IGNORED) or "{}")
+        kept = await asyncio.to_thread(lambda: dict(self._kept()))
+        self.sites = {job_id: str(one.get("site")) for job_id, one in kept.items()}
+        self.better = {job_id for job_id, one in kept.items() if one.get("improves")}
 
-    def _kept(self) -> Iterator[tuple[str, str]]:
+    def _kept(self) -> Iterator[tuple[str, dict[str, Any]]]:
         for path in self.settings.jobs_dir.glob(f"*/{PLUGIN}"):
             if (kept := self._read(path.parent.name)) is not None:
-                yield path.parent.name, str(kept.get("site"))
+                yield path.parent.name, kept
 
     def _read(self, job_id: str) -> dict[str, Any] | None:
         folder = self.settings.jobs_dir / job_id
@@ -92,11 +101,8 @@ class LearnedPlugins:
             what = learn(recording, file) if file else None
             if self._proposed(job.url, site, what) is None:
                 return False
-            folder = self.settings.jobs_dir / job.id
-            har = json.dumps(recording.har(__version__, firefox, address))
-            safefs.write(folder / HAR, folder, gzip.compress(har.encode()))
+            folder = self._keep(job.id, recording, firefox, address)
             kept = {"site": site, "file": file, "tags": {}}
-            safefs.write(folder / RECORDING, folder, _packed(recording.kept()))
             safefs.write(folder / PLUGIN, folder, json.dumps(kept))
             return True
 
@@ -112,7 +118,81 @@ class LearnedPlugins:
                 return False
             if made:
                 self.sites[job.id] = site
+                self.better.discard(job.id)
         return made
+
+    def _keep(self, job_id: str, recording: Recording, firefox: str, address: str | None) -> Path:
+        """Keep a recording in its job's folder, as it's learned from, and as a HAR."""
+        folder = self.settings.jobs_dir / job_id
+        har = json.dumps(recording.har(__version__, firefox, address))
+        safefs.write(folder / HAR, folder, gzip.compress(har.encode()))
+        safefs.write(folder / RECORDING, folder, _packed(recording.kept()))
+        return folder
+
+    async def improve(
+        self,
+        job: Job,
+        recording: Recording | None = None,
+        file: str | None = None,
+        ended: Ended | None = None,
+        firefox: str = "",
+        address: str | None = None,
+        whole: bool = False,
+    ) -> bool:
+        """A host's plugin did a run by itself: up to its ``file``, or to how it ``ended``; or no
+        part of the file could be had (``whole``). Whether that showed what's better in it, for the
+        user to look through. One download of a host's has that at a time."""
+        site = Host.unknown(job.url).id
+
+        def work() -> bool:
+            kept = self._read(job.id) if job.id in self.better else None
+            what = learn(recording, file) if recording and file else None
+            if what is None and kept and kept["file"]:
+                what = learn(self._recording(job.id), kept["file"])
+            old = kept or {"site": site, "file": None, "tags": {}, "ended": None, "whole": False}
+            now = {**old, "file": file or old["file"], "ended": ended or old["ended"]}
+            now |= {"whole": whole or old["whole"], "improves": True}
+            if self._improved(job.url, now, what) is None:
+                return False
+            if recording and (file or not old["file"]):
+                self._keep(job.id, recording, firefox, address)
+            folder = self.settings.jobs_dir / job.id
+            safefs.write(folder / PLUGIN, folder, json.dumps(now))
+            return True
+
+        async with self._turn:
+            others = {its for other, its in self.sites.items() if other != job.id}
+            if site in others or (job.id in self.sites and job.id not in self.better):
+                return False
+            try:
+                made = await asyncio.to_thread(work)
+            except Exception:  # (its file is there all the same)
+                log.exception("Job %s: failed to improve a plugin", job.id)
+                return False
+            if made:
+                self.sites[job.id] = site
+                self.better.add(job.id)
+        return made
+
+    def _improved(
+        self, url: str, kept: dict[str, Any], what: Learned | None
+    ) -> tuple[str, bool, Proposal] | None:
+        """The plugin for a link's host with what a run of its showed to be better."""
+        KNOWN.look(self.settings.config_dir)
+        if (host := KNOWN.of(url)) is None or not host.plugin:
+            return None
+        name, text = self._plugin(host.id)
+        ended, ignored = kept["ended"], self._ignored.get(name, ())
+        made = improved(text, host, what, ended and tuple(ended), kept["whole"], ignored)
+        return made and (name, False, made)
+
+    def _recording(self, job_id: str) -> Recording:
+        """The recording kept in a job's folder; a JobError if it can't be read."""
+        folder = self.settings.jobs_dir / job_id
+        try:
+            return Recording.again(_unpacked(safefs.read(folder / RECORDING, folder)))
+        except ValueError as exc:
+            raise JobError(f"Cannot read the recording: {exc}") from None
 
     def _proposed(
         self, url: str, site: str, what: Learned | None
@@ -160,16 +240,16 @@ class LearnedPlugins:
         self, job: Job, site: str, kept: dict[str, Any], said: tuple[int, str] | None
     ) -> dict[str, Any] | None:
         folder, file = self.settings.jobs_dir / job.id, kept["file"]
-        try:
-            recording = Recording.again(_unpacked(safefs.read(folder / RECORDING, folder)))
-        except ValueError as exc:
-            raise JobError(f"Cannot read the recording: {exc}") from None
+        better = bool(kept.get("improves"))
+        recording = self._recording(job.id) if file or not better else None
         tags = _tags(kept)
         if said:
-            tags = _tagged(tags, said, learn(recording, file) if file else None)
+            tags = _tagged(tags, said, learn(recording, file) if recording and file else None)
             safefs.write(folder / PLUGIN, folder, json.dumps({**kept, "tags": tags}))
-        what = learn(recording, file, tags) if file else None
-        found = self._proposed(job.url, site, what)
+        what = learn(recording, file, tags) if recording and file else None
+        found = (
+            self._improved(job.url, kept, what) if better else self._proposed(job.url, site, what)
+        )
         if found is None:
             if not tags:
                 return None
@@ -179,10 +259,11 @@ class LearnedPlugins:
             found = name, False, Proposal(text, [], [])
         name, is_new, made = found
         host = next((h for h in KNOWN.edited(name, made.text).values() if h.of(job.url)), None)
-        done = check(recording, _plugin(host), file, tags) if host and file else None
+        done = check(recording, _plugin(host), file, tags) if host and recording and file else None
         return {
             "plugin": f"{name}.json",
             "new": is_new,
+            "improves": better,
             **asdict(made),
             "parts": [asdict(part) for part in what.parts] if what else [],
             "check": done and _result(done),
@@ -203,7 +284,7 @@ class LearnedPlugins:
 
     async def _drop(self, job_id: str) -> None:
         """A job has none to look through any more."""
-        self.sites.pop(job_id, None)
+        self.removed(job_id)
         folder = self.settings.jobs_dir / job_id
         for name in (PLUGIN, RECORDING, HAR):
             await asyncio.to_thread(safefs.unlink, folder / name, folder)
@@ -212,12 +293,18 @@ class LearnedPlugins:
     async def settled(self, job_id: str, merged: bool) -> None:
         """The user has ``merged`` a job's plugin, or ignored it: what they said of its host's pages
         went with it, and other downloads' that have nothing new now go too. What was merged has
-        its recording saved."""
+        its recording saved; what's better in one that works isn't said again, once ignored."""
         async with self._turn:
             site = self.sites.get(job_id, "")
             if merged and site:
                 await self._merged(await self.manager.get_job(job_id))
-            if self._said.pop(site, None):
+            elif job_id in self.better:
+                with contextlib.suppress(JobError):
+                    made = await self._review(await self.manager.get_job(job_id))
+                    known = self._ignored.setdefault(made["plugin"].removesuffix(".json"), [])
+                    known += [why for why in made["better"] if why not in known]
+                    await self.store.set_setting(IGNORED, json.dumps(self._ignored))
+            if job_id not in self.better and self._said.pop(site, None):
                 await self.store.set_setting(MEANINGS, json.dumps(self._said))
             await self._drop(job_id)
             self.manager.solving.look_again()  # (those that wait for a plugin have one, maybe)
@@ -227,6 +314,7 @@ class LearnedPlugins:
 
     def removed(self, job_id: str) -> None:
         self.sites.pop(job_id, None)
+        self.better.discard(job_id)
 
     # --- saved recordings -----------------------------------------------------------------------
 
@@ -235,12 +323,10 @@ class LearnedPlugins:
 
         def work() -> None:
             KNOWN.look(self.settings.config_dir)
-            folder, kept = self.settings.jobs_dir / job.id, self._read(job.id)
+            kept = self._read(job.id)
             host = KNOWN.of(job.url)
             if host and kept and kept["file"]:
-                packed = safefs.read(folder / RECORDING, folder)
-                recording = Recording.again(_unpacked(packed))
-                self._save(host, job, recording, kept["file"], _tags(kept))
+                self._save(host, job, self._recording(job.id), kept["file"], _tags(kept))
 
         try:
             await asyncio.to_thread(work)
