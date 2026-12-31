@@ -298,12 +298,13 @@ class Files:
         None if none is."""
         return next((coming for path, _, coming in await self._written() if path == at), None)
 
-    async def writing_now(self) -> set[str]:
-        """The files running downloads' tools are writing now, as the downloads name them: the
+    async def writing_now(self) -> dict[str, tuple[str, int | None]]:
+        """The files running downloads' tools are writing now, as the downloads name them, each
+        with its download and its number there (None: its one file, or one not listed yet): the
         download folder's window says so of each (``GET /files``)."""
-        root, found = self.settings.download_dir, set()
+        root, found = self.settings.download_dir, {}
         for run in list(self.manager.active.values()):
-            for path in await run.writing.now():
+            for path, idx in (await run.writing.now()).items():
                 if (at := downloads_path(path, root)) is not None:
-                    found.add(at)
+                    found[at] = run.job.id, idx
         return found

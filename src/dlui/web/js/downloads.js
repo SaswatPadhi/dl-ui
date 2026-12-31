@@ -228,7 +228,9 @@ class Downloads extends FolderFiles {
 
   pathOf(folder) { return folder.rel; }
 
-  picture(it) { return it.thumb && `api/thumbs/${address(it.rel)}?v=${it.thumb}`; }
+  picture({ rel, thumb, download: of }) { // (of a file being downloaded: its site's, as its download has it)
+    return thumb && (of ? `api/jobs/${of.job}/items/${of.idx}/thumb?v=${thumb}` : `api/thumbs/${address(rel)}?v=${thumb}`);
+  }
 
   clip(it, n) { return `api/clips/${n}/${address(it.rel)}?v=${it.preview}`; }
 

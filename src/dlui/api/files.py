@@ -49,7 +49,9 @@ async def list_folder(
     default): its folders, then its files, by name. Each file with its size, when it last
     changed, and what it is by its name ("image", "video", "audio", "pdf", "page", "text";
     null: something else, maybe text); a picture or a video with its picture's name
-    (``thumb``, for ``GET /thumbs/{path}?v=``: null once it's found to have none), a video
+    (``thumb``, for ``GET /thumbs/{path}?v=``: null once it's found to have none; of one that a
+    download is writing, its site's, for ``GET /jobs/{id}/items/{idx}/thumb?v=`` of its
+    ``download``, null till that's here), a video
     with its clips' (``preview``, for ``GET /clips/{n}/{path}?v=``), those cut (``clips``)
     and its length (``duration``) once they're known; one with copies (``GET /dupes``), with
     how many it has, itself counted, and how many of those are downloaded (``dupes``: [3, 2],
@@ -108,6 +110,8 @@ async def list_folder(
                 entry["size"] = entry["files"] = entry["saved"] = None
         else:
             entry |= svc.peeks.about(here, entry)
+            if "thumb" in entry and (of := writing.get(here)):
+                entry |= await svc.manager.pictures.meanwhile(*of)
             if counted := svc.manager.copies.counts(f"p:{here}"):
                 entry["dupes"] = counted
     answer: dict[str, Any] = {"path": rel, "entries": entries, "counts": entries.counts}

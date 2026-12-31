@@ -22,7 +22,7 @@ from collections.abc import Awaitable, Callable, Iterator
 from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from dlui import safefs
 from dlui.disk import browse, peeks
@@ -156,7 +156,9 @@ class Pictures:
         self._sources: dict[tuple[str, str], tuple[float, Media | NoSourceNow | None]] = {}
         self._profile_gen: dict[str, int] = {}  # bumped when a profile's proxy changes
         self.peeks: peeks.Peeks | None = None  # the downloaded files' own, by path
-        self.quiet: set[Path] = set()  # being fetched while their profiles are idle (quietly)
+        self.quiet: set[Path] = set()  # being fetched while nothing waits for them (quietly)
+        # Those of files being downloaded, fetched to show meanwhile: once each (by job id and idx)
+        self._meanwhile: dict[tuple[str, int], asyncio.Task[None]] = {}
         # What pictures say of themselves, being looked at (by job id and file key: known), and
         # those of them that a window asks for, which go first
         self._learning: dict[tuple[str, str], asyncio.Task] = {}
@@ -867,11 +869,35 @@ class Pictures:
         wanted = previews.chosen.full_images and item.selected and job.status in (QUEUED, PAUSED)
         return wanted and not self.manager.dispatcher.paused
 
+    async def meanwhile(self, job_id: str, idx: int | None) -> dict[str, Any]:
+        """What the download folder's listing says of the picture of a file that a download is
+        writing: its site's, or a frame grabbed of it before, once it's here (``thumb``, and whose,
+        ``download``). One that isn't is fetched, once, after what windows wait for; nothing till
+        then, nor where there's none."""
+        item = None if idx is None else await self.store.get_item(job_id, idx)
+        if idx is None or item is None:
+            return {}
+        name = thumb_id(item.thumb or f"video:{item.key}")
+        path = self.folder(job_id) / "thumbs" / f"{name}.webp"
+        if await asyncio.to_thread(safefs.exists, path, self.settings.download_dir):
+            return {"thumb": name, "download": {"job": job_id, "idx": idx}}
+        if item.thumb and (job_id, idx) not in self._meanwhile:
+            self._meanwhile[job_id, idx] = asyncio.create_task(self._fetch_meanwhile(job_id, idx))
+        return {}
+
+    async def _fetch_meanwhile(self, job_id: str, idx: int) -> None:
+        try:
+            await self.quietly(job_id, idx)
+        except JobError:  # (it's gone, or its profile)
+            pass
+        except Exception:
+            log.exception("Failed to fetch a thumbnail for job %s", job_id)
+
     async def quietly(self, job_id: str, idx: int) -> str | None:
-        """A file's picture fetched from its site while its profile's idle (``queue.idle``), its
-        job's files not listed again for it: CAME; or GONE, its link turned down as if it had
-        expired, or nothing it can be had from; or LATER, its site busy, say, or not answering.
-        None if there's none to fetch (anymore)."""
+        """A file's picture fetched from its site while its profile's idle (``queue.idle``), or as
+        it's downloaded (``meanwhile``), its job's files not listed again for it: CAME; or GONE,
+        its link turned down as if it had expired, or nothing it can be had from; or LATER, its
+        site busy, say, or not answering. None if there's none to fetch (anymore)."""
         job = await self.manager.get_job(job_id)
         item, tool = await self.store.get_item(job_id, idx), self.registry.find(job.tool)
         if not (item and tool and self.ahead_of_time(job, tool, item)):
@@ -1024,3 +1050,5 @@ class Pictures:
         """A job is gone (what it had under way stopped)."""
         for kind in (PICTURES, CLIPS):
             self._turns.pop((job_id, kind), None)
+        for key in [key for key in self._meanwhile if key[0] == job_id]:
+            del self._meanwhile[key]

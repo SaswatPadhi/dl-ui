@@ -151,12 +151,14 @@ class Peeks:
     def about(self, rel: str, entry: dict[str, Any]) -> dict[str, Any]:
         """What a listing says of a file's (``entry``, at ``rel``) picture and clips: ``thumb``,
         a picture's or a video's (a name that changes with the file), unless it was found to
-        have none; and a video's ``preview`` (one that changes with Settings' clips too), the
-        ``clips`` cut so far, and its ``duration`` once it's known."""
+        have none, or a download is writing it; and a video's ``preview`` (one that changes with
+        Settings' clips too), the ``clips`` cut so far, and its ``duration`` once it's known."""
         if entry.get("kind") not in SHOWN:
             return {}
         key = key_of(rel, entry["size"], entry["modified"])
-        about: dict[str, Any] = {"thumb": None if key in self._unpictured else key}
+        # (one a download is writing has another key each time: its picture's made once it's whole)
+        none = entry.get("writing") or key in self._unpictured
+        about: dict[str, Any] = {"thumb": None if none else key}
         if entry["kind"] == "video":
             cut = previews.clips_id(key)
             about |= {

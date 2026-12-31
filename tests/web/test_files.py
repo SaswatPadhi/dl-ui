@@ -1,8 +1,8 @@
 """The download folder's window, in a browser: what an empty folder shows, and one on its way; a
-folder listed again as it was; a row drawn again as it's held down, or after its box was ticked;
-a right or middle click, which ticks no box; the trash, its folders, and what goes back from it
-or for good; what Delete takes; the way back; a job's Undo elsewhere; answers that come once
-another window is shown."""
+folder listed again as it was; a row drawn again as it's held down, or after its box was ticked,
+or as its picture is on its way; a right or middle click, which ticks no box; the trash, its
+folders, and what goes back from it or for good; what Delete takes; the way back; a job's Undo
+elsewhere; answers that come once another window is shown."""
 
 from __future__ import annotations
 
@@ -500,6 +500,61 @@ def test_a_right_or_middle_click_ticks_no_box(page, site):
         assert page.evaluate(ticked) == 0, button
     page.click("#files-list [title='a.txt']")
     until(page, "() => document.querySelector('#viewer-name').textContent === 'a.txt'")
+
+
+@pytest.mark.parametrize("thumb", ["a", "b"], ids=["the same", "another"])
+def test_a_picture_on_its_way_comes_as_its_file_is_drawn_again(page, thumb):
+    """Videos are drawn again as their pictures are on their way (their lengths come just before
+    those; or they've grown, and have others): each has its picture all the same, and so have
+    those after them. (The browser dropped its load, and its turn was never over: after three,
+    no window's pictures came.)"""
+    video = {"size": 1, "modified": "2026-12-31T10:00:00Z", "kind": "video", "clips": []}
+    video |= {"thumb": "a", "preview": "c", "duration": None}
+    held = []
+
+    def listing(route):
+        entries = [{"name": f"{n}.mp4"} | video for n in range(5)]
+        route.fulfill(json={"path": "", "entries": entries, "counts": {"all": 5}})
+
+    def pictured(route):
+        if len(held) < 3:  # (as many as load at once)
+            held.append(route)
+        else:
+            route.fulfill(body=picture("red"), content_type="image/png")
+
+    page.route("**/api/files?*", listing)
+    page.route("**/api/thumbs/**", pictured)
+    page.evaluate("() => localStorage.setItem('dlui.explorer.view', '\"grid\"')")
+    page.click("#open-downloads")
+    until(page, "() => document.querySelectorAll('.file-tile .pic img[src]').length === 3")
+    video |= {"thumb": thumb, "duration": 61}
+    said = """() => [...document.querySelectorAll('.file-tile .meta')]
+      .filter((el) => el.textContent.includes('1:01')).length === 5"""
+    until(page, said)
+    for route in held:
+        route.fulfill(body=picture("red"), content_type="image/png")
+    come = """(thumb) => [...document.querySelectorAll('.file-tile .pic img')]
+      .filter((img) => img.naturalWidth > 0 && img.src.endsWith(`?v=${thumb}`)).length === 5"""
+    until(page, come, thumb)
+
+
+def test_a_file_being_downloaded_shows_its_sites_picture(page):
+    """The one its download has of it, once the listing says so; its icon till then."""
+    video = {"name": "a.mp4", "size": 1, "modified": "2026-12-31T10:00:00Z", "kind": "video"}
+    video |= {"writing": True, "clips": [], "preview": "c", "duration": None, "thumb": None}
+    page.route(
+        "**/api/files?*",
+        lambda r: r.fulfill(json={"path": "", "entries": [video], "counts": {"all": 1}}),
+    )
+    page.route(
+        "**/api/jobs/one/items/3/thumb?v=s",
+        lambda r: r.fulfill(body=picture("red"), content_type="image/png"),
+    )
+    page.evaluate("() => localStorage.setItem('dlui.explorer.view', '\"grid\"')")
+    page.click("#open-downloads")
+    page.wait_for_selector(".file-tile .pic > .bi")
+    video |= {"thumb": "s", "download": {"job": "one", "idx": 3}}
+    until(page, "() => document.querySelector('.file-tile .pic img')?.naturalWidth > 0")
 
 
 def test_a_box_ticked_by_hand_goes_with_the_choice(page, site):

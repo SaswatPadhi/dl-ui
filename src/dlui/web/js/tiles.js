@@ -34,10 +34,15 @@ function alike(a, b) {
 }
 
 /** ``a`` made as ``b`` is (of its shape), its elements kept: its text, its attributes, and a box's state as
- * drawn (not as it was ticked by hand). */
+ * drawn (not as it was ticked by hand). But a picture's load goes on (it frees its turn as it ends: put): it's
+ * left as it is, or, of another address by now, another takes its place. */
 function become(a, b) {
   if (a.nodeType !== Node.ELEMENT_NODE) {
     if (a.nodeValue !== b.nodeValue) a.nodeValue = b.nodeValue;
+    return;
+  }
+  if (a.tagName === "IMG" && a.hasAttribute("src")) {
+    if (a.getAttribute("src") !== (b.dataset.src ?? b.getAttribute("src"))) a.replaceWith(b.cloneNode());
     return;
   }
   for (const { name } of [...a.attributes]) if (!b.hasAttribute(name)) a.removeAttribute(name);

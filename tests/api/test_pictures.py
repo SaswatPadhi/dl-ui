@@ -634,6 +634,51 @@ def test_a_profiles_pictures_ahead_of_time_dont_wait_for_anothers(client, file_s
         client.delete(f"/api/jobs/{slow['id']}")
 
 
+def test_a_file_being_downloaded_has_its_sites_picture_meanwhile(
+    client, file_server, settings, monkeypatch
+):
+    """In the download folder, once that's here: it's fetched as the folder's listed, once,
+    whatever comes of it; or a frame that was grabbed of it. Not one that's the file itself
+    (that's on its way already)."""
+    client.post("/api/queue/pause")  # (jobs that wait have none fetched by themselves)
+    pics = file_server.url("/pics/red/{name}.png")
+    file_server.refused["/pics/red/b.png"] = 503
+    job = add(client, files="a,b", thumb=pics)["id"]
+    whole = add(client, "https://a.b/whole", files="w", thumb=pics, whole=True)["id"]
+    plain = add(client, "https://a.b/plain", files="p")["id"]
+    for one in (job, whole, plain):
+        wait_listed(client, one)
+    writing = {"a.mp4": (job, 0), "b.mp4": (job, 1), "w.jpg": (whole, 0), "p.mp4": (plain, 0)}
+    for name in writing:
+        (settings.download_dir / name).write_bytes(b"x")
+
+    async def writing_now():
+        return writing
+
+    monkeypatch.setattr(client.app.state.services.manager.files, "writing_now", writing_now)
+
+    def listed() -> dict[str, tuple]:
+        entries = client.get("/api/files").json()["entries"]
+        return {entry["name"]: (entry["thumb"], entry.get("download")) for entry in entries}
+
+    assert listed() == dict.fromkeys(writing, (None, None))
+    name = thumbs.thumb_id(pics.replace("{name}", "a"))
+    wait_until(lambda: listed()["a.mp4"] == (name, {"job": job, "idx": 0}))
+    for _ in range(3):
+        wait_until(lambda: not thumbs.fetching())
+        now = listed()
+        assert now["b.mp4"] == now["w.jpg"] == now["p.mp4"] == (None, None)
+    frame = thumbs.thumb_id("video:p")
+    grabbed = settings.previews_dir / plain / "thumbs" / f"{frame}.webp"
+    grabbed.parent.mkdir(parents=True)
+    grabbed.write_bytes(b"x")
+    assert listed()["p.mp4"] == (frame, {"job": plain, "idx": 0})
+    asked = Counter(path for _, path, _ in file_server.requests)
+    assert asked == {"/pics/red/a.png": 1, "/pics/red/b.png": 1}
+    got = client.get(f"/api/jobs/{job}/items/0/thumb")
+    assert got.status_code == 200 and got.headers["content-type"] == "image/webp"
+
+
 def test_pictures_asked_for_come_first(client, file_server):
     """Pictures fetched ahead of time never hold up one the file picker asks for: it's the next
     to be fetched, as many at once as Settings has it (for each download, theirs and its)."""

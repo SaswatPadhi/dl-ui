@@ -7,6 +7,7 @@ import errno
 import os
 import threading
 import time
+from types import SimpleNamespace
 
 import pytest
 
@@ -895,7 +896,7 @@ def test_a_file_being_written_says_so_whatever_its_name(client, settings, monkey
     (root / "host" / "done.iso").write_bytes(b"x")
 
     async def writing_now():
-        return {"host/big.iso"}
+        return {"host/big.iso": ("its job", None)}
 
     monkeypatch.setattr(client.app.state.services.manager.files, "writing_now", writing_now)
     for eyes in ({}, {"hidden": 1, "partial": 1}):
@@ -905,6 +906,37 @@ def test_a_file_being_written_says_so_whatever_its_name(client, settings, monkey
                 "big.iso": True, "done.iso": False
             }  # fmt: skip
     assert client.delete("/api/files/host/big.iso").status_code == 409
+
+
+def test_a_file_being_written_has_a_thumbnail_of_its_own_once_its_whole(
+    client, settings, monkeypatch
+):
+    """Not before: it'd be another each time it's listed, as the file grows. (A download of one
+    file, curl's, has none of its site's: ``test_pictures``.)"""
+    for name in ("coming.jpg", "there.jpg"):
+        (settings.download_dir / name).write_bytes(b"x")
+    writing = {"coming.jpg": ("its job", None)}
+
+    async def writing_now():
+        return writing
+
+    monkeypatch.setattr(client.app.state.services.manager.files, "writing_now", writing_now)
+    pictured = lambda: {e["name"] for e in listing(client, "")["entries"] if e["thumb"]}  # noqa: E731
+    assert pictured() == {"there.jpg"}
+    writing.clear()
+    assert pictured() == {"coming.jpg", "there.jpg"}
+
+
+def test_a_file_being_written_is_known_by_its_download(client, settings, monkeypatch):
+    """And by its number there, as its tool says which file it's on; none out of the downloads."""
+
+    async def now():
+        return {str(settings.download_dir / "g" / "a.mp4.part"): 3, "/elsewhere/b.mp4.part": 4}
+
+    run = SimpleNamespace(job=SimpleNamespace(id="its job"), writing=SimpleNamespace(now=now))
+    files = client.app.state.services.manager.files
+    monkeypatch.setattr(files, "manager", SimpleNamespace(active={"its job": run}))
+    assert client.portal.call(files.writing_now) == {"g/a.mp4.part": ("its job", 3)}
 
 
 def test_a_partial_file_thats_whole_by_now_is_found_by_its_old_name(client, settings):
