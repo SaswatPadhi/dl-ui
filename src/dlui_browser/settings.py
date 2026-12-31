@@ -100,6 +100,17 @@ PLAIN: dict[str, Setting] = {
     "browser.link.open_newwindow.restriction": 0,
 }
 
+# What Firefox would ask over a page, where nothing can be pressed then, isn't asked in a run's
+# browser: whether to leave a page that would rather not be left (it's told that it's left, as
+# ever), and whether it may send notifications, say, or know the location. That's hidden, by the
+# style of Firefox's own window (userChrome.css), so for the page nobody has answered yet: a policy
+# that turns it down would be told to every page.
+UNASKED: dict[str, Setting] = {
+    "dom.disable_beforeunload": True,
+    "toolkit.legacyUserProfileCustomizations.stylesheets": True,
+}
+CHROME = "#notification-popup { display: none !important; }\n"
+
 # As most have it, where this machine or the policies would show
 USUAL: dict[str, Setting] = {
     "dom.quotaManager.temporaryStorage.fixedLimit": 50 << 20,  # KiB: 10 GiB a site, any disk's

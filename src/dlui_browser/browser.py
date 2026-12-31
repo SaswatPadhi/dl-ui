@@ -172,7 +172,7 @@ class Browser:
         """Its folder, with what its processes read as they start."""
         folder = self.folder
         shutil.rmtree(folder, ignore_errors=True)
-        for name in ("sound", "voices", "home/profile", "home/.config/gtk-3.0"):
+        for name in ("sound", "voices", "home/profile/chrome", "home/.config/gtk-3.0"):
             (folder / name).mkdir(parents=True)
         DISPLAYS.mkdir(mode=0o1777, exist_ok=True)
         (folder / "sound/config").write_text(
@@ -182,6 +182,9 @@ class Browser:
         )
         (folder / "home/.config/gtk-3.0/settings.ini").write_text(self.desktop.gtk)
         told = self.desktop.settings(version()["firefox"])
+        if not self.order.browse:  # (what's asked in a profile's browser is the user's to answer)
+            told = {**told, **settings.UNASKED}
+            (folder / "home/profile/chrome/userChrome.css").write_text(settings.CHROME)
         (folder / "home/profile/user.js").write_text(settings.user_js(told))
         extension.write(folder / "extension", self.order, f"{folder}/driver")
 
