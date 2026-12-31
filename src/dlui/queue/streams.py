@@ -10,6 +10,7 @@ refused with the reason."""
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import logging
 import time
 from collections.abc import AsyncIterator, Callable
@@ -266,6 +267,10 @@ class Streams:
         """The jobs with streams being looked up or sent, or with cached lookups."""
         return {*self._sending, *(key[0] for key in (*self._finding, *self._found))}
 
+    def busy(self) -> set[str]:
+        """The jobs with streams being looked up or sent: their profiles are busy."""
+        return {*self._sending, *(key[0] for key in self._finding)}
+
     def stop(self, job_id: str) -> None:
         """Stop a job's streams (their curl killed at once) and lookups, and drop its cached
         lookups (for example, because its route changed or it was removed)."""
@@ -313,6 +318,8 @@ class Body(AsyncIterator[bytes]):
         self.left = stop - begin  # (bytes not sent yet)
         self.stopped = False
         streams._sending.setdefault(self._job.id, set()).add(self)
+        self._waits = contextlib.ExitStack()  # (its profile's pictures and clips ahead of time)
+        self._waits.enter_context(streams.manager.pictures.streaming(self._job.proxy_id))
 
     async def __anext__(self) -> bytes:
         chunk, self.first = self.first, b""
@@ -344,4 +351,5 @@ class Body(AsyncIterator[bytes]):
         bodies.discard(self)
         if not bodies:
             self._streams._sending.pop(self._job.id, None)
+        self._waits.close()
         await self.fetching.aclose()

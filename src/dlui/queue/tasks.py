@@ -207,10 +207,12 @@ class Tasks:
 
     def fetching_jobs(self) -> set[str]:
         """The jobs that have something going through their proxy profiles, or waiting its turn:
-        their downloads, listings, lookups and titles, and the pictures and clips their windows
-        ask for. (Not what's fetched while a profile's idle, for that: ``queue.idle``.)"""
+        their downloads, listings, lookups and titles, their streams, and the pictures and clips
+        their windows ask for. (Not what's fetched while a profile's idle, for that:
+        ``queue.idle``.)"""
         manager = self.manager
         jobs = {*manager.active, *manager.listings.under_way, *manager.titles.under_way}
+        jobs |= manager.streams.busy()
         jobs |= {task.job_id for task in self.under_way.values() if task.kind == CLIPS}
         return jobs | {
             path.parent.parent.name for path in fetching().keys() - manager.pictures.quiet

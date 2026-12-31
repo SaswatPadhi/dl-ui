@@ -467,3 +467,19 @@ def test_a_stream_whose_route_changes_as_it_comes_starts_over(client, file_serve
     res = streamed(client, job, 0, "bytes=0-")
     assert res.status_code == 206 and res.content == data
     assert asked(file_server, "/given/v.mp4") == ["bytes=0-0", "bytes=0-"] * 2
+
+
+@pytest.mark.integration
+def test_a_profile_streaming_a_video_is_busy(client, file_server):
+    """While a video streams, its profile is busy: the thumbnails fetched while it's idle, and the
+    pictures and clips fetched ahead of time, wait till the stream ends."""
+    data = video(2)
+    file_server.given["/given/v.mp4"] = data
+    job = seeded(client, "gallerydl", Item("v", "v.mp4", url=file_server.url("/given/v.mp4")))
+    manager = client.app.state.services.manager
+    ahead = manager.pictures._viewed_by[client.portal.call(manager.get_job, job).proxy_id].over
+    asked = client.portal.call(manager.streams.found, job, 0)
+    body = client.portal.call(manager.streams.sent, asked, 0, len(data))
+    assert job in manager.tasks.fetching_jobs() and not ahead.is_set()
+    client.portal.call(body.aclose)
+    assert job not in manager.tasks.fetching_jobs() and ahead.is_set()

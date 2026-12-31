@@ -853,6 +853,11 @@ class Pictures:
         with self._viewed(), through:
             yield
 
+    def streaming(self, profile: str) -> contextlib.AbstractContextManager[None]:
+        """A video is streamed through ``profile``: its pictures and clips ahead of time wait
+        meanwhile, as for a clip that a window shows (``viewing``)."""
+        return self._viewed_by[profile]()
+
     async def unviewed(self) -> None:
         """Till nothing a window shows is being made (``viewing``)."""
         await self._viewed.over.wait()
