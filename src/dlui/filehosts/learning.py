@@ -153,7 +153,6 @@ def learn(recording: Recording, file: str, tags: Tags | None = None) -> Learned:
     tags, visits, mine = tags or {}, Visits(recording), recording.mine
     found = way(visits, file)
     done = {_place(what): what for _, led in found for what in led}
-    inside = {did.id for what in done.values() if isinstance(what, Own) for did in what.pressed}
     away = {id_ for id_, what in done.items() if isinstance(what, Did) and what.put_away}
     for visit in visits.all:
         for what in (*visit.did, *visit.counts):
@@ -166,6 +165,7 @@ def learn(recording: Recording, file: str, tags: Tags | None = None) -> Learned:
                     away.add(what.id)
                 elif tag == "captcha" and isinstance(what, Did):
                     done[what.id] = visit.own(what, 0) or Own([], [], what)
+    inside = {did.id for what in done.values() if isinstance(what, Own) for did in what.pressed}
     led = sorted(done.values(), key=_when)
     own = next((what for what in reversed(led) if isinstance(what, Own)), None)
     solved = next((what for what in led if isinstance(what, Solved)), None)

@@ -12,7 +12,7 @@ from dataclasses import dataclass
 from typing import Any
 from urllib.parse import urlsplit
 
-from dlui.filehosts.hosts import python_pattern
+from dlui.filehosts.hosts import LONGEST_NAME, python_pattern
 from dlui.filehosts.learning import Learned, Step, pages_pattern
 
 _SPACE = re.compile(r"\s*")
@@ -29,7 +29,7 @@ class Proposal:
 
 def new(learned: Learned, said: Collection[Step] = ()) -> Proposal:
     """A plugin for a host that has none. ``said``: steps of what the user said that pages mean."""
-    name = learned.site.split(".")[0].capitalize()
+    name = learned.site.split(".")[0].capitalize()[:LONGEST_NAME]
     parts: dict[str, Any] = {"name": name, "links": learned.links}
     if learned.captcha is None:
         parts["alone"] = True

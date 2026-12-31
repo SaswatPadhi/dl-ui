@@ -129,7 +129,7 @@ def test_a_captcha_of_the_hosts_own_is_shown_by_whats_around_it():
             told.press(
                 name, picture=True, within=[{"n": 80, "size": [9, 9], "over": False}, *within]
             )
-        told.press("send", within=within)
+        sent = told.press("send", within=within)
         told.counts(60, line="01:00")
         told.shows(60_000, get="Get link")
         told.press("get")
@@ -142,6 +142,9 @@ def test_a_captcha_of_the_hosts_own_is_shown_by_whats_around_it():
             {"press": "#get"},
             {"press": "#free"},
         ]
+        # If the user says that it's no captcha, its pictures are theirs to tell too
+        again = [part[:2] for part in parts(told.learned(tags={sent: "step"}))]
+        assert again[1:4] == [("An icon", "out"), ("An icon", "out"), ("“Verify”", "step")]
     told = Told()
     told.page(LINK, send="Go")
     form = [{"n": 90, "size": [300, 200], "over": False, "by": "#ask"}]
@@ -149,6 +152,13 @@ def test_a_captcha_of_the_hosts_own_is_shown_by_whats_around_it():
     told.press("send", within=form)
     learned = told.learned()
     assert (learned.captcha, learned.box) == ("typed letters, then “Go”", "#ask")
+
+
+def test_a_host_with_a_long_name_has_a_plugin_too():
+    told = Told(f"https://{'a' * 63}.example/f/9k2m7x4t1q")
+    told.page(told.recording.link, free="Free download")
+    told.press("free")
+    assert Host.made("a", json.loads(new(told.learned()).text)).name == "A" + "a" * 39
 
 
 def test_a_captcha_thats_known_by_its_frame_needs_no_box():

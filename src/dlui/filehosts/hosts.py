@@ -26,6 +26,7 @@ PLUGINS = Path("file-host", "plugins")  # in /config
 # dl-ui's: the rest, the browser's
 OURS = ("name", "links", "between", "alone", "no_resume", "like", "notes")
 LONGEST = 7 * 86400  # seconds between two downloads
+LONGEST_NAME = 40  # characters
 BIGGEST = 1 << 20  # bytes of a plugin
 # A link that ends as a file's name does (not as a page's), with ".html" after it or not
 _NAMED = re.compile(
@@ -74,8 +75,8 @@ class Host:
         alone, no_resume = given.get("alone", False), given.get("no_resume", False)
         if not isinstance(name, str) or not name.strip():
             raise NotOne('missing "name"')
-        if len(name.strip()) > 40:
-            raise NotOne('"name" must be at most 40 characters')
+        if len(name.strip()) > LONGEST_NAME:
+            raise NotOne(f'"name" must be at most {LONGEST_NAME} characters')
         if type(between) not in (int, float) or not 0 <= between <= LONGEST:
             raise NotOne('"between" must be a number of seconds (at most one week)')
         if not isinstance(alone, bool):
