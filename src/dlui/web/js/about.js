@@ -44,7 +44,8 @@ const KINDS = [
   ["text", "bi-file-earmark-text", "txt md nfo srt vtt ass ssa log csv json xml yml yaml"],
   ["page", "bi-file-earmark-richtext", "html htm mhtml"],
 ];
-const NAMES = { jpg: "JPEG", tif: "TIFF", htm: "HTML", "7z": "7-Zip", gz: "Gzip", md: "Markdown", txt: "Plain", tar: "Tar" };
+const NAMES = { jpg: "JPEG", tif: "TIFF", htm: "HTML", "7z": "7-Zip", gz: "Gzip", md: "Markdown", txt: "Plain", tar: "Tar",
+  webm: "WebM", opus: "Opus" };
 const OWN = {
   doc: ["Word document", "bi-file-earmark-word"], docx: ["Word document", "bi-file-earmark-word"],
   xls: ["Excel spreadsheet", "bi-file-earmark-excel"], xlsx: ["Excel spreadsheet", "bi-file-earmark-excel"],
@@ -52,8 +53,22 @@ const OWN = {
   epub: ["EPUB book", "bi-book"],
 };
 
-/** [what a file is ("MP4 video"), its icon], by its name. */
+/** Which part of an archive in parts a file is, by its name, as the server tells them (media/unpack.py): its
+ * format's extension and its number, from 1 ("x.part2.rar"; "x.7z.001"; "x.rar", then "x.r00"; "x.z01", the
+ * last "x.zip"). Null: none. */
+function partOf(name) {
+  let found;
+  if ((found = /\.part(\d+)\.(rar|cbr)$/i.exec(name))) return [found[2], Number(found[1])];
+  if ((found = /\.(zip|cbz|7z|cb7|rar|cbr|tar|cbt)\.(\d{3,})$/i.exec(name))) return [found[1], Number(found[2])];
+  if ((found = /\.r(\d\d)$/i.exec(name))) return ["rar", Number(found[1]) + 2]; // (its first is "x.rar")
+  if ((found = /\.z(\d\d)$/i.exec(name))) return ["zip", Number(found[1])];
+  return null;
+}
+
+/** [what a file is ("MP4 video", "Part 2 of a RAR archive"), its icon], by its name. */
 export function kindOf(name) {
+  const part = partOf(name);
+  if (part) return [`Part ${part[1]} of a ${kindOf(`.${part[0]}`)[0]}`, "bi-file-earmark-zip"];
   const ext = /\.([a-z0-9]+)$/i.exec(name)?.[1].toLowerCase() || "";
   if (OWN[ext]) return OWN[ext];
   const [word, icon] = KINDS.find(([, , exts]) => exts.split(" ").includes(ext)) || ["file", "bi-file-earmark"];
@@ -70,6 +85,14 @@ function dated(iso) {
 }
 
 const capital = (word) => word.charAt(0).toUpperCase() + word.slice(1);
+
+/** [what a listed file is, its icon]: by its name, but where that's a title (a video's, yt-dlp's), by what the
+ * server says of it: its kind, and its file's extension once that's known ("MP4 video", else "Video"). */
+function typeOf(it) {
+  if (it.kind !== "video" && it.kind !== "audio") return kindOf(it.name);
+  const icon = it.kind === "audio" ? "bi-file-earmark-music" : "bi-file-earmark-play";
+  return [it.ext ? `${NAMES[it.ext] || it.ext.toUpperCase()} ${it.kind}` : capital(it.kind), icon];
+}
 
 /** Open it on ``idxs[start]`` of the picker ``picker``, the others of ``idxs`` to go through. */
 export function openAbout(picker, idxs, start) {
@@ -114,7 +137,7 @@ function draw(it) {
   const src = files.picture(it);
   const video = !noPreview(it);
   const why = files.why(it);
-  const icon = `<i class="bi ${video ? "bi-film" : kindOf(it.name)[1]}" aria-hidden="true"></i>`;
+  const icon = `<i class="bi ${video ? "bi-film" : typeOf(it)[1]}" aria-hidden="true"></i>`;
   stage.dataset.idx = it.idx; // (its clips are found by it, as a tile's)
   stage.classList.toggle("plain", !src && !video);
   stage.innerHTML = `<span class="pic">${src ? `<img src="${src}" alt="">`
@@ -171,7 +194,7 @@ function tell(it) {
   const rows = [
     ["Name", esc(baseName(it.name))],
     folder && ["In", esc(folder)],
-    ["Type", esc(kindOf(it.name)[0])],
+    ["Type", esc(typeOf(it)[0])],
     it.size != null && ["Size", esc(bytes(it.size))],
     it.duration && ["Duration", esc(duration(it.duration))],
     width && height && ["Resolution", esc(`${width} × ${height}`)],

@@ -91,6 +91,60 @@ FOCUSED = """() => document.activeElement.closest('[data-idx]')?.querySelector('
   ?? null"""
 
 
+TYPE = """() => [...document.querySelectorAll('#about .about-props > div')]
+  .find((fact) => fact.querySelector('dt').textContent === 'Type')
+  ?.querySelector('dd').textContent"""
+
+
+def test_a_files_window_says_what_kind_of_file_it_is(browser):
+    """By its name's extension, a part of an archive in parts too; else a file. A video listed by
+    its title (yt-dlp's): as its download is to save it, once its lookup has found that, else a
+    video; with its sound alone saved, audio in the format asked for."""
+    video, sound = gallery(1), gallery(2)
+    for job, options in (
+        (video, {"container": "mkv"}),
+        (sound, {"quality": "audio", "audio_format": "mp3"}),
+    ):
+        job.requested_tool = job.tool = "ytdlp"
+        job.options = options
+    names = ["clip.webm", "film.7z.001", "film.part2.rar", "film.r00", "notes"]
+    items = {
+        "done00": [Item(name, name) for name in names],
+        "done01": [Item("v1", "Lecture 3.1", ext="mkv"), Item("v2", "Lecture 3.2")],
+        "done02": [Item("v3", "Lecture 3.3", ext="webm")],
+    }
+    with serve(jobs=[gallery(), video, sound], items=items) as site:
+        page = open_page(browser, site.url, DESKTOP)
+        page.evaluate("() => localStorage.setItem('dlui.files.view', '\"list\"')")
+
+        def types(job: str, first: str, count: int) -> list[str]:
+            """What the windows of a job's files say they are, from ``first`` on."""
+            page.click(f".job[data-id={job}]")
+            page.click(f"{row(first)} .name-clamp")
+            until(page, f"(name) => ({ABOUT})() === name", first)
+            said = [page.evaluate(TYPE)]
+            for _ in range(count - 1):
+                was = page.evaluate(ABOUT)
+                page.keyboard.press("ArrowRight")
+                until(page, f"(was) => ({ABOUT})() !== was", was)
+                said.append(page.evaluate(TYPE))
+            page.keyboard.press("Escape")
+            close_files(page)
+            return said
+
+        assert types("done00", "clip.webm", 5) == [
+            "WebM video",
+            "Part 1 of a 7-Zip archive",
+            "Part 2 of a RAR archive",
+            "Part 2 of a RAR archive",
+            "File",
+        ]
+        assert types("done01", "Lecture 3.1", 2) == ["MKV video", "Video"]
+        assert types("done02", "Lecture 3.3", 1) == ["MP3 audio"]
+        page.context.close()
+        assert not page.errors
+
+
 def test_a_file_tapped_opens_its_window_and_its_box_chooses_it(browser):
     """A file tapped that isn't downloaded opens its window, chosen no more than it was: what's
     known of it; ←/→ go through the others shown that aren't downloaded (not a folder, nor a
