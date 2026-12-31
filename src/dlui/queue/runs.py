@@ -9,6 +9,7 @@ import contextlib
 import functools
 import logging
 import os
+import signal
 import sqlite3
 import stat
 import time
@@ -786,10 +787,12 @@ class Run:
     async def _run_tool(self, argv: list[str], jail: sandbox.Jail, on_line: LineHandler) -> int:
         """Run the tool's process, again after each pause (``tool_paused``), and return its exit
         code."""
+        returncode = -signal.SIGTERM
         while True:
             async with self.connection:
-                if not self.told_to_stop.is_set():
-                    self.tool_stops.clear()
+                if self.told_to_stop.is_set():  # (meanwhile, or before it began: not run again)
+                    return returncode
+                self.tool_stops.clear()
                 with self.commands.lent(self.ctx, argv) as (own, ended):
                     returncode = await run_process(
                         own,

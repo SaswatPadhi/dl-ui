@@ -54,7 +54,7 @@ class LearnedPlugins:
         self.store = manager.store
         self.sites: dict[str, str] = {}  # the jobs that have one to look through: its host's domain
         self._said: dict[str, list[dict[str, Any]]] = {}  # MEANINGS
-        self._turn = asyncio.Lock()  # what the user says of a recording, one thing after another
+        self._turn = asyncio.Lock()  # one thing after another: what's learned, said, or settled
 
     async def start(self) -> None:
         with contextlib.suppress(ValueError):
@@ -87,10 +87,6 @@ class LearnedPlugins:
         their host's, for them to look through. What was said of a host without one is kept for
         when there is one."""
         site = Host.unknown(job.url).id
-        if said:
-            known = self._said.setdefault(site, [])
-            known += [step for one in said if (step := asdict(one)) not in known]
-            await self.store.set_setting(MEANINGS, json.dumps(self._said))
 
         def work() -> bool:
             what = learn(recording, file) if file else None
@@ -104,13 +100,18 @@ class LearnedPlugins:
             safefs.write(folder / PLUGIN, folder, json.dumps(kept))
             return True
 
-        try:
-            made = await asyncio.to_thread(work)
-        except Exception:  # (its file is there all the same)
-            log.exception("Job %s: failed to learn a plugin", job.id)
-            return False
-        if made:
-            self.sites[job.id] = site
+        async with self._turn:
+            if said:
+                known = self._said.setdefault(site, [])
+                known += [step for one in said if (step := asdict(one)) not in known]
+                await self.store.set_setting(MEANINGS, json.dumps(self._said))
+            try:
+                made = await asyncio.to_thread(work)
+            except Exception:  # (its file is there all the same)
+                log.exception("Job %s: failed to learn a plugin", job.id)
+                return False
+            if made:
+                self.sites[job.id] = site
         return made
 
     def _proposed(
@@ -141,15 +142,17 @@ class LearnedPlugins:
         """A job's plugin, as it would be now, for the user to look through, with its
         recording's parts, and how it does on that one and those saved. ``said``: what they say now
         that a part is (its ``id``, and its tag)."""
-        job = await self.manager.get_job(job_id)
-        site = self.sites.get(job_id)
         async with self._turn:
-            kept = await asyncio.to_thread(self._read, job_id) if site else None
-            if site is None or kept is None:
-                raise JobError("No plugin to review for this download", 404)
-            made = await asyncio.to_thread(self._reviewed, job, site, kept, said)
+            return await self._review(await self.manager.get_job(job_id), said)
+
+    async def _review(self, job: Job, said: tuple[int, str] | None = None) -> dict[str, Any]:
+        site = self.sites.get(job.id)
+        kept = await asyncio.to_thread(self._read, job.id) if site else None
+        if site is None or kept is None:
+            raise JobError("No plugin to review for this download", 404)
+        made = await asyncio.to_thread(self._reviewed, job, site, kept, said)
         if made is None:
-            await self.drop(job_id)  # (merged from another download's meanwhile, say)
+            await self._drop(job.id)  # (merged from another download's meanwhile, say)
             raise JobError("The plugin has all of it already")
         return made
 
@@ -195,7 +198,7 @@ class LearnedPlugins:
             raise JobError("No recording for this download", 404)
         return await asyncio.to_thread(_unzipped, packed, safefs.LIMIT)
 
-    async def drop(self, job_id: str) -> None:
+    async def _drop(self, job_id: str) -> None:
         """A job has none to look through any more."""
         self.sites.pop(job_id, None)
         folder = self.settings.jobs_dir / job_id
@@ -207,16 +210,17 @@ class LearnedPlugins:
         """The user has ``merged`` a job's plugin, or ignored it: what they said of its host's pages
         went with it, and other downloads' that have nothing new now go too. What was merged has
         its recording saved."""
-        site = self.sites.get(job_id, "")
-        if merged and site:
-            await self._merged(await self.manager.get_job(job_id))
-        if self._said.pop(site, None):
-            await self.store.set_setting(MEANINGS, json.dumps(self._said))
-        await self.drop(job_id)
-        self.manager.solving.look_again()  # (those that wait for a plugin have one, maybe)
-        for other in [other for other, its in self.sites.items() if its == site]:
-            with contextlib.suppress(JobError):
-                await self.review(other)
+        async with self._turn:
+            site = self.sites.get(job_id, "")
+            if merged and site:
+                await self._merged(await self.manager.get_job(job_id))
+            if self._said.pop(site, None):
+                await self.store.set_setting(MEANINGS, json.dumps(self._said))
+            await self._drop(job_id)
+            self.manager.solving.look_again()  # (those that wait for a plugin have one, maybe)
+            for other in [other for other, its in self.sites.items() if its == site]:
+                with contextlib.suppress(JobError):
+                    await self._review(await self.manager.get_job(other))
 
     def removed(self, job_id: str) -> None:
         self.sites.pop(job_id, None)
@@ -259,7 +263,8 @@ class LearnedPlugins:
             return self._save(host, job, recording, file, {})
 
         try:
-            return await asyncio.to_thread(work)
+            async with self._turn:
+                return await asyncio.to_thread(work)
         except Exception:
             log.exception("Job %s: failed to save its recording", job.id)
             return False

@@ -6,6 +6,7 @@ import asyncio
 import contextlib
 from dataclasses import replace
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -17,6 +18,7 @@ from dlui.errors import JobError
 from dlui.media import previews
 from dlui.media.previews import rest as REST  # (the tests' own does nothing: conftest)
 from dlui.queue import JobManager
+from dlui.queue import runs as queue_runs
 from dlui.queue.lookups import Lookup
 from dlui.queue.runs import Run
 from dlui.queue.tasks import PICTURES, SIZES
@@ -460,3 +462,35 @@ async def test_a_stopped_stages_end_leaves_the_next_ones_be(tmp_path, monkeypatc
             assert "j1" not in doing and ("j1", kind) not in mgr.tasks.waiting
             started.clear()
             ends.clear()
+
+
+async def test_a_tool_told_to_stop_while_its_paused_isnt_started_again(monkeypatch):
+    """Not for a moment: what it was to run with (its profile's old proxy, say) is out of date."""
+    began, runs_of_it = asyncio.Event(), []
+
+    async def runs(argv: list[str], *, cancel: asyncio.Event, **_: Any) -> int:
+        runs_of_it.append(argv)
+        began.set()
+        await cancel.wait()
+        return -15
+
+    monkeypatch.setattr(queue_runs, "run_process", runs)
+    lent = contextlib.nullcontext((["tool"], lambda _: None))
+    run = SimpleNamespace(
+        connection=asyncio.Lock(),
+        told_to_stop=asyncio.Event(),
+        tool_stops=asyncio.Event(),
+        ctx=SimpleNamespace(job_dir=None),
+        commands=SimpleNamespace(lent=lambda *_: lent, env=lambda _: {}),
+        ends=SimpleNamespace(cancel=lambda: None),
+    )
+    tool = asyncio.create_task(Run._run_tool(run, ["tool"], None, None))
+    await began.wait()
+    for stops in (False, True):
+        began.clear()
+        async with Run.tool_paused(run):
+            if stops:
+                Run.stop(run)
+        if not stops:
+            await began.wait()
+    assert await asyncio.wait_for(tool, 5) == -15 and len(runs_of_it) == 2

@@ -11,7 +11,9 @@ import gzip
 import json
 import queue
 import threading
+import time
 from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
 from itertools import pairwise
 from typing import Any
@@ -370,6 +372,33 @@ def test_what_a_part_of_the_recording_was_is_the_users_to_say(http, settings, fi
     assert says(http, job, more, "step").json() == made
     kept = json.loads((settings.jobs_dir / job["id"] / "plugin.json").read_text())
     assert kept["tags"] == {}
+
+
+def test_what_is_said_as_its_plugin_goes_brings_nothing_back(
+    http, settings, file_server, monkeypatch
+):
+    """The user ignores it in one window as another has said what a part of it was."""
+    with StandIn(settings.browser_dir, gets(file_server)):
+        by_hand(http, job := add(http, link(file_server)))
+    part = review(http, job)["parts"][0]["id"]
+    began, goes_on, tagged = threading.Event(), threading.Event(), learned._tagged
+
+    def slowly(*args: Any) -> dict[int, str]:
+        began.set()
+        assert goes_on.wait(10)
+        return tagged(*args)
+
+    monkeypatch.setattr(learned, "_tagged", slowly)
+    plugin = f"/api/jobs/{job['id']}/plugin"
+    with ThreadPoolExecutor() as at_once:
+        said = at_once.submit(http.put, plugin, json={"part": part, "tag": "out"})
+        assert began.wait(10)
+        gone = at_once.submit(http.delete, plugin)
+        time.sleep(0.3)  # (it's been asked for: done only after the other)
+        goes_on.set()
+        assert (said.result().status_code, gone.result().status_code) == (200, 204)
+    assert [path.name for path in (settings.jobs_dir / job["id"]).glob("*plugin*")] == []
+    assert http.get(plugin).status_code == 404
 
 
 def test_all_thats_new_may_be_left_out(http, settings, file_server):
