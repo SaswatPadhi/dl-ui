@@ -167,11 +167,11 @@ class Opened(FileResponse):
 
 
 async def kept(path: Path, svc: Services, media_type: str) -> Opened:
-    """One of dl-ui's own files in the downloads (``.dl-ui``: a picture, a clip), opened never
-    through a link (a tool could have put one there), and sent as it is."""
+    """One of the files in dl-ui's cache folder (a picture, a clip), opened never through a link,
+    and sent as it is."""
     try:
         fd, info, _ = await asyncio.to_thread(
-            safefs.served, path, svc.settings.download_dir, safefs.STRICT
+            safefs.served, path, svc.settings.cache_dir, safefs.STRICT
         )
     except FileNotFoundError:
         raise HTTPException(404, "File no longer exists") from None

@@ -543,10 +543,10 @@ def test_copies_as_the_server_finds_them(browser):
             items[job].append(Item(f"k{n}", name, thumb=url))
             picture, buf = scene(seed), io.BytesIO()
             picture.save(buf, "WEBP")
-            kept[f".dl-ui/{job}/thumbs/{thumb_id(url)}.webp"] = buf.getvalue()
+            kept[f"{job}/thumbs/{thumb_id(url)}.webp"] = buf.getvalue()
             said = f"{shrink.phash(picture):016x} {picture.width} {picture.height}"
-            kept[f".dl-ui/{job}/thumbs/{thumb_id(url)}.phash"] = said.encode()
-    with serve(jobs=[gallery(0), gallery(1)], items=items, kept=kept) as site:
+            kept[f"{job}/thumbs/{thumb_id(url)}.phash"] = said.encode()
+    with serve(jobs=[gallery(0), gallery(1)], items=items, cached=kept) as site:
         page = open_page(browser, site.url, DESKTOP)
         tags = []  # (each asking of the window's, after its first, with the tag it was given)
         page.on(

@@ -29,7 +29,7 @@ def test_the_file_asked_for_last_has_its_clips_cut_first(settings, registry, mon
     for last first, before those of files asked for before (a swipe goes across many)."""
     cut = []
 
-    async def cutting(url, start, path, root):  # FFmpeg, slowly
+    async def cutting(url, start, path, root, cache):  # FFmpeg, slowly
         cut.append(path.name)
         await asyncio.sleep(0.3)
         path.write_bytes(b"clip")
@@ -102,7 +102,7 @@ def test_a_clip_that_couldnt_be_cut_just_now_isnt_taken_for_none(client, monkeyp
             raise found
         return found
 
-    async def cut(url, start, path, root):
+    async def cut(url, start, path, root, cache):
         path.write_bytes(b"clip")
         return True
 
@@ -135,7 +135,7 @@ def test_a_video_with_no_source_of_one_file_just_now_is_asked_again(client, monk
             raise answer
         return answer
 
-    async def cut(url, start, path, root):
+    async def cut(url, start, path, root, cache):
         path.write_bytes(b"clip")
         return True
 
@@ -172,7 +172,7 @@ def test_a_clip_whose_part_didnt_come_is_for_later(client, monkeypatch):
         asked.append(item.key)
         return previews.Media(f"http://127.0.0.1:9/{item.key}-{len(asked)}.mp4", duration=30.0)
 
-    async def cut(url, start, path, root):
+    async def cut(url, start, path, root, cache):
         if failed:
             return False  # (nothing, and nothing said)
         path.write_bytes(b"clip")
@@ -214,7 +214,7 @@ def test_a_video_whose_listed_link_expired_has_its_files_listed_again(client, mo
     async def source(self, item, options, ctx, run):
         return previews.Media(item.url, duration=30.0)
 
-    async def cut(url, start, path, root):
+    async def cut(url, start, path, root, cache):
         if url.rsplit("?", 1)[1] in expired:
             return False  # (nothing, and nothing said)
         path.write_bytes(b"clip")
@@ -275,7 +275,7 @@ def test_a_videos_source_ahead_of_time_is_found_at_the_lowest_priorities(client,
         await run([sys.executable, "-c", "print('found')"])
         return previews.Media(f"http://127.0.0.1:9/{item.key}.mp4", duration=30.0)
 
-    async def cut(url, start, path, root):
+    async def cut(url, start, path, root, cache):
         path.write_bytes(b"clip")
         return True
 
@@ -351,8 +351,7 @@ def test_a_clip_is_shown_before_its_frames_are_fingerprinted(
         thumbs.unlisten(told.append)
     assert order == ["shown", "fingerprinted"] * 2
     assert all(
-        clip.suffix == ".mp4"
-        and previews.frames_of(clip.with_suffix(".phash"), settings.download_dir)
+        clip.suffix == ".mp4" and previews.frames_of(clip.with_suffix(".phash"), settings.cache_dir)
         for clip in told
     )
 
@@ -365,7 +364,7 @@ def test_a_clip_whose_cut_was_stopped_is_for_later(client, monkeypatch):
     async def source(self, item, options, ctx, run):
         return previews.Media(f"http://127.0.0.1:9/{item.key}.mp4", duration=30.0)
 
-    async def cut(url, start, path, root):
+    async def cut(url, start, path, root, cache):
         cuts.append(start)
         if len(cuts) == 1:
             await asyncio.sleep(30)  # (till it's stopped)

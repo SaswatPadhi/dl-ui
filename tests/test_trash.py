@@ -225,13 +225,13 @@ def test_pictures_in_the_trash(client, settings):
     (root / "site" / "g" / "notes.txt").write_text("notes")
     listed = {e["name"]: e for e in client.get("/api/files?path=site").json()["entries"]}
     assert client.get(f"/api/thumbs/site/red.png?v={listed['red.png']['thumb']}").status_code == 200
-    made = set(os.listdir(settings.previews_dir / "files"))
+    made = set(os.listdir(settings.cache_dir / "files"))
     red = client.delete("/api/files/site/red.png").json()
     entries = {e["id"]: e for e in client.get("/api/trash").json()["entries"]}
     assert entries[red["id"]]["thumb"] == listed["red.png"]["thumb"]  # (its own, from there)
     res = client.get(f"/api/trash/{red['id']}/thumb?v={listed['red.png']['thumb']}")
     assert res.status_code == 200 and res.headers["content-type"] == "image/webp"
-    assert set(os.listdir(settings.previews_dir / "files")) == made  # (none made again)
+    assert set(os.listdir(settings.cache_dir / "files")) == made  # (none made again)
     folder = client.delete("/api/files/site/g").json()
     assert client.get("/api/trash").json()["entries"][0]["thumb"] is None  # (a folder)
     inside = {

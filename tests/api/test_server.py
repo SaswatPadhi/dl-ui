@@ -252,22 +252,22 @@ def test_orphaned_logs_are_cleaned_up(settings, registry):
     settings.ensure_dirs()
     (settings.logs_dir / "deadbeef00.log").write_text("old")
     (settings.jobs_dir / "deadbeef00").mkdir()
-    (settings.previews_dir / "deadbeef00" / "thumbs").mkdir(parents=True)
-    (settings.previews_dir / "deadbeef00" / "thumbs" / "0123456789abcdef.webp").write_text("")
+    (settings.cache_dir / "deadbeef00" / "thumbs").mkdir(parents=True)
+    (settings.cache_dir / "deadbeef00" / "thumbs" / "0123456789abcdef.webp").write_text("")
     with TestClient(create_app(settings, registry)) as c:
         job = add(c)
         wait_job(c, job["id"])
-        (settings.previews_dir / job["id"] / "thumbs").mkdir(parents=True)
+        (settings.cache_dir / job["id"] / "thumbs").mkdir(parents=True)
     assert not (settings.logs_dir / "deadbeef00.log").exists()
     assert not (settings.jobs_dir / "deadbeef00").exists()
-    assert not (settings.previews_dir / "deadbeef00").exists()
+    assert not (settings.cache_dir / "deadbeef00").exists()
     with TestClient(create_app(settings, registry)) as c:
         # restart: the real job's log and pictures survive; removed, nothing of it is left
         assert (settings.logs_dir / f"{job['id']}.log").exists()
-        assert (settings.previews_dir / job["id"] / "thumbs").is_dir()
+        assert (settings.cache_dir / job["id"] / "thumbs").is_dir()
         assert c.delete(f"/api/jobs/{job['id']}").status_code == 204
     assert not (settings.logs_dir / f"{job['id']}.log").exists()
-    assert not settings.previews_dir.exists()  # nor the folder of them, in the downloads
+    assert not (settings.cache_dir / job["id"]).exists()
 
 
 def test_a_long_log_says_its_lines_are_cut(client, settings):

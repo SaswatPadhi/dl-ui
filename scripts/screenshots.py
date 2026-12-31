@@ -295,10 +295,10 @@ async def seed(settings: Settings, proxy_port: int) -> None:
                 night_sky(n, 3).save(path, quality=90)
             stamp = datetime.fromisoformat(f"{date}+00:00").timestamp()
         # The pictures are kept as if fetched already, and so are the clips cut so far.
-        kept = settings.previews_dir / ALBUM.id / "thumbs" / f"{thumb_id(thumb)}.webp"
+        kept = settings.cache_dir / ALBUM.id / "thumbs" / f"{thumb_id(thumb)}.webp"
         kept.parent.mkdir(parents=True, exist_ok=True)
         night_sky(n, 3).save(kept, "WEBP", quality=85)
-        clips = settings.previews_dir / ALBUM.id / "previews"
+        clips = settings.cache_dir / ALBUM.id / "previews"
         clips.mkdir(exist_ok=True)
         for clip, at in enumerate(starts(seconds)[:cut] if seconds else ()):
             made = clips / f"{preview_id(item)}-{clip}.mp4"
@@ -851,6 +851,7 @@ def main() -> None:
     with FileServer() as files, local_proxy() as proxy:
         settings = Settings(
             config_dir=tmp / "config",
+            cache_dir=tmp / "cache",
             download_dir=tmp / "downloads",
             password=PASSWORD,
             browser_dir=tmp / "browser",

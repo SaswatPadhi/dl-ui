@@ -521,7 +521,7 @@ def test_only_a_downloaded_pictures_or_videos_picture_is_made(
     assert named == [("x.bin", True, None), ("d3/d4/d5/d6/leaf.bin", True, None)]
     for f in files:
         assert client.get(f"/api/jobs/{other['id']}/items/{f['idx']}/thumb").status_code == 404
-    thumbs = settings.previews_dir / other["id"] / "thumbs"
+    thumbs = settings.cache_dir / other["id"] / "thumbs"
     assert not (thumbs.exists() and list(thumbs.iterdir()))  # none tried (none found: ".none")
     pictured = items(client, pics["id"])
     assert len(pictured) == 2 and all(f["done"] and f["thumb"] for f in pictured)

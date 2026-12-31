@@ -149,13 +149,16 @@ async def _manager(tmp_path: Path) -> Any:
     """A job manager on a database of its own, its dispatcher not started."""
     from dlui.events import EventBus
 
-    (tmp_path / "downloads").mkdir()
-    (tmp_path / "config").mkdir()
+    for name in ("downloads", "config", "cache"):
+        (tmp_path / name).mkdir()
     db = Database(tmp_path / "config" / "dlui.db")
     await db.connect()
     try:
         settings = Settings(
-            download_dir=tmp_path / "downloads", config_dir=tmp_path / "config", min_free_gb=0
+            download_dir=tmp_path / "downloads",
+            config_dir=tmp_path / "config",
+            cache_dir=tmp_path / "cache",
+            min_free_gb=0,
         )
         yield JobManager(settings, Store(db), default_registry(), EventBus())
     finally:

@@ -254,8 +254,9 @@ async def _local_host(link: str | None) -> frozenset[str]:
 
 def tools_jail(ctx: RunContext, what: str, **kwargs) -> Jail:
     """The jail of a job's tools: they write the downloads, the job's own folder and its
-    profile's cache (Deno's too: ``Commands.env``); read their own config files (that profile's
-    and GLOBAL's: not another's); and connect where the job's profile lets them (``pinned``)."""
+    profile's cache (Deno's too: ``Commands.env``), and yt-dlp its notes (``ytdlp.FORMATS``); read
+    their own config files (that profile's and GLOBAL's: not another's); and connect where the
+    job's profile lets them (``pinned``)."""
     config = {
         "ytdlp": ("yt-dlp",),
         "gallerydl": ("gallery-dl", "yt-dlp"),  # (it can hand videos to yt-dlp)
@@ -276,6 +277,8 @@ def tools_jail(ctx: RunContext, what: str, **kwargs) -> Jail:
     write = [ctx.download_dir, ctx.job_dir]
     if ctx.cache_dir:
         write.append(ctx.cache_dir)
+    if ctx.tool == "ytdlp":
+        write.append(ctx.kept_dir / "formats")
     if ctx.ffmpeg:
         read.append(ctx.ffmpeg)
     return Jail(to=ctx.reach, write=tuple(write), read=tuple(read), what=what, **kwargs)

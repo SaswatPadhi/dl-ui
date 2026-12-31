@@ -8,7 +8,8 @@ It needs Linux 6.0 or later with Landlock, as the image does (the tools' jail is
 
 ```sh
 uv sync
-DLUI_AUTH=none DLUI_CONFIG_DIR=data/config DLUI_DOWNLOAD_DIR=data/downloads uv run dlui
+DLUI_AUTH=none DLUI_CONFIG_DIR=data/config DLUI_CACHE_DIR=data/cache \
+  DLUI_DOWNLOAD_DIR=data/downloads uv run dlui
 # then open http://localhost:8080
 ```
 

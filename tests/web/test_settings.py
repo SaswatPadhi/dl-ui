@@ -370,7 +370,7 @@ def test_storage_is_kept_as_chosen_and_purged_as_asked(page, site):
     where it isn't made again: nothing left to purge. One that couldn't be: said, and as it was."""
     for name in ("a.bin", "b.bin", "c.bin"):
         (site.downloads / name).write_bytes(b"x" * 2048)
-    (pictures := site.downloads / ".dl-ui" / "files").mkdir(parents=True, exist_ok=True)
+    (pictures := site.downloads.parent / "cache" / "files").mkdir(parents=True, exist_ok=True)
     (pictures / "a.webp").write_bytes(b"x" * 4096)
     delete = "async (name) => (await fetch(`api/files/${name}`, {method: 'DELETE'})).status"
     assert page.evaluate(delete, "a.bin") == 200

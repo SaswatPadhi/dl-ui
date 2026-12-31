@@ -546,9 +546,8 @@ def received(client, settings, job_id: str, size: int = 150_000) -> None:
 
 
 def files(settings) -> dict[Path, int]:
-    """Return the files in the download folder, with their sizes, but not dl-ui's own."""
-    found = (p for p in settings.download_dir.rglob("*") if ".dl-ui" not in p.parts)
-    return {p: p.stat().st_size for p in found if p.is_file()}
+    """Return the files in the download folder, with their sizes."""
+    return {p: p.stat().st_size for p in settings.download_dir.rglob("*") if p.is_file()}
 
 
 def test_two_downloads_of_a_link_never_run_at_once(client, file_server, monkeypatch):
@@ -667,7 +666,7 @@ def test_a_video_goes_on_in_its_quality_alone(client, settings, file_server, how
     assert saved.read_bytes() == high
     assert "deleted the partial file, as it was of another format" in log and "[Exec]" not in log
     # (its note's gone; not the folder, where another video may be about to note its own)
-    assert not list((settings.download_dir / ".dl-ui" / "formats").iterdir())
+    assert not list((settings.cache_dir / "formats").iterdir())
 
 
 def test_a_videos_picture_goes_with_it(client, settings, file_server, monkeypatch):
@@ -676,7 +675,7 @@ def test_a_videos_picture_goes_with_it(client, settings, file_server, monkeypatc
     download is removed."""
     monkeypatch.setattr(runs, "RETRIES", (0, 1))
     url = file_server.url("/episode.html?n=1&late=1")
-    notes = settings.download_dir / ".dl-ui" / "formats"
+    notes = settings.cache_dir / "formats"
 
     def ended() -> dict:
         job = client.post("/api/jobs", json={"url": url, "tool": "ytdlp"}).json()[0]
@@ -1499,10 +1498,10 @@ def test_a_videos_picture_and_clips_are_made_as_its_downloaded(
     job lists its files or not (curl's)."""
     monkeypatch.setattr(dupes_folder, "FIRST_WALK", 0)
     monkeypatch.setattr(previews, "chosen", previews.Choice(clip_places=(0.25, 0.75)))
-    kept = settings.previews_dir / peeks.FILES
+    kept = settings.cache_dir / peeks.FILES
 
     def made() -> tuple[int, int]:
-        names = safefs.names(kept, settings.download_dir)
+        names = safefs.names(kept, settings.cache_dir)
         return tuple(sum(name.endswith(end) for name in names) for end in (".webp", ".mp4"))
 
     with TestClient(create_app(settings, registry)) as client:
@@ -1750,7 +1749,7 @@ def test_previews_of_a_gallerys_video(client, settings, file_server, tmp_path):
         files = client.get(f"/api/jobs/{job['id']}/items").json()
         video = next(item for item in files if item["name"].endswith(".mp4"))
         assert video["preview"] and not any(i["preview"] for i in files if i is not video)
-        folder = settings.previews_dir / job["id"]  # with the downloads, hidden
+        folder = settings.cache_dir / job["id"]  # with the downloads, hidden
         for _ in range(300):  # fetched as it was listed
             if (folder / "previews" / f"{video['preview']}-0.mp4").exists():
                 break
@@ -1803,7 +1802,7 @@ def test_a_downloaded_videos_clips_are_cut_from_the_file(client, settings, file_
         client.post(f"/api/jobs/{job['id']}/resume")
         assert wait_job(client, job["id"], timeout=60)["status"] == "completed"
         wait_tasks(client)  # (those cut ahead of time, under way, finish)
-        for clip in (settings.previews_dir / job["id"]).glob("previews/*"):
+        for clip in (settings.cache_dir / job["id"]).glob("previews/*"):
             clip.unlink()  # any cut ahead of time: cut again now
         sent = len(file_server.requests)
         clips = [client.get(f"{items}/{video['idx']}/preview/{n}") for n in range(5)]
@@ -1828,7 +1827,7 @@ def test_a_downloaded_files_picture_is_made_from_the_file(client, settings, file
         client.post(f"/api/jobs/{job['id']}/resume")
         assert wait_job(client, job["id"], timeout=60)["status"] == "completed"
         wait_tasks(client)  # (those fetched ahead of time, under way, finish)
-        for kept in (settings.previews_dir / job["id"]).glob("thumbs/*"):
+        for kept in (settings.cache_dir / job["id"]).glob("thumbs/*"):
             kept.unlink()  # any fetched ahead of time: made now
         files = client.get(items).json()
         assert files and all(f["done"] and f["thumb"] and not f["pictured"] for f in files)
@@ -2028,8 +2027,8 @@ def test_a_download_of_one_file_deleted_as_it_comes_is_cancelled(client, setting
 async def test_a_clip_from_past_a_videos_end_is_none(file_server, tmp_path):
     """A video can be shorter than its site says: past its end, there's no clip."""
     url = file_server.url("/videos/short.mp4?seconds=4")
-    assert await previews.cut(url, 1, tmp_path / "in.mp4", tmp_path)
-    assert not await previews.cut(url, 9, tmp_path / "past.mp4", tmp_path)
+    assert await previews.cut(url, 1, tmp_path / "in.mp4", tmp_path, tmp_path)
+    assert not await previews.cut(url, 9, tmp_path / "past.mp4", tmp_path, tmp_path)
     assert not (tmp_path / "past.mp4").exists()
 
 
@@ -2057,7 +2056,7 @@ async def test_what_a_clip_needs_is_fetched_once_before_its_cut(file_server, tmp
             await relay.fetched(url, at, tmp_path)
             needed, fetched = parts(asked), len(file_server.requests)
             ends = {f"bytes={part.stop}-" for part in relay._files[url.rpartition("/")[2]].parts}
-            assert await previews.cut(url, at, tmp_path / f"{n}.mp4", tmp_path)
+            assert await previews.cut(url, at, tmp_path / f"{n}.mp4", tmp_path, tmp_path)
             # (nothing again; at most on: FFmpeg reads on to what's a few KB ahead, or asks for it)
             assert set(parts(fetched)) <= ends
         return needed
@@ -2101,14 +2100,14 @@ async def test_the_relay_says_what_the_videos_server_answered(file_server, tmp_p
         seeking = previews.Media(file_server.url(f"/videos/v.mp4?seconds=20&refuse={quarter}"))
         with pytest.raises(OSError, match=r"^the video server returned 429 Too Many Requests$"):
             async with relay.serving(seeking, ctx) as url:
-                await previews.cut(url, 10, tmp_path / "clip.mp4", tmp_path)
+                await previews.cut(url, 10, tmp_path / "clip.mp4", tmp_path, tmp_path)
         assert seeking.size == len(video(20))  # (it said how big the video is)
         # FFmpeg making nothing of a part that didn't come, and saying nothing (as if the video
         # ended there): the relay says what came of it, rather than none
         with pytest.raises(previews.Refused, match=r"returned 429 Too Many Requests$") as later:
             async with relay.serving(seeking, ctx) as url:
                 with contextlib.suppress(OSError):  # (as if FFmpeg said nothing)
-                    await previews.cut(url, 10, tmp_path / "clip.mp4", tmp_path)
+                    await previews.cut(url, 10, tmp_path / "clip.mp4", tmp_path, tmp_path)
                 relay.check(url)
         assert later.value.status == 429 and not later.value.stale  # (for now alone)
         # A page for the video (an error's, a check's), not the video sent whole: for now
@@ -2330,6 +2329,7 @@ def test_crash_mid_download_resumes(settings, file_server):
     env = {k: v for k, v in os.environ.items() if k.lower() not in PROXY_ENV}
     env |= {
         "DLUI_CONFIG_DIR": str(settings.config_dir),
+        "DLUI_CACHE_DIR": str(settings.cache_dir),
         "DLUI_DOWNLOAD_DIR": str(settings.download_dir),
         "DLUI_AUTH": "none",
         "DLUI_HOST": "127.0.0.1",
@@ -2385,6 +2385,7 @@ def test_the_server_stops_at_once_with_pages_open(settings):
     env = {k: v for k, v in os.environ.items() if k.lower() not in PROXY_ENV}
     env |= {
         "DLUI_CONFIG_DIR": str(settings.config_dir),
+        "DLUI_CACHE_DIR": str(settings.cache_dir),
         "DLUI_DOWNLOAD_DIR": str(settings.download_dir),
         "DLUI_AUTH": "none",
         "DLUI_HOST": "127.0.0.1",

@@ -178,7 +178,7 @@ _LEFT_BESIDE = re.compile(
 )
 
 _NAMED = "%(title).150B [%(id).40B]"  # a video's files, but for what follows (".mp4", ".webp")
-# The videos begun and not finished (``_formats_apart``): a file each, in the downloads' .dl-ui
+# The videos begun and not finished (``_formats_apart``): a file each, in dl-ui's cache folder
 FORMATS = "formats"
 _APART = "[Exec] Executing command: file="  # (its commands, as yt-dlp says them)
 _BEGUN = "[info] Writing '' to: "  # (its note)
@@ -493,7 +493,7 @@ class YtDlp(Downloader):
 
         argv += _added(options)
         argv += ["--parse-metadata", _EXT_FIXED]
-        argv += _formats_apart(ctx.download_dir)
+        argv += _formats_apart(ctx.kept_dir)
         if options["embed_thumbnail"]:
             argv += ["--parse-metadata", _THUMB_LEFT]
         argv += limit_rate(ctx)
@@ -740,7 +740,7 @@ class YtDlp(Downloader):
                     str(site / name) for name, kind in listed.items() if kind == safefs.FOLDER
                 }
         found: dict[str, list[str]] = {}
-        begun = undone(root)
+        begun = undone(ctx.kept_dir)
         for folder in folders:
             try:
                 names = safefs.listed(Path(folder), root) or {}
@@ -1406,31 +1406,32 @@ def _sized(info: dict[str, Any]) -> dict[str, int]:
     return {"width": int(wide), "height": int(high)} if wide and high else {}
 
 
-def undone(download_dir: Path) -> Collection[str]:
-    """The videos that yt-dlp has begun and not finished, as noted (``_formats_apart``): by their
-    files' names, without what follows ("<title> [<id>]")."""
+def undone(cache_dir: Path | None) -> Collection[str]:
+    """The videos that yt-dlp has begun and not finished, as noted in ``cache_dir``
+    (``_formats_apart``): by their files' names, without what follows ("<title> [<id>]")."""
     with contextlib.suppress(OSError):
-        return safefs.listed(download_dir / ".dl-ui" / FORMATS, download_dir) or ()
+        if cache_dir:
+            return safefs.listed(cache_dir / FORMATS, cache_dir) or ()
     return ()
 
 
-def _formats_apart(download_dir: Path) -> list[str]:
+def _formats_apart(cache_dir: Path) -> list[str]:
     """Return options that note each video, from before anything of it is written till it's done
     (``undone``), and keep yt-dlp from continuing its partial file in another format. A video that
     comes as one file has the same name in every format, so it would end up as the start of one and
-    the rest of another. The format is noted as the download begins, in dl-ui's own folder there
+    the rest of another. The format is noted as the download begins, in a folder of ``cache_dir``
     (for 30 days, if it never ends), and a partial file of another one is deleted. (Formats to be
     merged are files of their own, named by them. The folder stays, empty: another video may be
     about to note its own there.)"""
     # (%% is a % once yt-dlp hands it to the shell: ${file%.*}, all but the file's last extension)
-    notes = str(download_dir / ".dl-ui" / FORMATS).replace("%", "%%")
+    notes = str(cache_dir / FORMATS).replace("%", "%%")
     folder = shlex.quote(notes)
     names = f'file=%(filepath,_filename)q; note={folder}/"$(basename "${{file%%.*}}")"'
     begins = (  # (no format in the note yet: an empty line, as the video was begun)
         f'{names}; was="$(cat "$note" 2>/dev/null)"; '
         '[ -z "$was" ] || [ "$was" = %(format_id)q ] || { rm -f "$file".part* "$file".ytdl; '
         "echo '[dl-ui] deleted the partial file, as it was of another format'; }; "
-        f"mkdir -p {folder}; find {folder} -type f -mtime +30 -delete; "
+        f"find {folder} -type f -mtime +30 -delete; "
         'printf %%s %(format_id)q >"$note"'
     )
     ends = f'{names}; rm -f "$note"; true'

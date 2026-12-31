@@ -214,7 +214,7 @@ class Insides:
     def _kept(self, job_id: str, found: _Set) -> Opened | None:
         """What was kept of an archive's list; None if nothing is. Raises Cant if it was found that
         it can't be opened."""
-        root = self.manager.settings.download_dir
+        root = self.manager.settings.cache_dir
         with contextlib.suppress(OSError, ValueError, TypeError, KeyError):
             if data := safefs.read(self._kept_path(job_id, found), root):
                 kept = json.loads(data)
@@ -227,8 +227,8 @@ class Insides:
         return None
 
     def _keep(self, job_id: str, found: _Set, said: dict[str, Any]) -> None:
-        path, root = self._kept_path(job_id, found), self.manager.settings.download_dir
-        with contextlib.suppress(OSError):  # (no download folder: fetched again next time)
+        path, root = self._kept_path(job_id, found), self.manager.settings.cache_dir
+        with contextlib.suppress(OSError):  # (a full disk, say: fetched again next time)
             makedirs(path.parent, root)
             safefs.write(path, root, json.dumps(said, separators=(",", ":")))
 

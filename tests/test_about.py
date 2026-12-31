@@ -256,7 +256,7 @@ def test_a_files_window_has_what_it_says_of_itself(client, settings, file_server
     assert client.get(f"/api/jobs/{job}/items/1/about").json() == {"width": 320, "height": 240}
     clip = client.get(f"/api/jobs/{job}/items/3/preview/0")  # (its size kept as it's cut)
     assert clip.status_code == 200
-    kept = settings.previews_dir / job / "about" / f"{thumb_id('about:w.mp4')}.json"
+    kept = settings.cache_dir / job / "about" / f"{thumb_id('about:w.mp4')}.json"
     assert json.loads(kept.read_text()) == {"width": 320, "height": 240}
     assert client.get(f"/api/jobs/{job}/items/2/about").json() == {}
     assert not asked(file_server, "/given/notes.txt")
@@ -317,12 +317,12 @@ def test_a_picture_says_of_itself_as_its_picture_is_fetched(client, settings, fi
     item.thumb = file_server.url("/given/small.png")
     job = seeded(client, "gallerydl", item)
     assert client.get(f"/api/jobs/{job}/items/0/thumb").status_code == 200
-    kept = settings.previews_dir / job / "about"
+    kept = settings.cache_dir / job / "about"
     eventually(lambda: kept.is_dir() and any(kept.iterdir()))
     assert asked(file_server, "/given/shot.jpg") == [f"bytes=0-{HEAD - 1}"]
     assert client.get(f"/api/jobs/{job}/items/0/about").json() == SAID
     assert asked(file_server, "/given/shot.jpg") == [f"bytes=0-{HEAD - 1}"]  # (as it was kept)
-    for picture_kept in (settings.previews_dir / job / "thumbs").iterdir():  # (fetched again)
+    for picture_kept in (settings.cache_dir / job / "thumbs").iterdir():  # (fetched again)
         picture_kept.unlink()
     assert client.get(f"/api/jobs/{job}/items/0/thumb").status_code == 200
     eventually(lambda: not client.app.state.services.manager.pictures._learning)

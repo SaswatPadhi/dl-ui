@@ -181,7 +181,8 @@ class Folder:
         if not await asyncio.to_thread(base.is_dir):
             return
         self.since = {}
-        walked = await asyncio.to_thread(browse.totals, base, peeks.kept_of)
+        cache = self.manager.settings.cache_dir
+        walked = await asyncio.to_thread(browse.totals, base, peeks.kept_of, cache)
         files = {path: about for path, about in walked.files.items() if _compared(path)}
         others = walked.hidden | walked.linked  # (and the archives:)
         others |= {path: about for path, about in walked.files.items() if path not in files}
@@ -395,7 +396,7 @@ class Folder:
         else that alone (a picture kept from before fingerprints; not a video's, which its
         picture tells little of: True); None if there's none."""
         assert self.peeks
-        root = self.manager.settings.download_dir
+        root = self.manager.settings.cache_dir
         if (made := await self.peeks.picture(path, shown)) is None:
             return None
         if (found := await asyncio.to_thread(thumbs.fingerprint, made, root)) or video(path):
@@ -407,10 +408,10 @@ class Folder:
         the small copies), made from it, and kept; None if it isn't one (or it's gone): not made
         again till it changes."""
         assert self.peeks
-        root = self.manager.settings.download_dir
+        root, cache = self.manager.settings.download_dir, self.manager.settings.cache_dir
         found = None
         if (real := await asyncio.to_thread(browse.resolve, root.resolve(), path)) is not None:
-            found = await thumbs.measure(real, self.peeks.folder / f"{name}.webp", root)
+            found = await thumbs.measure(real, self.peeks.folder / f"{name}.webp", root, cache)
         if found is None:
             self._unmakeable.add(name)
         return found

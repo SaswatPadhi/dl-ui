@@ -7,8 +7,9 @@ import asyncio
 import contextlib
 import json
 import logging
+import os
+import re
 import shutil
-import stat
 from collections.abc import AsyncIterator, Collection
 from dataclasses import asdict, replace
 from datetime import datetime, timedelta
@@ -19,7 +20,7 @@ from dlui import safefs
 from dlui.alike import Rules
 from dlui.config import Settings
 from dlui.configs import Configs
-from dlui.disk import peeks, storage
+from dlui.disk import storage
 from dlui.disk.temporaries import Keep
 from dlui.downloaders import AUTO, Downloader, Item, Registry
 from dlui.downloaders.auto import Preference
@@ -29,12 +30,11 @@ from dlui.downloaders.matchers import same_key, site_label, site_shown
 from dlui.downloaders.options import Options, masked, unmasked
 from dlui.downloaders.rates import kept_rate
 from dlui.downloaders.registry import given_after
-from dlui.downloaders.ytdlp import FORMATS
 from dlui.errors import JobError, UserError
 from dlui.events import EventBus
 from dlui.media import previews
 from dlui.media.previews import Choice
-from dlui.media.thumbs import fetching, makedirs
+from dlui.media.thumbs import fetching
 from dlui.proxies import MASK, ProxyProfile, cache_key
 from dlui.queue import runs
 from dlui.queue.browsing import Browsing
@@ -154,8 +154,8 @@ class JobManager:
     async def start(self) -> None:
         await self.order.start()
         await self.configs.start()
-        await self._remove_orphans()
         await asyncio.to_thread(self._move_kept)
+        await self._remove_orphans()
         await asyncio.to_thread(self.commands.tidy)
         await self.partials.start()
         if requeued := await self.store.requeue_interrupted():
@@ -937,10 +937,9 @@ class JobManager:
         of. What's there is found before the jobs are: a job's own are made once it's there."""
         found = {f.stem for f in self.settings.logs_dir.glob("*.log")}
         found |= {d.name for d in self.settings.jobs_dir.iterdir() if d.is_dir()}
-        # (never through a link: a tool could make .dl-ui one, to the user's files, say)
-        with contextlib.suppress(OSError):  # none kept yet, or no download folder
-            found |= safefs.names(self.settings.previews_dir, self.settings.download_dir)
-        found -= {peeks.FILES, FORMATS}  # (no job's: the Downloads window's; partial files')
+        with contextlib.suppress(OSError):  # (what isn't named as a job isn't one's)
+            kept = safefs.names(self.settings.cache_dir, self.settings.cache_dir)
+            found |= {name for name in kept if re.fullmatch(r"[0-9a-f]{10}", name)}
         pairs = await self.store.ignored()
         known = {job.id for job in await self.store.list_jobs()}
         ignored = {key.split(":")[1] for pair in pairs for key in pair if key.startswith("j:")}
@@ -957,26 +956,23 @@ class JobManager:
                 log.exception("Failed to delete files left by removed downloads")
 
     def _move_kept(self) -> None:
-        """Move the pictures and clips that an older dl-ui (before 1.4) kept in /config to the
-        downloads, where they're kept now, rather than fetch them again; if it can't, it tries
-        next time. Both are folders the tools write: never through a link."""
-        jobs, root = self.settings.jobs_dir, self.settings.download_dir
-        for old in (*jobs.glob("*/thumbs"), *jobs.glob("*/previews")):
-            info = safefs.lstat(old, jobs)
-            if info is None or not stat.S_ISDIR(info.st_mode):
-                continue
-            new = self.pictures.folder(old.parent.name) / old.name
-            try:
-                makedirs(new, root)
-                for name in safefs.names(old, jobs):
-                    keep = Path(name).suffix in (".webp", ".mp4", ".none")
-                    there = keep and safefs.lstat(new / name, root) is not None
-                    if keep and not there and (data := safefs.read(old / name, jobs)) is not None:
-                        safefs.write(new / name, root, data)
-                with safefs.folder(old.parent, jobs) as job:
-                    shutil.rmtree(old.name, dir_fd=job)  # and what's left of any cut short
-            except OSError as exc:  # e.g. the download folder is missing
-                log.warning("Could not move %s to %s: %s", old, new, exc)
+        """Move what an older dl-ui (before 4.0) kept with the downloads (``.dl-ui``) to the cache
+        folder, rather than make it again, once something's mounted there. If it can't, it goes on
+        next time. (No tool runs yet, to change anything there. A link stays a link.)"""
+        old, cache = self.settings.download_dir / ".dl-ui", self.settings.cache_dir
+        if old.is_symlink() or not old.is_dir() or storage.anonymous_volume(cache):
+            return
+        try:
+            if old.samefile(cache):
+                return
+            log.info("Moving %s to %s", old, cache)
+            for here, _, names in os.walk(old):
+                (there := cache / Path(here).relative_to(old)).mkdir(parents=True, exist_ok=True)
+                for name in names:
+                    shutil.move(f"{here}/{name}", there / name)
+            shutil.rmtree(old)
+        except OSError as exc:  # (a full disk, say)
+            log.warning("Could not move %s to %s: %s", old, cache, exc)
 
     async def _forget(self, job_id: str) -> None:
         """Stop what a removed job had under way, and delete its log, scratch directory, and
@@ -1000,9 +996,5 @@ class JobManager:
     def _delete(self, job_id: str) -> None:
         with contextlib.suppress(OSError):
             (self.settings.logs_dir / f"{job_id}.log").unlink()
-        shutil.rmtree(self.settings.jobs_dir / job_id, ignore_errors=True)
-        root = self.settings.download_dir
-        with contextlib.suppress(OSError), safefs.folder(self.settings.previews_dir, root) as kept:
-            shutil.rmtree(job_id, dir_fd=kept)  # (never through a link: .dl-ui is the tools' too)
-        with contextlib.suppress(OSError):  # the last job's: no trace of them in the downloads
-            self.settings.previews_dir.rmdir()
+        for folder in (self.settings.jobs_dir, self.settings.cache_dir):
+            shutil.rmtree(folder / job_id, ignore_errors=True)

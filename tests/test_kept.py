@@ -1,5 +1,5 @@
 """What's kept of the download folder's files (their pictures, a video's clips, what's known of
-each: ``.dl-ui/files``) goes with them: as a walk of the folder finds them gone or changed, as
+each: ``/cache/files``) goes with them: as a walk of the folder finds them gone or changed, as
 they're purged from the trash, and, what nothing explains, once it's a day old."""
 
 from __future__ import annotations
@@ -22,7 +22,7 @@ from tests.support.servers import picture, scene, video
 
 def _kept(settings) -> set[str]:
     """The names of what's kept."""
-    return safefs.names(settings.previews_dir / peeks.FILES, settings.download_dir)
+    return safefs.names(settings.cache_dir / peeks.FILES, settings.cache_dir)
 
 
 def _of(settings, *names: str) -> set[str]:
@@ -210,7 +210,7 @@ def test_whats_kept_that_nothing_explains_goes_once_a_day_old(settings, registry
         assert sorted(listed) == sorted(paths)
         client.delete("/api/files/x/trashed.png")
         wait_until(lambda: walked.walked and not walked._makes)
-    kept_dir = settings.previews_dir / peeks.FILES
+    kept_dir = settings.cache_dir / peeks.FILES
     gone = {listed["x/gone.png"], listed["x/gone.zip/in.png"], _key(settings, "x/gone.zip")}
     stays = set(listed.values()) - gone
     (folder / "gone.png").unlink()
@@ -250,8 +250,8 @@ def test_whats_kept_of_files_in_a_folder_that_couldnt_be_read_stays(
         wait_until(lambda: f"{key}.webp" in _kept(settings) and dropped)
         totals = browse.totals
 
-        def unreadable(base, keep=None):
-            found = totals(base, keep)
+        def unreadable(*args):
+            found = totals(*args)
             found.files.pop("x/a.png", None)
             found.unread.add("x")
             return found

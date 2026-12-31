@@ -104,6 +104,7 @@ MADE = int(time.time()) - 86_400  # when the library's files were
 class Library(NamedTuple):
     downloads: Path
     config: Path
+    cache: Path
 
     def add(self, name: str, size: int, look: int) -> None:
         """A picture in its downloads: a file as big, and what dl-ui keeps of one that it has looked
@@ -113,7 +114,7 @@ class Library(NamedTuple):
             file.truncate(size)
         os.utime(path, (MADE, MADE))
         modified = datetime.fromtimestamp(MADE, UTC).isoformat(timespec="seconds")
-        kept = self.downloads / ".dl-ui" / "files" / key_of(name, size, modified)
+        kept = self.cache / "files" / key_of(name, size, modified)
         kept.with_suffix(".phash").write_text(f"{look:016x} 3000 2000")
         kept.with_suffix(".sum").write_text(f"{size:064x} {size:064x}")
         os.link(self.config.parent / "small.webp", kept.with_suffix(".webp"))
@@ -123,8 +124,9 @@ class Library(NamedTuple):
 def library(tmp_path_factory: Any) -> Library:
     """The big library, never seen by dl-ui: its files, and its downloads."""
     root = tmp_path_factory.mktemp("library")
-    made = Library(root / "downloads", root / "config")
-    (made.downloads / ".dl-ui" / "files").mkdir(parents=True)
+    made = Library(root / "downloads", root / "config", root / "cache")
+    made.downloads.mkdir()
+    (made.cache / "files").mkdir(parents=True)
     Image.new("RGB", (720, 480), "teal").save(root / "small.webp", "WEBP")
     chance = random.Random(1)
     for n in range(SETS):
@@ -178,7 +180,11 @@ def library(tmp_path_factory: Any) -> Library:
         await db.close()
 
     settings = Settings(
-        config_dir=made.config, download_dir=made.downloads, min_free_gb=0, auth="none"
+        config_dir=made.config,
+        cache_dir=made.cache,
+        download_dir=made.downloads,
+        min_free_gb=0,
+        auth="none",
     )
     settings.ensure_dirs()
     with ThreadPoolExecutor(1) as seeding:  # (Playwright's loop runs in this thread)
@@ -194,6 +200,7 @@ class DlUi:
             sock.bind(("127.0.0.1", 0))
             port = sock.getsockname()[1]
         options = {"config_dir": library.config, "download_dir": library.downloads, "port": port}
+        options |= {"cache_dir": library.cache}
         options |= {"host": "127.0.0.1", "auth": "none", "min_free_gb": 0, "log_level": "error"}
         env = os.environ | {f"DLUI_{name.upper()}": str(value) for name, value in options.items()}
         self.config, self.url = library.config, f"http://127.0.0.1:{port}"

@@ -281,7 +281,7 @@ def stand_in(root: Path, tool: Tool, name: str, over_quota: bool = False) -> que
     store = SimpleNamespace(undone=AsyncMock(return_value=[Item("k", name)]))
     run = SimpleNamespace(
         manager=SimpleNamespace(store=store, quotas=quotas, options=lambda job: job.options),
-        settings=SimpleNamespace(download_dir=root, previews_dir=root / ".dl-ui"),
+        settings=SimpleNamespace(download_dir=root, cache_dir=root / "cache"),
         job=SimpleNamespace(id="j", proxy_id="direct", options={}),
         tool=tool,
         ctx=SimpleNamespace(url="https://a.example/"),
@@ -417,7 +417,7 @@ def queued(client, url: str) -> dict:
 def kept(settings, job_id: str) -> list[bytes]:
     """The ends kept for a job's files. Files still being written are skipped: safefs writes each
     as a temporary ".dlui-..." file and renames it, so one listed may be gone a moment later."""
-    folder = settings.previews_dir / job_id / "ends"
+    folder = settings.cache_dir / job_id / "ends"
     if not folder.is_dir():
         return []
     return [path.read_bytes() for path in folder.iterdir() if not path.name.startswith(".dlui-")]

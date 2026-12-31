@@ -222,7 +222,7 @@ def test_a_password_opens_a_locked_one(client, settings, monkeypatch, name, opti
     for shown in ("Day 1/a.png", "b.mp4"):
         small = client.get(f"/api/thumbs/{name}/{shown}")
         assert Image.open(io.BytesIO(small.content)).format == "WEBP"
-    assert not [*(settings.previews_dir / "files").glob("*")]
+    assert not [*(settings.cache_dir / "files").glob("*")]
     assert said and not any("s3cret" in str(arg) for arg in said)
 
 
@@ -307,7 +307,7 @@ def test_a_downloading_zip_opens_as_far_as_its_there(client, settings, file_serv
     file_server.given["/given/x.zip"] = out.getvalue()
     url = file_server.url("/given/x.zip?pause=450000")
     job = client.post("/api/jobs", json={"url": url, "tool": "curl"}).json()[0]["id"]
-    wait_until(lambda: [*(settings.previews_dir / job).glob("ends/*")])
+    wait_until(lambda: [*(settings.cache_dir / job).glob("ends/*")])
     wait_until(lambda: client.get(f"/api/jobs/{job}/items").json())
     assert client.get(f"/api/jobs/{job}/items").json()[0]["archive"] is True
     path = client.get(f"/api/jobs/{job}/items/0/path").json()["path"]

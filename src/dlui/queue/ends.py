@@ -1,7 +1,7 @@
 """A running download's files' ends (``media.ends``), fetched beside it as they download, as
 Settings' File ends has them: so that a file opens as it downloads, what reads it reading its end
 first (a video's player its index, an archive's reader its list of files). Each is kept, apart
-from its file, in the download's folder of dl-ui's own (``.dl-ui/<job>/ends``) while its file
+from its file, in dl-ui's cache folder (``<job>/ends``), while its file
 downloads, and taken away once it's whole, or once the run's tool stops.
 
 A file host's link serves one connection at a time (``Downloader.one_connection``). There, the
@@ -58,8 +58,8 @@ class Ends:
     def __init__(self, run: Run) -> None:
         self.run = run
         self.manager = run.manager
-        self.root = run.settings.download_dir
-        self.folder = run.settings.previews_dir / run.job.id / "ends"
+        self.root = run.settings.cache_dir
+        self.folder = self.root / run.job.id / "ends"
         self.kept: dict[str, End] = {}  # by its file's key
         # By their keys: when each file its tool is on was first seen downloading (monotonic), and
         # the fetch of its end (done, or being: once a run, but where what says isn't there yet)
@@ -188,7 +188,7 @@ class Ends:
             return None  # (over MEGA's transfer quota: its download waits too)
 
         def read(at: int, size: int) -> bytes:
-            fd = safefs.opened(path, self.root, resolve=safefs.LINKS)
+            fd = safefs.opened(path, run.settings.download_dir, resolve=safefs.LINKS)
             try:
                 return os.pread(fd, size, at)
             finally:

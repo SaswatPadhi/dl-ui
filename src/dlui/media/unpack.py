@@ -159,9 +159,10 @@ def _called(one: re.Match[str], n: int) -> str:
 @dataclass(frozen=True)
 class Tail:
     """The end of a file still downloading, fetched ahead of the rest (``queue.ends``): from
-    ``start``, of a file of ``total`` bytes, kept at ``path``."""
+    ``start``, of a file of ``total`` bytes, kept at ``path``, in dl-ui's ``cache``."""
 
     path: Path
+    cache: Path
     start: int
     total: int
 
@@ -1059,7 +1060,7 @@ def _ends_alone(files: Files, tail: Tail) -> int:
     try:
         os.ftruncate(fd, tail.total)
         os.pwrite(fd, files.read(0, 1 << 16), 0)
-        os.pwrite(fd, safefs.read(tail.path, files.root, _MOST_SAID) or b"", tail.start)
+        os.pwrite(fd, safefs.read(tail.path, tail.cache, _MOST_SAID) or b"", tail.start)
     except BaseException:
         os.close(fd)
         raise

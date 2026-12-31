@@ -30,6 +30,7 @@ def ctx(tmp_path: Path, proxy=None, url="https://example.com/x", cookies=None) -
         url=url,
         download_dir=tmp_path / "dl",
         config_dir=tmp_path / "cfg",
+        kept_dir=tmp_path / "cache",
         job_dir=job_dir,
         proxy=proxy,
         cookies=cookies,

@@ -1,5 +1,5 @@
-"""dl-ui's own work in folders the tools write too: the downloads (and dl-ui's ``.dl-ui`` in
-them), a job's folder and a profile's cache.
+"""dl-ui's own work in folders the tools write too: the downloads, a job's folder and a profile's
+cache. In its own (/cache), where yt-dlp alone writes, and its notes alone, it goes by the same.
 
 A tool can put a link anywhere in those (to dl-ui's database, say), and swap a folder for one
 at any moment, whatever its jail: so dl-ui never goes through a link there. A path is opened
@@ -14,7 +14,7 @@ a link there is replaced, never written through.
 Where the tools can write everything in ``root`` (the downloads), a link that stays in it gives
 them nothing they don't have: there links are followed (``LINKS``), a user's own (a folder linked
 in from elsewhere in the downloads) as well, but never out of it. Not in dl-ui's own folders
-(``.dl-ui``, a job's, a cache), which dl-ui deletes things in: there, none at all (``STRICT``).
+(/cache, a job's, a profile's), which dl-ui deletes things in: there, none at all (``STRICT``).
 """
 
 from __future__ import annotations

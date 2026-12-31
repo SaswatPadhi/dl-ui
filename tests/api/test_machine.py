@@ -154,8 +154,8 @@ def test_storage_is_what_dl_uis_own_files_take_beside_the_downloads(client, sett
     wait_until(lambda: storage()["used"] is not None)
     before = storage()["used"]
     counted = [
-        write(downloads / ".dl-ui" / "0123456789" / "a.webp", 1 << 20),
-        write(downloads / ".dl-ui" / "files" / "b.mp4", 2 << 20),
+        write(settings.cache_dir / "0123456789" / "a.webp", 1 << 20),
+        write(settings.cache_dir / "files" / "b.mp4", 2 << 20),
         write(config / "jobs" / "0123456789" / "done.txt", 1 << 20),
         write(config / "logs" / "0123456789.log", 1 << 20),
         write(config / "cache" / "profiles" / "x" / "kept", 1 << 20),

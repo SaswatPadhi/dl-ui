@@ -105,7 +105,7 @@ class Reader:
         and the frames'; the pictures kept from before fingerprints (their files' names); and the
         clips without their frames' (``_clips``). Of those ``known`` already, a fingerprint isn't
         read again. (In a thread: it reads, and changes nothing.)"""
-        root = self.manager.settings.download_dir
+        root = self.manager.settings.cache_dir
         clips = folder / "previews"
         folder /= "thumbs"
         kept, cut = (self._names(f, root) for f in (folder, clips))
@@ -178,7 +178,7 @@ class Reader:
         ``known`` of some (as dl-ui starts), as they still are, isn't read again. (In a thread: it
         reads, and changes nothing.)"""
         assert self.copies.folder.peeks
-        folder, root = self.copies.folder.peeks.folder, self.manager.settings.download_dir
+        folder, root = self.copies.folder.peeks.folder, self.manager.settings.cache_dir
         if len(files) > FEW:
             kept = self._names(folder, root)
         else:
@@ -246,7 +246,7 @@ class Reader:
         those read anew, in ``framed``; those cut without, in ``unframed``: what each is (a clip
         of the file ``name``), and where it starts in it (as far as its ``duration`` tells). If
         it's ``known`` to have as many, they're those (with something in them, each)."""
-        root, cutting = self.manager.settings.download_dir, thumbs.framing()
+        root, cutting = self.manager.settings.cache_dir, thumbs.framing()
         there = [at for n in range(MOST_CLIPS) if (at := f"{clips}-{n}.phash") in kept]
         if known and len(there) == len(known):
             for at, clip in zip(there, known, strict=True):
@@ -297,7 +297,7 @@ class Reader:
         with contextlib.suppress(OSError, ValueError):
             if f"{key}.len" in kept and (
                 said := safefs.read(
-                    folder / f"{key}.len", self.manager.settings.download_dir, limit=64
+                    folder / f"{key}.len", self.manager.settings.cache_dir, limit=64
                 )
             ):
                 return float(said)

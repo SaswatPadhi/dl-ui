@@ -190,13 +190,13 @@ class Pictures:
         idle: bool = False,
         refused: Callable[[], Awaitable[None]] | None = None,
     ) -> Path | None:
-        """A small picture of a listed file, kept with the downloads: one fetched before, as it
+        """A small picture of a listed file, kept in the cache folder: one fetched before, as it
         is; else a downloaded file's, made from the file itself, with nothing fetched; else
         fetched from its site, through the job's proxy; else (when a video has no thumbnail or
         its fetch fails permanently) a single frame grabbed from the video via the relay. None if
         it has none. ``idle``: ahead of time, for no window. ``refused`` is told of a link turned
         down as if it had expired (else its job's files are listed again)."""
-        folder, root = self.folder(job.id) / "thumbs", ctx.download_dir
+        folder, root = self.folder(job.id) / "thumbs", ctx.kept_dir
         if item.thumb and safefs.exists(kept := folder / f"{thumb_id(item.thumb)}.webp", root):
             return kept
         if not item.thumb and safefs.exists(
@@ -212,7 +212,7 @@ class Pictures:
             and pictured(tool, item)  # (else none's made of it)
             and (here := await asyncio.to_thread(downloaded_path, tool, ctx, item))
         ):
-            if await self._shared(here, made, root, shown=not idle):
+            if await self._shared(here, made, shown=not idle):
                 return made
             mine = f"file:{item.key}"  # (the items' thumb names it so too)
             if path := await thumbnail(mine, ctx, folder, slots, item.name, here, item.duration):
@@ -266,12 +266,12 @@ class Pictures:
         if not (whole and _inside(whole, ctx.download_dir)):
             return None
         path = await fetch(whole=whole, rate=self.manager.speed_limit)
-        if path and await asyncio.to_thread(safefs.exists, whole, root, safefs.LINKS):
+        if path and await asyncio.to_thread(safefs.exists, whole, ctx.download_dir, safefs.LINKS):
             await self._kept_whole(job.id, tool, ctx, item, whole)
         return path
 
     async def _shared(
-        self, here: Path, path: Path, root: Path, n: int | None = None, shown: bool = True
+        self, here: Path, path: Path, n: int | None = None, shown: bool = True
     ) -> bool:
         """A downloaded file's (``here``) picture, or its clip ``n``, as the download folder has it
         (made first, if need be: ``shown`` in a window, or ahead of time), put at ``path`` as its
@@ -279,7 +279,8 @@ class Pictures:
         there (a file that isn't a picture or a video by its name, say)."""
         if not self.peeks:
             return False
-        rel, kept = safefs.relative(here, root), None
+        root = self.settings.cache_dir
+        rel, kept = safefs.relative(here, self.settings.download_dir), None
         if n is not None:
             kept = await self.peeks.clip(rel, n, shown)
         else:
@@ -324,10 +325,10 @@ class Pictures:
         into ``path``. Reuses clip 0 locally if already cut. Returns False when no frame can be
         extracted permanently; raises OSError on transient failures so it can be tried again.
         ``idle``: its tool finds the video at the lowest priorities (ahead of time)."""
-        root = ctx.download_dir
+        root, cache = ctx.download_dir, ctx.kept_dir
         clip0 = self.folder(job.id) / "previews" / f"{preview_id(item)}-0.mp4"
-        if await asyncio.to_thread(safefs.exists, clip0, root) and await from_url(
-            f"file:{clip0}", path, None, root
+        if await asyncio.to_thread(safefs.exists, clip0, cache) and await from_url(
+            f"file:{clip0}", path, None, cache, cache
         ):
             return True
         if tool.quota and (until := self.manager.quotas.until(job.proxy_id)):
@@ -341,7 +342,7 @@ class Pictures:
                 duration = item.duration or video.duration
                 if duration is None:
                     video.duration = duration = await length(url, root) or 0.0
-                if await from_url(url, path, duration or None, root):
+                if await from_url(url, path, duration or None, root, cache):
                     return True
                 self.relay.check(url)  # (a part that didn't come: not none, for now)
                 return False
@@ -409,14 +410,14 @@ class Pictures:
     def _known(self, job: Job, item: Item) -> dict[str, object] | None:
         """What's kept of what's known of a file; None if nothing has been looked at."""
         with contextlib.suppress(OSError, ValueError):
-            if data := safefs.read(self._known_path(job, item), self.settings.download_dir):
+            if data := safefs.read(self._known_path(job, item), self.settings.cache_dir):
                 said = json.loads(data)
                 return said if isinstance(said, dict) else None
         return None
 
     def _keep_known(self, job: Job, item: Item, said: dict[str, object]) -> None:
-        path, root = self._known_path(job, item), self.settings.download_dir
-        with contextlib.suppress(OSError):  # (no download folder: looked at again next time)
+        path, root = self._known_path(job, item), self.settings.cache_dir
+        with contextlib.suppress(OSError):  # (a full disk, say: looked at again next time)
             makedirs(path.parent, root)
             safefs.write(path, root, json.dumps((self._known(job, item) or {}) | said))
 
@@ -641,7 +642,7 @@ class Pictures:
         n: int,
         shown: bool = False,
     ) -> Path | None:
-        """A video's clip ``n``, kept with the downloads; None if there is none (no video, or no
+        """A video's clip ``n``, kept in the cache folder; None if there is none (no video, or no
         such clip). One the file picker asked for (``shown``) is cut in its turn; one ahead of
         time, at once (they go one at a time). Raises ClipLater if it couldn't be cut just now
         (its site didn't answer, say), or its cut was stopped (its job's route changed, say)."""
@@ -650,7 +651,7 @@ class Pictures:
             folder / f"{preview_id(item)}-{n}.mp4",
             folder / f"{preview_id(item)}{NO_CLIPS}",
         )
-        root = self.settings.download_dir
+        root = self.settings.cache_dir
         if safefs.exists(path, root):
             return path
         if not item.done and safefs.exists(none, root):  # (downloaded since, it has its own)
@@ -677,7 +678,7 @@ class Pictures:
     ) -> Path | None:
         folder = self.folder(job.id) / "previews"
         path = folder / f"{preview_id(item)}-{n}.mp4"
-        root = ctx.download_dir
+        root, cache = ctx.download_dir, ctx.kept_dir
 
         def first() -> int:  # (the file the picker asked for last)
             return 0 if self._shown == (job.id, item.idx) else 1
@@ -691,14 +692,14 @@ class Pictures:
                     if here := item.done and await asyncio.to_thread(
                         downloaded_path, tool, ctx, item
                     ):
-                        if await self._shared(here, path, root, n, shown):
+                        if await self._shared(here, path, n, shown):
                             return path
-                        makedirs(folder, root)  # downloaded: cut from it, not fetched
+                        makedirs(folder, cache)  # downloaded: cut from it, not fetched
                         file = f"file:{here}"
                         at = starts(item.duration or await length(file, root) or 0.0)
-                        if not (n < len(at) and await cut(file, at[n], path, root)):
+                        if not (n < len(at) and await cut(file, at[n], path, root, cache)):
                             return None
-                        frames_later(path, root, at[n], what)  # (once it's shown)
+                        frames_later(path, cache, at[n], what)  # (once it's shown)
                         await self._measured(job, item, file, root)
                         return path
                     if previews.spared(tool.quota, done=False):  # (Settings: not MEGA's)
@@ -707,10 +708,10 @@ class Pictures:
                         raise ClipLater(mega.OVER_QUOTA, until)  # (none asked of MEGA till then)
                     await previews.rest()  # (asking its site: a while after the last)
                     video = await self._source(job, tool, ctx, item, idle=not shown)
-                    makedirs(folder, root)
+                    makedirs(folder, cache)
                     if video is None:  # not one, for good
                         log.info("Job %s: no clips for %s: it has no video", job.id, item.name)
-                        safefs.create(folder / f"{preview_id(item)}{NO_CLIPS}", root)
+                        safefs.create(folder / f"{preview_id(item)}{NO_CLIPS}", cache)
                         return None
                     try:
                         async with self.relay.serving(video, ctx) as url:
@@ -719,8 +720,8 @@ class Pictures:
                             at = starts(video.duration)
                             if n < len(at):
                                 await self.relay.fetched(url, at[n], root)
-                                if await cut(url, at[n], path, root):
-                                    frames_later(path, root, at[n], what)  # (once it's shown)
+                                if await cut(url, at[n], path, root, cache):
+                                    frames_later(path, cache, at[n], what)  # (once it's shown)
                                     if not tool.clips_smaller:  # (else it's not its own)
                                         await self._measured(job, item, url, root)
                                     return path
@@ -735,7 +736,7 @@ class Pictures:
                         raise
                 except Unseekable as exc:  # none, for good: not asked for again and again
                     log.info("Job %s: no clips for %s: %s", job.id, item.name, exc)
-                    safefs.create(folder / f"{preview_id(item)}{NO_CLIPS}", root)
+                    safefs.create(folder / f"{preview_id(item)}{NO_CLIPS}", cache)
                     return None
                 except OverQuota as exc:  # its profile's: its MEGA clips and downloads wait
                     until = mega.quota_until(exc.wait)
@@ -785,8 +786,8 @@ class Pictures:
         previews): ``<thumb_id>.webp``, ``<preview_id>-<n>.mp4``, and markers of those there
         are none of: ``<thumb_id>.none``, a picture given up on, and ``<preview_id>.noclips``,
         a video whose clips are (previews.NO_CLIPS)."""
-        with contextlib.suppress(OSError):  # none yet (or no download folder)
-            return safefs.names(self.folder(job_id) / kind, self.settings.download_dir)
+        with contextlib.suppress(OSError):  # none yet
+            return safefs.names(self.folder(job_id) / kind, self.settings.cache_dir)
         return set()
 
     async def fetched(self, job_id: str) -> dict[str, str]:
@@ -812,7 +813,7 @@ class Pictures:
         moves = {was: to for was, to in moves.items() if len(to) == 1 and was not in used}
         if not moves:
             return
-        folder, root = self.folder(job_id) / "thumbs", self.settings.download_dir
+        folder, root = self.folder(job_id) / "thumbs", self.settings.cache_dir
 
         def carry() -> None:
             for was, to in moves.items():
@@ -883,7 +884,7 @@ class Pictures:
             return {}
         name = thumb_id(item.thumb or f"video:{item.key}")
         path = self.folder(job_id) / "thumbs" / f"{name}.webp"
-        if await asyncio.to_thread(safefs.exists, path, self.settings.download_dir):
+        if await asyncio.to_thread(safefs.exists, path, self.settings.cache_dir):
             return {"thumb": name, "download": {"job": job_id, "idx": idx}}
         if item.thumb and (job_id, idx) not in self._meanwhile:
             self._meanwhile[job_id, idx] = asyncio.create_task(self._fetch_meanwhile(job_id, idx))
@@ -923,7 +924,7 @@ class Pictures:
                 return CAME
         finally:
             self.quiet.discard(path)
-        none = await asyncio.to_thread(safefs.exists, path.with_suffix(".none"), ctx.download_dir)
+        none = await asyncio.to_thread(safefs.exists, path.with_suffix(".none"), ctx.kept_dir)
         return GONE if expired or none else LATER
 
     async def ahead(self, job_id: str, downloader: Downloader, asked: bool = False) -> None:
@@ -1008,7 +1009,7 @@ class Pictures:
 
     def folder(self, job_id: str) -> Path:
         """Where a job's files' pictures (``thumbs``) and clips (``previews``) are kept."""
-        return self.settings.previews_dir / job_id
+        return self.settings.cache_dir / job_id
 
     def renewed(self, job: Job, tool: Downloader, items: list[Item]) -> None:
         """A job's files, listed again (``items``): videos found as listed before are as listed now

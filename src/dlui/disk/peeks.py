@@ -1,7 +1,7 @@
 """Pictures and clips of the download folder's files, by their paths: each made from the file itself
 (nothing fetched), in the background as the file's downloaded (``queue.dupes``), or as a window
-first asks for it (a tile coming into view, a video's hovered or swiped across), and kept with the
-pictures and clips of the jobs' files (``.dl-ui/files``), named for the file's path, size and time,
+first asks for it (a tile coming into view, a video's hovered or swiped across), and kept beside the
+pictures and clips of the jobs' files (``FILES``), named for the file's path, size and time,
 so that a file that changes gets new ones. What's known of each (a video's length, which of its
 clips are cut, that it has no picture) is kept here too, for listings to say. Those of a file in an
 archive are listed under the archive's name (``<archive>.in``). They're kept as long as their file
@@ -34,7 +34,7 @@ if TYPE_CHECKING:
 
 log = logging.getLogger(__name__)
 
-FILES = "files"  # in .dl-ui, beside each job's own folder
+FILES = "files"  # in dl-ui's cache folder, beside each job's own
 KEPT = frozenset({"webp", "none", "phash", "sum", "len", "mp4"})  # (else left over: half made)
 SHOWN = frozenset({"image", "video"})  # the kinds with pictures
 INSIDE = "in"  # what's kept of an archive's files: their names, a line each
@@ -82,7 +82,7 @@ class Seen(Protocol):
         """Where FFmpeg reads it, while in the block."""
         ...
 
-    async def picture(self, path: Path, duration: float | None, root: Path) -> bool:
+    async def picture(self, path: Path, duration: float | None, root: Path, cache: Path) -> bool:
         """Its small picture, made in ``path`` (``thumbs.from_file``): False if it has none."""
         ...
 
@@ -105,8 +105,8 @@ class Here:
     async def url(self) -> AsyncIterator[str]:
         yield f"file:{self.real}"
 
-    async def picture(self, path: Path, duration: float | None, root: Path) -> bool:
-        return await thumbs.from_file(self.real, path, duration, root)
+    async def picture(self, path: Path, duration: float | None, root: Path, cache: Path) -> bool:
+        return await thumbs.from_file(self.real, path, duration, root, cache)
 
 
 class Peeks:
@@ -114,12 +114,12 @@ class Peeks:
         self,
         base: Path,
         root: Path,
-        previews_dir: Path,
+        cache: Path,
         viewing: Callable[[], AbstractContextManager[Any]] = contextlib.nullcontext,
     ) -> None:
         self.base = base  # the download folder, a real path (browse's)
         self.root = root  # the same, as dl-ui names it (safefs')
-        self.folder = previews_dir / FILES
+        self.cache, self.folder = cache, cache / FILES
         # While one a window asks for is made: those made in the background wait (Pictures.viewing)
         self._viewing = viewing
         self._lengths: dict[str, float | None] = {}  # a video's (None: it doesn't say)
@@ -191,7 +191,7 @@ class Peeks:
         """A file's small picture, kept under ``key`` (``key_of``), made first if need be (as
         ``picture``)."""
         path = self.folder / f"{key}.webp"
-        if await asyncio.to_thread(safefs.exists, path, self.root):
+        if await asyncio.to_thread(safefs.exists, path, self.cache):
             return path
         if key in self._unpictured:
             return None
@@ -225,7 +225,7 @@ class Peeks:
             return None
         cut = previews.clips_id(key)  # (as Settings has them now)
         path = self.folder / f"{cut}-{n}.mp4"
-        if await asyncio.to_thread(safefs.exists, path, self.root):
+        if await asyncio.to_thread(safefs.exists, path, self.cache):
             return path
         make = functools.partial(self._cut, one, key, n, path, shown)
         return await self._once(("clip", cut, str(n)), make)
@@ -283,12 +283,12 @@ class Peeks:
             await asyncio.to_thread(self._list, holder, key)
         async with self._turn(self._packed if one.packed else self._pictures, shown):
             duration = await self._length(one, key) if one.kind == "video" else None
-            made = await one.picture(path, duration, self.root)
+            made = await one.picture(path, duration, self.root, self.cache)
         if made:
             return path
         self._unpictured.add(key)
         with contextlib.suppress(OSError):
-            safefs.create(self.folder / f"{key}.none", self.root)
+            safefs.create(self.folder / f"{key}.none", self.cache)
         return None
 
     async def _length(self, one: Seen, key: str) -> float | None:
@@ -306,9 +306,9 @@ class Peeks:
             seconds = None
         self._lengths[key] = seconds
         with contextlib.suppress(OSError):
-            thumbs.makedirs(self.folder, self.root)
+            thumbs.makedirs(self.folder, self.cache)
             said = "" if seconds is None else str(seconds)
-            safefs.write(self.folder / f"{key}.len", self.root, said)
+            safefs.write(self.folder / f"{key}.len", self.cache, said)
         return seconds
 
     async def _cut(self, one: Seen, key: str, n: int, path: Path, shown: bool) -> Path | None:
@@ -319,9 +319,9 @@ class Peeks:
                 at = previews.starts(await self._length(one, key) or 0.0)
                 if n >= len(at):
                     return None
-                thumbs.makedirs(self.folder, self.root)
+                thumbs.makedirs(self.folder, self.cache)
                 async with one.url() as url:
-                    cut = await previews.cut(url, at[n], path, self.root)
+                    cut = await previews.cut(url, at[n], path, self.root, self.cache)
             except TimeoutError as exc:  # (no CPU to spare for it in time, as downloads run)
                 log.warning("No clip %d for %s yet: %s", n + 1, one.name, exc)
                 raise
@@ -332,9 +332,9 @@ class Peeks:
             return None
         self._clips.setdefault(path.stem.rpartition("-")[0], set()).add(n)  # (its clips_id)
         if not one.packed:  # (compared with other files': one in an archive isn't)
-            thumbs.frames_later(path, self.root, at[n], f"{one.name} · Clip {n + 1}")
+            thumbs.frames_later(path, self.cache, at[n], f"{one.name} · Clip {n + 1}")
         else:
-            safefs.unlink(path.with_suffix(".gray"), self.root)
+            safefs.unlink(path.with_suffix(".gray"), self.cache)
         return path
 
     def _list(self, holder: str, *names: str) -> None:
@@ -342,8 +342,9 @@ class Peeks:
         archive's name (``holder``), to go with it (``drop``, ``sweep``); not if it can't be (a
         full disk): made all the same, then, and deleted as nothing explains it (``sweep``)."""
         with contextlib.suppress(OSError):
-            thumbs.makedirs(self.folder, self.root)
-            safefs.append(self.folder / f"{holder}.{INSIDE}", self.root, "\n".join(names) + "\n")
+            thumbs.makedirs(self.folder, self.cache)
+            listed = "\n".join(names) + "\n"
+            safefs.append(self.folder / f"{holder}.{INSIDE}", self.cache, listed)
 
     async def _find(self) -> None:
         lengths, clips, unpictured = await asyncio.to_thread(self._names)
@@ -358,7 +359,7 @@ class Peeks:
         clips: dict[str, set[int]] = {}
         unpictured: set[str] = set()
         with contextlib.suppress(OSError):  # (none kept yet)
-            for name in safefs.names(self.folder, self.root):
+            for name in safefs.names(self.folder, self.cache):
                 stem, _, ext = name.partition(".")
                 if ext == "len":
                     lengths.append(stem)
@@ -377,7 +378,7 @@ class Peeks:
             found: dict[str, float | None] = {}
             for key in some:
                 with contextlib.suppress(OSError, ValueError):
-                    said = safefs.read(self.folder / f"{key}.len", self.root)
+                    said = safefs.read(self.folder / f"{key}.len", self.cache)
                     if said is not None:  # (pruned meanwhile)
                         found[key] = float(said) if said else None
             return found
@@ -405,7 +406,7 @@ class Peeks:
                     cut.add(previews.clips_id(key))
         names = [f"{stem}.{ext}" for stem in own for ext in _OF]
         names += [f"{s}-{n}.{ext}" for s in cut for n in range(MOST_CLIPS) for ext in _OF_CLIPS]
-        with contextlib.suppress(OSError), safefs.folder(self.folder, self.root) as kept:
+        with contextlib.suppress(OSError), safefs.folder(self.folder, self.cache) as kept:
             for name in (*names, *lists):  # (the lists last: what they list gone first)
                 with contextlib.suppress(OSError):  # (none there, mostly)
                     os.unlink(name, dir_fd=kept)
@@ -428,12 +429,12 @@ class Peeks:
                 archives.add(key)
             elif kind in SHOWN:
                 current |= {key, previews.clips_id(key)} if kind == "video" else {key}
-        names = safefs.names(self.folder, self.root)
+        names = safefs.names(self.folder, self.cache)
         for key in archives:
             if f"{key}.{INSIDE}" in names:
                 current |= self._listed_in(key)
         gone = False
-        with contextlib.suppress(OSError), safefs.folder(self.folder, self.root) as kept:
+        with contextlib.suppress(OSError), safefs.folder(self.folder, self.cache) as kept:
             for name in names:
                 with contextlib.suppress(OSError):
                     stem, _, ext = name.partition(".")
@@ -459,6 +460,6 @@ class Peeks:
         """What's kept of the files in the archive whose name is ``key``, by their names
         (``_list``): none if nothing is."""
         with contextlib.suppress(OSError):
-            if listed := safefs.read(self.folder / f"{key}.{INSIDE}", self.root):
+            if listed := safefs.read(self.folder / f"{key}.{INSIDE}", self.cache):
                 return set(listed.decode("utf-8", "replace").split())
         return set()

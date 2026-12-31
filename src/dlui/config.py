@@ -30,6 +30,9 @@ class Settings(BaseSettings):
     base_path: str = ""
     config_dir: Path = Path("/config")
     download_dir: Path = MOUNTED_DOWNLOADS
+    # What dl-ui makes of files, and can make again: a folder for each job (its listed files'
+    # pictures and clips, say), and one for the downloads' files (``disk.peeks``)
+    cache_dir: Path = Path("/cache")
 
     # Authentication. "password" (default) requires signing in to the UI, and
     # a session cookie or an API token for the API. "none" disables it, e.g.
@@ -77,12 +80,6 @@ class Settings(BaseSettings):
         return self.config_dir / "jobs"
 
     @property
-    def previews_dir(self) -> Path:
-        """Pictures and clips of listed files, a folder for each job: with the downloads, as
-        they take room, and hidden, so that media servers skip them. Made as it's needed."""
-        return self.download_dir / ".dl-ui"
-
-    @property
     def recordings_dir(self) -> Path:
         """File hosts' recordings, a folder for each host, by its plugin's name."""
         return self.config_dir / "file-host" / "recordings"
@@ -117,6 +114,7 @@ class Settings(BaseSettings):
         downloads filling the container, to be lost with it."""
         for path in (
             self.config_dir,
+            self.cache_dir,
             self.logs_dir,
             self.jobs_dir,
             self.cookies_dir,

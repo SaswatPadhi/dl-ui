@@ -33,19 +33,19 @@ def purge(client: TestClient, kind: str) -> int:
 def test_each_kind_is_measured_and_purged_apart(client, settings):
     """Its size, then none once it's purged, the others' as they were. Never the user's cookies, as
     sites changed them, nor fingerprints, which would only be made again."""
-    downloads, config = settings.download_dir, settings.config_dir
-    hidden, caches = downloads / ".dl-ui" / add_paused(client)["id"], config / "cache" / "profiles"
+    downloads, config, kept = settings.download_dir, settings.config_dir, settings.cache_dir
+    its, caches = kept / add_paused(client)["id"], config / "cache" / "profiles"
     write(downloads / "gone.bin", 4 * KB)
     client.delete("/api/files/gone.bin")
     held = write(downloads / "a" / ".dl-ui-held-0a1b2c", 8 * KB)
     row = str(downloads / "a" / "b.part"), str(held), "curl", "x"
     client.portal.call(client.app.state.services.store.hold, [row])
-    write(downloads / ".dl-ui" / "files" / "a.webp", 4 * KB)
-    write(downloads / ".dl-ui" / "files" / "a-0.mp4", 4 * KB)
-    write(hidden / "thumbs" / "a.webp", 8 * KB)
-    write(hidden / "previews" / "a-0.mp4", 12 * KB)
-    write(hidden / "ends" / "a", 20 * KB)
-    looks = [write(hidden / folder / "a.phash", 4 * KB) for folder in ("thumbs", "previews")]
+    write(kept / "files" / "a.webp", 4 * KB)
+    write(kept / "files" / "a-0.mp4", 4 * KB)
+    write(its / "thumbs" / "a.webp", 8 * KB)
+    write(its / "previews" / "a-0.mp4", 12 * KB)
+    write(its / "ends" / "a", 20 * KB)
+    looks = [write(its / folder / "a.phash", 4 * KB) for folder in ("thumbs", "previews")]
     write(config / "logs" / "0123456789ab.log", 24 * KB)
     write(config / "file-host" / "recordings" / "vault" / "a.json.gz", 28 * KB)
     write(caches / "direct" / "yt-dlp" / "a", 32 * KB)

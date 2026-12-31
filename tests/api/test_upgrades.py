@@ -11,6 +11,7 @@ from fastapi.testclient import TestClient
 
 from dlui.app import create_app
 from dlui.db import MIGRATIONS
+from dlui.disk import storage
 from dlui.media import previews
 from dlui.queue import pictures
 from dlui.store import now
@@ -310,7 +311,7 @@ def test_clips_an_older_dl_ui_gave_up_on_are_asked_again(client, settings, monke
         asked.append(item.key)
         return previews.Media(f"http://127.0.0.1:9/{item.key}.mp4", duration=30.0)
 
-    async def cut(url, start, path, root):
+    async def cut(url, start, path, root, cache):
         path.write_bytes(b"clip")
         return True
 
@@ -324,7 +325,7 @@ def test_clips_an_older_dl_ui_gave_up_on_are_asked_again(client, settings, monke
     client.post(f"/api/jobs/{job['id']}/pause")
     wait_listed(client, job["id"])
     items = f"/api/jobs/{job['id']}/items"
-    kept = settings.previews_dir / job["id"] / "previews"
+    kept = settings.cache_dir / job["id"] / "previews"
     kept.mkdir(parents=True, exist_ok=True)
     for i, marker in zip(client.get(items).json(), (".none", ".noclips"), strict=True):
         (kept / f"{i['preview']}{marker}").touch()
@@ -441,21 +442,25 @@ def test_autos_old_lists_are_carried_over(
         assert (auto["priority"][0], auto["exceptions"]) == (priority, exceptions)
 
 
-def test_pictures_kept_by_an_older_dl_ui_move_to_the_downloads(settings, registry):
-    """Pictures and clips kept in /config, with a job's scratch files, as before, move to the
-    downloads, rather than be fetched again."""
+def test_what_an_older_dl_ui_kept_with_the_downloads_moves(settings, registry, monkeypatch):
+    """Pictures, clips and yt-dlp's notes, kept in the downloads up to 3.9 (.dl-ui), move to the
+    cache folder, rather than be made again, once it's mounted: a volume that Docker made for it
+    is easily lost."""
     settings.ensure_dirs()
     with TestClient(create_app(settings, registry)) as c:
         job = add(c)
         wait_job(c, job["id"])
-    old, new = settings.jobs_dir / job["id"], settings.previews_dir / job["id"]
-    kept = ["previews/0123456789abcdef-0.mp4", "thumbs/0123456789abcdef.webp", "thumbs/f0.none"]
-    for name in [*kept, "thumbs/0123456789abcdef-1a2b3c4d.part", "playlist.json"]:
-        (old / name).parent.mkdir(exist_ok=True)  # (a picture cut short, and the tool's own)
+    old = settings.download_dir / ".dl-ui"
+    kept = [f"{job['id']}/thumbs/0123456789abcdef.webp", "files/0123.webp", "formats/A [a]"]
+    for name in kept:
+        (old / name).parent.mkdir(parents=True)
         (old / name).write_text(name)
-    with TestClient(create_app(settings, registry)):
-        pass
-    assert sorted(str(p.relative_to(new)) for p in new.rglob("*") if p.is_file()) == kept
-    assert all((new / name).read_text() == name for name in kept)
-    assert not (old / "thumbs").exists() and not (old / "previews").exists()
-    assert (old / "playlist.json").exists()  # what the tool keeps stays
+    (settings.cache_dir / "files").mkdir(exist_ok=True)  # (some there already)
+    info = settings.config_dir / "mountinfo"
+    monkeypatch.setattr(storage, "MOUNTINFO", info)
+    for volume, there in ((f"/volumes/{'3f' * 32}/_data", old), ("/cache", settings.cache_dir)):
+        info.write_text(f"40 22 8:1 {volume} {settings.cache_dir} rw - ext4 /dev/sda1 rw\n")
+        with TestClient(create_app(settings, registry)):
+            pass
+        assert [(there / name).read_text() for name in kept] == kept
+    assert not old.exists()

@@ -1,6 +1,6 @@
-"""Links a tool could put in the folders it writes (the downloads and dl-ui's ``.dl-ui`` there, its
-job's folder, its profile's cache), to dl-ui's database or the user's files: dl-ui never writes,
-reads, deletes, serves or jails anything through them."""
+"""Links a tool could put in the folders it writes (the downloads, its job's folder, its profile's
+cache), to dl-ui's database or the user's files: dl-ui never writes, reads, deletes, serves or
+jails anything through them."""
 
 from __future__ import annotations
 
@@ -42,6 +42,7 @@ def context(tmp_path: Path, **kwargs) -> RunContext:
         job_dir=tmp_path / "job",
         proxy=None,
         cache_dir=tmp_path / "cache",
+        kept_dir=tmp_path / "kept",
         **kwargs,
     )
 
@@ -128,10 +129,10 @@ def test_a_profiles_cookies_copied_over_links_never_through_them(settings, regis
             assert copy.read_text().startswith("# Netscape") and not copy.is_symlink()
 
 
-def test_dl_uis_own_folder_a_link_and_nothing_deleted_through_it(settings, registry):
-    """dl-ui deletes what's left of jobs that are gone from its own folder in the downloads
-    (.dl-ui) as it starts. A tool can make that folder a link, to the user's config or their
-    downloads: nothing there is taken for a job's, nor deleted."""
+def test_dl_uis_old_folder_a_link_and_nothing_moved_through_it(settings, registry):
+    """dl-ui moves what an older one kept in the downloads (.dl-ui) as it starts. A tool could make
+    that folder a link, to the user's config or their downloads: nothing there is taken for
+    dl-ui's, nor moved."""
     settings.ensure_dirs()
     config = settings.config_dir
     (config / "gallery-dl").mkdir()
@@ -151,8 +152,8 @@ def test_dl_uis_own_folder_a_link_and_nothing_deleted_through_it(settings, regis
 def test_pictures_never_made_served_or_kept_through_a_link(
     client, settings, file_server, db, monkeypatch
 ):
-    """A job's pictures are kept in dl-ui's own folder in the downloads: a link where one is to
-    go (a tool's) is taken away; one put in a picture's place is never served; and a whole
+    """A job's pictures are kept in dl-ui's own folder: a link where one is to
+    go is taken away; one put in a picture's place is never served; and a whole
     picture's download is never put through a link out of the downloads."""
     client.put("/api/settings", json={"previews": {"prefetch": 0, "full_images": True}})
     options = {"files": "a,b", "thumb": file_server.url("/pics/red/{name}.png"), "whole": True}
@@ -165,7 +166,7 @@ def test_pictures_never_made_served_or_kept_through_a_link(
     elsewhere = db.parent / "elsewhere"
     elsewhere.mkdir()
     (settings.download_dir / "dummy").symlink_to(elsewhere, target_is_directory=True)
-    kept = settings.previews_dir / job["id"]
+    kept = settings.cache_dir / job["id"]
     kept.mkdir(parents=True, exist_ok=True)
     (kept / "thumbs").symlink_to(elsewhere, target_is_directory=True)
     assert client.get(f"{url}/items/{idx['a']}/thumb").status_code == 404  # (no way to its file)

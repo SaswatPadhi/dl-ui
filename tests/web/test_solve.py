@@ -65,6 +65,7 @@ def served(browser: Any) -> Iterator[Solving]:
         root = Path(tmp)
         settings = Settings(
             config_dir=root / "config",
+            cache_dir=root / "cache",
             download_dir=root / "downloads",
             browser_dir=root / "b",
             min_free_gb=0,

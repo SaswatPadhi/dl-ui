@@ -725,8 +725,8 @@ def test_pictures_that_come_together_are_shown_together(browser):
     further down are fetched meanwhile. (Each time, Firefox draws its whole window again.)"""
     (picture := Image.new("RGB", (64, 48), "teal")).save(buf := io.BytesIO(), "WEBP")
     files = [Item(f"k{n}", f"{n}.jpg", thumb=f"http://127.0.0.1:9/{n}.jpg") for n in range(80)]
-    kept = {f".dl-ui/done00/thumbs/{thumb_id(f.thumb)}.webp": buf.getvalue() for f in files}
-    with serve(jobs=[gallery()], items={"done00": files}, kept=kept) as site:
+    kept = {f"done00/thumbs/{thumb_id(f.thumb)}.webp": buf.getvalue() for f in files}
+    with serve(jobs=[gallery()], items={"done00": files}, cached=kept) as site:
         page = open_page(browser, site.url, DESKTOP)
         page.evaluate("() => localStorage.setItem('dlui.files.view', '\"grid\"')")
         page.reload()

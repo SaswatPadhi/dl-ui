@@ -217,24 +217,26 @@ def test_a_removed_finished_jobs_partial_files_are_deleted(client, settings):
 
 def test_what_removed_jobs_left_is_deleted_every_day(settings, registry, monkeypatch):
     """What removed jobs left (their logs, scratch folders, pictures, made as they went, say) is
-    looked for every day, as dl-ui starts too, and deleted; a job's own stay."""
+    looked for every day, as dl-ui starts too, and deleted; a job's own stay, and so does what
+    isn't a job's."""
     monkeypatch.setattr(manager_module, "ORPHANS_EVERY", 0.05)
     with TestClient(create_app(settings, registry)) as client:
         job = add_paused(client)["id"]
         (settings.logs_dir / "gone0.log").write_text("x")
         (settings.jobs_dir / "gone1").mkdir(parents=True)
-        (settings.previews_dir / "gone2" / "thumbs").mkdir(parents=True)
-        (settings.previews_dir / job / "thumbs").mkdir(parents=True)
+        (settings.cache_dir / "deadbeef00" / "thumbs").mkdir(parents=True)
+        (settings.cache_dir / "another-programs").mkdir()  # (in a folder they share)
+        (settings.cache_dir / job / "thumbs").mkdir(parents=True)
 
         def left() -> set[str]:
             return {
                 *(p.stem for p in settings.logs_dir.glob("*.log")),
                 *(p.name for p in settings.jobs_dir.iterdir()),
-                *(p.name for p in settings.previews_dir.iterdir()),
+                *(p.name for p in settings.cache_dir.iterdir()),
             } - {job, peeks.FILES}
 
-        wait_until(lambda: not left())
-        assert (settings.previews_dir / job / "thumbs").is_dir()
+        wait_until(lambda: left() == {"another-programs"})
+        assert (settings.cache_dir / job / "thumbs").is_dir()
 
 
 def test_held_files_put_back_as_dl_ui_stopped_are_hidden_again(settings, registry):

@@ -168,7 +168,7 @@ class Checksums:
         self.copies.change(f"p:{path}")
         kept = self.copies.folder.peeks.folder / f"{peeks.key_of(path, *about)}.sum"
         try:
-            await asyncio.to_thread(sums.keep, kept, root, part, full)
+            await asyncio.to_thread(sums.keep, kept, self.manager.settings.cache_dir, part, full)
         except OSError as exc:  # (a full disk, say)
             log.debug("Could not save the checksum of %s: %s", path, exc)
             self._unsummable.add(path)

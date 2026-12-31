@@ -771,21 +771,21 @@ def _why(code: int, err: bytes) -> OSError:
 
 
 async def _run(
-    name: str, *args: str, url: str, root: Path, output: Path | None = None
+    name: str, *args: str, url: str, root: Path, output: sandbox.Beneath | None = None
 ) -> tuple[int | None, str, str]:
     """FFmpeg or ffprobe, on the relay's URL (which its jail lets it reach alone) or a
     downloaded file (its jail reaches nothing): its exit code, what it printed, and its
     errors; TimeoutError if it took too long (as downloads run, it has what CPU and disk they
-    leave: maybe next time). It writes ``output`` alone, in dl-ui's own folder in the downloads
-    (``root``): its jail's rules are on what dl-ui opens of them, never through a link (a
-    downloaded file's, through one that stays in the downloads)."""
+    leave: maybe next time). It writes in ``output`` alone, a folder of dl-ui's own. Its jail's
+    rules are on what dl-ui opens, never through a link (a downloaded file's, through one that
+    stays in the downloads: ``root``)."""
     if url.startswith("file:"):
         file = sandbox.Beneath(root, Path(url.removeprefix("file:")), links=True)
         reach, read = frozenset[sandbox.Address](), (file,)
     else:
         where = urlsplit(url)
         reach, read = frozenset({sandbox.address(where.hostname or "", where.port or 0)}), ()
-    write = (sandbox.Beneath(root, output.parent),) if output else ()
+    write = (output,) if output else ()
     jail = sandbox.Jail(to=reach, read=read, write=write, what=f"{name}, for a preview", idle=True)
     proc = await sandbox.spawn(
         [shutil.which(name) or name, *args],
@@ -852,20 +852,21 @@ async def dimensions(url: str, root: Path) -> dict[str, int]:
     return {}
 
 
-async def frame(url: str, at: float, path: Path | int, size: int, root: Path) -> bool:
-    """Write a picture from ``at`` seconds into the video at ``url`` (a downloaded file's) to
-    ``path`` (dl-ui's, in the downloads: ``root``; or a file in memory: its descriptor), as PNG,
-    its sides at most ``size``; False if there's none (not a video, or nothing there)."""
+async def frame(url: str, at: float, path: sandbox.Beneath | int, size: int, root: Path) -> bool:
+    """Write a picture from ``at`` seconds into the video at ``url`` (a downloaded file's, in the
+    downloads: ``root``) to ``path`` (dl-ui's; or a file in memory: its descriptor), as PNG, its
+    sides at most ``size``; False if there's none (not a video, or nothing there)."""
     fit = f"scale=min({size}\\,iw):min({size}\\,ih):force_original_aspect_ratio=decrease"
     args = ["-hide_banner", "-loglevel", "error", "-nostdin", "-y", *_only(url), *_ONE_THREAD]
     args += ["-ss", f"{at:.2f}", "-i", url, "-map", "0:v:0", "-frames:v", "1", "-an", "-sn"]
     args += ["-vf", fit, *_ONE_THREAD, "-filter_threads", "1"]
     args += ["-f", "image2", "-c:v", "png", "-progress", "pipe:1", "-nostats"]
-    if isinstance(path, Path):
-        args.append(str(path))
-    else:
+    if isinstance(path, int):
         args.append(sandbox.Held(path))
-    output = path if isinstance(path, Path) else None
+        output = None
+    else:
+        args.append(str(path.path))
+        output = sandbox.Beneath(path.root, path.path.parent)
     code, out, _ = await _run("ffmpeg", *args, url=url, root=root, output=output)
     return code == 0 and max(map(int, re.findall(r"^frame=(\d+)", out, re.M)), default=0) > 0
 
@@ -879,9 +880,9 @@ _MOST_FRAMES = FRAME_RATE * 10  # (of a clip: 10 seconds, at most)
 _LOOKS = re.compile(r"[0-9a-f]{16}")  # (a frame's fingerprint, as it's kept)
 
 
-async def cut(url: str, start: float, path: Path, root: Path) -> bool:
-    """Cut a clip of the video at ``url`` (the relay's, or a downloaded file's) from ``start``
-    seconds into ``path`` (dl-ui's, in the downloads: ``root``): its picture only, at most
+async def cut(url: str, start: float, path: Path, root: Path, cache: Path) -> bool:
+    """Cut a clip of the video at ``url`` (the relay's, or a downloaded file's, in the downloads:
+    ``root``) from ``start`` seconds into ``path`` (in dl-ui's ``cache``): its picture only, at most
     HEIGHT high, in H.264, which every browser plays. Its frames, FRAME_RATE a second, are left
     beside it as FFmpeg's raw gray pixels, to be fingerprinted once it's shown (``keep_frames``:
     the CPU's, not the disk's nor the network's, as the clip itself is read once). False if
@@ -897,34 +898,36 @@ async def cut(url: str, start: float, path: Path, root: Path) -> bool:
     args += ["-c:v", "libx264", "-preset", "veryfast"]
     args += ["-crf", "30", "-pix_fmt", "yuv420p", "-movflags", "+faststart", "-f", "mp4", str(part)]
     args += ["-map", "0:v:0", "-an", "-sn", "-vf", _TINY, "-t", seconds, "-f", "rawvideo"]
+    output = sandbox.Beneath(cache, path.parent)
     try:  # (what FFmpeg had begun, gone as it's stopped too: it took too long, or isn't asked for)
-        code, out, err = await _run("ffmpeg", *args, str(gray), url=url, root=root, output=part)
+        code, out, err = await _run("ffmpeg", *args, str(gray), url=url, root=root, output=output)
         if code == 0 and max(map(int, re.findall(r"^frame=(\d+)", out, re.M)), default=0):
-            safefs.rename(part, path, root)
+            safefs.rename(part, path, cache)
             with contextlib.suppress(OSError):  # (its frames aren't, for now: it is)
-                safefs.rename(gray, path.with_suffix(".gray"), root)
+                safefs.rename(gray, path.with_suffix(".gray"), cache)
             return True
         if code == 0 and not err:  # no pictures, and nothing went wrong: from past its end
             return False
     finally:
-        safefs.unlink(part, root)
-        safefs.unlink(gray, root)
+        safefs.unlink(part, cache)
+        safefs.unlink(gray, cache)
     raise OSError(f"FFmpeg could not cut a clip at {start} s: {err}")
 
 
 async def grays(clip: Path, root: Path) -> bool:
     """Leave a clip's frames beside it (``<clip>.gray``: FRAME_RATE a second, as ``cut`` leaves
-    them as it cuts it) as FFmpeg reads them from the clip itself, a small file of dl-ui's in the
-    downloads (``root``): of one cut by an older dl-ui, or whose fingerprinting was stopped. False
-    if it has none. Raises OSError if FFmpeg couldn't read it; TimeoutError if it took too long
+    them as it cuts it) as FFmpeg reads them from the clip itself, a small file of dl-ui's (in
+    ``root``): of one cut by an older dl-ui, or whose fingerprinting was stopped. False if it has
+    none. Raises OSError if FFmpeg couldn't read it; TimeoutError if it took too long
     (as downloads run, it has what CPU they leave: maybe next time)."""
     gray = clip.with_name(f"{clip.stem}-{secrets.token_hex(4)}.gray")
     url = f"file:{clip}"
     args = ["-hide_banner", "-loglevel", "error", "-nostdin", "-y", *_only(url), *_ONE_THREAD]
     args += ["-progress", "pipe:1", "-nostats", "-i", url, "-map", "0:v:0", "-an", "-sn"]
     args += ["-vf", _TINY, *_ONE_THREAD, "-filter_threads", "1", "-f", "rawvideo"]
+    output = sandbox.Beneath(root, clip.parent)
     try:  # (what FFmpeg had begun, gone as it's stopped too)
-        code, out, err = await _run("ffmpeg", *args, str(gray), url=url, root=root, output=gray)
+        code, out, err = await _run("ffmpeg", *args, str(gray), url=url, root=root, output=output)
         if code == 0 and max(map(int, re.findall(r"^frame=(\d+)", out, re.M)), default=0):
             safefs.rename(gray, clip.with_suffix(".gray"), root)
             return True

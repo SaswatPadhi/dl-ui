@@ -18,6 +18,7 @@ from dlui import safefs
 from dlui.config import Settings
 from dlui.configs import Configs
 from dlui.downloaders import Downloader, Registry, RunContext
+from dlui.downloaders.ytdlp import FORMATS
 from dlui.errors import JobError, UserError
 from dlui.jail import sandbox
 from dlui.jail.ffmpeg import folder
@@ -184,6 +185,8 @@ class Commands:
         cookies = self.cookies(job, cache)
         job_dir = self.settings.jobs_dir / job.id
         job_dir.mkdir(parents=True, exist_ok=True)
+        if job.tool == "ytdlp":  # (which can't make it itself: ``sandbox.tools_jail``)
+            (self.settings.cache_dir / FORMATS).mkdir(parents=True, exist_ok=True)
         tool = self.registry.get(job.tool)
         ctx = RunContext(
             url=job.url,
@@ -193,6 +196,7 @@ class Commands:
             proxy=proxy,
             cookies=cookies,
             cache_dir=cache,
+            kept_dir=self.settings.cache_dir,
             ffmpeg=folder(),
             files=list(job.files),
             reach=reach,
@@ -213,6 +217,7 @@ class Commands:
             download_dir=self.settings.download_dir,
             config_dir=self.settings.config_dir,
             job_dir=self.settings.jobs_dir / job.id,
+            kept_dir=self.settings.cache_dir,
             proxy=None,
             files=list(job.files),
             ids=job.ids,

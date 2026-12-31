@@ -160,6 +160,7 @@ def still_written(
     folder: bool,
     writing: Collection[str],
     partial: bool = False,
+    cache: Path | None = None,
 ) -> tuple[set[str], bool]:
     """What of ``name`` (a file or folder in the folder at ``real``: a real path) stays as it's
     deleted, all the way down (``_staying``: the tools' partial files, or where those are shown,
@@ -167,10 +168,11 @@ def still_written(
     now: curl's goes by its finished file's name; a file chosen alone, as if they're shown: it
     was); as paths from ``real``, as ``writing`` is too ("name/a/b.jpg.part"; a file's own, its
     name). And whether anything else is there: a file, all the way down. Never through a link; a
-    folder that can't be read, as it is (nothing of it kept: there's something)."""
+    folder that can't be read, as it is (nothing of it kept: there's something). ``cache``: where
+    yt-dlp's notes are (``ytdlp.undone``)."""
     kept: set[str] = set()
     other = False
-    undone = ytdlp.undone(base)
+    undone = ytdlp.undone(cache)
     if not folder and name not in writing and browse.finished(name, undone):
         return kept, True
     with _closing(safefs.opened(real, base, _READ)) as top:
@@ -249,13 +251,14 @@ def move_except(
     kept: Collection[str],
     path: str,
     partial: bool = False,
+    cache: Path | None = None,
 ) -> None:
     """The folder ``name`` (in the folder at ``real``: a real path) moved to a folder of its own
     in the trash, ``.trash/<trash_id>/<name>``, as ``move_in`` moves one, but what of it is
     ``kept`` (as ``still_written`` has them: "name/a/b.jpg.part", as the tools' partial files
-    are shown: ``partial``), which stays, with the folders on its way (each of those made again
-    in the trash, what else is in it moved there). Something that couldn't be moved: what was,
-    put back (``path``: the folder's, as the downloads name it), and the error."""
+    are shown: ``partial``, ``cache``), which stays, with the folders on its way (each of those
+    made again in the trash, what else is in it moved there). Something that couldn't be moved:
+    what was, put back (``path``: the folder's, as the downloads name it), and the error."""
     ways = set()  # (the folders on the way to what's kept: "name", "name/a"…)
     for each in kept:
         parts = each.split("/")
@@ -268,7 +271,7 @@ def move_except(
                 raise OSError(errno.EXDEV, "on another file system", name)
             if _holds_mount(real / name):
                 raise OSError(errno.EBUSY, "contains another file system", name)
-            _moved_but(src, dst, name, name, set(kept), ways, partial, ytdlp.undone(base))
+            _moved_but(src, dst, name, name, set(kept), ways, partial, ytdlp.undone(cache))
     except BaseException:
         with contextlib.suppress(Exception):  # (none of it moved: nothing to put back)
             put_back(base, trash_id, path)

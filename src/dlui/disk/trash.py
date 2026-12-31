@@ -1,5 +1,5 @@
-"""The trash: files and folders deleted from the downloads, kept in their ``.trash`` (hidden, as
-``.dl-ui`` is) until they're put back or purged, by itself after 30 days (or as Settings has it).
+"""The trash: files and folders deleted from the downloads, kept in their ``.trash`` (hidden)
+until they're put back or purged, by itself after 30 days (or as Settings has it).
 
 Each deletion is a folder of its own there, ``.trash/<id>/<name>``: what was deleted, moved
 whole under its own name (a rename on the same file system: at once, nothing copied), so that
@@ -275,7 +275,7 @@ class Trash:
         where their partial files are shown, ``partial``, those still being written alone),
         stays where it is, with the folders on its way, their downloads going on (409 if that's
         all of it)."""
-        base = self.base
+        base, cache = self.base, self.settings.cache_dir
         try:
             real, name, folder = await asyncio.to_thread(trash_fs.named, base, rel)
         except (ValueError, FileNotFoundError):
@@ -294,7 +294,7 @@ class Trash:
                 }
                 try:
                     kept, other = await asyncio.to_thread(
-                        trash_fs.still_written, base, real, name, folder, writing, partial
+                        trash_fs.still_written, base, real, name, folder, writing, partial, cache
                     )
                 except OSError as exc:
                     raise _refused(exc) from exc
@@ -308,9 +308,8 @@ class Trash:
             entry = await self.store.add_trash(trash_id, path, folder)
             try:
                 if kept:
-                    await asyncio.to_thread(
-                        trash_fs.move_except, base, real, name, trash_id, kept, path, partial
-                    )
+                    args = base, real, name, trash_id, kept, path, partial, cache
+                    await asyncio.to_thread(trash_fs.move_except, *args)
                 else:
                     await asyncio.to_thread(trash_fs.move_in, base, real, name, trash_id)
             except BaseException as exc:

@@ -989,7 +989,7 @@ def test_a_profile_is_pinned_to_its_proxys_address(monkeypatch):
 
 
 def test_each_tool_reads_its_own_config_files(tmp_path):
-    from dlui.downloaders import RunContext
+    from dlui.downloaders import RunContext, ytdlp
 
     ctx = RunContext(
         url="https://a.b",
@@ -998,6 +998,7 @@ def test_each_tool_reads_its_own_config_files(tmp_path):
         job_dir=tmp_path / "config" / "jobs" / "j",
         proxy=None,
         cache_dir=tmp_path / "config" / "cache" / "profiles" / "direct",
+        kept_dir=tmp_path / "cache",
         tool="megatools",
     )
     jail = sandbox.tools_jail(ctx, "a test")
@@ -1008,7 +1009,9 @@ def test_each_tool_reads_its_own_config_files(tmp_path):
     ctx.tool = "ytdlp"
     jail = sandbox.tools_jail(ctx, "a test")
     assert not [p for p in jail.read if "megatools" in p.name]
-    assert set(jail.write) == {ctx.download_dir, ctx.job_dir, ctx.cache_dir}  # (no archive)
+    # (no archive; of the pictures and clips dl-ui keeps, nothing: its notes beside them alone)
+    notes = ctx.kept_dir / ytdlp.FORMATS
+    assert set(jail.write) == {ctx.download_dir, ctx.job_dir, ctx.cache_dir, notes}
 
 
 @jailed

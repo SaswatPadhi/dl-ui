@@ -24,4 +24,5 @@ services:
       - TZ
     volumes:
       - ./config:/config
+      - ./cache:/cache
       - ${DOWNLOADS:?set it in .env}:/downloads

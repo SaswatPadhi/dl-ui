@@ -507,7 +507,7 @@ def test_a_downloading_files_end_comes_decrypted_with_its_include_mega(
     assert client.put("/api/settings", json={"previews": {"ends_quota": True}}).status_code == 200
     mega.rate = 100_000  # bytes a second: some 4 s for all of it
     job = queue(client, share.link)
-    folder = settings.previews_dir / job["id"] / "ends"
+    folder = settings.cache_dir / job["id"] / "ends"
     [end] = eventually(lambda: folder.is_dir() and [path.read_bytes() for path in folder.iterdir()])
     start = (film.rindex(b"moov") - 4) // 32768 * 32768  # (that of the block it's in)
     assert end == film[start:]

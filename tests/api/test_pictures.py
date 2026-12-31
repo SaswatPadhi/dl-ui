@@ -241,7 +241,7 @@ def test_video_frame_thumbnail_fallback(client, file_server, settings, monkeypat
 
     async def fake_frame(url, at, path, size, root):
         frames.append((url, at))
-        path.write_bytes(picture("blue"))
+        path.path.write_bytes(picture("blue"))
         return True
 
     monkeypatch.setattr(Dummy, "previews", lambda self, item: item.key.endswith(".mp4"))
@@ -308,7 +308,7 @@ def test_video_frame_thumbnail_fallback(client, file_server, settings, monkeypat
 
     # Case 4: clip 0 already on disk -> extracted locally with zero preview_source calls
     clip_item = client.get(f"/api/jobs/{cached_clip['id']}/items").json()[0]
-    pdir = settings.previews_dir / cached_clip["id"] / "previews"
+    pdir = settings.cache_dir / cached_clip["id"] / "previews"
     pdir.mkdir(parents=True, exist_ok=True)
     clip0 = pdir / f"{preview_id(previews.Item(clip_item['key'], clip_item['name']))}-0.mp4"
     clip0.write_bytes(b"fake-clip")
@@ -437,7 +437,7 @@ def test_pictures_only_ever_come_from_the_web_and_whole(client, file_server, tmp
         assert picture_of.result().status_code == 404
     settings = client.app.state.services.settings
     assert not (settings.jobs_dir / slow["id"]).exists()
-    assert not (settings.previews_dir / slow["id"]).exists()
+    assert not (settings.cache_dir / slow["id"]).exists()
 
 
 def test_a_jobs_pictures_stop_with_it(client, file_server):
@@ -460,8 +460,7 @@ def test_a_jobs_pictures_stop_with_it(client, file_server):
     assert len(fetched) <= 2 * previews.chosen.pictures_at_once, fetched  # (on the way)
     settings = client.app.state.services.settings
     for job in jobs:
-        assert not (settings.previews_dir / job["id"]).exists()
-    assert not settings.previews_dir.exists()
+        assert not (settings.cache_dir / job["id"]).exists()
 
 
 @pytest.mark.parametrize("then", ["cancel", "resume"])
@@ -490,7 +489,7 @@ def test_pictures_under_way_finish(client, file_server, then):
     if then == "resume":
         client.post("/api/queue/resume")  # (it downloads at once)
     client.post(f"/api/jobs/{job['id']}/{then}")
-    kept = client.app.state.services.settings.previews_dir / job["id"] / "thumbs"
+    kept = client.app.state.services.settings.cache_dir / job["id"] / "thumbs"
     until(lambda: len(list(kept.glob("*.webp"))) == at_once)
     time.sleep(1.5)  # none more ahead of time (it's cancelled, or downloading)
     assert len(asked()) == at_once
@@ -669,7 +668,7 @@ def test_a_file_being_downloaded_has_its_sites_picture_meanwhile(
         now = listed()
         assert now["b.mp4"] == now["w.jpg"] == now["p.mp4"] == (None, None)
     frame = thumbs.thumb_id("video:p")
-    grabbed = settings.previews_dir / plain / "thumbs" / f"{frame}.webp"
+    grabbed = settings.cache_dir / plain / "thumbs" / f"{frame}.webp"
     grabbed.parent.mkdir(parents=True)
     grabbed.write_bytes(b"x")
     assert listed()["p.mp4"] == (frame, {"job": plain, "idx": 0})
@@ -825,7 +824,7 @@ def test_pictures_fetched_stay_as_their_files_links_change(client, file_server, 
         assert client.get(f"{items}/{idx}/thumb").status_code == 200
     before = fetched()
     assert before == 2  # (b's and c's the same)
-    folder = client.app.state.services.settings.previews_dir / job["id"] / "thumbs"
+    folder = client.app.state.services.settings.cache_dir / job["id"] / "thumbs"
     was, now = (thumbs.thumb_id(file_server.url(f"/pics/red/a.png?n={n}")) for n in (1, 2))
     fingerprint = (folder / f"{was}.phash").read_text()
     refresh_listing(client, job["id"], listing)

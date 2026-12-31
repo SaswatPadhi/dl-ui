@@ -288,8 +288,9 @@ class Files:
         (as the downloads name them): each with where it's written, and its end, where that's
         fetched already (``ends``): an archive's list of what's in it."""
         found: dict[str, Growing] = {}
+        cache = self.settings.cache_dir
         for at, name, coming in await self._written():
-            tail = Tail(end.path, end.start, end.total) if (end := coming.end) else None
+            tail = Tail(end.path, cache, end.start, end.total) if (end := coming.end) else None
             found[os.path.join(os.path.dirname(at), name)] = Growing(at, tail)
         return found
 

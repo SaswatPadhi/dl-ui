@@ -147,6 +147,8 @@ class RunContext:
     skip: frozenset[str] = frozenset()
     # The profile's own folder for the tools' caches (tokens, sessions); None: theirs.
     cache_dir: Path | None = None
+    # What dl-ui makes of files (``Settings.cache_dir``): their pictures and clips, yt-dlp's notes
+    kept_dir: Path = Path("/cache")
     ffmpeg: Path | None = None  # a folder with dl-ui's own (dlui.jail.ffmpeg); None: the system's
     # What the job's last run found out (its stats, as kept): whether the server sends part of
     # a file (``ranges``), and the file it left unfinished (``partial``).

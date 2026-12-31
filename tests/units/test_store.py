@@ -274,7 +274,7 @@ async def test_title_never_reverts_to_none_on_stale_save_or_active_update(tmp_pa
         store = Store(db)
         bus = EventBus()
         mgr = JobManager(
-            Settings(download_dir=downloads, config_dir=config),
+            Settings(download_dir=downloads, config_dir=config, cache_dir=tmp_path / "cache"),
             store,
             Registry([]),
             bus,

@@ -253,7 +253,7 @@ class Tasks:
             if idle or path not in self.manager.pictures.quiet:
                 job_id = path.parent.parent.name
                 add(job_id, PICTURES, f"{PICTURES}:{path.stem}", fetch.name, fetch.began)
-        folder = self.manager.settings.previews_dir / peeks.FILES  # (the download folder's)
+        folder = self.manager.settings.cache_dir / peeks.FILES  # (the download folder's)
         for path, under_way in framing().items():  # clips' frames, fingerprinted by thumbs
             job_id = FOLDER if path.parent == folder else path.parent.parent.name
             add(job_id, HASHING, f"{HASHING}:{path.stem}", under_way.what, under_way.began)
@@ -343,7 +343,7 @@ class Tasks:
         thumbs = self.manager.pictures.folder(job_id) / "thumbs"
         clips = self.manager.pictures.folder(job_id) / "previews"
         if job_id == FOLDER:
-            clips = self.manager.settings.previews_dir / peeks.FILES
+            clips = self.manager.settings.cache_dir / peeks.FILES
         elif task_id == f"{DOWNLOAD}:{job_id}" or kind == DOWNLOAD or not (task_id or kind):
             await self._pause_quietly(job_id)
         if task_id:

@@ -1149,7 +1149,7 @@ def test_its_file_is_listed_and_played_as_it_comes(client, settings, file_server
         file_server.held.set()
         done = wait_job(client, job["id"])
         assert (done["status"], done["attempts"]) == ("completed", 1), log(client, job)
-        assert not list(settings.previews_dir.glob("*/ends/*"))
+        assert not list(settings.cache_dir.glob("*/ends/*"))
     [saved] = client.get(items).json()
     assert (saved["idx"], saved["done"], saved["size"]) == (item["idx"], True, len(whole))
     assert (settings.download_dir / done["files"][0]).read_bytes() == whole
@@ -1257,7 +1257,7 @@ def test_the_end_of_its_file_purged_as_its_paused_is_fetched_once_more(
     file_server.given["/given/clip.mp4"] = video(20, index_last=True)
 
     def kept() -> list[bytes]:
-        return [end.read_bytes() for end in settings.previews_dir.glob("*/ends/[!.]*")]
+        return [end.read_bytes() for end in settings.cache_dir.glob("*/ends/[!.]*")]
 
     with StandIn(settings.browser_dir, solved(lambda visit: file)):
         url = file_server.url("/stand/c/clip.mp4.html")

@@ -170,7 +170,7 @@ class Fingerprints:
 
     async def _refingerprint_one(self, picture: Path, name: str) -> None:
         with contextlib.suppress(OSError):
-            work = thumbs.refingerprint(picture, self.manager.settings.download_dir)
+            work = thumbs.refingerprint(picture, self.manager.settings.cache_dir)
             await self.hashing(picture.parent.parent.name, name, work, picture)
 
     def reframe_later(self, unframed: dict[Path, tuple[str, float]]) -> None:
@@ -201,7 +201,7 @@ class Fingerprints:
             self._reframing = None
 
     async def _reframe_one(self, clip: Path, what: str, start: float) -> None:
-        root = self.manager.settings.download_dir
+        root = self.manager.settings.cache_dir
         if clip in thumbs.framing() or await asyncio.to_thread(
             safefs.exists, clip.with_suffix(".phash"), root
         ):  # (as it's cut, those it was cut with: or done since)

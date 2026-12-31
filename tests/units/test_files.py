@@ -172,8 +172,8 @@ def test_what_a_tool_left_of_files_it_didnt_finish_is_found(tmp_path):
     }
     # ... and what goes with a video not finished, as noted: its picture and subtitles
     (channel / "B [b].webp").write_bytes(b"y")
-    (yt.download_dir / ".dl-ui" / "formats").mkdir(parents=True)
-    (yt.download_dir / ".dl-ui" / "formats" / "A [a]").write_text("137+140")
+    (yt.kept_dir / "formats").mkdir(parents=True)
+    (yt.kept_dir / "formats" / "A [a]").write_text("137+140")
     left = YT.leftovers(yt, videos, {"downloading": ["b", "https://y/b"]})
     assert str(channel / "A [a].en.vtt") in left["a"] and len(left["a"]) == 8
     assert left["b"] == [str(channel / "B [b].mp4.part")]
@@ -397,7 +397,7 @@ async def test_job_folder_combines_files_and_located_items(tmp_path):
     try:
         store = Store(db)
         mgr = JobManager(
-            Settings(download_dir=downloads, config_dir=config),
+            Settings(download_dir=downloads, config_dir=config, cache_dir=tmp_path / "cache"),
             store,
             Registry([]),
             EventBus(),
@@ -449,7 +449,7 @@ async def test_downloader_folders_open_root_not_nested_subfolders(tmp_path):
     try:
         store = Store(db)
         mgr = JobManager(
-            Settings(download_dir=downloads, config_dir=config),
+            Settings(download_dir=downloads, config_dir=config, cache_dir=tmp_path / "cache"),
             store,
             Registry([MEGA, GDL, od, YT, CURL]),
             EventBus(),

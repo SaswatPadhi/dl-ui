@@ -41,6 +41,7 @@ services:
       DLUI_PASSWORD: change-me
     volumes:
       - ./config:/config
+      - ./cache:/cache
       - /path/to/downloads:/downloads
 ```
 
@@ -122,9 +123,10 @@ On a port other than 443 (`https://example.com:8443`), the `Host` header must ke
 | `UMASK` | `022` | Permissions of new files. |
 | `TZ` | `UTC` | Time zone. |
 
-**Folders.** Mount both; otherwise Docker keeps them in a hidden volume that's easily lost (dl-ui warns about it).
+**Folders.** Mount all three; otherwise Docker keeps them in hidden volumes that are easily lost (dl-ui warns about it).
 
-- `/downloads`: yt-dlp's files by site and uploader, gallery-dl's by site, curl's by host, megatools' under `mega/`, shared folders' as `<host>/<folder> [<ID>]/<path>`, open directories' as `<host>/<path>`. Thumbnails and previews go in a hidden `.dl-ui` folder.
+- `/downloads`: yt-dlp's files by site and uploader, gallery-dl's by site, curl's by host, megatools' under `mega/`, shared folders' as `<host>/<folder> [<ID>]/<path>`, open directories' as `<host>/<path>`.
+- `/cache`: thumbnails and previews, which dl-ui can make again. The hidden `.dl-ui` folder that 3.9 kept in `/downloads` is moved here once something is mounted.
 - `/config`: the database, logs and caches. These can be added by hand:
   - **Cookies**, picked per download: `cookies/*.txt`
   - **The tools' [config files](#config-files):** `yt-dlp/config`, `gallery-dl/config.json`, `cyberdrop-dl/config.yaml`, `megatools/megarc`, `curl/curlrc` (cyberdrop-dl's and open-dir's downloads too), `file-host/config` and `open-dir/config`

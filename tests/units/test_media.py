@@ -219,17 +219,22 @@ async def test_a_file_is_fetched_from_where_its_run_has_it(tmp_path):
     assert await GDL.file_source(item, {}, c, None, state) == Media("https://g/now.zip")
 
 
+def shrunk(picture: Path, dest: Path, root: Path) -> bool:
+    """Whether a small copy of a picture is made (both in ``root``)."""
+    return asyncio.run(thumbs._shrink(sandbox.Beneath(root, picture), dest, root))
+
+
 def test_pictures_that_cant_be_made(tmp_path, monkeypatch):
     broken = tmp_path / "broken.jpg"
     broken.write_bytes(b"\xff\xd8\xff\xe0 not a picture")
-    assert not asyncio.run(thumbs._shrink(broken, tmp_path / "a.webp", tmp_path))
+    assert not shrunk(broken, tmp_path / "a.webp", tmp_path)
     big = tmp_path / "big.png"
     Image.new("RGB", (1000, 750), "red").save(big)
     monkeypatch.setattr(thumbs, "MAX_PIXELS", 100_000)  # 1000 x 750 is more
-    assert not asyncio.run(thumbs._shrink(big, tmp_path / "b.webp", tmp_path))
+    assert not shrunk(big, tmp_path / "b.webp", tmp_path)
     assert not list(tmp_path.glob("*.phash"))  # (no fingerprint of none)
     monkeypatch.setattr(thumbs, "MAX_PIXELS", 1_000_000)
-    assert asyncio.run(thumbs._shrink(big, tmp_path / "c.webp", tmp_path))
+    assert shrunk(big, tmp_path / "c.webp", tmp_path)
     with Image.open(tmp_path / "c.webp") as image:
         assert image.size == (720, 540)
 
@@ -252,7 +257,7 @@ def test_pictures_are_decoded_in_a_jail_of_their_own(tmp_path, monkeypatch):
     picture.parent.mkdir()
     Image.new("RGB", (100, 50), "red").save(picture)
     (tmp_path / "out").mkdir()
-    assert asyncio.run(thumbs._shrink(picture, tmp_path / "out" / "a.webp", tmp_path))
+    assert shrunk(picture, tmp_path / "out" / "a.webp", tmp_path)
     [jail] = jails  # (each opened by dl-ui, in the downloads: never through a link)
     read, write = sandbox.Beneath(tmp_path, picture), sandbox.Beneath(tmp_path, tmp_path / "out")
     assert (jail.to, jail.read, jail.write) == (frozenset(), (read,), (write,))
@@ -267,7 +272,7 @@ def test_a_pictures_fingerprint_is_kept_beside_it(tmp_path, monkeypatch):
     scene(2).save(tmp_path / "other.png")
     for name in ("big.png", "small.jpg", "other.png"):
         made = tmp_path / Path(name).with_suffix(".webp")
-        assert asyncio.run(thumbs._shrink(tmp_path / name, made, tmp_path))
+        assert shrunk(tmp_path / name, made, tmp_path)
     big, small, other = (
         thumbs.fingerprint(tmp_path / f"{n}.webp", tmp_path) for n in ("big", "small", "other")
     )
@@ -275,7 +280,7 @@ def test_a_pictures_fingerprint_is_kept_beside_it(tmp_path, monkeypatch):
     turned = Image.Exif()
     turned[0x0112] = 6  # (a quarter turn: shown 600 wide)
     scene(1).save(tmp_path / "turned.jpg", exif=turned)
-    assert asyncio.run(thumbs._shrink(tmp_path / "turned.jpg", tmp_path / "turned.webp", tmp_path))
+    assert shrunk(tmp_path / "turned.jpg", tmp_path / "turned.webp", tmp_path)
     shown = thumbs.fingerprint(tmp_path / "turned.webp", tmp_path)
     assert (shown.width, shown.height) == (600, 800)
     assert (big.looks ^ small.looks).bit_count() <= 4 and (
@@ -310,7 +315,7 @@ def test_a_downloaded_pictures_fingerprint_is_kept_without_its_picture(tmp_path,
     turned = Image.Exif()
     turned[0x0112] = 6  # (a quarter turn: shown 600 wide)
     scene(1).save(tmp_path / "a.jpg", exif=turned)
-    assert asyncio.run(thumbs._shrink(tmp_path / "a.jpg", tmp_path / "made.webp", tmp_path))
+    assert shrunk(tmp_path / "a.jpg", tmp_path / "made.webp", tmp_path)
     jails, spawn = [], sandbox.spawn
 
     async def spying(argv, jail, **kwargs):
@@ -318,17 +323,19 @@ def test_a_downloaded_pictures_fingerprint_is_kept_without_its_picture(tmp_path,
         return await spawn(argv, jail, **kwargs)
 
     monkeypatch.setattr(sandbox, "spawn", spying)
-    kept = tmp_path / ".dl-ui" / "files" / "key.webp"
-    measured = asyncio.run(thumbs.measure(tmp_path / "a.jpg", kept, tmp_path))
-    assert measured == thumbs.fingerprint(kept, tmp_path)
+    (cache := tmp_path / "cache").mkdir()
+    kept = cache / "files" / "key.webp"
+    measured = asyncio.run(thumbs.measure(tmp_path / "a.jpg", kept, tmp_path, cache))
+    assert measured == thumbs.fingerprint(kept, cache)
     assert measured == thumbs.fingerprint(tmp_path / "made.webp", tmp_path)
     assert (measured.width, measured.height) == (600, 800)
     [jail] = jails
     read = sandbox.Beneath(tmp_path, tmp_path / "a.jpg", True)
     assert (jail.to, jail.read, jail.write) == (frozenset(), (read,), ())
     (tmp_path / "b.jpg").write_bytes(b"x")
-    assert asyncio.run(thumbs.measure(tmp_path / "b.jpg", kept.with_stem("b"), tmp_path)) is None
-    assert asyncio.run(thumbs.measure(tmp_path / "c.jpg", kept.with_stem("c"), tmp_path)) is None
+    for name in ("b.jpg", "c.jpg"):
+        measuring = thumbs.measure(tmp_path / name, kept.with_stem(name[0]), tmp_path, cache)
+        assert asyncio.run(measuring) is None
     assert [p.name for p in kept.parent.iterdir()] == ["key.phash"]
 
 
@@ -354,19 +361,18 @@ def test_what_ffmpeg_began_of_a_clip_is_gone_as_its_stopped(tmp_path, monkeypatc
     """What FFmpeg had begun to write of a clip and its frames, cutting it or reading its frames
     from it, is taken away as FFmpeg is stopped (it took too long, or what asked for the clip no
     longer does)."""
-    kept = tmp_path / ".dl-ui"
-    thumbs.makedirs(kept, tmp_path)
+    (kept := tmp_path / "cache").mkdir()
 
-    async def stopped(name: str, *args: str, url: str, root: Path, output: Path) -> None:
-        for begun in (output, Path(args[-1])):  # (the clip's, and its frames')
-            begun.write_bytes(b"begun")
+    async def stopped(name: str, *args: str, url: str, root: Path, output: object) -> None:
+        for begun in [Path(arg) for arg in args if arg.startswith(f"{kept}/v-")]:
+            begun.write_bytes(b"begun")  # (the clip's, and its frames')
         raise TimeoutError(f"{name} took more than 0 s")
 
     monkeypatch.setattr(previews, "_run", stopped)
     with pytest.raises(TimeoutError):
-        asyncio.run(previews.cut(f"file:{tmp_path / 'v.mp4'}", 0.0, kept / "v.mp4", tmp_path))
+        asyncio.run(previews.cut(f"file:{tmp_path / 'v'}", 0.0, kept / "v.mp4", tmp_path, kept))
     with pytest.raises(TimeoutError):
-        asyncio.run(previews.grays(kept / "v.mp4", tmp_path))
+        asyncio.run(previews.grays(kept / "v.mp4", kept))
     assert list(kept.iterdir()) == []
 
 
@@ -472,15 +478,14 @@ def test_a_clips_frames_are_fingerprinted_once_its_cut(tmp_path):
     nothing in them (a black screen); none at all for a clip from past the video's end."""
     for name, source in (("v.mp4", "testsrc"), ("black.mp4", "color=c=black")):
         (tmp_path / name).write_bytes(video(20, source=source))
-    kept = tmp_path / ".dl-ui"
-    thumbs.makedirs(kept, tmp_path)
+    (kept := tmp_path / "cache").mkdir()
 
     def cut(name: str, start: float) -> bool:
         clip = kept / f"{name}-{start}.mp4"
-        if not asyncio.run(previews.cut(f"file:{tmp_path / name}", start, clip, tmp_path)):
+        if not asyncio.run(previews.cut(f"file:{tmp_path / name}", start, clip, tmp_path, kept)):
             return False
         assert clip.with_suffix(".gray").exists() and not clip.with_suffix(".phash").exists()
-        return previews.keep_frames(clip, tmp_path, start)
+        return previews.keep_frames(clip, kept, start)
 
     assert cut("v.mp4", 4.0) and cut("v.mp4", 0.0) and cut("black.mp4", 4.0)
     assert not cut("v.mp4", 30.0)
@@ -493,7 +498,7 @@ def test_a_clips_frames_are_fingerprinted_once_its_cut(tmp_path):
         return tuple(dict.fromkeys(f for f in looks if f is not None))
 
     def kept_of(clip: str) -> tuple[bool, tuple[int, ...]] | None:
-        return previews.frames_of(kept / f"{clip}.phash", tmp_path)
+        return previews.frames_of(kept / f"{clip}.phash", kept)
 
     assert kept_of("v.mp4-4.0") == (False, frames(4.0)) and len(frames(4.0)) > 1
     assert kept_of("v.mp4-0.0") == (True, frames(0.0)) and kept_of("black.mp4-4.0") is None
@@ -516,10 +521,12 @@ async def test_a_downloaded_files_picture_is_made_from_it(tmp_path):
     clip.write_bytes(video(4))
     notes = tmp_path / "notes.zip"
     notes.write_bytes(b"PK\x03\x04 not a picture")
-    assert await thumbs._make(shot, tmp_path / "a.webp", None, tmp_path)
-    assert await thumbs._make(clip, tmp_path / "b.webp", 4.0, tmp_path)
-    assert await thumbs._make(clip, tmp_path / "c.webp", 600.0, tmp_path)  # past its end: start
-    assert not await thumbs._make(notes, tmp_path / "d.webp", None, tmp_path)
+    assert await thumbs._make(shot, tmp_path / "a.webp", None, tmp_path, tmp_path)
+    assert await thumbs._make(clip, tmp_path / "b.webp", 4.0, tmp_path, tmp_path)
+    assert await thumbs._make(
+        clip, tmp_path / "c.webp", 600.0, tmp_path, tmp_path
+    )  # past its end: start
+    assert not await thumbs._make(notes, tmp_path / "d.webp", None, tmp_path, tmp_path)
     with Image.open(tmp_path / "a.webp") as image:
         assert image.size == (720, 540) and image.convert("RGB").getpixel((5, 5))[2] > 200
     with Image.open(tmp_path / "b.webp") as image:
@@ -538,15 +545,15 @@ async def test_a_downloaded_files_picture_is_made_from_it(tmp_path):
 
 
 def test_pictures_never_make_the_download_folder(tmp_path):
-    """Kept with the downloads, pictures and clips don't make the download folder in place of
-    a volume that isn't mounted: the queue waits for it to be back."""
+    """A picture that's kept as its download doesn't make the download folder in place of a volume
+    that isn't mounted: the queue waits for it to be back."""
     downloads = tmp_path / "nas" / "downloads"
-    folder = downloads / ".dl-ui" / "job" / "thumbs"
+    folder = downloads / "site" / "album"
     with pytest.raises(FileNotFoundError):
-        thumbs.makedirs(folder, downloads)
+        thumbs.makedirs(folder, downloads, own=False)
     assert not downloads.exists()
     downloads.mkdir(parents=True)
-    thumbs.makedirs(folder, downloads)
+    thumbs.makedirs(folder, downloads, own=False)
     assert folder.is_dir()
 
 
@@ -564,7 +571,7 @@ async def test_proxy_moved_evicts_cached_sources_and_video_frame_quota_msg(tmp_p
     await db.connect()
     try:
         store = Store(db)
-        settings = Settings(download_dir=downloads, config_dir=config)
+        settings = Settings(download_dir=downloads, config_dir=config, cache_dir=tmp_path / "cache")
         mgr = JobManager(settings, store, default_registry(), EventBus())
         old = ProxyProfile("p1", "P1", "http://10.0.0.1:8080")
         job = Job(
@@ -588,6 +595,7 @@ async def test_proxy_moved_evicts_cached_sources_and_video_frame_quota_msg(tmp_p
             download_dir=downloads,
             config_dir=config,
             job_dir=config / "jobs" / "j1",
+            kept_dir=tmp_path / "cache",
             proxy=old,
         )
         with pytest.raises(OSError, match="2099-01-01T00:00:00"):

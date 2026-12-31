@@ -237,7 +237,7 @@ def _holding(monkeypatch) -> tuple[list[str], list[threading.Event]]:
 
 def _sums_kept(settings) -> list[int]:
     """How many checksums are kept of each file (partial, and whole), in order."""
-    kept = settings.previews_dir / peeks.FILES
+    kept = settings.cache_dir / peeks.FILES
     return sorted(len(p.read_text().split()) for p in kept.glob("*.sum"))
 
 
@@ -393,7 +393,7 @@ def test_checksums_stopped_from_the_running_tasks_stay_stopped(settings, registr
         os.utime(changed, (when := changed.stat().st_mtime + 5, when))
         now = peeks.key_of(held[0], changed.stat().st_size, browse.stamp(changed.stat()))
         client.portal.call(copies_.folder.walk_soon)
-        kept = settings.previews_dir / peeks.FILES
+        kept = settings.cache_dir / peeks.FILES
         wait_until(lambda: (kept / f"{now}.sum").exists() and not (kept / f"{was}.sum").exists())
         assert _sums_kept(settings) == [1, 1, 2, 2]  # (as it is now: as it was, gone)
 
@@ -421,7 +421,7 @@ def test_a_file_changed_as_its_checksum_is_made_is_had_again(settings, registry,
         client.portal.call(copies_.folder.walk_soon)
         wait_until(lambda: copies_.folder.files[held[0]][1] == browse.stamp(changed.stat()))
         gates[-1].set()
-        kept = settings.previews_dir / peeks.FILES
+        kept = settings.cache_dir / peeks.FILES
         wait_until(lambda: (kept / f"{now}.sum").exists() and not (kept / f"{was}.sum").exists())
         assert _sums_kept(settings) == [1, 1]  # (the other's, and its own as it is now)
         assert _counted(client, "x") == {"p.mp4": None, "q.mp4": None}
@@ -581,11 +581,11 @@ def test_pictures_and_clips_last_as_long_as_their_file(settings, registry, monke
     scene(1).save(folder / "photo.png")
     scene(2).save(folder / "gone.png")
     (folder / "clip.mp4").write_bytes(video(20))
-    kept = settings.previews_dir / peeks.FILES
+    kept = settings.cache_dir / peeks.FILES
     with TestClient(create_app(settings, registry)) as client:
         copies_ = client.app.state.services.manager.copies
         # (each picture with its fingerprint; the video's length, and its clips with theirs)
-        names = functools.partial(safefs.names, kept, settings.download_dir)
+        names = functools.partial(safefs.names, kept, settings.cache_dir)
         wait_until(
             lambda: len(names()) == 3 * 2 + 1 + 2 * 2 and not copies_.folder._makes, timeout=60
         )
@@ -634,7 +634,7 @@ def test_what_an_open_copies_window_of_the_download_folders_lacks_is_made_first(
         roundabout = client.get("/api/dupes", params={"path": "x//./sunset.jpg"}).json()
         assert roundabout["file"] == asked()["file"]  # (as its path is said plainly)
         assert _counted(client, "x")["sunset (2).jpg"] is None  # (unlike)
-        assert len(list((settings.previews_dir / peeks.FILES).glob("*.webp"))) == 3
+        assert len(list((settings.cache_dir / peeks.FILES).glob("*.webp"))) == 3
 
 
 def test_the_download_folders_pictures_are_fingerprinted_once_windows_are_shown(
@@ -661,7 +661,7 @@ def test_the_download_folders_pictures_are_fingerprinted_once_windows_are_shown(
         both = {"sunset.jpg": [2, 2], "Sunset (1).jpg": [2, 2]}  # (by their names)
         wait_until(lambda: _counted(client, "x") == both)
         time.sleep(0.3)  # (no fingerprint meanwhile)
-        assert not list((settings.previews_dir / peeks.FILES).glob("*.phash"))
+        assert not list((settings.cache_dir / peeks.FILES).glob("*.phash"))
         client.portal.call(viewing.__exit__, None, None, None)
         wait_until(lambda: _counted(client, "x") == {"sunset.jpg": None, "Sunset (1).jpg": None})
 
@@ -703,7 +703,7 @@ def test_the_download_folder_is_walked_again_now_and_then(settings, registry, mo
     (settings.download_dir / "x").mkdir(parents=True)
     scene(4).save(settings.download_dir / "x" / "IMG_7.png")
     with TestClient(create_app(settings, registry)) as client:
-        wait_until(lambda: list((settings.previews_dir / peeks.FILES).glob("*.phash")))
+        wait_until(lambda: list((settings.cache_dir / peeks.FILES).glob("*.phash")))
         scene(4).save(settings.download_dir / "x" / "IMG_8.png")
         wait_until(lambda: _counted(client, "x") == {"IMG_7.png": [2, 2], "IMG_8.png": [2, 2]})
 

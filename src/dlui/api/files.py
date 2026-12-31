@@ -58,8 +58,8 @@ async def list_folder(
     say). Each folder with its ``size`` and the number of ``files`` in it, all the way down
     (null until they're counted, which they are again every few seconds), as they're listed:
     those hidden, or the tools', counted where they're shown. dl-ui's own folders aren't
-    listed, nor reached (its pictures and clips, its trash); nor is anything out of the download
-    folder (a link that points out of it).
+    listed, nor reached (its trash); nor is anything out of the download folder (a link that
+    points out of it).
 
     Hidden ones (a name starting with ".", and "film.rar_<ID>.id", there for the ID of the
     archive beside it, which goes where that goes) are listed with ``hidden``, each saying so
@@ -86,7 +86,7 @@ async def list_folder(
         return await _in_an_archive(request, svc, path, needle, opened)
     finished = svc.totals.finished()  # (a finished file in each folder, as last walked)
     writing = await svc.manager.files.writing_now()
-    shown = (hidden, partial, writing)
+    shown = (hidden, partial, writing, svc.settings.cache_dir)
     if needle:
         found = await asyncio.to_thread(browse.search, base, path, needle, finished, *shown)
         if found is None:

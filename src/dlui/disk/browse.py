@@ -164,8 +164,8 @@ def within(path: str, folder: str) -> bool:
     return path == folder or path.startswith(f"{folder}/")
 
 
-# dl-ui's own folders at the downloads' top, never listed nor reached: its pictures and clips
-# (config's previews_dir) and its trash (trash_fs.TRASH)
+# dl-ui's own folders at the downloads' top, never listed nor reached: its trash (trash_fs.TRASH),
+# and its pictures and clips from before 4.0, till they're moved (JobManager._move_kept)
 OURS = frozenset({".dl-ui", ".trash"})
 
 
@@ -560,6 +560,7 @@ def folder(
     hidden: bool = False,
     partial: bool = False,
     writing: Collection[str] = (),
+    cache: Path | None = None,
 ) -> Listed | None:
     """What the folder at ``rel`` in ``base`` (a real path) holds: its folders, then its files,
     by name; None if there's no such folder. Not what's hidden (``hides``), unless ``hidden``, nor
@@ -568,12 +569,13 @@ def folder(
     looked through), unless ``partial``: each of those says what it is (``listed_as``), and so does
     a file still being written: one of those downloads are writing now (``writing``: as the
     downloads name them; curl's by its finished file's name), and of the tools' partial files where
-    they're shown, one of the same file's (``busy``). Never dl-ui's own folders (``OURS``)."""
+    they're shown, one of the same file's (``busy``). Never dl-ui's own folders (``OURS``).
+    ``cache``: where yt-dlp's notes are (``ytdlp.undone``)."""
     with _opened(base, rel, os.O_RDONLY | os.O_DIRECTORY | os.O_NONBLOCK) as found:
         if found is None:
             return None
         fd, real = found
-        undone = ytdlp.undone(base)
+        undone = ytdlp.undone(cache)
         everything: list[tuple[dict[str, Any], int]] = []  # (each, and what it is: listed_as)
         own: list[str] = []
         others: list[str] = []
@@ -734,7 +736,9 @@ def _kind(more: dict[str, list[list[Any]]], rel: str, what: int) -> list[Any]:
     return kinds[what - 1]
 
 
-def totals(base: Path, keep: Callable[[str], bool] | None = None) -> Walked:
+def totals(
+    base: Path, keep: Callable[[str], bool] | None = None, cache: Path | None = None
+) -> Walked:
     """How big each folder of ``base`` (a real path) is, how many files it has, and the latest
     completion timestamp (``st_ctime``) across all its subfolders and files: by its path there
     ("a/b"; "" for ``base`` itself). Hidden files aren't counted (nor what's in a hidden
@@ -742,7 +746,8 @@ def totals(base: Path, keep: Callable[[str], bool] | None = None) -> Walked:
     anything through a link (a link's own folder is counted where it is), nor what's in a folder
     that can't be read, nor dl-ui's own folders. The files counted whose names ``keep`` says yes
     to are found too (``Walked.files``), and the hidden ones (``Walked.hidden``), but what the
-    tools are writing; and links of such names to files in ``base`` (``Walked.linked``)."""
+    tools are writing; and links of such names to files in ``base`` (``Walked.linked``).
+    ``cache``, as for ``folder``."""
     own: dict[str, list[Any]] = {}
     more: dict[str, list[list[Any]]] = {}  # (each folder's of each kind: _kind)
     noted: dict[str, str] = {}  # (a finished file in each folder: Walked.finished)
@@ -752,7 +757,7 @@ def totals(base: Path, keep: Callable[[str], bool] | None = None) -> Walked:
     unread: set[str] = set()  # (Walked.unread)
     order: list[str] = []  # each folder before those in it
     hid: set[str] = set()  # (the folders in a hidden one, or hidden themselves)
-    undone = ytdlp.undone(base)
+    undone = ytdlp.undone(cache)
     stack = [""]
     while stack:
         rel = stack.pop()
@@ -885,6 +890,7 @@ def search(
     hidden: bool = False,
     partial: bool = False,
     writing: Collection[str] = (),
+    cache: Path | None = None,
 ) -> tuple[Listed, bool] | None:
     """The names that hold ``needle`` (whatever its case) in the folder at ``rel`` in ``base``
     (a real path) and in its folders, all the way down, the nearest first: up to SEARCHED
@@ -892,14 +898,15 @@ def search(
     ("" for that one); and whether there were more (or looking took too long). None if there's
     no such folder. What's hidden, or the tools' work (or a folder of only that: ``finished``
     as for ``folder``), as ``folder`` lists it: so is what's in such a folder, which isn't looked
-    through unless it's shown. Never anything through a link, nor dl-ui's own folders."""
+    through unless it's shown. Never anything through a link, nor dl-ui's own folders. ``cache``,
+    as for ``folder``."""
     limit = SEARCHED
     with _opened(base, rel, _LISTED) as found:
         if found is None:
             return None
         top = found[1]
     walked = "" if top == base else top.relative_to(base).as_posix()  # (as walks name it)
-    undone = ytdlp.undone(base)
+    undone = ytdlp.undone(cache)
     needle = needle.casefold()
     shows = HIDDEN * hidden | PARTIAL * partial
     hits = Listed()
@@ -994,8 +1001,8 @@ class Totals:
     after that, or after ``changed``. Asked for, they're the last walk's, at once: none at
     first, until the first walk is done."""
 
-    def __init__(self, base: Path) -> None:
-        self.base = base  # (a real path)
+    def __init__(self, base: Path, cache: Path) -> None:
+        self.base, self.cache = base, cache  # (a real path; as for ``totals``)
         self._found: dict[str, FolderTotal] = {}
         self._next = 0.0  # when they're to be walked again (monotonic)
         self._walk: asyncio.Task[None] | None = None
@@ -1017,7 +1024,7 @@ class Totals:
     async def _walked(self) -> None:
         began = time.monotonic()
         try:
-            self._found = await asyncio.to_thread(totals, self.base)
+            self._found = await asyncio.to_thread(totals, self.base, None, self.cache)
         except Exception:  # (a bug: logged; the last ones meanwhile)
             log.exception("Failed to count the contents of Downloads' folders")
         finally:

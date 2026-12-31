@@ -1,5 +1,5 @@
 """How much room dl-ui's own files take, all of them for the Tasks window's Storage, and by kind for
-Settings': files' pictures, clips, ends and fingerprints (``.dl-ui``), the partial files held of
+Settings': files' pictures, clips, ends and fingerprints (/cache), the partial files held of
 removed downloads, and in /config, the jobs' folders, their logs, the tools' caches and file hosts'
 recordings. Not the trash, nor what's downloaded or downloading. And for how long those that go by
 themselves are kept (``Keep``)."""
@@ -104,7 +104,7 @@ def taken(
 
 
 def _of_files(inner: tuple[str, ...], name: str) -> Kind | None:
-    """What there is of files, in ``.dl-ui``: each job's (``<job>/thumbs``, ``/previews``,
+    """What there is of files, in /cache: each job's (``<job>/thumbs``, ``/previews``,
     ``/ends``), and the download folder's (``files``). Fingerprints: what copies are found by."""
     folder, ext = inner[-1] if inner else "", name.rpartition(".")[2]
     if ext == "webp" and folder in ("thumbs", "files"):
@@ -131,7 +131,7 @@ class Temporaries:
     def __init__(self, settings: Settings, store: Store) -> None:
         self.store = store
         self.folders: dict[Path, Told] = {
-            settings.previews_dir: _of_files,
+            settings.cache_dir: _of_files,
             settings.jobs_dir: lambda inner, name: None,
             settings.logs_dir: lambda inner, name: ("logs", name.removesuffix(".log")),
             settings.config_dir / "cache": _of_caches,

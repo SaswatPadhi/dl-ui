@@ -545,18 +545,18 @@ class Inside:
             if not source.quick:
                 archive.unpacking.close(archive.files, one)
 
-    async def picture(self, path: Path, duration: float | None, root: Path) -> bool:
+    async def picture(self, path: Path, duration: float | None, root: Path, cache: Path) -> bool:
         """Its small picture, in ``path``: False if it has none."""
-        thumbs.makedirs(path.parent, root)
+        thumbs.makedirs(path.parent, cache)
         if self.kind == "image":
             if (fd := await self.whole()) is None:
                 return False
             try:
-                return await thumbs.from_memory(fd, path, root)
+                return await thumbs.from_memory(fd, path, cache)
             finally:
                 os.close(fd)
         async with self.url() as url:
-            return await thumbs.from_url(url, path, duration, root)
+            return await thumbs.from_url(url, path, duration, root, cache)
 
     async def shrunk(self) -> bytes | None:
         """Its small picture, kept nowhere; None if it has none."""

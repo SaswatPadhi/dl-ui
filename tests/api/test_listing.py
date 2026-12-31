@@ -515,7 +515,7 @@ def test_nothing_is_asked_for_by_links_listed_through_another_profile(
     async def source(self, item, options, ctx, run):
         return previews.Media(item.thumb, duration=30.0)
 
-    async def cut(url, start, path, root):
+    async def cut(url, start, path, root, cache):
         cuts.append(url)
         path.write_bytes(b"clip")
         return True

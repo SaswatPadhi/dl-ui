@@ -251,8 +251,8 @@ def create_app(settings: Settings | None = None, registry: Registry | None = Non
         trash = Trash(manager)
         upstream = Upstream(registry, store, settings.config_dir)
         base = settings.download_dir.resolve()
-        totals = Totals(base)
-        peeks = Peeks(base, settings.download_dir, settings.previews_dir, manager.pictures.viewing)
+        totals = Totals(base, settings.cache_dir)
+        peeks = Peeks(base, settings.download_dir, settings.cache_dir, manager.pictures.viewing)
         manager.copies.folder.compare(peeks)
         manager.pictures.peeks = peeks
         archives = Archives(base, settings.download_dir, manager.files.growing)

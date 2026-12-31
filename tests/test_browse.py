@@ -66,10 +66,10 @@ def test_totals_are_walked_once_at_a_time_and_kept_a_while(tmp_path, monkeypatch
     (tmp_path / "f" / "x").write_bytes(b"12345")
     walks = []
     real = browse.totals
-    monkeypatch.setattr(browse, "totals", lambda base: walks.append(base) or real(base))
+    monkeypatch.setattr(browse, "totals", lambda base, *_: walks.append(base) or real(base))
 
     async def run():
-        totals = browse.Totals(tmp_path)
+        totals = browse.Totals(tmp_path, tmp_path / "cache")
         assert totals.get() == {}  # (the first walk under way)
         assert totals.get() == {}
         await totals._walk
@@ -226,7 +226,8 @@ def test_jobs_pictures_and_clips_ahead_of_time_wait_as_the_windows_are_made(tmp_
         yield
         seen.append("ended")
 
-    made = peeks.Peeks(tmp_path, tmp_path, tmp_path / ".dl-ui", viewing)
+    (cache := tmp_path / "cache").mkdir()
+    made = peeks.Peeks(tmp_path, tmp_path, cache, viewing)
     assert asyncio.run(made.picture("photo.png"))
     assert seen == ["began", "ended"]
     assert asyncio.run(made.picture("photo.png")) and len(seen) == 2  # (made already: no wait)
@@ -246,7 +247,7 @@ def test_a_preview_that_took_too_long_is_made_next_time(client, settings, monkey
     assert client.get("/api/clips/0/site/clip.mp4").status_code == 503  # (for now: asked again)
     clip = {e["name"]: e for e in listing(client, "site")["entries"]}["clip.mp4"]
     assert clip["thumb"] and clip["duration"] is None and clip["clips"] == []  # (not none)
-    kept = root / ".dl-ui" / "files"
+    kept = settings.cache_dir / "files"
     assert not list(kept.glob("*.none")) and not list(kept.glob("*.len"))
     monkeypatch.setattr(previews, "_TIMEOUT_HERE", 600)
     assert client.get("/api/thumbs/site/clip.mp4").status_code == 200
@@ -266,7 +267,7 @@ def test_no_listing_waits_for_the_lengths_kept_to_be_read(client, settings, monk
     for name in ("clip.mp4", "broken.jpg"):
         (site / name).write_bytes(b"x")
         keys[name] = peeks.key_of(f"site/{name}", 1, browse.stamp((site / name).stat()))
-    kept = settings.download_dir / ".dl-ui" / peeks.FILES
+    kept = settings.cache_dir / peeks.FILES
     kept.mkdir(parents=True)
     (kept / f"{keys['clip.mp4']}.len").write_text("20.0")
     (kept / f"{previews.clips_id(keys['clip.mp4'])}-0.mp4").write_bytes(b"x")
@@ -311,9 +312,8 @@ def test_the_downloads_files_are_sent_as_they_are(client, settings):
 
 
 def test_the_files_pictures_and_clips_outlive_the_jobs_cleanup(client, settings):
-    """Kept beside each job's own folder in .dl-ui, they're no job's: not taken for a gone
-    job's leftovers."""
-    kept = settings.download_dir / ".dl-ui" / peeks.FILES
+    """Kept beside each job's own folder, they're no job's: not taken for a gone job's leftovers."""
+    kept = settings.cache_dir / peeks.FILES
     kept.mkdir(parents=True)
     (kept / "0123.webp").write_bytes(b"x")
     client.portal.call(client.app.state.services.manager._remove_orphans)
@@ -613,8 +613,9 @@ def test_what_the_tools_are_still_writing(names, theirs):
 def test_a_videos_picture_comes_as_its_done(tmp_path):
     """yt-dlp writes a video's picture and subtitles first, to embed last: they're the tools' work,
     whatever's beside them, while dl-ui's note says that the video isn't finished (``undone``)."""
-    base = tmp_path.resolve()
-    notes, folder = base / ".dl-ui" / "formats", base / "site" / "Someone"
+    base = tmp_path.resolve() / "downloads"
+    cache, folder = tmp_path / "cache", base / "site" / "Someone"
+    notes = cache / "formats"
     folder.mkdir(parents=True)
     notes.mkdir(parents=True)
     its = ["Talk 2.0 [a].en.vtt", "Talk 2.0 [a].webp"]
@@ -623,28 +624,31 @@ def test_a_videos_picture_comes_as_its_done(tmp_path):
         (folder / name).write_bytes(b"x")
 
     def seen(**eyes) -> list[str]:
-        return [entry["name"] for entry in browse.folder(base, "site/Someone", **eyes)]
+        entries = browse.folder(base, "site/Someone", **eyes, cache=cache)
+        return [entry["name"] for entry in entries]
 
     def stays(partial: bool = False) -> list[str]:
         """What's left as its folder is deleted."""
-        kept, _ = trash_fs.still_written(base, base / "site", "Someone", True, set(), partial)
+        there = base, base / "site", "Someone", True, set(), partial, cache
+        kept, _ = trash_fs.still_written(*there)
         return sorted(path.removeprefix("Someone/") for path in kept)
 
     assert seen() == sorted((*its, *others), key=str.casefold) and not stays()
     (notes / "Talk 2.0 [a]").write_text("137+140")
     assert seen() == others and seen(partial=True) == sorted((*its, *others), key=str.casefold)
-    assert browse.totals(base)["site/Someone"][:2] == (3, 3)
-    assert [hit["name"] for hit in browse.search(base, "", "talk 2.0")[0]] == others[:2]
+    assert browse.totals(base, cache=cache)["site/Someone"][:2] == (3, 3)
+    found, _ = browse.search(base, "", "talk 2.0", cache=cache)
+    assert [hit["name"] for hit in found] == others[:2]
     assert stays() == stays(partial=True) == its  # (just written: with its video, still)
     for name in its:  # (some time ago; its video's being written)
         os.utime(folder / name, (1, 1))
     writing = ["site/Someone/Talk 2.0 [a].f137.mp4.part"]
-    shown = browse.folder(base, "site/Someone", partial=True, writing=writing)
+    shown = browse.folder(base, "site/Someone", partial=True, writing=writing, cache=cache)
     assert [entry["name"] for entry in shown if entry.get("writing")] == its
     assert stays() == its and not stays(partial=True)
     for name in others:
         (folder / name).unlink()
-    assert browse.folder(base, "site") == []  # (nothing finished in it)
+    assert browse.folder(base, "site", cache=cache) == []  # (nothing finished in it)
     (notes / "Talk 2.0 [a]").unlink()
     assert seen() == its
 

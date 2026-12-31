@@ -472,7 +472,7 @@ def test_pictures_kept_before_fingerprints_get_theirs(settings, registry, file_s
     with TestClient(create_app(settings, registry)) as client:
         jobs = _pictured(client, file_server, monkeypatch)
         wait_until(lambda: _dupes(client, jobs["a"]) == [[2, 0], [2, 0], None])
-    kept = list(settings.previews_dir.rglob("*.phash"))
+    kept = list(settings.cache_dir.rglob("*.phash"))
     assert len(kept) == 6
     for fingerprint in kept:
         fingerprint.unlink()
@@ -481,7 +481,7 @@ def test_pictures_kept_before_fingerprints_get_theirs(settings, registry, file_s
             db.execute(f"DELETE FROM {table}")
     with TestClient(create_app(settings, registry)) as client:
         wait_until(lambda: _dupes(client, jobs["a"]) == [[2, 0], [2, 0], None])
-        assert sorted(settings.previews_dir.rglob("*.phash")) == sorted(kept)
+        assert sorted(settings.cache_dir.rglob("*.phash")) == sorted(kept)
 
 
 def test_pictures_and_videos_are_told_as_the_downloads_window_tells_them(
@@ -599,7 +599,7 @@ def test_clips_cut_without_hashes_get_them_from_themselves(
             assert client.get(f"/api/jobs/{jobs['a']}/items/0/preview/{n}").status_code == 200
             assert client.get(f"/api/clips/{n}/x/IMG_9.mp4").status_code == 200
         wait_until(lambda: _dupes(client, jobs["a"]) == [[2, 1]])  # (by their clips)
-    hashes = sorted(settings.previews_dir.rglob("*.phash"))
+    hashes = sorted(settings.cache_dir.rglob("*.phash"))
     assert len(hashes) == 4
     for kept in hashes:  # (as an older dl-ui cut them)
         kept.unlink()
@@ -627,7 +627,7 @@ def test_clips_cut_without_hashes_get_them_from_themselves(
             assert [(job, sum(n)) for job, *n in hashing()] == sorted(
                 [(jobs["a"], 2), ("downloads", 2)]
             )
-        wait_until(lambda: sorted(settings.previews_dir.rglob("*.phash")) == hashes)
+        wait_until(lambda: sorted(settings.cache_dir.rglob("*.phash")) == hashes)
         wait_until(lambda: _dupes(client, jobs["a"]) == [[2, 1]])  # (by their clips, again)
 
 

@@ -1,6 +1,6 @@
-"""Where dl-ui keeps things, /downloads and /config: whether downloads can start (the folder is
-there and can be written, and there's space), and what's mounted there (Docker's anonymous volumes
-told apart)."""
+"""Where dl-ui keeps things, /downloads, /config and /cache: whether downloads can start (the folder
+is there and can be written, and there's space), and what's mounted there (Docker's anonymous
+volumes told apart)."""
 
 from __future__ import annotations
 
@@ -15,7 +15,7 @@ from dlui.config import Settings
 
 log = logging.getLogger(__name__)
 
-MIN_CONFIG_FREE = 50 * 1024**2  # bytes free in /config (database, logs) to start jobs
+MIN_CONFIG_FREE = 50 * 1024**2  # bytes free in /config (database, logs), and /cache, to start jobs
 # Where Docker (or Podman) keeps an anonymous volume: one it made for the image's VOLUME, as
 # nothing was mounted there. The name is 64 hex digits; a named volume's is its name.
 ANONYMOUS_VOLUME = re.compile(r"/volumes/[0-9a-f]{64}/_data$")
@@ -61,12 +61,12 @@ def anonymous_volume(path: Path) -> tuple[str, str] | None:
 
 
 def anonymous_volumes(settings: Settings) -> list[str]:
-    """The folders of dl-ui's (/config, /downloads) that are on anonymous volumes, by
+    """The folders of dl-ui's (/config, /downloads, /cache) that are on anonymous volumes, by
     where they're mounted: Docker made them as nothing was mounted there, so they're
     hard to find and easy to lose (``docker volume prune`` deletes them once the
     container is gone, and ``docker run`` gives a new container new ones)."""
     found = {}
-    for path in (settings.config_dir, settings.download_dir):
+    for path in (settings.config_dir, settings.download_dir, settings.cache_dir):
         if (mount := anonymous_volume(path)) and mount[0] not in found:
             found[mount[0]] = mount[1]
             log.warning(
@@ -82,17 +82,21 @@ def problem(settings: Settings) -> str | None:
     """Why downloads can't start right now (or None if they can). The queue
     pauses for it, and resumes by itself once it's solved."""
     target, min_free = settings.download_dir, settings.min_free_gb
-    if not target.is_dir():
-        return f"{target} does not exist. Is its volume mounted?"
-    if not os.access(target, os.W_OK | os.X_OK):
-        return (
-            f"Cannot write to {target}. Check the folder's owner and permissions "
-            "(or DOCKER_UID/DOCKER_GID)."
-        )
+    for path in (target, settings.cache_dir):
+        if not path.is_dir():
+            return f"{path} does not exist. Is its volume mounted?"
+        if not os.access(path, os.W_OK | os.X_OK):
+            return (
+                f"Cannot write to {path}. Check the folder's owner and permissions "
+                "(or DOCKER_UID/DOCKER_GID)."
+            )
     with contextlib.suppress(OSError):
         if min_free > 0 and shutil.disk_usage(target).free < min_free * 1024**3:
             return f"Less than {min_free:g} GB free in {target}. Free up some space."
-        config = settings.config_dir
-        if shutil.disk_usage(config).free < MIN_CONFIG_FREE:
-            return f"Less than 50 MB free in {config} (the database and logs)."
+        for path, what in (
+            (settings.config_dir, "the database and logs"),
+            (settings.cache_dir, "thumbnails and previews"),
+        ):
+            if shutil.disk_usage(path).free < MIN_CONFIG_FREE:
+                return f"Less than 50 MB free in {path} ({what})."
     return None
