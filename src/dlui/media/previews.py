@@ -366,7 +366,7 @@ class Relay:
         than what FFmpeg made of the relay's answer): Refused, OverQuota (over MEGA's transfer
         quota), or OSError, as ``_why`` has it."""
         if media.size is None:
-            media.size = await _size(media, ctx)
+            media.size = await size_of(media, ctx)
         token = secrets.token_urlsafe(16)
         opening = self._opening[1] if self._opening and self._opening[0] is media else []
         self._files[token] = _Served(media, ctx, [*opening])
@@ -420,7 +420,6 @@ class Relay:
             raise why
 
     async def _serve(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
-        proc = None
         try:
             head = (await asyncio.wait_for(reader.readuntil(b"\r\n\r\n"), 10)).decode("latin-1")
             method, target = [*head.split(" ", 2), ""][:2]
@@ -452,40 +451,71 @@ class Relay:
                     start += len(chunk)
                 return
             served.parts.append(coming := _Part(start, ctx.job_dir))
-            plain = _Decrypted(media.ctr, start) if media.ctr else None
-            at, piece = (plain.first if plain else start), _PIECE
-            while at <= end:
-                if plain:  # MEGA's: a piece at a time, by its place in the URL, decrypted
-                    last, piece = min(at + piece - 1, end), min(2 * piece, _PIECES)
-                    proc = await _curl(media, ctx, *_SAYS_TIME_LEFT, url=f"{media.url}/{at}-{last}")
-                else:  # as a page's video is played from there: on and on, till that's enough
-                    last = end
-                    proc = await _curl(media, ctx, "-r", f"{at}-", kind="video")
-                assert proc.stdout and proc.stderr
-                came, wants = 0, last - at + 1
-                while came < wants and (chunk := await proc.stdout.read(1 << 16)):
-                    chunk = chunk[: wants - came]
-                    came += len(chunk)
-                    chunk = plain(chunk) if plain else chunk
+            fetching = pieces(media, ctx, start, end)
+            try:
+                while True:
+                    try:
+                        chunk = await anext(fetching)
+                    except StopAsyncIteration:
+                        break
+                    except Unsent as failed:
+                        if token in self._files:
+                            self._failed[token] = failed.why
+                            served.cut_short = start
+                        break
                     coming.add(chunk)
                     writer.write(chunk)
                     await writer.drain()
                     start += len(chunk)
-                code = await proc.wait() if plain or came < wants else 0
-                if code and token in self._files:
-                    self._failed[token] = _why(code, await proc.stderr.read())
-                    served.cut_short = start
-                    break
-                if not (plain and came):  # (a site's part comes at once)
-                    break
-                at += came  # (MEGA's next piece: from where this one ended, cut short or not)
+            finally:
+                await fetching.aclose()
         except (OSError, ValueError, asyncio.IncompleteReadError, asyncio.LimitOverrunError):
             pass  # FFmpeg has what it wanted, or went away (or never said what it wanted)
         finally:
-            if proc and proc.returncode is None:
-                proc.kill()
-                await proc.wait()
             writer.close()
+
+
+class Unsent(Exception):
+    """Raised by ``pieces`` when the video's server stops sending; ``why`` is the reason, as
+    ``_why`` gives it."""
+
+    def __init__(self, why: OSError) -> None:
+        super().__init__(str(why))
+        self.why = why
+
+
+async def pieces(media: Media, ctx: RunContext, start: int, end: int) -> AsyncGenerator[bytes]:
+    """Yield bytes ``start`` to ``end`` (inclusive) of a remote video as they arrive. They are
+    fetched with curl through the job's proxy profile (``_curl``); MEGA files in pieces, which
+    are decrypted. Raises Unsent if the server stops sending. Closing the generator stops
+    curl."""
+    proc = None
+    plain = _Decrypted(media.ctr, start) if media.ctr else None
+    at, piece = (plain.first if plain else start), _PIECE
+    try:
+        while at <= end:
+            if plain:  # MEGA's: a piece at a time, by its place in the URL, decrypted
+                last, piece = min(at + piece - 1, end), min(2 * piece, _PIECES)
+                proc = await _curl(media, ctx, *_SAYS_TIME_LEFT, url=f"{media.url}/{at}-{last}")
+            else:  # as a page's video is played from there: on and on, till that's enough
+                last = end
+                proc = await _curl(media, ctx, "-r", f"{at}-", kind="video")
+            assert proc.stdout and proc.stderr
+            came, wants = 0, last - at + 1
+            while came < wants and (chunk := await proc.stdout.read(1 << 16)):
+                chunk = chunk[: wants - came]
+                came += len(chunk)
+                yield plain(chunk) if plain else chunk
+            code = await proc.wait() if plain or came < wants else 0
+            if code:
+                raise Unsent(_why(code, await proc.stderr.read()))
+            if not (plain and came):  # (a site's part comes at once)
+                break
+            at += came  # (MEGA's next piece: from where this one ended, cut short or not)
+    finally:
+        if proc and proc.returncode is None:
+            proc.kill()
+            await proc.wait()
 
 
 class _Decrypted:
@@ -651,7 +681,7 @@ async def probe(media: Media, ctx: RunContext) -> None:
         raise _why(proc.returncode, err)
 
 
-async def _size(media: Media, ctx: RunContext) -> int:
+async def size_of(media: Media, ctx: RunContext) -> int:
     """How big the video is, as its server says when asked for a part (an FTP server, for its
     size: whether it sends a part is told as one's asked for, ``_why``): its answer's headers
     alone are read, so that a server that sends all of it instead isn't downloaded. Raises

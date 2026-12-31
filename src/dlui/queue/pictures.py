@@ -173,7 +173,7 @@ class Pictures:
         tool = self.registry.find(job.tool)
         if not item or not (item.thumb or item.done or (tool and tool.previews(item))):
             raise JobError("No thumbnail for this file", 404)
-        job, ctx = await self._context(job)
+        job, ctx = await self.context(job)
         turn = self._turns_of(job_id, PICTURES)(lambda: rank)  # (before those prefetched)
         if not (path := await self._picture(job, tool, ctx, item, turn)):
             raise JobError("Could not get a thumbnail for this file", 404)
@@ -393,7 +393,7 @@ class Pictures:
         tool = self.registry.find(job.tool)
         if not (tool and (about.picture(item.name) or tool.previews(item))):
             return {}
-        job, ctx = await self._context(job)
+        job, ctx = await self.context(job)
         return await self._learn(job, tool, ctx, item, first=True) or {}
 
     def _known_path(self, job: Job, item: Item) -> Path:
@@ -474,7 +474,7 @@ class Pictures:
             return None
         except Exception as exc:  # (its server refused, say: looked at again next time)
             asked = key in self._first and not again
-            if asked and (now := await self._linked_again(job, tool, item, exc)):
+            if asked and (now := await self.linked_again(job, tool, item, exc)):
                 job, ctx, item = now
                 return await self._looked(job, tool, ctx, item, again=True)
             log.info("Job %s: no details yet for %s: %s", job.id, item.name, exc)
@@ -483,7 +483,7 @@ class Pictures:
             await asyncio.to_thread(self._keep_known, job, item, said)
         return said
 
-    async def _linked_again(
+    async def linked_again(
         self, job: Job, tool: Downloader, item: Item, exc: Exception
     ) -> tuple[Job, RunContext, Item] | None:
         """A file whose link, as its listing found it, was turned down (``exc``) as if it had
@@ -496,7 +496,7 @@ class Pictures:
         now = await self.store.get_item(job.id, item.idx)
         if now is None or not (again or now != item):
             return None
-        job, ctx = await self._context(await self.manager.get_job(job.id))
+        job, ctx = await self.context(await self.manager.get_job(job.id))
         return job, ctx, now
 
     async def _look(
@@ -621,7 +621,7 @@ class Pictures:
         if not (item and tool and tool.previews(item)) or previews.spared(tool.quota, item.done):
             raise JobError("No preview for this file", 404)
         self._shown = job_id, idx
-        job, ctx = await self._context(job)
+        job, ctx = await self.context(job)
         try:
             with self.viewing(job.proxy_id):  # (ahead of time: after it)
                 path = await self._clip(job, tool, ctx, item, n, shown=True)
@@ -1022,10 +1022,10 @@ class Pictures:
 
     def moved(self, profile: str) -> None:
         """A profile goes to another proxy now: what's asked for as a job's context is made
-        (``_context``) gets one of the new."""
+        (``context``) gets one of the new."""
         self._profile_gen[profile] = self._profile_gen.get(profile, 0) + 1
 
-    async def _context(self, job: Job) -> tuple[Job, RunContext]:
+    async def context(self, job: Job) -> tuple[Job, RunContext]:
         """A job and its context, for what its window asks for: by its profile's proxy as that is
         once it's made."""
         while True:
