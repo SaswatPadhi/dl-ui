@@ -755,6 +755,25 @@ def test_hidden_items_and_partial_files_are_listed_when_asked_for(client, settin
     assert listing(client, "", search="in.jpg")["entries"] == []  # (not looked through)
 
 
+def test_the_file_that_has_an_archives_id_is_a_hidden_item(client, settings):
+    """As one with a dot first (``ids.beside``): in its folder's listing, in what that holds, and in
+    a search. Not another that's named a little like it."""
+    site = settings.download_dir / "site"
+    site.mkdir(parents=True)
+    its, others = "a.part1.rar_Ab-12.id", ["a.part1.rar", "b.zip_Cd34.id.txt", "c.txt_Ef56.id"]
+    for name in (its, *others):
+        (site / name).write_bytes(b"x")
+    found = listing(client, "site")
+    assert [e["name"] for e in found["entries"]] == others
+    assert found["counts"] == {"all": 4, "hidden": 1, "partial": 0}
+    found = listing(client, "site", hidden=1)
+    assert [e["name"] for e in found["entries"] if e.get("hidden")] == [its]
+    assert wait_for(lambda: folders_shown(client, {})["site"]["size"]) == 3
+    assert folders_shown(client, {"hidden": 1})["site"]["size"] == 4
+    assert listing(client, "", search="Ab-12")["entries"] == []
+    assert len(listing(client, "", search="Ab-12", hidden=1)["entries"]) == 1
+
+
 def folders_shown(client, eyes):
     return {e["name"]: e for e in listing(client, "", **eyes)["entries"] if e.get("folder")}
 

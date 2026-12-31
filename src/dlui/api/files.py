@@ -16,6 +16,7 @@ from dlui.api.common import MOST_AT_ONCE, Route, Size, Svc, Tagged, inside, kept
 from dlui.disk import browse
 from dlui.disk.archives import Inside
 from dlui.disk.peeks import SHOWN, key_of
+from dlui.downloaders import ids
 from dlui.errors import UserError
 from dlui.media import previews
 from dlui.media.previews import MOST_CLIPS
@@ -58,7 +59,8 @@ async def list_folder(
     listed, nor reached (its pictures and clips, its trash); nor is anything out of the download
     folder (a link that points out of it).
 
-    Hidden ones (a name starting with ".") are listed with ``hidden``, each saying so
+    Hidden ones (a name starting with ".", and "film.rar_<ID>.id", there for the ID of the
+    archive beside it, which goes where that goes) are listed with ``hidden``, each saying so
     (``"hidden": true``), and the files the tools are still writing or working on with
     ``partial`` ("x.mp4.part"; yt-dlp's streams, till they're merged: ``browse.partials``), and
     a folder holding only those, each saying so (``"partial": true``). A file a download is
@@ -240,7 +242,10 @@ async def delete_downloads(body: PathsIn, svc: Svc) -> dict[str, Any]:
     why)."""
     moved: list[dict[str, Any]] = []
     failed: list[dict[str, Any]] = []
-    for path in dict.fromkeys(body.paths):
+    paths = dict.fromkeys(body.paths)
+    for path in paths:
+        if ids.whose(path) in paths:
+            continue  # (an archive's ID: it goes with it)
         try:
             moved.append(await svc.trash.delete(path, whole=False, partial=body.partial))
         except UserError as exc:

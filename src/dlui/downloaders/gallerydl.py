@@ -16,6 +16,7 @@ from pathlib import Path
 from typing import Any
 
 from dlui import safefs
+from dlui.downloaders import ids
 from dlui.downloaders.base import (
     NO_ANSWER,
     RATE_LIMIT,
@@ -42,7 +43,7 @@ from dlui.downloaders.base import (
     without_credentials,
 )
 from dlui.downloaders.curl import credentials, credentials_on
-from dlui.downloaders.matchers import gallerydl_category
+from dlui.downloaders.matchers import gallerydl_category, gallerydl_extractor
 from dlui.downloaders.options import OptionSpec
 from dlui.downloaders.ytdlp import plugin_entries as ytdlp_plugins
 from dlui.jail.sandbox import Secret
@@ -114,6 +115,9 @@ _KEY = (
     "std.os.path.splitext(_path.directory + _path.build_filename(locals()))[0]"
     "[len(_path.basedirectory):]"
 )
+# Its extractors of one file alone, and its name for a file that says nothing of where it's from
+_ONE = frozenset({"file", "image", "media", "photo", "video"})
+_PLAIN = "{filename}.{extension}"
 # Metadata in which gallery-dl tells of a file's previews, whatever its site (see _preview).
 _PREVIEW_KEYS = (
     *("display_url", "media_asset", "preview", "sample", "thumbs", "preview_url"),
@@ -221,6 +225,11 @@ class GalleryDl(Downloader):
     def _shared(self, options: dict[str, Any], ctx: RunContext) -> list[str]:
         """Options for both listing and downloading."""
         argv = [find_binary(self.binary), "--config-ignore"]
+        # A single file's ID in its name, where it has none (before the user's: any "filename" of
+        # theirs beats it, this being the least specific one)
+        if ctx.ids and (its := _its_id(ctx.url)):
+            names = {"extractor": {"filename": _named(its)}}
+            argv += ["-c", Secret("filename.json", json.dumps(names))]
         user_config = ctx.config_dir / "gallery-dl" / "config.json"
         if user_config.is_file():
             argv += ["-c", str(user_config)]
@@ -405,7 +414,7 @@ class GalleryDl(Downloader):
     def listing_title(self, items: list[Item], ctx: RunContext) -> str | None:
         folders = [os.path.dirname(item.key) for item in items]
         common = os.path.commonpath(folders) if all(folders) else ""
-        return _folder_title(common) or (items[0].name if len(items) == 1 else None)
+        return _folder_title(common) or (_titled(items[0].name, ctx) if len(items) == 1 else None)
 
     def done_keys(self, ctx: RunContext) -> set[str]:
         return set(_done(ctx))
@@ -557,6 +566,9 @@ class GalleryDl(Downloader):
             )
             if not skipped and (size := size_in(path, ctx.download_dir)) is not None:
                 state.update(bytes_done=state.stats.get("bytes_done", 0) + size)  # (see poll)
+            if not skipped and ids.archive(path) and ctx.ids and (its := _its_id(ctx.url)):
+                with contextlib.suppress(OSError, ValueError):  # (a name too long for it)
+                    safefs.create(Path(ids.beside(path, its)), ctx.download_dir, safefs.LINKS)
             if ctx.selection:  # the number of files is known
                 handled = state.stats["files_done"] + state.stats["files_skipped"]
                 state.set_progress(100 * handled / len(ctx.selection))
@@ -565,7 +577,7 @@ class GalleryDl(Downloader):
                     folder = os.path.relpath(os.path.dirname(path), ctx.download_dir)
                 except ValueError:  # on another drive
                     folder = ""
-                state.set_title(_folder_title(folder) or os.path.basename(path))
+                state.set_title(_folder_title(folder) or _titled(os.path.basename(path), ctx))
             return None
         match = _LOG_LINE.match(line)
         if match and match["level"] == "info":
@@ -789,6 +801,33 @@ def _folder_title(folder: str) -> str | None:
     alone (such as "directlink") or outside the downloads."""
     parts = Path(folder).parts
     return _ID_PREFIX.sub("", parts[-1]) if len(parts) >= 2 and parts[0] != ".." else None
+
+
+def _its_id(url: str) -> str | None:
+    """The ID of the one file that a link is to, where gallery-dl's name for that has none: as its
+    pattern for such links has it (their last part that can be one: not the file's own name)."""
+    found = gallerydl_extractor(url)
+    if found is None or found.subcategory not in _ONE or found.filename_fmt != _PLAIN:
+        return None
+    if ids.known(url):
+        return ids.of(url)
+    said = [part for part in found.groups if part and ("/" in part or "." not in part)]
+    parts = [re.split(r"[/.]", part)[-1] for part in reversed(said)]
+    return next((p for p in parts if re.fullmatch(r"[A-Za-z0-9]{5,}", p) or ids.looks(p)), None)
+
+
+def _titled(name: str, ctx: RunContext) -> str:
+    """A single file's name as its job's title: without the ID it was given."""
+    return ids.without(name, _its_id(ctx.url) if ctx.ids else None)
+
+
+def _named(its: str) -> str:
+    """gallery-dl's format for a file's name with an ID in it (``ids.named``)."""
+    as_is = (
+        f"{its.lower()!r} in filename.lower() or std.re.fullmatch({ids.ARCHIVE!r}, extension, 2)"
+    )
+    name = f"filename.encode()[:{200 - len(its)}].decode(errors='ignore') + ' [{its}]'"
+    return f"\fF {{filename if {as_is} else {name}}}.{{extension}}"  # (2: re.I)
 
 
 def _items(files: dict[str, dict[str, Any]], download_dir: Path) -> list[Item]:

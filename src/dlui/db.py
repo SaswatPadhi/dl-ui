@@ -381,6 +381,11 @@ MIGRATIONS: list[str] = [
         WHEN 'blue' THEN 'cyan' WHEN 'violet' THEN 'brown' WHEN 'green' THEN 'olive' END
      WHERE color IN ('blue', 'violet', 'green');
     """,
+    """
+    -- Whether a job's files get their link's ID in their names (4.0; Job.ids): not those of
+    -- old, whose files are listed, and there, by the names they have.
+    ALTER TABLE jobs ADD COLUMN ids INTEGER NOT NULL DEFAULT 0;
+    """,
 ]
 
 

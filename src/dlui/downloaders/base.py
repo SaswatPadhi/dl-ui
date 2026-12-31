@@ -28,6 +28,7 @@ from typing import Any, Literal, TypeVar
 from urllib.parse import unquote, urlsplit, urlunsplit
 
 from dlui import look, safefs
+from dlui.downloaders import ids
 from dlui.downloaders.options import OptionError, OptionSpec, validate_options
 from dlui.downloaders.rates import kept_rate, parse_rate
 from dlui.errors import UserError
@@ -157,6 +158,7 @@ class RunContext:
     tool: str = ""  # its tool's id, whose config files its jail can read
     installed: tuple[Path, ...] = ()  # where that is, if the jails don't know (installed_in)
     lookups: int = 4  # its lookups that run at once (its profile's): a listing's own too
+    ids: bool = True  # whether its files' names have its link's ID (``its_id``): its job's word
     # The run's own, which nothing a site sends can have: a mark of the lines a tool's run says
     # itself, among those it passes on from a site (curl's result, among a server's headers)
     token: str = field(default_factory=lambda: secrets.token_hex(8))
@@ -178,6 +180,11 @@ class RunContext:
         said += tuple(e for line in lines if (e := entry(line)) is not None)
         self._records[name] = (file, end), said
         return said
+
+    @property
+    def its_id(self) -> str | None:
+        """Its link's ID, for the name of the folder shared, or of a file on its own (``ids``)."""
+        return ids.of(self.url) if self.ids else None
 
     @property
     def via(self) -> str | None:

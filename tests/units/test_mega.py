@@ -119,6 +119,7 @@ def test_megatools_command(tmp_path):
         "path": str(c.download_dir / "mega"),  # (made)
         "keys": None,  # all of them
         "done": str(c.job_dir / "done.jsonl"),
+        "ids": True,
     }
     assert (c.download_dir / "mega").is_dir() and argv[5] == "dl"
     assert "--no-ask-password" in argv and "--proxy" not in argv
@@ -136,6 +137,13 @@ def test_megatools_command(tmp_path):
     assert "--proxy" not in argv and "--limit-speed" not in argv
     assert MEGA.parse_version("megatools 1.12.3 - command line tools for Mega.nz") == "1.12.3"
     assert MEGA.version_args == ("dl", "--version")  # (megatools --version: its usage)
+
+
+@pytest.mark.parametrize(("megatools", "asked"), [("true", ["--ids"]), ("false", [])])
+def test_a_megatools_is_asked_for_ids_in_names_if_it_knows_how(tmp_path, megatools, asked):
+    """One without dl-ui's change to it (a distro's) names what it downloads as it does."""
+    spec = {"link": MEGA_FOLDER, "path": str(tmp_path), "mode": "get", "ids": True}
+    assert megatools_run.Run(spec, [megatools]).megatools == [megatools, *asked]
 
 
 def test_megatools_config_file_gets_the_profiles_proxy(tmp_path):
@@ -465,6 +473,26 @@ def test_megatools_parsing(tmp_path):
     assert MEGA.parse_line("WARNING: Nothing was selected", "out", state, c) is True
 
 
+@pytest.mark.parametrize(
+    ("link", "path", "title"),
+    [(MEGA_FOLDER, "Trip [{}]/a.bin", "Trip"), (MEGA_FILE, "a [{}].bin", "a.bin")],
+)
+def test_a_megas_downloads_id_is_in_its_name_on_disk_alone(tmp_path, link, path, title):
+    """What a job is called as it runs, the file it's on, and those it has, are as MEGA calls
+    them."""
+    c, state = ctx(tmp_path, url=link), JobState()
+    path = path.format(c.its_id)
+    # (a file link's own is named by the first line of its progress)
+    MEGA.parse_line(_note(file="k", path=path if "/" in path else None, had=0), "out", state, c)
+    MEGA.parse_line(f"{os.path.basename(path)}: 50.00% - 1 bytes of 2 bytes", "out", state, c)
+    assert (state.title, state.stats["current"]) == (title, "a.bin")
+    saved = c.download_dir / "mega" / path
+    saved.parent.mkdir(parents=True)
+    saved.write_bytes(b"ab")
+    (c.job_dir / "done.jsonl").write_text(json.dumps({"key": "k", "path": path}) + "\n")
+    assert [item.name for item in MEGA.downloaded_items(c)] == ["a.bin"]
+
+
 def test_megatools_lists_and_finds_its_files(tmp_path):
     """A folder's files, named from the folder they share, with their sizes (about, but of
     those downloaded); those that are in the downloads folder already are downloaded, but
@@ -494,7 +522,7 @@ def test_megatools_lists_and_finds_its_files(tmp_path):
         ("cccccccc", "dup.txt", 4, False),
         ("dddddddd", "dup.txt", 3, False),
     ]
-    spec = {"mode": "list", "link": MEGA_FOLDER, "path": str(c.job_dir)}
+    spec = {"mode": "list", "link": MEGA_FOLDER, "path": str(c.job_dir), "ids": True}
     assert json.loads(Path(seen[0][3]).read_text()) == spec
     assert MEGA.listing_title(items, c) == "Trip"
     assert MEGA.paths(c, items) == {"bbbbbbbb": str(folder / "photos" / "2.jpg")}

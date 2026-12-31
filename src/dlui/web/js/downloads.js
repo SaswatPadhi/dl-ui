@@ -318,8 +318,8 @@ class Downloads extends FolderFiles {
         });
       }
       const went = moved.map((entry) => entry.path);
-      for (const it of files) { // (those in a folder that went, with it)
-        if (!went.some((path) => it.rel === path || it.rel.startsWith(`${path}/`))) continue;
+      for (const it of files) { // (those in a folder that went, with it; and an archive's ID)
+        if (!went.some((path) => it.rel === path || it.rel.startsWith(`${path}/`) || (it.rel.startsWith(`${path}_`) && it.rel.endsWith(".id")))) continue;
         this.chosen.delete(it.idx);
         this.known.delete(it.idx);
       }

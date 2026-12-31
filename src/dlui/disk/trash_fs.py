@@ -22,6 +22,7 @@ from typing import Any
 
 from dlui import safefs
 from dlui.disk import browse, storage
+from dlui.downloaders import ids
 
 TRASH = ".trash"  # in the downloads: one of dl-ui's own folders there (browse.OURS)
 _READ = os.O_RDONLY | os.O_DIRECTORY  # a folder, to list
@@ -83,11 +84,28 @@ def _holds_mount(path: Path) -> bool:
     return any(point.is_relative_to(path) for point in storage.mount_points())
 
 
+def _beside(at: int, name: str) -> list[str]:
+    """The files in the folder ``at`` that are there for the ID of ``name``, an archive of it
+    (``ids.beside``): they go where it goes."""
+    if not ids.archive(name):
+        return []
+    with _closing(os.open(".", _READ, dir_fd=at)) as here:
+        return [each for each in os.listdir(here) if ids.whose(each) == name]
+
+
+def _along(src: int, name: str, dst: int, went: str) -> None:
+    """What's ``_beside`` a file moved from ``src`` to ``dst``, as ``went`` there, moved too."""
+    with contextlib.suppress(OSError):  # (it's an ID alone, whatever went wrong)
+        for each in _beside(src, name):
+            safefs.rename_new(src, each, dst, went + each[len(name) :])
+
+
 def move_in(base: Path, real: Path, name: str, trash_id: str) -> None:
     """``name`` in the folder at ``real`` (a real path: no link on its way) moved to a folder of
-    its own in the trash, ``.trash/<trash_id>/<name>``: never from another file system, nor a
-    folder holding one (EXDEV, EBUSY). Their folders' file systems are compared, not a file's:
-    overlayfs (a container's own) says its files are on another (where it keeps them)."""
+    its own in the trash, ``.trash/<trash_id>/<name>`` (an archive's ID with it: ``_along``): never
+    from another file system, nor a folder holding one (EXDEV, EBUSY). Their folders' file systems
+    are compared, not a file's: overlayfs (a container's own) says its files are on another (where
+    it keeps them)."""
     entry = base / TRASH / trash_id
     safefs.makedirs(entry, base, own=True)  # (a link a tool put there: taken away)
     try:
@@ -98,6 +116,7 @@ def move_in(base: Path, real: Path, name: str, trash_id: str) -> None:
             if stat.S_ISDIR(info.st_mode) and _holds_mount(real / name):
                 raise OSError(errno.EBUSY, "contains another file system", name)
             safefs.rename_new(src, name, dst, name)
+            _along(src, name, dst, name)
     except BaseException:
         with contextlib.suppress(OSError), safefs.folder(base / TRASH, base) as top:
             os.rmdir(trash_id, dir_fd=top)
@@ -303,6 +322,7 @@ def put_back(base: Path, trash_id: str, path: str) -> str:
         safefs.makedirs(there, base)
         with safefs.folder(there, base) as dst:
             went = _merge(src, parts[-1], dst, parts[-1])
+            _along(src, parts[-1], dst, went)
     with contextlib.suppress(OSError), safefs.folder(base / TRASH, base) as top:
         os.rmdir(trash_id, dir_fd=top)  # (emptied)
     return "/".join((*parts[:-1], went))
@@ -328,6 +348,7 @@ def put_one_back(base: Path, trash_id: str, deleted: str, path: str) -> bool:
                 except FileExistsError:
                     mode = os.stat(parts[-1], dir_fd=dst, follow_symlinks=False).st_mode
                     return stat.S_ISREG(mode)
+                _along(src, parts[-1], dst, parts[-1])
     except OSError as exc:
         if exc.errno in safefs.UNREACHABLE:
             return False
@@ -360,15 +381,15 @@ def measure(base: Path, trash_id: str, name: str) -> tuple[int, int]:
 
 
 def _measure_in(at: int, name: str) -> tuple[int, int]:
-    """How big the folder ``name`` (in the folder ``at``) is, and how many files it has: its
-    files', all the way down, never through a link."""
+    """How big the folder ``name`` (in the folder ``at``) is, and how many files it has (what's
+    there for an archive's ID isn't one): its files', all the way down, never through a link."""
     size = files = 0
     with _closing(safefs.openat2(at, name, _READ)) as top:
         for _, _, names, folder in os.fwalk(".", dir_fd=top):
             for each in names:
                 with contextlib.suppress(OSError):  # (gone meanwhile)
                     info = os.stat(each, dir_fd=folder, follow_symlinks=False)
-                    if stat.S_ISREG(info.st_mode):
+                    if stat.S_ISREG(info.st_mode) and not ids.whose(each):
                         size, files = size + info.st_size, files + 1
     return size, files
 
@@ -380,8 +401,8 @@ def held_in(
     ``name``; none: that itself), through no link: each folder with how big it is and how many
     files it has (found once, then kept in ``sized``, by its ``parts``), each file with how big it
     is, when it last changed and what it is by its name (a link: a file of none, as it is), as
-    ``GET /files`` says; hidden ones (a name that starts with ".") left out, as the explorer
-    leaves them. None if there's no such folder."""
+    ``GET /files`` says; hidden ones (``browse.hides``) left out, as the explorer leaves them.
+    None if there's no such folder."""
     try:
         fd = safefs.opened((base / TRASH / trash_id / name).joinpath(*parts), base, _READ)
     except OSError as exc:
@@ -391,7 +412,7 @@ def held_in(
     found: list[dict[str, Any]] = []
     with _closing(fd):
         for each in os.listdir(fd):
-            if each.startswith("."):
+            if browse.hides(each):
                 continue
             try:
                 info = os.stat(each, dir_fd=fd, follow_symlinks=False)
@@ -521,6 +542,7 @@ def put_part_back(base: Path, trash_id: str, path: str, inner: str) -> str:
         safefs.makedirs(there, base)
         with safefs.folder(there, base) as dst:
             went = _merge(src, parts[-1], dst, parts[-1])
+            _along(src, parts[-1], dst, went)
     _prune(base, trash_id, top[-1], parts[:-1])
     return "/".join((*top, *parts[:-1], went))
 
@@ -534,7 +556,8 @@ def destroy_part(base: Path, trash_id: str, name: str, inner: str) -> None:
     with safefs.folder(held, base) as at:
         info = os.stat(parts[-1], dir_fd=at, follow_symlinks=False)  # (FileNotFoundError: none)
         if not stat.S_ISDIR(info.st_mode):
-            os.unlink(parts[-1], dir_fd=at)
+            for each in (parts[-1], *_beside(at, parts[-1])):
+                os.unlink(each, dir_fd=at)
         else:
             if _holds_mount(Path(os.readlink(f"/proc/self/fd/{at}")) / parts[-1]):
                 raise OSError(errno.EBUSY, "contains another file system", parts[-1])

@@ -102,7 +102,7 @@ Downloading from the web to a home server, from a phone as easily as from a desk
 - **gallery-dl's files are their paths**, without the extension, in listings, filters and records alike.
 - **curl: one file a job**, its name claimed as it starts (`name (1)` if taken), resumed where the server allows; a link's file saved before completes at once.
 - **Shared files with cyberdrop-dl, which only lists**: curl downloads them, so that they resume, keep to limits and go through profiles as all else does, and it can't download what wasn't chosen. Where gallery-dl does as well, that goes first.
-- **MEGA with megatools**, built from its signed source with dl-ui's patches (MEGA's quota, its collections); keys, pictures and clips through MEGA's API, in Python.
+- **MEGA with megatools**, built from its signed source with dl-ui's patches (MEGA's quota, its collections, links' IDs in names); keys, pictures and clips through MEGA's API, in Python.
 - **Open directories** with curl and a crawler of dl-ui's own, not wget2: 20 folders deep, 100,000 files, 5,000 folders.
 - **File hosts in a real browser**: Mozilla's Firefox as it ships, in a container of its own without a network, new for each download and gone after. The user solves the captchas; no solving service, no premium, nothing faked. Never two downloads of a host at once through a profile, and nothing asked of a host till the user's there, but of one that mostly asks for nothing back (its plugin says so).
 - **curl downloads what the browser found**: Firefox stops at the file's request, and curl_cffi makes it, as the same browser would, through the same profile, once.
@@ -122,7 +122,7 @@ Downloading from the web to a home server, from a phone as easily as from a desk
 - **Colors.** Blue, green, amber, red and purple are a download's status (its card's frame, bar and icons); its tool and its profile have none of them, and are told apart by form. Its tool is white on a deep color (a chip is a button); its profile is color rather than a chip: its queue tab, Settings row and Tasks heading fade down from it, and its icon is in it (Direct gray). The navbar's icons have colors of their own, none of a status's.
 
 **Files**
-- **One `/downloads` tree.** gallery-dl's layout; yt-dlp's `<site>/<uploader>/<title> [<id>]`; curl's, cyberdrop-dl's and open-dir's under the host; MEGA's under `mega/`.
+- **One `/downloads` tree.** gallery-dl's layout; yt-dlp's `<site>/<uploader>/<title> [<id>]`; curl's, cyberdrop-dl's and open-dir's under the host; MEGA's under `mega/`. Shared folders and single files have their links' IDs in their names, as yt-dlp's have.
 - **Pictures and clips with the downloads** (`.dl-ui/<job>`), not in `/config`; gone with their download, or with their file (within 5 minutes, or as it's purged).
 - **A picture that's the file is its download**: fetched only if Settings has full images fetched (off at first), and a chosen file's is kept as it.
 - **The trash.** Delete moves to `.trash` for 30 days; Restore puts it back; Purge is for good. The download folder's Delete takes what's downloaded alone, downloads going on; a download's own, all of it.

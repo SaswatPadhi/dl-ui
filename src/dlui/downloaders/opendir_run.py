@@ -1096,7 +1096,7 @@ class Get:
             if size is None and not os.path.lexists(candidate):
                 headers = asked.get("headers") or {}
                 return _File(key, asked["url"], candidate, part, _size(part) or 0, headers)
-            if size is not None and self.there(asked, size):
+            if size is not None and self.there(asked, candidate, size):
                 if _size(part) is not None:  # (another download saved it meanwhile)
                     os.unlink(part)
                 self.saved(key, candidate, there=True)
@@ -1104,9 +1104,9 @@ class Get:
         self.failed(key, "No free file name")
         return None
 
-    def there(self, asked: dict[str, Any], size: int) -> bool:
-        """Whether the file at its place, of ``size`` bytes, is it: unless its listed size is exact,
-        and another."""
+    def there(self, asked: dict[str, Any], path: str, size: int) -> bool:
+        """Whether the file at its place (``path``), of ``size`` bytes, is it: unless its listed
+        size is exact, and another."""
         return not asked.get("exact") or asked.get("size") in (None, size)
 
     def batch(self, files: list[_File], resume: bool = False, plain: bool = False) -> list[_File]:

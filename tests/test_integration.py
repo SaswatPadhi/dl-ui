@@ -1377,6 +1377,62 @@ class CutAlbumExtractor(Extractor):
 """
 
 
+# An image host's page of one picture, in place of gallery-dl's own for that host: of its links,
+# and named the same way, but the picture is here
+PICTURE_PLUGIN = r"""
+from gallery_dl.extractor.imagehosts import ImgclickImageExtractor, Message
+
+
+class HereExtractor(ImgclickImageExtractor):
+    def items(self):
+        info = {"filename": "IMG_0001", "extension": "jpg", "token": self.token}
+        yield Message.Directory, "", info
+        yield Message.Url, "HERE/files/1.jpg?size=3000", info
+"""
+
+
+@pytest.mark.parametrize(
+    ("config", "name"),
+    [
+        ({}, "IMG_0001 [4tbrre1oxew9].jpg"),
+        ({"extractor": {"imgclick": {"filename": "{token}.{extension}"}}}, "4tbrre1oxew9.jpg"),
+        ({"extractor": {"filename": "{token}.{extension}"}}, "4tbrre1oxew9.jpg"),
+    ],
+)
+def test_a_picture_of_an_image_host_has_its_links_id_in_its_name(
+    client, settings, file_server, config, name
+):
+    """gallery-dl calls it what its site does alone, which says nothing of where it's from. Not
+    where the user's own settings name it."""
+    folder = settings.config_dir / "gallery-dl" / "plugins"
+    folder.mkdir(parents=True)
+    (folder / "here.py").write_text(PICTURE_PLUGIN.replace("HERE", file_server.url("")))
+    (folder.parent / "config.json").write_text(json.dumps(config))
+    link = "http://imgclick.net/4tbrre1oxew9/IMG_0001.jpg.html"
+    job = queue(client, link, "gallerydl", paused=True)
+    listed = wait_listed(client, job["id"])
+    log = client.get(f"/api/jobs/{job['id']}/log").text
+    [item] = client.get(f"/api/jobs/{job['id']}/items").json()
+    assert item["name"] == name, log
+    assert listed["title"] == name.replace(" [4tbrre1oxew9]", ""), log
+    client.post(f"/api/jobs/{job['id']}/resume")
+    done = wait_job(client, job["id"])
+    assert (done["status"], done["files"]) == ("completed", [f"imgclick/{name}"])
+
+
+def test_an_archive_of_one_has_its_links_id_beside_it(client, settings, file_server):
+    """Its name is as it was: what unpacks it finds its other parts by it."""
+    folder = settings.config_dir / "gallery-dl" / "plugins"
+    folder.mkdir(parents=True)
+    plugin = PICTURE_PLUGIN.replace("HERE", file_server.url("")).replace("jpg", "zip")
+    (folder / "here.py").write_text(plugin)
+    job = queue(client, "http://imgclick.net/4tbrre1oxew9/IMG_0001.zip.html", "gallerydl")
+    done = wait_job(client, job["id"])
+    assert (done["status"], done["files"]) == ("completed", ["imgclick/IMG_0001.zip"])
+    there = {p.name for p in (settings.download_dir / "imgclick").iterdir()}
+    assert there == {"IMG_0001.zip", "IMG_0001.zip_4tbrre1oxew9.id"}
+
+
 @pytest.fixture
 def cut_titles(settings) -> None:
     videos = settings.config_dir / "yt-dlp" / "plugins" / "cut" / "yt_dlp_plugins" / "extractor"

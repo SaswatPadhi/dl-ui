@@ -59,12 +59,14 @@ async def test_ytdlp_and_gallerydl_keep_a_links_credentials_off_their_command_li
     )
 
 
-def test_what_cyberdrop_dl_says_of_a_file_is_a_web_link_and_headers():
+def test_what_cyberdrop_dl_says_of_a_file_is_a_web_link_and_headers(tmp_path):
     """curl is told of a file by what cyberdrop-dl says of it, in a config file: nothing else gets
     there (a line of its own, a local file, headers read from one)."""
 
+    c = ctx(tmp_path, url="https://a.b/s/1")
+
     def said(**more):
-        return cyberdl._item({"key": "k", "path": "Trip/a.jpg", **more}, "https://a.b/s/1")
+        return cyberdl._item({"key": "k", "path": "Trip/a.jpg", **more}, c)
 
     item = said(
         url="https://a.b/a.jpg", headers={"Referer": "https://a.b/", "@/etc/x": "", "X": "1\n"}

@@ -13,7 +13,8 @@ gone from the folder, and it keeps a record of those saved (or there) in the job
 Run by dl-ui as ``python -I megatools_run.py SPEC MEGATOOLS dl [OPTION...]``, SPEC being a
 JSON file: the link, and what to do (``mode``): "list" its files (a JSON line each, with
 their sizes, about, as the tree has them), or "get" those asked for (``keys``; null: all)
-into a folder (``path``), with a record (``done``). A collection's files (which megatools
+into a folder (``path``), with a record (``done``); the link's folder, or its file, named with its
+ID (``ids``), if this megatools can (dl-ui's change to it). A collection's files (which megatools
 can't read: dl-ui lists them) are each named to it (``files``: each one's key, link and path
 in the folder), and downloaded one at a time. With the standard library only (``-I``);
 dl-ui's plugin imports the readers of megatools' output from here too.
@@ -272,10 +273,20 @@ class Run:
         self.fds = tuple(
             int(m[1]) for a in megatools if (m := re.fullmatch(r"/proc/self/fd/(\d+)", a))
         )
+        if spec.get("ids") and self.takes("--ids"):
+            self.megatools = [*megatools, "--ids"]
         self.named: list[dict[str, str]] = spec.get("files") or []  # (a collection's)
         self.listing = spec["mode"] == "list"  # (its output: the files, alone)
         self.troubles = 0  # files that failed, or are gone
         self.over = False  # over MEGA's transfer quota: the files after failed with it
+
+    def takes(self, option: str) -> bool:
+        """Whether this megatools knows an option (one of dl-ui's: a distro's doesn't)."""
+        argv = [*self.megatools, option, "--version"]
+        asked = subprocess.run(
+            argv, stdin=subprocess.DEVNULL, capture_output=True, pass_fds=self.fds
+        )
+        return asked.returncode == 0
 
     def say(self, **what: Any) -> None:
         if not self.listing:

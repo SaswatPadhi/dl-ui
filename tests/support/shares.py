@@ -86,6 +86,7 @@ class Shares(_Threaded):
     def __init__(self) -> None:
         self.shares: dict[str, dict[str, int | bytes | str | None]] = {}
         self.inner: dict[str, list[str]] = {}
+        self.names: dict[str, str] = {}  # those called something else than in their links
         self.locked: dict[str, str] = {}  # those behind a password
         self.asked: set[str] = set()  # files whose links are given only as they're asked for
         self.once = False
@@ -137,7 +138,8 @@ class Shares(_Threaded):
                             return self.json({"locked": True})
                         files = site.listed(share, self.headers["Host"])
                         inner = site.inner.get(share, [])
-                        return self.json({"name": share, "files": files, "inner": inner})
+                        name = site.names.get(share, share)
+                        return self.json({"name": name, "files": files, "inner": inner})
                     case ["get", _, share, id_]:
                         return self.file(url.path, share, id_)
                 self.answer(404, b"not here", "text/plain")

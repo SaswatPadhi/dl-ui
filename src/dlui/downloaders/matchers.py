@@ -142,19 +142,22 @@ def same_key(url: str) -> str:
     return f"{host}{parts.path or '/'}" + (f"?{query}" if query else "")
 
 
-@lru_cache(maxsize=4096)
-def gallerydl_category(url: str) -> str | None:
-    """gallery-dl extractor category (e.g. ``twitter``) for ``url``, or None."""
+def gallerydl_extractor(url: str) -> Any:
+    """gallery-dl's extractor for ``url``, or None."""
     with _lock:
         try:
             from gallery_dl import extractor
 
-            found = extractor.find(url)
+            return extractor.find(url)
         except Exception:
             return None
-    if found is None or found.category in _GDL_IGNORED:
-        return None
-    return found.category
+
+
+@lru_cache(maxsize=4096)
+def gallerydl_category(url: str) -> str | None:
+    """gallery-dl extractor category (e.g. ``twitter``) for ``url``, or None."""
+    found = gallerydl_extractor(url)
+    return None if found is None or found.category in _GDL_IGNORED else found.category
 
 
 @lru_cache(maxsize=256)

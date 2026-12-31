@@ -3,6 +3,7 @@ with curl, through the queue and a proxy that cyberdrop-dl can't use itself."""
 
 from __future__ import annotations
 
+import re
 import shutil
 from collections.abc import Iterator
 from pathlib import Path
@@ -12,7 +13,7 @@ from fastapi.testclient import TestClient
 
 from dlui import look
 from dlui.config import Settings
-from dlui.downloaders import Item, RunContext
+from dlui.downloaders import Item, RunContext, ids
 from dlui.downloaders.auto import BEST
 from dlui.downloaders.cyberdl import Cyberdl
 from dlui.downloaders.cyberdl_run import ENDLESS, Fetch, Lister
@@ -162,15 +163,27 @@ def test_a_site_gets_its_own_cookies_alone(client, settings, shares, through):
         shares.sent.clear()
 
 
-def test_a_listings_cookies_go_as_the_next_begins(tmp_path):
+def download_of(lister: Lister) -> Fetch:
+    """A download of its link's files."""
+    folder = lister.spec["dir"]
+    spec = {"root": folder, "tag": "t", "done": f"{folder}/done.jsonl", "files": []} | lister.spec
+    return Fetch(spec, Curl(["curl"], spec), lister)
+
+
+@pytest.fixture
+def lister(tmp_path) -> Lister:
+    """Its runner's, by itself: cyberdrop-dl finds nothing."""
+    link = f"http://{HOST}/s/a"
+    spec = {"dir": str(tmp_path), "link": link, "url": link, "itself": False, "cookies": None}
+    spec |= {"python": shutil.which("false"), "config": None, "plugins": ""}
+    return Lister(spec, None)
+
+
+def test_a_listings_cookies_go_as_the_next_begins(lister):
     """They may be another profile's, and the files that it finds are asked for as they're found. A
     download that goes on meanwhile keeps those that it began with."""
-    spec = {"dir": str(tmp_path), "root": str(tmp_path), "tag": "t", "done": "", "files": []}
-    spec |= {"link": f"http://{HOST}/s/a", "url": f"http://{HOST}/s/a", "itself": False}
-    spec |= {"python": shutil.which("false"), "config": None, "plugins": "", "cookies": None}
-    lister = Lister(spec, None)
     Path(lister.jar).write_text("the last one's")
-    download = Fetch(spec, Curl(["curl"], spec), lister)
+    download = download_of(lister)
     lister.run()
     assert not Path(lister.jar).exists()
     assert Path(download.curl.cookies or "").read_text() == "the last one's"
@@ -246,12 +259,13 @@ def test_a_file_no_longer_shared_is_unavailable(client, settings, shares, throug
 
 
 def test_a_link_to_one_file(client, settings, shares, through):
-    """It's saved as ``<host>/<its name>``. It's the same file as it's listed again, though its site
-    calls it something else by then; and its server isn't asked how big it is, which might use its
-    link up."""
+    """It's saved as ``<host>/<its name>``, with the ID in its link. It's the same file as it's
+    listed again, though its site calls it something else by then; and its server isn't asked how
+    big it is, which might use its link up."""
     shares.shares["One"] = {"report.pdf": 5000}
     shares.once = True
-    job = queue(client, f"http://{HOST}/f/One/{id_of('report.pdf')}", through, paused=True)
+    its = id_of("report.pdf")
+    job = queue(client, f"http://{HOST}/f/One/{its}", through, paused=True)
     listed = wait_listed(client, job["id"])
     assert listed["title"] == "report.pdf"
     refresh_listing(client, job["id"], listed["listing"])
@@ -260,23 +274,91 @@ def test_a_link_to_one_file(client, settings, shares, through):
     client.post(f"/api/jobs/{job['id']}/resume")
     done = wait_job(client, job["id"], timeout=60)
     assert done["status"] == "completed", log(client, job)
-    assert saved(settings.download_dir / HOST) == {"report.pdf": make_payload("report.pdf", 5000)}
+    report = make_payload("report.pdf", 5000)
+    assert saved(settings.download_dir / HOST) == {f"report [{its}].pdf": report}
+
+
+def test_shares_of_one_name_keep_apart_by_their_ids(client, settings, shares, through, monkeypatch):
+    """Two folders of one name have files of one name in them: each is saved in its own, with the ID
+    in its link. Downloaded again, its files are told by their names (nobody says how big they
+    are). One from before dl-ui did so is as it was."""
+    monkeypatch.setattr(ids, "_SITES", (((f".{HOST}",), re.compile(r"^/s/(\w+)")),))
+    shares.names = dict.fromkeys(("Ab12", "Cd34"), "Photos")
+    shares.shares |= {"Ab12": {"in/1.jpg": 500, "2.zip": 50}, "Cd34": {"in/1.jpg": 600}}
+    shares.sizes = False
+    for link in (f"http://{HOST}/s/{share}" for share in ("Ab12", "Cd34", "Ab12")):
+        done = wait_job(client, queue(client, link, through)["id"], timeout=60)
+        assert (done["status"], done["title"]) == ("completed", "Photos"), log(client, done)
+        assert [i["name"] for i in items(client, done)] == [*shares.shares[link[-4:]]]
+    there = {
+        "Photos [Ab12]/in/1.jpg": make_payload("in/1.jpg", 500),
+        "Photos [Ab12]/2.zip": make_payload("2.zip", 50),
+        "Photos [Cd34]/in/1.jpg": make_payload("in/1.jpg", 600),
+    }
+    assert saved(settings.download_dir / HOST) == there and len(shares.fetched()) == 3
+    job = queue(client, f"http://{HOST}/s/Cd34", through, paused=True)
+    client.portal.call(client.app.state.services.store.db.execute, "UPDATE jobs SET ids = 0")
+    refresh_listing(client, job["id"], wait_listed(client, job["id"])["listing"])
+    client.post(f"/api/jobs/{job['id']}/resume")
+    assert wait_job(client, job["id"], timeout=60)["status"] == "completed", log(client, job)
+    there["Photos/in/1.jpg"] = there["Photos [Cd34]/in/1.jpg"]
+    assert saved(settings.download_dir / HOST) == there
+
+
+def test_archives_of_one_name_keep_apart_by_the_ids_beside_them(
+    client, settings, shares, through, monkeypatch
+):
+    """A part of an archive keeps its name, which the others are found by: its link's ID is beside
+    it. So one there already is known by that, and another link's (as big, as parts are) isn't
+    taken for it. One from before there were any is, if it's as big: it gets its ID."""
+    monkeypatch.setattr(ids, "_SITES", (((f".{HOST}",), re.compile(r"^/f/\w+/(\w+)")),))
+    names = ("film.part2.rar", "film.part2.rar#2", "old.zip")
+    shares.shares["All"] = dict.fromkeys(names, 80)
+    first, second, old = (id_of(name) for name in names)
+    there = settings.download_dir / HOST
+    there.mkdir()
+    (there / "old.zip").write_bytes(make_payload("old.zip", 80))
+    for its in (first, second, old, first, second):
+        job = queue(client, f"http://{HOST}/f/All/{its}", through)
+        assert wait_job(client, job["id"], timeout=60)["status"] == "completed", log(client, job)
+    assert saved(there) == {
+        "film.part2.rar": make_payload("film.part2.rar", 80),
+        f"film.part2.rar_{first}.id": b"",
+        "film.part2 (1).rar": make_payload("film.part2.rar#2", 80),
+        f"film.part2 (1).rar_{second}.id": b"",
+        "old.zip": make_payload("old.zip", 80),
+        f"old.zip_{old}.id": b"",
+    }
+    assert len(shares.fetched()) == 2
+
+
+def test_two_files_of_a_share_whose_names_are_one_on_disk(lister):
+    """As where a file system takes no notice of case: the second isn't there by its name, which has
+    the share's ID, as the first is."""
+    folder = f"{lister.job}/Photos [Ab12]"
+    asked = {"key": "second", "id": "Ab12", "sure": True, "size": 5}
+    (first := download_of(lister)).saved("first", f"{folder}/A.jpg")
+    for run in (first, download_of(lister)):  # (that one goes by the first's record)
+        assert not run.there(asked, f"{folder}/a.jpg", 4)
+        assert run.there(asked | {"key": "first"}, f"{folder}/a.jpg", 4)
 
 
 def test_files_of_one_name_are_each_saved(client, settings, shares, through):
     """Two files in a folder may have one name there: each has its own here, the same one as they're
     listed again in another order. A name that a file has here already is taken, unless that's as
-    big: then it's the same, downloaded before."""
-    there = settings.download_dir / HOST / "Two"
+    big: then it's the same, downloaded before. (What looks like an ID in the link of a site that
+    dl-ui doesn't know may be another share's too.)"""
+    shares.names["x4Yz2"] = "Two"
+    there = settings.download_dir / HOST / "Two [x4Yz2]"
     there.mkdir(parents=True)
     (there / "b.txt").write_bytes(b"another's")
     (there / "c.txt").write_bytes(make_payload("c.txt", 70))
-    shares.shares["Two"] = {"a.txt": 50, "a.txt#2": 55, "b.txt": 60, "c.txt": 70}
+    shares.shares["x4Yz2"] = {"a.txt": 50, "a.txt#2": 55, "b.txt": 60, "c.txt": 70}
     shares.sizes = False
-    job = queue(client, f"http://{HOST}/s/Two", through, paused=True)
+    job = queue(client, f"http://{HOST}/s/x4Yz2", through, paused=True)
     listed = wait_listed(client, job["id"])
     shares.sizes = True  # (said as its run asks, then, of those whose names are taken)
-    shares.shares["Two"] = dict(reversed(shares.shares["Two"].items()))
+    shares.shares["x4Yz2"] = dict(reversed(shares.shares["x4Yz2"].items()))
     refresh_listing(client, job["id"], listed["listing"])
     client.post(f"/api/jobs/{job['id']}/resume")
     done = wait_job(client, job["id"], timeout=60)

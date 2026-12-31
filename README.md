@@ -124,7 +124,7 @@ On a port other than 443 (`https://example.com:8443`), the `Host` header must ke
 
 **Folders.** Mount both; otherwise Docker keeps them in a hidden volume that's easily lost (dl-ui warns about it).
 
-- `/downloads`: yt-dlp's files by site and uploader, gallery-dl's by site, curl's by host, megatools' under `mega/`, shared folders' as `<host>/<folder>/<path>`, open directories' as `<host>/<path>`. Thumbnails and previews go in a hidden `.dl-ui` folder.
+- `/downloads`: yt-dlp's files by site and uploader, gallery-dl's by site, curl's by host, megatools' under `mega/`, shared folders' as `<host>/<folder> [<ID>]/<path>`, open directories' as `<host>/<path>`. Thumbnails and previews go in a hidden `.dl-ui` folder.
 - `/config`: the database, logs and caches. These can be added by hand:
   - **Cookies**, picked per download: `cookies/*.txt`
   - **The tools' own options:** `yt-dlp/config`, `gallery-dl/config.json`, `cyberdrop-dl/config.yaml`, `megatools/megarc`, and `curl/curlrc` (cyberdrop-dl's and open-dir's downloads too)

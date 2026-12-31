@@ -178,6 +178,7 @@ class Commands:
             tool=job.tool,
             installed=tool.installed_in(),
             lookups=self.lookups_of(job.proxy_id),
+            ids=job.ids,
         )
         return tool, ctx
 
@@ -191,6 +192,7 @@ class Commands:
             job_dir=self.settings.jobs_dir / job.id,
             proxy=None,
             files=list(job.files),
+            ids=job.ids,
         )
 
     def env(self, ctx: RunContext) -> dict[str, str]:

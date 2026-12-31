@@ -16,7 +16,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from dlui import safefs
-from dlui.disk import storage, trash
+from dlui.disk import storage, trash, trash_fs
 from dlui.queue import runs
 from dlui.store import now
 from tests.conftest import wait_job, wait_listed
@@ -67,6 +67,49 @@ def test_a_file_goes_to_the_trash_and_back(client, settings):
     assert client.post(f"/api/trash/{entry['id']}/restore").status_code == 404
     assert client.delete(f"/api/trash/{entry['id']}").status_code == 404
     assert client.post("/api/trash/not-an-id/restore").status_code == 422
+
+
+def test_an_archives_id_goes_to_the_trash_with_it_and_back(client, settings):
+    """The file beside an archive that has its ID (``ids.beside``) goes where the archive goes, and
+    by the name it has there. The page asks for both, where it shows hidden items."""
+    root, bin_ = settings.download_dir / "mega", settings.download_dir / ".trash"
+    root.mkdir(parents=True)
+    for name in ("a.part1.rar", "a.part1.rar_Ab12.id", "a.part2.rar_Cd34.id"):
+        (root / name).write_text(name)
+    both = {"paths": ["mega/a.part1.rar", "mega/a.part1.rar_Ab12.id"]}
+    answer = client.post("/api/files/delete", json=both).json()
+    assert (len(answer["moved"]), answer["failed"]) == (1, [])
+    assert os.listdir(root) == ["a.part2.rar_Cd34.id"]  # (another's)
+    (root / "a.part1.rar").write_text("another")
+    [entry] = answer["moved"]
+    back = client.post(f"/api/trash/{entry['id']}/restore").json()
+    assert back == {"path": "mega/a.part1 (2).rar"}
+    assert (root / "a.part1 (2).rar_Ab12.id").exists()
+    assert os.listdir(bin_) == []
+
+    # Deleted with their folder: it isn't shown there; put back, or purged, as the archive is
+    entry = client.delete("/api/files/mega").json()
+    shown = client.get(f"/api/trash/{entry['id']}/files").json()["entries"]
+    assert [e["name"] for e in shown] == ["a.part1 (2).rar", "a.part1.rar"]
+    assert counted(client, 18)["entries"][0]["files"] == 2
+    parts = f"/api/trash/{entry['id']}/parts"
+    client.post(f"{parts}/restore", json={"paths": ["a.part1 (2).rar"]})
+    assert sorted(os.listdir(root)) == ["a.part1 (2).rar", "a.part1 (2).rar_Ab12.id"]
+    held = bin_ / entry["id"] / "mega"
+    (held / "a.part1.rar_Ef56.id").touch()
+    client.post(f"{parts}/purge", json={"paths": ["a.part1.rar"]})
+    assert os.listdir(held) == ["a.part2.rar_Cd34.id"]
+
+
+def test_an_archives_id_comes_back_as_its_job_chooses_it_again(tmp_path):
+    (tmp_path / "mega").mkdir()
+    for name in ("a.zip", "a.zip_Ab12.id"):
+        (tmp_path / "mega" / name).touch()
+    trash_fs.move_in(tmp_path, tmp_path / "mega", "a.zip", "entry")
+    assert os.listdir(tmp_path / "mega") == []
+    assert trash_fs.put_one_back(tmp_path, "entry", "mega/a.zip", "mega/a.zip")
+    assert sorted(os.listdir(tmp_path / "mega")) == ["a.zip", "a.zip_Ab12.id"]
+    assert os.listdir(tmp_path / ".trash") == []
 
 
 def test_a_folder_goes_whole_and_comes_back_beside_whats_there(client, settings):

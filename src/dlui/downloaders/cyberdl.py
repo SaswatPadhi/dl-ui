@@ -1,7 +1,7 @@
 """cyberdrop-dl: files shared on cloud storage and file hosts, a share's folders and all. It only
 lists what's behind a link, in the job's jail (``cyberdl_run``): it knows many such sites that no
 other tool here does. curl downloads the files chosen by the links it found, as an open directory's
-(``listed``), each saved as ``<host>/<the share's name>/<its path in it>``.
+(``listed``), each saved as ``<host>/<the share's name> [<its ID>]/<its path in it>`` (``ids``).
 
 It's a program of its own, with a Python of its own, which its plugins (the user's) are loaded in
 too. A file that its link alone won't get (a stream, one that comes encrypted) isn't listed."""
@@ -22,6 +22,7 @@ from typing import Any
 from urllib.parse import quote, unquote_plus
 
 from dlui import safefs
+from dlui.downloaders import ids
 from dlui.downloaders.auto import best
 from dlui.downloaders.base import (
     RATE_LIMIT,
@@ -224,14 +225,16 @@ class Cyberdl(ListedFiles):
         """The files behind the link, as cyberdrop-dl finds them. Raises ``Unsuited`` if it has
         nothing for such a link, UserError if they couldn't be listed."""
         items: list[Item] = []
+        paths: dict[str, str] = {}  # by key: in the share, as it names them
         left_out: list[LeftOut] = []
         said: dict[str, Any] = {}
 
         async def each(line: str) -> None:
             with contextlib.suppress(ValueError):
                 say = json.loads(line)
-                if item := _item(say.get("file"), url):
+                if item := _item(say.get("file"), ctx):
                     items.append(item)
+                    paths[item.key] = say["file"]["path"]
                     if found:
                         await found([item])
                 elif "left" in say:
@@ -249,13 +252,13 @@ class Cyberdl(ListedFiles):
             raise UserError(f"Could not list the files: {why}")
         if not _top(items):  # (each named from the folder they share: these from none)
             for item in items:
-                item.name = (item.data or {})["path"].partition("/")[2]
+                item.name = paths[item.key]
         return items
 
     def listing_title(self, items: list[Item], ctx: RunContext) -> str | None:
         """The share's name: the folder all of its files are in; or the only one's own."""
         if folder := _top(items):
-            return folder
+            return ids.without(folder, ctx.its_id)
         return items[0].name if len(items) == 1 else None
 
     def details_command(
@@ -270,9 +273,16 @@ class Cyberdl(ListedFiles):
     # --- downloading ------------------------------------------------------------------------------
 
     def _asked(self, item: Item, ctx: RunContext) -> dict[str, Any]:
-        """With the headers its link is asked for with, and its partial file's own tag."""
-        headers = (item.data or {}).get("headers") or {}
-        return super()._asked(item, ctx) | {"headers": headers, "tag": self._tag(item, ctx)}
+        """With the headers its link is asked for with, and its partial file's own tag; and what a
+        file at its place is told by: its link's ID, whether no other link has that, and whether
+        it's ``beside`` it (a single archive's), not in its path."""
+        data = item.data or {}
+        asked = {"headers": data.get("headers") or {}, "tag": self._tag(item, ctx)}
+        if its := ctx.its_id:
+            name = (data.get("path") or "").partition("/")[2]  # (after its host)
+            apart = "/" not in name and ids.archive(name)
+            asked |= {"id": its, "sure": ids.known(ctx.url), "apart": apart}
+        return super()._asked(item, ctx) | asked
 
     def _tag(self, item: Item, ctx: RunContext) -> str:
         """The file's own: it may not be the one that had its place before (another of its name)."""
@@ -290,6 +300,7 @@ class Cyberdl(ListedFiles):
     def downloaded_items(self, ctx: RunContext) -> list[Item] | None:
         items = super().downloaded_items(ctx)
         for item in items or ():
+            item.name = ids.without(item.name, ctx.its_id)
             item.url = None  # (its key isn't its link)
         return items
 
@@ -304,7 +315,7 @@ class Cyberdl(ListedFiles):
         except ValueError:
             return
         lines = "".join(
-            json.dumps({"key": key, "path": _place(ctx.url, paths[key])}, ensure_ascii=False) + "\n"
+            json.dumps({"key": key, "path": _place(ctx, paths[key])}, ensure_ascii=False) + "\n"
             for key in keys
             if key in paths
         )
@@ -348,12 +359,16 @@ class Cyberdl(ListedFiles):
 # --- helpers ----------------------------------------------------------------------------------
 
 
-def _place(link: str, path: str) -> str:
-    """Where a file goes, from the downloads."""
-    return f"{host_folder(link)}/{path}"
+def _place(ctx: RunContext, path: str) -> str:
+    """Where a file goes, from the downloads: the link's ID in the name of the share's folder, or of
+    a file that's in none."""
+    top, slash, rest = path.partition("/")
+    if its := ctx.its_id:
+        top = ids.named(top, its, folder=bool(slash))
+    return f"{host_folder(ctx.url)}/{top}{slash}{rest}"
 
 
-def _item(said: Any, link: str) -> Item | None:
+def _item(said: Any, ctx: RunContext) -> Item | None:
     """A file, as the runner says it; None of anything else it says, or of one without a web link.
     Checked here: other programs ask for its size and pictures by what it says."""
     if not isinstance(said, dict) or not safe_path(path := str(said.get("path") or "")):
@@ -375,7 +390,7 @@ def _item(said: Any, link: str) -> Item | None:
         date=said.get("date"),
         url=url,
         thumb=thumb if _LINK.fullmatch(thumb) else None,
-        data={"path": _place(link, path), "headers": headers},
+        data={"path": _place(ctx, path), "headers": headers},
     )
 
 

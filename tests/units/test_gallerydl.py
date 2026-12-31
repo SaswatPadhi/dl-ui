@@ -712,3 +712,20 @@ def test_gallerydl_pins_embedded_ytdl_proxy_and_cachedir(tmp_path):
         assert raw["proxy"] == expected
         assert raw["geo_verification_proxy"] == expected
         assert f"downloader.ytdl.raw-options.cachedir={cache / 'yt-dlp'}" in argv
+
+
+@pytest.mark.parametrize(
+    ("link", "its"),
+    [
+        ("https://imgbox.com/qHhw7lpG", "qHhw7lpG"),
+        ("https://imagetwist.com/f1i2s4vhvbrq/test.png", "f1i2s4vhvbrq"),
+        ("https://imx.to/i/qdevab", "qdevab"),  # (a word, by its looks)
+        ("https://imagepond.net/image/IMG-20250217-160622.TJNphg", "TJNphg"),
+        ("https://i.redd.it/upjtjcx2npzz.jpg", None),  # (it's the file's own name)
+        ("https://pixeldrain.com/u/jW9E6s4h", None),  # (gallery-dl's own names have it)
+        ("https://imagetwist.com/p/gdldev/747223/digits", None),  # (a gallery's)
+        ("https://a.test/qHhw7lpG", None),
+    ],
+)
+def test_the_id_of_a_single_file_whose_name_has_none(link, its):
+    assert gallerydl._its_id(link) == its

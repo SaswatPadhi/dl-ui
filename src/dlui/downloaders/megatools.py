@@ -19,7 +19,7 @@ from pathlib import Path
 from typing import Any
 
 from dlui import safefs
-from dlui.downloaders import mega
+from dlui.downloaders import ids, mega
 from dlui.downloaders.base import (
     RATE_LIMIT,
     Downloader,
@@ -159,7 +159,7 @@ class Megatools(Downloader):
     def _run(self, options: dict[str, Any], ctx: RunContext, spec: dict[str, Any]) -> list[str]:
         """megatools_run, to do what ``spec`` says (written to the job's folder)."""
         path = ctx.job_dir / f"megatools-{spec['mode']}.json"
-        safefs.write(path, ctx.job_dir, json.dumps(spec))
+        safefs.write(path, ctx.job_dir, json.dumps(spec | {"ids": ctx.ids}))
         python = sys.executable or "python3"
         return [python, "-I", str(_RUN), str(path), *self._megatools(options, ctx)]
 
@@ -190,7 +190,8 @@ class Megatools(Downloader):
         can't read one)."""
         if (link := mega.link(url)) and link.kind == "collection":
             album = await _album(link, ctx, run)
-            return await asyncio.to_thread(_album_items, album, link, ctx.download_dir / FOLDER)
+            folder = ctx.download_dir / FOLDER
+            return await asyncio.to_thread(_album_items, album, link, folder, ctx.its_id)
         spec = {"mode": "list", "link": url, "path": str(ctx.job_dir)}
         files = []
         for line in (await run(self._run(options, ctx, spec))).splitlines():
@@ -200,13 +201,13 @@ class Megatools(Downloader):
                 continue
             if isinstance(info, dict) and info.get("key") and info.get("path"):
                 files.append(info)
-        items = await asyncio.to_thread(_items, files, ctx.download_dir / FOLDER)
+        items = await asyncio.to_thread(_items, files, ctx.download_dir / FOLDER, ctx.its_id)
         await _known(url, ctx, run, items)
         return items
 
     def listing_title(self, items: list[Item], ctx: RunContext) -> str | None:
         path = (items[0].data or {}).get("path") if items else None
-        return path.split("/", 1)[0] if path else None
+        return ids.without(path.split("/", 1)[0], ctx.its_id) if path else None
 
     def folder(self, ctx: RunContext, items: list[Item], saved: list[str]) -> str | None:
         paths = [p for item in items if (p := (item.data or {}).get("path"))]
@@ -239,7 +240,8 @@ class Megatools(Downloader):
         for key, path in there.items():
             if (size := _size_on_disk(path, folder)) is not None:
                 data = {"path": path, "local": True}
-                items.append(Item(key, names[path], size=size, done=True, data=data))
+                name = ids.without(names[path], ctx.its_id)
+                items.append(Item(key, name, size=size, done=True, data=data))
         return items or None
 
     def paths(self, ctx: RunContext, items: list[Item]) -> dict[str, str]:
@@ -350,7 +352,7 @@ class Megatools(Downloader):
                 return None
             return self._note(note, state, ctx) if isinstance(note, dict) else None
         if match := _PROGRESS.match(line):
-            self._progress(match, state)
+            self._progress(match, state, ctx)
             return True
         if match := AGAIN.match(line):  # it tries again by itself, a while later
             why = match["why"]
@@ -375,12 +377,13 @@ class Megatools(Downloader):
             return True
         if "file" in note:  # it starts on a file
             key, path = note["file"], note.get("path")
-            name = os.path.basename(path) if path else _name_of(key, ctx)
+            shown = ids.without(path, ctx.its_id) if path else None
+            name = os.path.basename(shown) if shown else _name_of(key, ctx)
             state.notes |= {"had": note.get("had") or 0, "got": -1}
             state.update(downloading=[key], current=name, file_bytes=note.get("had") or 0)
             state.update(file_size=_size_of(key, ctx), stage="downloading")
             if state.title is None:
-                state.set_title(path.split("/", 1)[0] if path else name)
+                state.set_title(shown.split("/", 1)[0] if shown else name)
             self._how_far(state)
             return True
         if "gone" in note:  # chosen, but no longer in the folder
@@ -421,7 +424,7 @@ class Megatools(Downloader):
             return True  # (a file in its folder, or none)
         state.add_file(path)
         if state.title is None:  # (a file link's, which no line named before)
-            state.set_title(note["path"].split("/", 1)[0])
+            state.set_title(ids.without(note["path"].split("/", 1)[0], ctx.its_id))
         if "present" in note:
             state.update(files_skipped=state.stats.get("files_skipped", 0) + 1)
             text = f"[megatools] {note['path']} already exists"
@@ -435,7 +438,7 @@ class Megatools(Downloader):
         self._how_far(state)
         return text
 
-    def _progress(self, match: re.Match[str], state: JobState) -> None:
+    def _progress(self, match: re.Match[str], state: JobState, ctx: RunContext) -> None:
         """How far it is with the file it's on (of all of it: what a run before got, too)."""
         had = state.notes.get("had", 0)
         if match["all"] is not None:  # done
@@ -448,9 +451,9 @@ class Megatools(Downloader):
         if got is None:
             return
         if state.stats.get("current") is None:  # a file link's file: named as it comes
-            state.update(current=match["name"])
+            state.update(current=(name := ids.without(match["name"], ctx.its_id)))
             if state.title is None:
-                state.set_title(match["name"])
+                state.set_title(name)
         if total is not None:
             state.update(file_size=had + total)
         state.update(file_bytes=had + got)
@@ -514,11 +517,15 @@ async def _album(
         raise UserError(f"Could not read the MEGA collection: {exc}") from None
 
 
-def _album_items(album: mega.Album, link: mega.Link, folder: Path) -> list[Item]:
-    """A collection's files, in a folder named after it, each named as MEGA has it (as megatools
-    names them: "/" as "_"; one named as another before it, numbered: "a (1).jpg"); those there
-    already, as such."""
+def _album_items(
+    album: mega.Album, link: mega.Link, folder: Path, its_id: str | None
+) -> list[Item]:
+    """A collection's files, in a folder named after it (and its ID), each named as MEGA has it (as
+    megatools names them: "/" as "_"; one named as another before it, numbered: "a (1).jpg"); those
+    there already, as such."""
     top = _local(album.name or "") or f"MEGA collection {link.handle}"
+    if its_id:
+        top = ids.named(top, its_id, folder=True)
     taken: set[str] = set()
     items = []
     for element in album.files:
@@ -569,19 +576,23 @@ def _key(item: Item) -> bytes | None:
     return key if len(key) == 32 else None
 
 
-def _items(files: list[dict[str, Any]], folder: Path) -> list[Item]:
+def _items(files: list[dict[str, Any]], folder: Path, its_id: str | None) -> list[Item]:
     """The listed files (those already in the downloads folder, as such), named from the
-    folder they all share."""
+    folder they all share, without the link's ID. (Where a single archive goes isn't known: by its
+    name there may be another, unless its ID is ``beside`` it.)"""
     names = shared_names([info["path"] for info in files])
     there = Folders((str(folder / info["path"]) for info in files if info.get("local")), folder)
     items = []
     for info in files:
         path, local = info["path"], bool(info.get("local"))
+        if its_id and "/" not in path and ids.archive(path):
+            local = local and there.is_file(str(folder / ids.beside(path, its_id)))
         there_now = local and there.is_file(str(folder / path))
         on_disk = _size_on_disk(path, folder) if there_now else None
         size = info.get("size") if on_disk is None else on_disk  # (as big as it is, if there)
         data = {"path": path, "local": local}
-        items.append(Item(info["key"], names[path], size=size, done=on_disk is not None, data=data))
+        name = ids.without(names[path], its_id)
+        items.append(Item(info["key"], name, size=size, done=on_disk is not None, data=data))
     return items
 
 

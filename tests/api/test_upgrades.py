@@ -333,6 +333,24 @@ def test_clips_an_older_dl_ui_gave_up_on_are_asked_again(client, settings, monke
     assert client.get(f"{items}/1/preview/0").status_code == 404 and asked == ["a"]
 
 
+def test_downloads_from_before_names_had_ids_keep_theirs(settings, registry):
+    """What they have downloaded, and listed, goes by the names it had."""
+    with TestClient(create_app(settings, registry)) as c:
+        old = add(c, "https://gofile.io/d/AbCd12")
+    db = sqlite3.connect(settings.db_path)
+    rewind(db, before("ADD COLUMN ids"))
+    db.close()
+    with TestClient(create_app(settings, registry)) as c:
+        new, services = add(c, "https://gofile.io/d/EfGh34"), c.app.state.services
+        jobs = [c.portal.call(services.store.get_job, job["id"]) for job in (old, new)]
+        assert [job.ids for job in jobs] == [False, True]
+        commands = services.manager.commands
+        for job, its in zip(jobs, (None, "EfGh34"), strict=True):
+            _, run = c.portal.call(commands.context, job)
+            assert run.its_id == commands.on_disk(job).its_id == its
+        assert not any("ids" in job for job in c.get("/api/jobs").json())
+
+
 def test_queue_order_survives_restarts_and_upgrades(settings, registry):
     with TestClient(create_app(settings, registry)) as c:
         for name in ("a", "b"):

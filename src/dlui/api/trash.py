@@ -56,8 +56,8 @@ async def list_trash_folder(trash_id: TrashId, svc: Svc, path: str = "") -> dict
     itself), as ``GET /files`` lists one of the download folder's: its folders, each with its
     ``size`` and the number of ``files`` in it, then its files, each with its ``size``, when it
     last changed (``modified``), what it is by its name (``kind``) and a picture's or a
-    video's picture (``thumb``, for ``GET /trash/{id}/thumb?path=&v=``); hidden ones (a name
-    starting with ".") left out, and nothing through a link. ``path``, and where it was in the
+    video's picture (``thumb``, for ``GET /trash/{id}/thumb?path=&v=``); hidden ones (as
+    ``GET /files`` has them) left out, and nothing through a link. ``path``, and where it was in the
     download folder (``was``). 404 for no such folder."""
     was, entries = await svc.trash.held_in(trash_id, path)
     await svc.peeks.known()

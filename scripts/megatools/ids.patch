@@ -1,0 +1,248 @@
+dl-ui's change to megatools: dl --ids, which names what a link is to with its ID, for dl-ui's
+downloads: "folder [ID]" of a folder link, "file [ID].ext" of a file link, in the downloads and in
+--list and --choose-files alike. So two folders of one name don't end up in one, where a file of
+the other's by the same name was taken for this one's. An archive, or a part of one, keeps its
+name, as its other parts are found by it: its ID is in the name of an empty file beside it,
+"film.part2.rar_ID.id".
+
+--- a/tools/dl.c
++++ b/tools/dl.c
+@@ -19,6 +19,7 @@
+ 
+ #include "tools.h"
+ #include "shell.h"
++#include <glib/gstdio.h>
+ #ifdef G_OS_WIN32
+ #include <io.h>
+ #include <fcntl.h>
+@@ -30,6 +31,7 @@
+ static gboolean opt_print_names = FALSE;
+ static gboolean opt_choose_files = FALSE;
+ static gboolean opt_list = FALSE;
++static gboolean opt_ids = FALSE;
+ 
+ static GOptionEntry entries[] = {
+ 	{ "path", '\0', 0, G_OPTION_ARG_FILENAME, &opt_path, "Local directory or file name, to save data to", "PATH" },
+@@ -37,6 +39,7 @@
+ 	{ "print-names", '\0', 0, G_OPTION_ARG_NONE, &opt_print_names, "Print names of downloaded files", NULL },
+ 	{ "choose-files", '\0', 0, G_OPTION_ARG_NONE, &opt_choose_files, "Choose which files to download when downloading folders (interactive)", NULL },
+ 	{ "list", '\0', 0, G_OPTION_ARG_NONE, &opt_list, "List files and folders with a link to each, don't download", NULL },
++	{ "ids", '\0', 0, G_OPTION_ARG_NONE, &opt_ids, "Name what a link is to with its ID: \"folder [ID]\", \"file [ID].ext\"", NULL },
+ 	{ NULL }
+ };
+ 
+@@ -57,11 +60,118 @@
+ 		tool_show_progress(cur_file, data);
+ }
+ 
++// dl --ids: what a link is to, named with its ID
++
++// where a file's name ends and its extension begins ("a.tar.gz": at ".tar.gz")
++static gchar *extension(gchar *name)
++{
++	gchar *ext = strrchr(name, '.');
++
++	if (!ext || ext == name || !ext[1] || strlen(ext) > 11 || strpbrk(ext, " \t"))
++		return name + strlen(name);
++	if (ext - name > 4 && !g_ascii_strncasecmp(ext - 4, ".tar", 4))
++		return ext - 4;
++	return ext;
++}
++
++// "folder [ID]", "file [ID].ext": cut short before it, to fit in a file name
++static void add_id(gchar **name, const gchar *id, gboolean container)
++{
++	gchar *ext = container ? *name + strlen(*name) : extension(*name);
++	gsize room = 255 - strlen(" []") - strlen(id) - strlen(ext);
++	gc_free gchar *stem = g_strndup(*name, ext - *name);
++
++	if (strlen(stem) > room) {
++		const gchar *end;
++
++		stem[room] = '\0';
++		g_utf8_validate(stem, -1, &end);
++		stem[end - stem] = '\0';
++	}
++
++	gchar *named = g_strdup_printf("%s [%s]%s", stem, id, ext);
++	g_free(*name);
++	*name = named;
++}
++
++// an archive keeps its name, as its other parts are found by it
++static gboolean is_archive(const gchar *name)
++{
++	return g_regex_match_simple("\\.(?:zip|zipx|rar|7z|tar|gz|bz2|xz|zst|lz|lz4|lzma|tgz|tbz|tbz2|txz|tzst"
++			"|cab|arj|ace|lzh|lha|[rsz][0-9][0-9]|[0-9][0-9][0-9]+)$", name, G_REGEX_CASELESS, 0);
++}
++
++// its ID is in the name of an empty file beside it: "film.part2.rar_ID.id"
++static gchar *id_path(GFile *file, const gchar *id)
++{
++	gc_free gchar *path = g_file_get_path(file);
++
++	return g_strdup_printf("%s_%s.id", path, id);
++}
++
++static void note_id(GFile *file, const gchar *id)
++{
++	gc_error_free GError *local_err = NULL;
++	gc_free gchar *its = id_path(file, id);
++
++	if (!g_file_set_contents(its, "", 0, &local_err))
++		g_printerr("WARNING: Can't write a file's ID beside it: %s\n", local_err->message);
++}
++
++// so a file of its name is this one if that's beside it; or if no ID is, and
++// it's as big (one from before there were any: its ID is noted)
++static gboolean is_this_archive(GFile *file, const gchar *id, guint64 size)
++{
++	gc_free gchar *path = g_file_get_path(file), *its = id_path(file, id);
++	gc_free gchar *dir_path = g_path_get_dirname(path), *name = g_path_get_basename(path);
++	gc_free gchar *start = g_strconcat(name, "_", NULL);
++	const gchar *each;
++	gboolean others = FALSE;
++	GStatBuf st;
++
++	if (g_file_test(its, G_FILE_TEST_EXISTS))
++		return TRUE;
++
++	GDir *dir = g_dir_open(dir_path, 0, NULL);
++	while (dir && (each = g_dir_read_name(dir)))
++		others |= g_str_has_prefix(each, start) && g_str_has_suffix(each, ".id");
++	if (dir)
++		g_dir_close(dir);
++
++	if (others || g_stat(path, &st) || (guint64)st.st_size != size)
++		return FALSE;
++
++	note_id(file, id);
++	return TRUE;
++}
++
++// where an archive goes: beside another of its name, "film.part2 (1).rar"
++static GFile *archive_place(GFile *file, const gchar *id, guint64 size)
++{
++	gc_object_unref GFile *dir = g_file_get_parent(file);
++	gc_free gchar *name = g_file_get_basename(file);
++	gchar *ext = extension(name);
++	GFile *place = g_object_ref(file);
++
++	for (guint k = 1; g_file_query_exists(place, NULL) && !is_this_archive(place, id, size); k++) {
++		gc_free gchar *next = g_strdup_printf("%.*s (%u)%s", (int)(ext - name), name, k, ext);
++
++		g_object_unref(place);
++		place = g_file_get_child(dir, next);
++	}
++
++	return place;
++}
++
+ // download operation
+ 
+-static gboolean dl_sync_file(struct mega_node *node, GFile *file)
++static gboolean dl_sync_file(struct mega_node *node, GFile *local_file)
+ {
+ 	gc_error_free GError *local_err = NULL;
++	// (not a file in a folder: that has the ID)
++	gboolean apart = opt_ids && !node->parent && is_archive(node->name);
++	gc_object_unref GFile *file = apart ? archive_place(local_file, node->handle, node->size) :
++		g_object_ref(local_file);
+ 	gc_free gchar *local_path = g_file_get_path(file);
+ 	gc_free gchar *local_path_p = tool_printable(local_path);
+ 
+@@ -86,6 +196,9 @@
+ 	if (!opt_noprogress && tool_is_stdout_tty())
+ 		g_print("\r" ESC_CLREOL);
+ 
++	if (apart)
++		note_id(file, node->handle);
++
+ 	if (opt_print_names)
+ 		g_print("%s\n", local_path);
+ 
+@@ -355,6 +468,9 @@
+ 	if (!mega_session_dl_prepare(s, &params, handle, key, err))
+ 		return FALSE;
+ 
++	if (opt_ids && !is_archive(params.node_name))
++		add_id(&params.node_name, handle, FALSE);
++
+ 	gc_free gchar *name_p = tool_printable(params.node_name);
+ 	g_print("https://mega.nz/file/%s#%s %s\n", handle, key, name_p);
+ 	mega_download_data_free(&params);
+@@ -499,6 +615,25 @@
+ 	memset(l, 0, sizeof(*l));
+ }
+ 
++// opens a folder link (or the file or folder of it that the link names)
++static gboolean open_folder(struct mega_link *l, GError **err)
++{
++	if (!mega_session_open_exp_folder(s, l->handle, l->key, l->specific, err))
++		return FALSE;
++
++	GSList *top = mega_session_ls(s, "/", FALSE);
++	if (opt_ids && top) {
++		struct mega_node *node = top->data;
++		gboolean container = mega_node_is_container(node);
++
++		if (container || !is_archive(node->name))
++			add_id(&node->name, l->specific ? l->specific : l->handle, container);
++	}
++
++	g_slist_free(top);
++	return TRUE;
++}
++
+ // dl --list for one link
+ static gboolean list_link(const gchar *link, struct mega_link *l)
+ {
+@@ -510,7 +645,7 @@
+ 	}
+ 
+ 	gboolean ok = l->type == LINK_FILE ? list_file(l->handle, l->key, &local_err) :
+-		mega_session_open_exp_folder(s, l->handle, l->key, l->specific, &local_err);
++		open_folder(l, &local_err);
+ 	if (!ok) {
+ 		g_printerr("ERROR: Can't list '%s': %s\n", link, local_err ? local_err->message : "invalid link");
+ 		return FALSE;
+@@ -556,9 +691,21 @@
+ 		  !mega_session_dl_prepare(s, &params, handle, key, err))
+ 		return FALSE;
+ 
++	// (a file given a name isn't named here, as those of a collection)
++	gboolean apart = opt_ids && dir && is_archive(params.node_name);
++	if (opt_ids && dir && !apart)
++		add_id(&params.node_name, handle, FALSE);
++
+ 	gboolean ok = FALSE;
+ 	if (dir) {
+ 		file = g_file_get_child(dir, params.node_name);
++		if (apart) {
++			gc_object_unref GFile *named = g_steal_pointer(&file);
++			file = archive_place(named, handle, params.node_size);
++			g_free(params.node_name);
++			params.node_name = g_file_get_basename(file);
++		}
++
+ 		if (g_file_query_exists(file, NULL)) {
+ 			g_set_error(err, MEGA_ERROR, MEGA_ERROR_EXISTS, "Local file already exists: %s/%s", opt_path,
+ 					params.node_name);
+@@ -567,6 +714,8 @@
+ 	}
+ 
+ 	ok = mega_session_download_data(s, &params, file, err);
++	if (ok && apart)
++		note_id(file, handle);
+ 
+ out:
+ 	mega_download_data_free(&params);
+@@ -608,7 +757,7 @@
+ 		return FALSE;
+ 	}
+ 
+-	if (!mega_session_open_exp_folder(s, l->handle, l->key, l->specific, &local_err)) {
++	if (!open_folder(l, &local_err)) {
+ 		g_printerr("ERROR: Can't open folder '%s': %s\n", link, local_err->message);
+ 		return FALSE;
+ 	}

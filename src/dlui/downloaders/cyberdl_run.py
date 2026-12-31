@@ -20,6 +20,7 @@ both, for none. It runs in its own Python (``cyberdl_start``).
 
 from __future__ import annotations
 
+import contextlib
 import csv
 import json
 import os
@@ -35,7 +36,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from dlui.downloaders import httpproxy
+from dlui.downloaders import httpproxy, ids
 from dlui.downloaders.cyberdl_start import MARK
 from dlui.downloaders.opendir_run import (
     A_PAGE,
@@ -389,6 +390,10 @@ class Fetch(Get):
         self.listed: Listed | None = None  # the files as it listed them again itself, and when
         self.listed_at = 0.0
         self.down: tuple[str, int, bool] | None = None  # how the last file was turned down
+        self.whose: dict[str, str] = {}  # the files that the job has, by where they are: their keys
+        for had in _Lines(self.record).new():
+            self.whose[os.path.join(self.root, str(had.get("path"))).casefold()] = str(had["key"])
+        self.apart = {asked["key"]: asked["id"] for asked in self.asked if asked.get("apart")}
 
     def run(self) -> int:
         self.note(files=len(self.asked))
@@ -434,13 +439,28 @@ class Fetch(Get):
             self.down = "no longer available at the link", 404, True
         return False
 
-    def there(self, asked: dict[str, Any], size: int) -> bool:
-        """Whether the file at its place, of ``size`` bytes, is it: as big, as its listing said or
-        its server does. (Its path isn't its address: another folder shared may have the same
-        name, and files of the same names in it.)"""
+    def there(self, asked: dict[str, Any], path: str, size: int) -> bool:
+        """Whether the file at its place, of ``size`` bytes, is it: by its link's ID, in its path
+        or ``beside`` it (``apart``), where no other link has that (``sure``), and it isn't another
+        file of the share (names that differ in their case alone may be one there); else as big,
+        as its listing said or its server does. (Its path isn't its address: another folder shared
+        may have the same name, and files of the same names in it.)"""
+        its = asked.get("id")
+        has = _ids_beside(path) if asked.get("apart") else {its} if f"[{its}]" in path else set()
+        if has and its not in has:
+            return False  # (another archive of its name)
+        if has and asked.get("sure") and self.whose.get(path.casefold()) in (None, asked["key"]):
+            return True
         if asked.get("size") is None:
             asked["size"] = self.curl.size(asked["url"], asked.get("headers") or {})
         return asked["size"] == size
+
+    def saved(self, key: str, path: str, there: bool = False) -> None:
+        self.whose[path.casefold()] = key
+        if its := self.apart.get(key):
+            with contextlib.suppress(OSError), open(ids.beside(path, its), "ab"):
+                pass  # (where that name isn't too long)
+        super().saved(key, path, there)
 
     def cookies(self) -> str | None:
         """Those that the files were listed with, in a file of its own: as they're listed again
@@ -451,6 +471,14 @@ class Fetch(Get):
         except FileNotFoundError:
             return None
         return mine
+
+
+def _ids_beside(path: str) -> set[str]:
+    """The IDs ``beside`` an archive: whose it is, where there's one."""
+    folder, name = os.path.split(path)
+    starts = f"{name}_"
+    names = (n for n in os.listdir(folder) if n.startswith(starts) and n.endswith(".id"))
+    return {n[len(starts) : -len(".id")] for n in names}
 
 
 def main(argv: list[str]) -> int:

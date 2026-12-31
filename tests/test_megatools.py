@@ -11,7 +11,6 @@ import shutil
 import time
 from collections.abc import Callable, Iterator
 from datetime import datetime
-from pathlib import Path
 from typing import Any
 
 import pytest
@@ -21,7 +20,7 @@ from PIL import Image
 from dlui.downloaders import mega as mega_api
 from dlui.media import previews
 from dlui.queue import ends, runs
-from tests.conftest import wait_job, wait_listed, wait_retry
+from tests.conftest import refresh_listing, wait_job, wait_listed, wait_retry
 from tests.support.mega import EBLOCKED, ENOENT, MegaServer
 from tests.support.servers import FAKE_HOST, HttpProxy, Socks5Proxy, picture, video
 
@@ -90,13 +89,14 @@ def fetched(mega: MegaServer) -> list[tuple[str, int]]:
 
 def test_a_file_link(client, settings, mega):
     data = os.urandom(300_000)
-    link, _ = mega.share_file("Holiday video.mp4", data)
+    link, file = mega.share_file("Holiday video.mp4", data)
     job = queue(client, link)
     assert (job["tool"], job["site"]) == ("megatools", "MEGA")  # (Auto)
     done = wait_job(client, job["id"])
     assert done["status"] == "completed", log(client, job)
-    assert done["title"] == "Holiday video.mp4" and done["files"] == ["mega/Holiday video.mp4"]
-    assert (settings.download_dir / "mega" / "Holiday video.mp4").read_bytes() == data
+    saved = f"mega/Holiday video [{file.handle}].mp4"
+    assert done["title"] == "Holiday video.mp4" and done["files"] == [saved]
+    assert (settings.download_dir / saved).read_bytes() == data
     assert "megatools dl" in log(client, job)  # (its commands, as megatools_run runs them)
     asked = [path for path, _, _ in mega.requests].count("/cs")
     # Its file, as its record has it (nothing asked, as of any job done), then as MEGA has it
@@ -138,7 +138,7 @@ def test_a_folders_files_chosen(client, settings, mega):
     client.post(f"/api/jobs/{job['id']}/resume")
     done = wait_job(client, job["id"])
     assert done["status"] == "completed", log(client, job)
-    top = settings.download_dir / "mega" / "Trip"
+    top = settings.download_dir / "mega" / f"Trip [{share.handle}]"
     on_disk = sorted(str(p.relative_to(top)) for p in top.rglob("*") if p.is_file())
     [dup] = [name for name in on_disk if name.startswith("dup")]
     assert on_disk == sorted([dup, "photos/2.jpg"]) and (top / dup).read_bytes() == b"one"
@@ -162,7 +162,7 @@ def test_a_stopped_download_carries_on(client, settings, mega):
     share = mega.share_folder("Big", {"big.bin": data})
     mega.rate = 300_000  # bytes a second
     job = queue(client, share.link)
-    folder = settings.download_dir / "mega" / "Big"
+    folder = settings.download_dir / "mega" / f"Big [{share.handle}]"
 
     def partly() -> bool:
         parts = list(folder.glob(".megatmp.*")) if folder.is_dir() else []
@@ -393,7 +393,76 @@ def test_files_there_already(client, settings, mega):
     client.post(f"/api/jobs/{job['id']}/resume")
     assert wait_job(client, job["id"])["status"] == "completed"
     assert [handle for handle, _ in fetched(mega)[asked:]] == [mega_node.handle]
-    assert (settings.download_dir / "mega" / "Again" / "new.txt").read_bytes() == b"new"
+    folder = settings.download_dir / "mega" / f"Again [{share.handle}]"
+    assert (folder / "new.txt").read_bytes() == b"new"
+
+
+def test_folders_of_one_name_keep_apart_by_their_ids(client, settings, mega):
+    """Two folders of one name have files of one name in them: each is saved in its own, with the ID
+    in its link. So has a file of a folder that a link is to; an archive's part has it beside it, as
+    the others are found by its name. What an older dl-ui listed is as it was."""
+    files = ({"1.jpg": data, "a.zip": b"zip"} for data in (b"one", b"two", b"old"))
+    first, second, third = (mega.share_folder("Photos", file) for file in files)
+    film = mega.share_folder("Film", {"in/film.mp4": b"film", "film.part1.rar": b"part"})
+    its = {name: film.node(name).handle for name in ("in/film.mp4", "film.part1.rar")}
+    links = [first.link, second.link, *(f"{film.link}/file/{handle}" for handle in its.values())]
+    for link, title in zip(links, ("Photos", "Photos", "film.mp4", "film.part1.rar"), strict=True):
+        done = wait_job(client, queue(client, link)["id"])
+        assert (done["status"], done["title"]) == ("completed", title), log(client, done)
+        assert all(item["done"] for item in items(client, done))
+    old = queue(client, third.link, paused=True)
+    client.portal.call(client.app.state.services.store.db.execute, "UPDATE jobs SET ids = 0")
+    refresh_listing(client, old["id"], wait_listed(client, old["id"])["listing"])
+    client.post(f"/api/jobs/{old['id']}/resume")
+    assert wait_job(client, old["id"])["status"] == "completed", log(client, old)
+    there = settings.download_dir / "mega"
+    assert {str(p.relative_to(there)): p.read_bytes() for p in there.rglob("*") if p.is_file()} == {
+        f"Photos [{first.handle}]/1.jpg": b"one",
+        f"Photos [{first.handle}]/a.zip": b"zip",
+        f"Photos [{second.handle}]/1.jpg": b"two",
+        f"Photos [{second.handle}]/a.zip": b"zip",
+        f"film [{its['in/film.mp4']}].mp4": b"film",
+        "film.part1.rar": b"part",
+        f"film.part1.rar_{its['film.part1.rar']}.id": b"",
+        "Photos/1.jpg": b"old",
+        "Photos/a.zip": b"zip",
+    }
+
+
+def test_archives_of_one_name_keep_apart_by_the_ids_beside_them(client, settings, mega):
+    """An archive's part keeps its name, which the others are found by: its link's ID is beside it.
+    So one there already is known by that, listed or not, and another link's (as big, as parts are)
+    isn't taken for it. One from before there were any is, if it's as big: it gets its ID."""
+    there = settings.download_dir / "mega"
+    there.mkdir()
+    (there / "old.zip").write_bytes(b"old")
+    (there / "b.zip").write_bytes(b"another's")
+    files = (("a.r00", b"one"), ("a.r00", b"two"), ("old.zip", b"old"), ("b.zip", b"b"))
+    links, its = zip(*(mega.share_file(*file) for file in files), strict=True)
+    for link in (*links, *links):
+        done = wait_job(client, queue(client, link)["id"])
+        assert done["status"] == "completed", log(client, done)
+    first, second, old, other = (file.handle for file in its)
+    assert {p.name: p.read_bytes() for p in there.iterdir()} == {
+        "a.r00": b"one",
+        f"a.r00_{first}.id": b"",
+        "a (1).r00": b"two",
+        f"a (1).r00_{second}.id": b"",
+        "old.zip": b"old",
+        f"old.zip_{old}.id": b"",
+        "b.zip": b"another's",
+        "b (1).zip": b"b",
+        f"b (1).zip_{other}.id": b"",
+    }
+    assert len(fetched(mega)) == 3
+    # Listed before it's downloaded: there, only if its own ID is beside it
+    third, file = mega.share_file("a.r00", b"3rd")
+    job = queue(client, third, paused=True)
+    wait_listed(client, job["id"])
+    assert [item["done"] for item in items(client, job)] == [False]
+    client.post(f"/api/jobs/{job['id']}/resume")
+    assert wait_job(client, job["id"])["files"] == ["mega/a (2).r00"]
+    assert (there / f"a (2).r00_{file.handle}.id").exists()
 
 
 # --- through proxies --------------------------------------------------------------------------
@@ -532,7 +601,7 @@ def test_a_collection(client, settings, mega, monkeypatch):
     choose(client, job, lambda f: f["name"] != "b.txt")
     client.post(f"/api/jobs/{job['id']}/resume")
     assert wait_job(client, job["id"])["status"] == "completed", log(client, job)
-    folder = settings.download_dir / "mega" / "Trip"
+    folder = settings.download_dir / "mega" / f"Trip [{album.handle}]"
     assert {p.name: p.read_bytes() for p in folder.iterdir()} == {
         "a.jpg": b"one",
         "a (1).jpg": b"two",
@@ -550,7 +619,7 @@ def test_a_collection_queued_is_listed_first(client, settings, mega):
     album = mega.share_collection("Album", [(n, os.urandom(s)) for n, s in sizes.items()])
     job = queue(client, album.link)
     assert wait_job(client, job["id"])["status"] == "completed", log(client, job)
-    folder = settings.download_dir / "mega" / "Album"
+    folder = settings.download_dir / "mega" / f"Album [{album.handle}]"
     assert {p.name: p.stat().st_size for p in folder.iterdir()} == sizes
     assert all(f["done"] for f in items(client, job))
 
@@ -621,7 +690,8 @@ def test_a_config_files_proxy_is_not_used(client, settings, mega, monkeypatch):
     job = queue(client, share.link)
     assert wait_job(client, job["id"])["status"] == "completed", log(client, job)
     assert "--config '<megarc>'" in log(client, job) and "127.0.0.1:9" not in log(client, job)
-    assert Path(settings.download_dir / "mega" / "Own" / "a.txt").read_bytes() == b"own"
+    own = settings.download_dir / "mega" / f"Own [{share.handle}]"
+    assert (own / "a.txt").read_bytes() == b"own"
     monkeypatch.setenv("MEGATOOLS_API_URL", mega.api_url(FAKE_HOST))
     with Socks5Proxy("alice", "s3cret", ports={80: mega.port}) as proxy:
         res = client.post("/api/proxies", json={"name": "Auth", "url": proxy.url("socks5h")})

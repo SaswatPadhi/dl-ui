@@ -25,6 +25,7 @@ from pathlib import Path, PurePosixPath
 from typing import Any, NamedTuple
 
 from dlui import safefs
+from dlui.downloaders import ids
 from dlui.media import unpack
 
 log = logging.getLogger(__name__)
@@ -415,6 +416,12 @@ def busy(partial: dict[str, float], writing: Collection[str], now: float) -> set
     return {name for name in partial if name in writing or _stem(name) in stems}
 
 
+def hides(name: str) -> bool:
+    """Whether a file is a hidden one, by its name: a dot first, or it's there for the ID of the
+    archive beside it (``ids.beside``), which goes where that goes (``trash_fs``)."""
+    return name[0] == "." or ids.whose(name) is not None
+
+
 def _partial_only(base: Path, path: Path, hidden: bool = False) -> bool:
     """Whether ``path`` (a real folder in ``base``) holds only what the tools are still writing
     (``partials``), in it and in its folders all the way down: something, and no finished file
@@ -439,7 +446,7 @@ def _partial_only(base: Path, path: Path, hidden: bool = False) -> bool:
                     name = entry.name
                     if not _named(name) or (cur == base and name in OURS):
                         continue
-                    if name.startswith(".") and not hidden:
+                    if hides(name) and not hidden:
                         if name.startswith(_OWN_HIDDEN):
                             saw = anything = True
                         continue
@@ -537,14 +544,13 @@ def folder(
     writing: Collection[str] = (),
 ) -> Listed | None:
     """What the folder at ``rel`` in ``base`` (a real path) holds: its folders, then its files,
-    by name; None if there's no such folder. Not what's hidden (a name that starts with "."),
-    unless ``hidden``, nor what the tools are still writing (``partials``; a folder of only that
-    too: one where ``finished``, from the downloads' last walk, ``Walked``, has a finished file
-    still there isn't looked through), unless ``partial``: each of those says what it is
-    (``listed_as``), and so does a file still being written: one of those downloads are writing
-    now (``writing``: as the downloads name them; curl's by its finished file's name), and of the
-    tools' partial files where they're shown, one of the same file's (``busy``). Never dl-ui's
-    own folders (``OURS``)."""
+    by name; None if there's no such folder. Not what's hidden (``hides``), unless ``hidden``, nor
+    what the tools are still writing (``partials``; a folder of only that too: one where
+    ``finished``, from the downloads' last walk, ``Walked``, has a finished file still there isn't
+    looked through), unless ``partial``: each of those says what it is (``listed_as``), and so does
+    a file still being written: one of those downloads are writing now (``writing``: as the
+    downloads name them; curl's by its finished file's name), and of the tools' partial files where
+    they're shown, one of the same file's (``busy``). Never dl-ui's own folders (``OURS``)."""
     with _opened(base, rel, os.O_RDONLY | os.O_DIRECTORY | os.O_NONBLOCK) as found:
         if found is None:
             return None
@@ -561,7 +567,7 @@ def folder(
                 name = entry.name
                 if not _named(name) or (real == base and name in OURS):
                     continue
-                dot = HIDDEN if name.startswith(".") else 0
+                dot = HIDDEN if hides(name) else 0
                 try:
                     info = _entry(base, real, name) if entry.is_symlink() else entry.stat()
                 except OSError:  # (a link to nothing, in a loop, out or walled; gone meanwhile)
@@ -757,9 +763,9 @@ def totals(base: Path, keep: Callable[[str], bool] | None = None) -> Walked:
                                 info = entry.stat(follow_symlinks=False)
                                 if keep and keep(name):
                                     path = f"{rel}/{name}" if rel else name
-                                    seen = shown and name[0] != "."
+                                    seen = shown and not hides(name)
                                     (files if seen else hidden)[path] = (info.st_size, stamp(info))
-                                if name[0] == ".":
+                                if hides(name):
                                     _count(_kind(more, rel, HIDDEN), info)
                                     continue
                                 counted[0] += info.st_size
@@ -897,7 +903,7 @@ def search(
             written: set[str] | None = None  # (of that, what's still being written: busy)
             for entry in here:
                 name = entry.name
-                what = within | (HIDDEN if name.startswith(".") else 0)
+                what = within | (HIDDEN if hides(name) else 0)
                 found_it = needle in name.casefold()
                 try:
                     if entry.is_dir(follow_symlinks=False):

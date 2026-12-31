@@ -114,6 +114,7 @@ class Job:
     # ("next": Registry.fallback). It takes the job over if the link isn't for the one picked after
     # all, or that finds nothing there (queue.hunches); None: none.
     fallback: dict[str, Any] | None = None
+    ids: bool = True  # its link's ID in the names of its files (RunContext.ids): not before 4.0
 
     def __post_init__(self) -> None:
         if self.added_at is None:
@@ -135,7 +136,7 @@ class Job:
         read = {key: data[key] for key in _SET_ALONE}  # (as read: see save_job)
         for key in _JSON_FIELDS:
             data[key] = json.loads(data[key])
-        data["hidden"] = bool(data["hidden"])
+        data |= {key: bool(data[key]) for key in ("hidden", "ids")}
         job = cls(**data)
         job.as_read = read  # ty: ignore[missing-attribute]
         return job
@@ -143,7 +144,7 @@ class Job:
     def to_api(self, download_dir: Path, max_files: int | None = 20) -> dict[str, Any]:
         data = asdict(self)
         data["proxy"] = data.pop("proxy_id")
-        del data["fallback"]  # (dl-ui's own)
+        del data["fallback"], data["ids"]  # (dl-ui's own)
         data["files"] = [_relative(p, download_dir) for p in self.files[:max_files]]
         return data
 
