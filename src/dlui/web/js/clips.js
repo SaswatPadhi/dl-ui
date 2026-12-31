@@ -58,14 +58,17 @@ export function clipPlayer(list, files) {
   let clipping = 0; // clips on their way
   let clips = null; // {tile, timer, wait, at, player: {loop, stop}}
 
-  /** Play a video tile's clips one after another, or clip ``first`` over and over. */
-  function playClips(tile, first = -1) {
+  /** Play a video tile's clips one after another, or clip ``first`` over and over. With ``cutOnly`` (its
+   * video is being streamed), only those that are cut already play: none is asked for that isn't, as the
+   * server would cut it from the video, which the stream fetches too. */
+  function playClips(tile, first = -1, cutOnly = false) {
     const it = files.entry(tile.dataset.idx);
     const key = files.key(it); // (as none() names it)
     const pic = tile.querySelector(".pic");
     const clipsOf = clipCount(); // (as Settings had them as it started)
     let count = clipsOf; // how many it has: fewer once the server says one past the last isn't there
     const had = new Set(it.clips); // those cut
+    const wanted = (n) => !cutOnly || had.has(n); // (to be asked for)
     const asked = new Map(); // those on their way: how many fetches of each
     const failed = new Set(); // those it couldn't cut just now, the first to fail first
     let retry = null; // the next try of one of them: {timer, fetching}
@@ -115,14 +118,14 @@ export function clipPlayer(list, files) {
       pic.after(dots); // (under its picture)
       dots.style.setProperty("--slots", slots(it));
     }
-    const start = Math.max(first, 0);
+    const start = wanted(first) && first >= 0 ? first : [...Array(clipsOf).keys()].find(wanted) ?? 0;
     let next = load(start); // null while none is to be had
     // Once it's in (if the video's still wanted), the others, in their order, a few at a time.
     const rest = Array.from({ length: clipsOf - 1 }, (_, k) => (start + k + 1) % clipsOf);
     function more() {
       while (!stopped && asked.size < atOnce() && rest.length) {
         const n = rest.shift();
-        if (n >= count || blobs.has(n) || failed.has(n)) continue;
+        if (n >= count || blobs.has(n) || failed.has(n) || !wanted(n)) continue;
         clip(n).catch((status) => status === 404 && n > 0 && last(n)); // (one past the last)
       }
     }
@@ -168,6 +171,7 @@ export function clipPlayer(list, files) {
     }
     /** Play clip ``n`` alone, over and over: at once if it's playing or here, else once it is. */
     function loop(n) {
+      if (!wanted(n)) return; // (not cut: the stream's video isn't fetched for it)
       only = n;
       if (playing?.dataset.n === String(n)) {
         playing.loop = true;
@@ -183,7 +187,7 @@ export function clipPlayer(list, files) {
     function after(n) {
       for (let k = 1; k <= count; k++) {
         const m = (n + k) % count;
-        if (!failed.has(m)) return m;
+        if (!failed.has(m) && wanted(m)) return m;
       }
       return -1;
     }
@@ -198,9 +202,11 @@ export function clipPlayer(list, files) {
       paint();
     }
     function missing(n, status) {
-      if (status === 404 && n === 0 && !playing) return none();
+      if (cutOnly) had.delete(n); // (gone since: not asked for again, nor cut)
+      else if (status === 404 && n === 0 && !playing) return none();
       if (n === only) only = -1; // not to be had just now: each in turn again
-      if (status === 404 && n > 0) last(n);
+      if (cutOnly) failed.add(n);
+      else if (status === 404 && n > 0) last(n);
       else { failed.add(n); tryAgain(); } // the others meanwhile
       const m = after(playing ? Number(playing.dataset.n) : n);
       next = m >= 0 ? load(m) : null;
@@ -350,11 +356,13 @@ export function clipPlayer(list, files) {
     stop: stopClips,
     /** Play a file's clips in ``el``, as its tile would play them (``el`` is drawn as one is: its
      * ``data-idx``, a ``.pic``, and its strip after that): one after another, or, with ``n``, clip ``n``
-     * alone, over and over (as its segment is tapped). What plays elsewhere stops. */
-    show(el, n = -1) {
+     * alone, over and over (as its segment is tapped). What plays elsewhere stops. With ``cutOnly`` (its
+     * video is being streamed), only the clips that are cut play, and none if none is: its picture stays. */
+    show(el, n = -1, cutOnly = false) {
       if (clips?.tile === el && clips.player && n >= 0) return clips.player.loop(n);
       stopClips();
-      clips = { tile: el, timer: null, player: playClips(el, n) };
+      if (cutOnly && !files.entry(el.dataset.idx)?.clips?.some((m) => m < clipCount())) return;
+      clips = { tile: el, timer: null, player: playClips(el, n, cutOnly) };
     },
     /** The tile whose clips play (or are about to), if any. */
     tile: () => clips?.tile,

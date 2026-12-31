@@ -840,11 +840,11 @@ def held_one(page: Any, held: list) -> Any:
 
 def test_a_videos_window_streams_it_at_once(browser):
     """A video that can be streamed plays in its window at once, in place of its clips, with the
-    browser's own controls (muted where the browser blocks autoplay with sound). Its clips play,
-    with a spinner in a corner, while the server finds the stream. ←/→ seek in a focused stream;
-    otherwise they go to the next file, which stops the stream. A video that the server cannot
-    stream shows the reason, and its clips play on. A format that this browser does not play (AVI,
-    in Chromium) shows a toast too, without a request to the server when the name has the
+    browser's own controls (muted where the browser blocks autoplay with sound). Its clips that are
+    cut play, with a spinner in a corner, while the server finds the stream. ←/→ seek in a focused
+    stream; otherwise they go to the next file, which stops the stream. A video that the server
+    cannot stream shows the reason, and its clips play. A format that this browser does not play
+    (AVI, in Chromium) shows a toast too, without a request to the server when the name has the
     extension (a title is checked once the server finds the extension). Closed, nothing plays."""
     if WEBKIT:
         pytest.skip("its video player for Linux (not Safari's) at times hangs as a clip is closed")
@@ -853,7 +853,13 @@ def test_a_videos_window_streams_it_at_once(browser):
     with serve(jobs=[gallery()], items={"done00": files}) as site:
         page = open_page(browser, site.url, DESKTOP)
         page.evaluate(MUTED_ALONE)
-        with_clips(page, 2, stream=True, kind=lambda item: "." not in item["name"] and "video")
+        with_clips(
+            page,
+            2,
+            stream=True,
+            kind=lambda item: "." not in item["name"] and "video",
+            clips=lambda item: [0, 1] if item["name"] == "0.webm" else [],
+        )
         found, held = [], []
 
         def stream(route):
@@ -896,6 +902,7 @@ def test_a_videos_window_streams_it_at_once(browser):
         until(page, f"() => ({ABOUT})() === 'A title'")
         held_one(page, held).fulfill(json={"ext": "avi", "type": "video/x-msvideo"})
         until(page, TOASTED, "Cannot stream: this browser does not support AVI video")
+        until(page, CLIPPING)
         assert page.evaluate(STREAMED) is None and found[-1] == "3/stream"
         page.keyboard.press("ArrowLeft")
         page.keyboard.press("ArrowLeft")
@@ -905,6 +912,79 @@ def test_a_videos_window_streams_it_at_once(browser):
         until(page, f"() => ({ABOUT})() === null")
         until(page, "() => !document.querySelector('#about video, #files-list video')")
         assert page.evaluate(STOPPED)
+        page.context.close()
+        assert not page.errors
+
+
+# What the file window has instead of a clip playing: "picture" or its kind's "icon"
+SHOWN = """() => document.querySelector('#about .about-stage video:not(.about-stream)') ? 'clip'
+  : document.querySelector('#about .pic > img') ? 'picture'
+  : document.querySelector('#about .pic > .bi-film') ? 'icon' : null"""
+
+
+def test_a_streamed_videos_window_has_no_clip_cut_for_it(browser):
+    """While a video is streamed in its window, no clip is asked for that isn't cut (the server
+    would cut it from the video, which the stream fetches too): those that are cut play, one that
+    can't be had now isn't asked for again, and a segment of another, tapped, plays nothing; with
+    none cut, its picture shows, else its kind's icon. Once the server cannot stream it, its clips
+    play as any video's do."""
+    if WEBKIT:
+        pytest.skip("its video player for Linux (not Safari's) at times hangs as a clip is closed")
+    files = [Item(str(n), f"{n}.webm", duration=60.0) for n in range(3)]
+    with serve(jobs=[gallery()], items={"done00": files}) as site:
+        page = open_page(browser, site.url, DESKTOP)
+        page.evaluate(MUTED_ALONE)
+        cut = {"0.webm": [1, 3]}
+        with_clips(
+            page,
+            5,
+            stream=True,
+            clips=lambda item: cut.get(item["name"], []),
+            thumb=lambda item: "1" if item["name"] == "1.webm" else None,
+        )
+        asked, held = [], []
+
+        def clip(route):  # (0.webm's 3, cut, can't be had now: as when its site doesn't answer)
+            there = route.request.url.split("/items/")[1].split("?")[0] != "0/preview/3"
+            route.fulfill(
+                body=CLIP.read_bytes(), content_type="video/webm"
+            ) if there else route.fulfill(status=503)
+
+        def stream(route):
+            if route.request.method != "POST":
+                return route.fulfill(body=CLIP.read_bytes(), content_type="video/webm")
+            held.append(route)
+
+        page.route("**/preview/*", clip)
+        page.route("**/items/*/stream", stream)
+        page.click(CARD)
+        page.on("request", lambda req: "/preview/" in req.url and asked.append(req.url))
+        page.click("#files-list [data-idx='0'] .name")
+        lookup = held_one(page, held)
+        until(page, f"() => ({CLIPPING})() && ({SPINNING})()")
+        page.wait_for_timeout(2500)  # (any video's others would be asked for by now)
+        tried = len(asked)
+        page.click("#about .clip-dot[data-n='0']")  # (not cut)
+        page.wait_for_timeout(3500)  # (any video's 3 would be asked for again by now)
+        page.click("#about .clip-dot[data-n='3']")  # (can't be had now)
+        page.wait_for_timeout(500)
+        paths = [url.split("/items/")[1].split("?")[0] for url in asked]
+        assert sorted(set(paths)) == ["0/preview/1", "0/preview/3"] and len(asked) == tried
+        lookup.fulfill(json={"ext": "webm", "type": "video/webm"})
+        until(page, f"() => ({STREAMED})() === 'jobs/done00/items/0/stream true true'")
+        page.focus("#about .btn-close")
+        page.keyboard.press("ArrowRight")
+        lookup = held_one(page, held)
+        until(page, f"() => ({ABOUT})() === '1.webm' && ({SHOWN})() === 'picture'")
+        page.keyboard.press("ArrowRight")
+        until(page, f"() => ({ABOUT})() === '2.webm' && ({SHOWN})() === 'icon'")
+        page.click("#about .clip-dot[data-n='1']")
+        page.wait_for_timeout(500)
+        assert not [url for url in asked if "/items/1/" in url or "/items/2/" in url]
+        why = "Cannot stream: the site serves this video in segments"
+        held_one(page, held).fulfill(status=409, json={"detail": why})
+        until(page, f"() => ({SHOWN})() === 'clip'")
+        assert [url for url in asked if "/items/2/preview/0" in url]
         page.context.close()
         assert not page.errors
 

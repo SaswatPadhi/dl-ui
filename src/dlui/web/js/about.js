@@ -122,8 +122,9 @@ function show(i) {
   at = i;
   stopStream();
   title.textContent = baseName(it.name);
-  draw(it);
-  stream(it);
+  const url = streamed(it);
+  draw(it, Boolean(url));
+  if (url) stream(it, url);
   tell(it);
   foot(it);
   learn(it);
@@ -138,8 +139,9 @@ function go(step) {
 }
 
 /** Its clips (as its tile plays them), else its picture, else its kind's icon (an archive's that can't be
- * opened, and why). */
-function draw(it) {
+ * opened, and why). With ``cutOnly`` (its video is streamed), only the clips that are cut already play: none is
+ * cut for it, as that would fetch the video beside the stream. */
+function draw(it, cutOnly = false) {
   const src = files.picture(it);
   const video = !noPreview(it);
   const why = files.why(it);
@@ -149,7 +151,7 @@ function draw(it) {
   stage.innerHTML = `<span class="pic">${src ? `<img src="${src}" alt="">`
     : why ? `<span class="about-cant">${icon}<span class="about-why">Cannot open: ${esc(why)}</span></span>`
       : icon}</span>${video ? dotsOf(it) : ""}`;
-  if (video) clips.show(stage);
+  if (video) clips.show(stage, -1, cutOnly);
   else clips.stop(); // (another's: a tile's, or the file's before)
 }
 
@@ -164,22 +166,30 @@ const tester = document.createElement("video");
 /** Whether the browser may be able to play a video with extension ``ext`` (true for an unknown one). */
 const plays = (ext) => !PLAYED[ext] || tester.canPlayType(PLAYED[ext]) !== "";
 
-/** Stream a video that is a single file with video and audio (``it.stream``) and play it at once with the
- * browser's own controls, muted if the browser blocks autoplay with sound. Its clips play, with a spinner in a
- * corner, while the server finds the stream (yt-dlp extracts it); the stream then replaces them. If the browser
- * cannot play the format (checked by extension before anything is requested, or by the extension the server
- * finds), or the server cannot stream the video, a toast gives the reason and the clips play on. */
-function stream(it) {
+/** The address of a video's stream, if it is a single file with video and audio (``it.stream``) that the
+ * browser may be able to play (checked by extension before anything is requested: if it cannot, a toast says
+ * so). */
+function streamed(it) {
   const url = it.stream && files.streamOf?.(it);
-  if (!url) return;
+  if (!url) return null;
   const ext = it.kind ? "" : /\.([a-z0-9]+)$/i.exec(it.name)?.[1].toLowerCase() || ""; // (titles: as found)
-  if (!plays(ext)) return toast(`Cannot stream: this browser does not support ${kindOf(`.${ext}`)[0]}`);
+  if (plays(ext)) return url;
+  toast(`Cannot stream: this browser does not support ${kindOf(`.${ext}`)[0]}`);
+  return null;
+}
+
+/** Stream a video (at ``url``, as ``streamed`` gives it) and play it at once with the browser's own controls,
+ * muted if the browser blocks autoplay with sound. Its clips that are cut play, with a spinner in a corner,
+ * while the server finds the stream (yt-dlp extracts it); the stream then replaces them. If the browser cannot
+ * play the format the server finds, or the server cannot stream the video, a toast gives the reason and its
+ * clips play as they do for a video that isn't streamed. */
+function stream(it, url) {
   const one = (streaming = { idx: it.idx, url, finding: new AbortController(), video: null, again: false });
   spin(true);
   find(one).then((said) => {
     if (!said) return;
     if (plays(said.ext)) return play(one);
-    stopStream();
+    stopStream(true);
     toast(`Cannot stream: this browser does not support ${kindOf(`.${said.ext}`)[0]}`);
   });
 }
@@ -243,19 +253,20 @@ function spin(on) {
     '<span class="about-spin spinner-border spinner-border-sm" aria-hidden="true"></span>');
 }
 
-/** Stop the stream of the file shown, if any. With ``back`` (it cannot be streamed), its clips play again if
- * the stream had replaced them. */
+/** Stop the stream of the file shown, if any. With ``back`` (it cannot be streamed), its clips play as any
+ * video's do: those not cut are asked for now. */
 function stopStream(back = false) {
   const one = streaming;
   streaming = null;
   if (!one) return;
   one.finding.abort();
   spin(false);
-  if (!one.video) return;
-  one.video.removeAttribute("src"); // and stop loading it
-  one.video.load();
-  one.video.remove();
-  stage.classList.remove("streaming");
+  if (one.video) {
+    one.video.removeAttribute("src"); // and stop loading it
+    one.video.load();
+    one.video.remove();
+    stage.classList.remove("streaming");
+  }
   if (back && stage.querySelector(".clip-dots")) clips.show(stage);
 }
 
@@ -359,7 +370,7 @@ dialog.addEventListener("click", (ev) => {
   const btn = ev.target.closest("[data-go]");
   if (btn) return go(Number(btn.dataset.go));
   const dot = ev.target.closest(".clip-dot");
-  if (dot) return clips.show(stage, Number(dot.dataset.n)); // that clip, over and over
+  if (dot) return clips.show(stage, Number(dot.dataset.n), Boolean(streaming)); // that clip, over and over
   if (ev.target.closest(".about-dupes")) {
     const [it, picker] = [files?.entry(list[at]), files];
     dialog.close();
