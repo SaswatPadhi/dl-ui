@@ -218,6 +218,7 @@ def test_closed_it_leaves_them(solving: Solving) -> None:
     page.keyboard.press("Escape")
     until(page, closes)
     assert "Part 1" in page.inner_text(card)
+    page.wait_for_timeout(700)  # (past the card's double-tap guard)
     page.click(f"{card} .solve")
     until(page, ASKS)
     until(page, f"() => !({closes})()")

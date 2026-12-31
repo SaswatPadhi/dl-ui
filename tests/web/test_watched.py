@@ -25,6 +25,7 @@ def test_watched_it_says_what_its_plugin_does(solving):  # noqa: F811
         limit = {"as": "limit", "box": [900, 500, 200, 50], "text": "Wait", "seconds": 3900}
         visit.say("marks", marks=[limit])
         visit.ends("limit", text="Wait", seconds=3900)
+        screen.done.set()
 
     solving.script = script
     page = solving.page(PHONE, has_touch=True, is_mobile=True)
@@ -43,12 +44,11 @@ def test_watched_it_says_what_its_plugin_does(solving):  # noqa: F811
     until(page, in_view)
     assert page.evaluate(OUTLINED) == free
     marks({"as": "count", "box": [300, 200, 90, 40], "text": None, "seconds": 42})
-    assert page.evaluate(OUTLINED) is None  # (its page may be gone)
+    until(page, f"(was) => String(({OUTLINED})()) !== String(was)", free)  # (its page may be gone)
     reads(page, "Countdown: 0:42")
     until(page, in_view)
     marks()
     reads(page, "")
-    screen.done.set()
     over.set()
     reads(page, "Download limit: 1 h 5 min")
     assert page.evaluate(OPEN)

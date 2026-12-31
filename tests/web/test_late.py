@@ -152,8 +152,16 @@ def test_a_plugins_review_isnt_taken_for_anothers(browser):
         return route.fulfill(json=answer("one" if first else "two"))
 
     def answer(name):
-        lists = {key: [] for key in ("added", "notes", "parts", "saved")}
-        return {"plugin": f"{name}.json", "text": "{}\n", "new": True, "check": None, **lists}
+        lists = {key: [] for key in ("added", "notes", "parts", "saved", "better")}
+        return {
+            "plugin": f"{name}.json",
+            "text": "{}\n",
+            "new": True,
+            "improves": False,
+            "removed": {},
+            "check": None,
+            **lists,
+        }
 
     with serve(finished=2) as site:
         page = open_page(browser, site.url, DESKTOP)
