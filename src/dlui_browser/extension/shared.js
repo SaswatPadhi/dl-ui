@@ -42,4 +42,5 @@ function onDisplay(element) {
   return [x, y, x1 - x, y1 - y];
 }
 
-const SEEN = { marks: () => [] }; // (record.js's: what's to be outlined on the page)
+// (record.js's: what's to be outlined on the page; what has a text of its; and a selector for that)
+const SEEN = { marks: () => [], holder: () => null, named: () => undefined };

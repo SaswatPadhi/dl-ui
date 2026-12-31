@@ -105,10 +105,11 @@ async def solve(body: JobsToSolve, svc: Svc) -> dict[str, Any]:
     return {"solving": await svc.manager.solving.solve(body.ids)}
 
 
-@router.post("/jobs/solve/stop", status_code=204)
-async def stop_solving(body: JobsToSolve, svc: Svc) -> None:
-    """Close these downloads' browsers, before anything's sent: they wait to be solved again."""
-    await svc.manager.solving.close(body.ids)
+@router.post("/jobs/solve/leave", status_code=204)
+async def leave(body: JobsToSolve, svc: Svc) -> None:
+    """Nobody's at these downloads' captchas now: a browser that's open stays so for 3 minutes, and
+    one that isn't yet waits to be solved again."""
+    await svc.manager.solving.leave(body.ids)
 
 
 @router.get("/jobs/{job_id}/captcha")

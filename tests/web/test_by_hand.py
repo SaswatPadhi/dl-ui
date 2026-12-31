@@ -13,7 +13,7 @@ import pytest
 
 from dlui.filehosts.hosts import PLUGINS
 from tests.support.browser import Visit
-from tests.test_by_hand import FREE, gets, goes_by
+from tests.test_by_hand import FREE, counted, gets, goes_by
 from tests.web.conftest import DESKTOP, PHONE, Hand, until
 from tests.web.test_inspect import NEAR, RED, solving  # noqa: F401
 from tests.web.test_takeover import OPEN, TAKE, Stuck, on_window

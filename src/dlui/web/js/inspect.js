@@ -20,7 +20,7 @@
 // view. Once the browser's closed (its file's request had, say), the window says what the card does, then closes.
 
 import { opened } from "./back.js";
-import { says } from "./card.js";
+import { says, takeOver } from "./card.js";
 import { Guide } from "./guide.js";
 import { jobTitle, on, state } from "./state.js";
 import { $, api, storage, toast } from "./util.js";
@@ -111,7 +111,8 @@ class Bytes {
 /** Watch a download's browser, while it's open (its card has the glass then); or (``take``) take it over: it's
  * stuck, or its host has no plugin, and it's opened for that. */
 export function openInspect(id, take = false) {
-  show({ job: id }, take);
+  const job = state.jobs.get(id);
+  show({ job: id }, take || Boolean(job && theirs(job)));
   if (!awaited || state.jobs.get(id)?.solve?.state !== "take") return;
   api("/jobs/solve", { method: "POST", body: { ids: [id] } }).catch((e) => {
     toast(e);
@@ -141,11 +142,12 @@ function show(what, take) {
   wait.hidden = false;
   dialog.classList.toggle("taking", take);
   stage.classList.remove("over");
-  if (take && what.job) guide.open(state.jobs.get(what.job) ?? { id: what.job });
+  const job = what.job && (state.jobs.get(what.job) ?? { id: what.job });
+  if (job) guide.open(job, !takeOver(job));
   [awaited, begun] = [take && Boolean(what.job) && !state.jobs.get(what.job)?.solve?.watch, false];
   const kept = String(storage.get(QUALITY, ""));
   choose(qualities.querySelector(`[data-quality="${CSS.escape(kept)}"]`) ? kept : "75");
-  hinted(take);
+  hinted(take && !guide.watched);
   tell();
   count();
   layout();
@@ -157,9 +159,30 @@ function show(what, take) {
   if (!awaited) stream();
 }
 
+/** Whether the user's hand goes to a download's browser: its plugin is stuck, or there's none; or a captcha waits for
+ * them there, after which its plugin goes on. */
+const theirs = (job) => takeOver(job) || job.solve?.picture != null;
+
+/** Watched, it becomes the user's as it needs them: for good, once its plugin's stuck; else till its captcha's solved. */
+function hands(on, job) {
+  if (guide.watched && takeOver(job)) {
+    guide.open(job);
+    hinted(true);
+  }
+  if (on === taking) return;
+  taking = on;
+  dialog.classList.toggle("taking", on);
+  unflicked();
+  [hand, down, gesture] = [[], false, null];
+  if (on) stage.focus({ preventScroll: true }); // (its keys go to the browser)
+  else keys.blur();
+  place();
+}
+
 /** What its download is at, by now: once its browser's open, its screen comes; if it won't be, the window goes. */
 function follow(job) {
   tell();
+  if (!awaited) hands(theirs(job), job);
   if (!awaited) return;
   const { state: at, watch, why } = job.solve ?? {};
   if (watch) {
@@ -213,7 +236,7 @@ function choose(value) {
 async function watch(what, controller, asked) {
   const { signal } = controller;
   try {
-    const query = `quality=${asked}${taking ? "&fields=true" : ""}`;
+    const query = `quality=${asked}&fields=true`;
     const url = what.job ? `api/jobs/${encodeURIComponent(what.job)}/screen?${query}`
       : `api/proxies/${encodeURIComponent(what.profile.id)}/browser/screen?${query}`;
     const res = await fetch(url, { signal, cache: "no-store" });
@@ -233,6 +256,7 @@ async function watch(what, controller, asked) {
       } else if (kind === MARKS) {
         const length = (await bytes.take(4)).getUint32(0, true);
         guide.told(JSON.parse(new TextDecoder().decode(await bytes.take(length))));
+        place();
       } else if (kind === FRAME) await frame(bytes, controller);
       else throw new Error("dl-ui sent an invalid screen image");
     }
@@ -241,16 +265,17 @@ async function watch(what, controller, asked) {
     if (!(e instanceof Ended)) toast(e.name === "TypeError" ? "Cannot reach the dl-ui server" : e);
   }
   if (controller === reading && dialog.open && shown === what) { // (its browser's closed)
-    if (taking) farewell();
-    else dialog.close();
+    farewell();
   }
 }
 
-/** Taken over, its browser closed: what its card says now (its file coming, say), over its last picture, and
- * then it goes. */
+/** Its browser closed: what its card says now (its file coming, say), over its last picture, and then it goes; or,
+ * watched, what ended it, outlined there. */
 function farewell() {
   clearTimeout(hinting);
   unflicked();
+  closing = setTimeout(() => dialog.open && dialog.close(), FAREWELL);
+  if (guide.ended) return;
   guide.close();
   stage.classList.add("over");
   tell();
@@ -259,7 +284,6 @@ function farewell() {
   hint.classList.remove("gone");
   hint.hidden = false;
   dialog.classList.add("hinting");
-  closing = setTimeout(() => dialog.open && dialog.close(), FAREWELL);
 }
 
 async function failure(res) {
@@ -374,8 +398,9 @@ function place() {
     scale = (big ? filled : whole) * zoom;
     const [w, h] = [width * scale, height * scale];
     if (!centered) [offset, lift, centered] = [(w - box.width) / 2, (h - box.height) / 2, true];
-    if (!taking && mouse && !fingers.size && String(mouse) !== String(followed)) {
-      [offset, lift, followed] = [mouse[0] * scale - box.width / 2, mouse[1] * scale - box.height / 2, mouse];
+    const at = guide.spot ?? (taking ? null : mouse); // (watched: what's outlined, or else its mouse, as that moves)
+    if (at && !fingers.size && String(at) !== String(followed)) {
+      [offset, lift, followed] = [at[0] * scale - box.width / 2, at[1] * scale - box.height / 2, at];
     }
     offset = Math.min(Math.max(offset, 0), Math.max(0, w - box.width));
     lift = Math.min(Math.max(lift, 0), Math.max(0, h - box.height));
@@ -582,17 +607,25 @@ stage.addEventListener("pointermove", (ev) => {
   if (!fingers.has(ev.pointerId)) return;
   fingers.set(ev.pointerId, [ev.clientX, ev.clientY]);
   if (!gesture) return;
-  if (fingers.size === 1 && ["tap", "pan", "scroll"].includes(gesture.kind)) {
+  if (fingers.size === 1 && ["tap", "pan", "scroll", "drag"].includes(gesture.kind)) {
     const [dx, dy] = [ev.clientX - gesture.at[0], ev.clientY - gesture.at[1]];
     const { moves } = gesture;
     moves.push([ev.timeStamp, ev.clientY]);
     while (ev.timeStamp - moves[0][0] > FLICK_SPAN) moves.shift();
     if (gesture.kind === "tap" && Math.hypot(dx, dy) > SLOP) {
-      // (taken over, up or down scrolls the page, from where the finger went down; any other way moves the view)
-      const spot = taking && Math.abs(dy) > Math.abs(dx) && onScreen(...gesture.at, true);
-      Object.assign(gesture, spot ? { kind: "scroll", spot, last: gesture.at[1] } : { kind: "pan" });
+      const from = taking && onScreen(...gesture.at, true);
+      // (taken over, up or down scrolls the page, from where the finger went down; any other way moves the view. On a
+      // captcha, it's the browser's mouse, for a slider, say)
+      if (from && guide.solves(from)) {
+        moved(from, true, ev);
+        gesture.kind = "drag";
+      } else {
+        const spot = Math.abs(dy) > Math.abs(dx) && from;
+        Object.assign(gesture, spot ? { kind: "scroll", spot, last: gesture.at[1] } : { kind: "pan" });
+      }
     }
-    if (gesture.kind === "pan") {
+    if (gesture.kind === "drag") moved(onScreen(ev.clientX, ev.clientY, true), true, ev);
+    else if (gesture.kind === "pan") {
       [offset, lift] = [gesture.from[0] - dx, gesture.from[1] - dy];
       place();
     } else if (gesture.kind === "scroll") {
@@ -620,6 +653,7 @@ for (const type of ["pointerup", "pointercancel", "lostpointercapture"]) {
       return;
     }
     if (!fingers.delete(ev.pointerId)) return;
+    if (down) moved(onScreen(ev.clientX, ev.clientY, true) ?? [0, 0], false, ev); // (a drag's)
     const lifted = taking && type === "pointerup" && !fingers.size;
     if (lifted && gesture?.kind === "tap" && !gesture.stopped && ev.timeStamp - gesture.when <= TAP) {
       tapped(gesture.at);

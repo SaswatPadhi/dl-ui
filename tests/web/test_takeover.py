@@ -41,7 +41,7 @@ class Stuck:
             visit.say("stuck", why=why, page=page, picture=PICTURE, html="<p>")
         if self.fields:
             visit.say("fields", boxes=self.fields)
-        threading.Thread(target=self._shown, args=(visit,), daemon=True).start()
+        threading.Thread(target=self.shows, args=(visit,), daemon=True).start()
         while not self.leads.is_set():
             try:
                 told = visit.told.get(timeout=0.05)
@@ -54,7 +54,7 @@ class Stuck:
         self.done.set()
         visit.leads_to(self.files.url("/files/a.rar?size=1000"))
 
-    def _shown(self, visit: Visit) -> None:
+    def shows(self, visit: Visit) -> None:
         while not self.done.is_set():
             try:
                 shown = visit.screen(timeout=0.5)
@@ -101,17 +101,17 @@ CLOSES = """([id, closes]) => document.querySelector(`.job[data-id="${id}"] .foo
 
 def test_a_stuck_browser_is_taken_over_from_its_card(solving):  # noqa: F811
     """Its hand opens Inspect's window with the user's hand going to it: a click, where it is on
-    its screen; keys; a wheel's turn there. Esc closes the window, none of it the browser's. Opened
-    by the glass, nothing's sent of what's done in it. Its card says when it closes, but for while
-    it's taken over, as it doesn't then."""
+    its screen; keys; a wheel's turn there. Esc closes the window, none of it the browser's. So does
+    the glass, as it's stuck. Its card says when it closes, but for while it's taken over, as it
+    doesn't then."""
     stuck = Stuck(solving.files)
     solving.script = stuck.script
     page = solving.page(DESKTOP)
     job = solving.add(page, "/three/a/a.rar")[0]
-    page.click(GLASS.format(job))  # (a look, no more)
+    page.click(GLASS.format(job))
     until(page, NEAR, [10, 10, RED])
     page.mouse.click(*on_window(page, 20, 30, stuck.size))
-    page.keyboard.press("a")
+    assert stuck.clicked() == (20, 30)
     page.keyboard.press("Escape")
     until(page, f"() => !({OPEN})()")
     assert stuck.let_go.wait(20)
@@ -121,7 +121,7 @@ def test_a_stuck_browser_is_taken_over_from_its_card(solving):  # noqa: F811
     until(page, NEAR, [10, 10, RED])
     until(page, CLOSES, [job, False])
     page.mouse.click(*on_window(page, 100, 50, stuck.size))
-    assert stuck.clicked() == (100, 50)  # (not where the glass's window was clicked)
+    assert stuck.clicked() == (100, 50)
     page.keyboard.press("a")
     page.keyboard.press("Shift+Tab")
     page.keyboard.press("Control+w")  # (none that closes the browser)

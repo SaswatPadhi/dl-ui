@@ -44,6 +44,9 @@ STALE = 35  # days after which its Firefox is behind (a new one comes every two 
 GOODBYE = 20  # seconds a browser may take to go, told to
 FRESH = 5  # seconds for which the container's last usage report counts as current
 READS = 5  # seconds a browser may take to say what its page says at a place
+# What's outlined on its page: what its plugin does, waits for or ended by; and, once it's
+# the user's, its countdown, and what may be its host's limit or say that the file's gone
+MARKS = ("press", "close", "captcha", "count", "limit", "gone", "refused")
 _MACHINES = ("x86_64", "AMD64")  # that there's an image for
 
 _LINK = re.compile(r"https?://[!-~]{1,8000}")
@@ -284,8 +287,7 @@ class Session:
     looks: int = 0  # how often it has changed
     screen: Screen | None = None  # its screen, while a page watches it
     typed: list[Box] = field(default_factory=list)  # where its page's text fields are, if stuck
-    marks: dict[str, Found] = field(default_factory=dict)  # and its countdown (``count``), or what
-    # may be its host's ``limit``, or say that the file's ``gone``
+    marks: dict[str, Found] = field(default_factory=dict)  # what's to be outlined on it (``MARKS``)
     asking: asyncio.Future[Found | None] | None = None  # what its page has at a place (``read``)
     # (one place at a time: an answer doesn't say which it's of)
     reading: asyncio.Lock = field(default_factory=asyncio.Lock)
@@ -326,6 +328,8 @@ class Session:
             self.captcha = _captcha(message)
             self.looks += 1
             message = {"say": "captcha"}
+        elif message.get("say") == "marks":  # (at once: before its end's told, what it ended by)
+            self.mark_at(message.get("marks"))
         elif message.get("say") == "read":
             if self.asking and not self.asking.done():
                 self.asking.set_result(_found(message.get("found")))
@@ -361,7 +365,7 @@ class Session:
         """What there is to be outlined on its page now (``marks``): pages that watch are told."""
         self.marks = {}
         for one in given if isinstance(given, list) else ():
-            if (found := _found(one)) and one.get("as") in ("count", "limit", "gone"):
+            if (found := _found(one)) and one.get("as") in MARKS:
                 self.marks[one["as"]] = found
         if self.screen:
             self.screen.mark_at(self._marked())

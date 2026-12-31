@@ -125,11 +125,11 @@ def test_a_spinner_shows_till_its_first_picture_and_its_quality_is_chosen_as_it_
     screen.go.set()
     until(page, NEAR, [96, 32, BLUE])
     assert not page.evaluate(waiting)
-    assert asked == [asked[0]] and asked[0].endswith("quality=75")
+    assert asked == [asked[0]] and "quality=75" in asked[0]
     page.click("#inspect .inspect-quality")
     page.click('#inspect [data-quality="90"]')
     waited(page, lambda: len(asked) == 2)
-    assert asked[1].endswith("quality=90")
+    assert "quality=90" in asked[1]
     sent = screen.sent
     waited(page, lambda: screen.sent > sent + 10)  # (its stream of that quality drawing)
     assert page.evaluate(NEAR, [96, 32, BLUE]) and not page.evaluate(waiting)
@@ -148,7 +148,7 @@ def test_a_spinner_shows_till_its_first_picture_and_its_quality_is_chosen_as_it_
     assert page.evaluate(waiting)
     screen.go.set()
     until(page, NEAR, [96, 32, BLUE])
-    assert asked[-1].endswith("quality=90")
+    assert "quality=90" in asked[-1]
     assert page.evaluate(f"() => {MENU}.querySelector('[aria-current]').dataset.quality") == "90"
     screen.done.set()
 

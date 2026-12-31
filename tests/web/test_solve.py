@@ -184,20 +184,18 @@ def test_captchas_one_after_another(solving: Solving) -> None:
 
 def test_closed_it_leaves_them(solving: Solving) -> None:
     """With a mouse: it's followed on the picture, held down too; Esc closes the sheet, and what
-    wasn't solved waits for it again, by the name its page gave it."""
+    wasn't solved waits as it is for a while, its card saying how long, for the sheet to be opened
+    again; or for Inspect, a button in it."""
     hands: list[Any] = []
-    came, gone = threading.Event(), threading.Event()
+    came = threading.Event()
 
     def script(visit: Visit) -> None:
         visit.captcha("white")
         visit.say("title", text="Part 1")
         hands.append(visit.dragged())
         came.set()
-        try:
-            while True:
-                visit.heard("point")
-        finally:
-            gone.set()
+        while True:
+            visit.heard("point")
 
     solving.script = script
     page = solving.page(DESKTOP)
@@ -212,11 +210,22 @@ def test_closed_it_leaves_them(solving: Solving) -> None:
         page.wait_for_timeout(20)
     page.mouse.up()
     assert came.wait(5)
+    card = f'.job[data-id="{job}"]'
+    closes = (
+        f"""() => document.querySelector('{card} .aside').textContent.startsWith('Closes in ')"""
+    )
     page.keyboard.press("Escape")
-    assert gone.wait(5)
-    page.wait_for_selector(f'.job[data-id="{job}"] .solve')
-    until(page, f"""() => document.querySelector('.job[data-id="{job}"].status-queued')""")
-    assert "Part 1" in page.inner_text(f'.job[data-id="{job}"]')
+    until(page, closes)
+    assert "Part 1" in page.inner_text(card)
+    page.click(f"{card} .solve")
+    until(page, ASKS)
+    until(page, f"() => !({closes})()")
+    page.click("#solve-inspect")
+    until(page, f"() => document.querySelector('#inspect').open && !({OPEN})()")
+    assert not page.evaluate(closes)
+    page.keyboard.press("Escape")
+    until(page, closes)
+    assert len(solving.container.seen) == 1
     way = hands[0]
     assert abs(way[0][0] - 20) < 2 and abs(way[-1][0] - 250) < 2 and len(way) > 6
     assert [x for x, _ in way] == sorted(x for x, _ in way)  # in its order
@@ -274,7 +283,7 @@ def left(page: Page) -> float:
 
 
 def told(page: Page, what: str, *ids: str) -> None:
-    """Solve (or ``solve/stop``), as another of the user's devices would tell it."""
+    """Solve, as another of the user's devices would tell it."""
     page.evaluate(
         """([what, ids]) => fetch(`api/jobs/${what}`, {method: 'POST', body: JSON.stringify({ids}),
           headers: {'content-type': 'application/json'}})""",
@@ -329,7 +338,7 @@ def test_the_time_left_of_one_thats_there(solving: Solving) -> None:
     page.keyboard.press("Escape")
 
 
-def test_closed_at_once_its_browser_goes(solving: Solving) -> None:
+def test_closed_at_once_its_left_once_its_begun(solving: Solving) -> None:
     """However slow the way is: what's told goes in its order."""
     solving.script = lambda visit: visit.captcha("white") or visit.tapped()
     page = solving.page(DESKTOP)
@@ -337,15 +346,16 @@ def test_closed_at_once_its_browser_goes(solving: Solving) -> None:
     card = f'.job[data-id="{job}"]'
     page.wait_for_selector(f"{card} .solve")
     slow: list[Any] = []
+    asked: list[str] = []
+    page.on("request", lambda r: asked.append(r.url) if "/jobs/solve" in r.url else None)
     page.route("**/api/jobs/solve", slow.append)
     page.click(f"{card} .solve")
     until(page, OPEN)
     page.keyboard.press("Escape")
     page.wait_for_timeout(500)
-    slow[0].continue_()
-    page.wait_for_timeout(1000)
-    page.locator(f"{card}.status-queued .solve").wait_for(timeout=5000)
-    assert not solving.container.visits  # (closed, if it was opened at all)
+    assert len(asked) == 1
+    with page.expect_request("**/api/jobs/solve/leave"):
+        slow[0].continue_()
 
 
 def test_one_that_isnt_begun_after_all(solving: Solving) -> None:
@@ -368,7 +378,7 @@ def test_signed_out_meanwhile(solving: Solving) -> None:
     page.click(f'.job[data-id="{job}"] .solve')
     until(page, ASKS)
     stops: list[str] = []
-    page.on("request", lambda r: stops.append(r.url) if r.url.endswith("/solve/stop") else None)
+    page.on("request", lambda r: stops.append(r.url) if r.url.endswith("/solve/leave") else None)
     page.context.clear_cookies()
     page.evaluate("() => import('./js/util.js').then(({api}) => api('/jobs').catch(() => {}))")
     page.wait_for_selector("#login-view:not(.d-none)")
@@ -572,7 +582,7 @@ def test_closed_elsewhere_or_too_late(solving: Solving) -> None:
     first, _ = solving.add(page, "/one/a/a.rar", "/two/b/b.rar")
     page.click(f'.job[data-id="{first}"] .solve')
     until(page, ASKS)
-    told(page, "solve/stop", first)
+    page.evaluate("(id) => fetch(`api/jobs/${id}/pause`, { method: 'POST' })", first)
     until(page, "() => document.querySelector('#solve-title').textContent === 'b.rar'")
     assert page.locator(".toast").count() == 0
     late.set()

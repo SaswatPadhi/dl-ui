@@ -33,6 +33,7 @@ from dlui_browser import protocol
 from dlui_browser.browser import Browser
 from dlui_browser.picture import png
 from dlui_browser.protocol import Order, Wrong
+from dlui_browser.screen import Screen
 from dlui_browser.watch import Watch
 
 log = logging.getLogger(__name__)
@@ -64,6 +65,7 @@ class Run:
         self._filled = False  # and whether there's something in that
         self._answer_by: float | None = None  # when it's too late to answer it
         self._gone = 0.0  # when there was none any more
+        self._marks: list[dict] = []  # what's outlined on its page
         self._hands = asyncio.Lock()  # one thing pressed or typed at a time
         self._came = 0.0  # when the user's last input arrived (time.monotonic())
         self._played = 0.0  # when it was played
@@ -144,6 +146,12 @@ class Run:
             if "seen" in said:  # (it's record.js's: nothing to go by here)
                 self.say("seen", seen=said["seen"])
                 continue
+            if "fields" in said:
+                self._fields(said["fields"])
+                continue
+            if "marks" in said:  # (nor here: it's for those who watch)
+                self._mark(said["marks"])
+                continue
             if self._stuck:
                 if (ended := self._yours(said)) is not None:
                     return ended
@@ -185,13 +193,11 @@ class Run:
 
     def _yours(self, said: dict) -> dict | None:
         """What the extension says while the run's the user's, as they take it over: where the
-        page's text fields are, what's to be outlined on it, what's at the place they asked about,
-        and what ends it (how it ended, then)."""
+        page's text fields are, what's at the place they asked about, and what ends it (how it
+        ended, then)."""
         window = self.browser.desktop.window
         if "fields" in said:
             self._fields(said["fields"])
-        elif "marks" in said:
-            self.say("marks", marks=protocol.marks(said["marks"], window))
         elif "read" in said:
             found = said["read"]
             self.say("read", found=protocol.element(found, window) if found else None)
@@ -215,14 +221,21 @@ class Run:
             boxes = [bar, *boxes][:32]
         self.say("fields", boxes=boxes)
 
+    def _mark(self, given: object) -> None:
+        """What's to be outlined on its page now, as dl-ui's told, if it's anything else."""
+        marks = protocol.marks(given, self.browser.desktop.window)
+        if marks != self._marks:
+            self._marks = marks
+            self.say("marks", marks=marks)
+
     def _at(self, page: object) -> None:
         """At another page: nothing of the last one's is there any more."""
         page = page if isinstance(page, dict) else {}
         self._page = {key: protocol.words(page.get(key), 8000) for key in ("address", "title")}
         self._page["status"] = int(protocol.number(page.get("status"), 999)) or None
-        if self._stuck:  # (its own are told as it finds them)
+        if self._stuck or self._captcha:  # (its own are told as it finds them)
             self._fields([])
-            self.say("marks", marks=[])
+        self._mark([])
         self._asked(None)
         self._answer_by = None  # (another captcha has its own time)
 
@@ -306,7 +319,7 @@ class Run:
             return
         mouse = lambda: (*screen.at, screen.pressed)  # noqa: E731
         await Watch(f":{self.browser.slot}", mouse, self.browser.desktop.window).send(path)
-        if self._stuck:  # (nobody watches any more: they may have closed it with its button down)
+        if self._theirs():  # (nobody watches now: they may have closed it with its button down)
             async with self._hands:
                 screen.release()
 
@@ -343,6 +356,11 @@ class Run:
 
     # --- the user's hand, anywhere on its window, as they take it over ----------------------------
 
+    def _theirs(self) -> Screen | None:
+        """Its screen, if the user's hand goes there: it's theirs, as its plugin's stuck; or a
+        captcha waits for them, after which the plugin goes on."""
+        return self.browser.screen if self._stuck or self._captcha else None
+
     def _on(self, x: object, y: object) -> tuple[int, int]:
         """A place on its window, as it's sent (``watch``), on the display: never out of it."""
         left, top, width, height = self.browser.desktop.window
@@ -367,7 +385,7 @@ class Run:
         timing (``_due``)."""
         came = time.monotonic()
         async with self._hands:
-            if not (self._stuck and (screen := self.browser.screen)):
+            if not (screen := self._theirs()):
                 return
             spot = self._on(x, y)
             if down and not screen.pressed:
@@ -385,7 +403,7 @@ class Run:
         where the mouse isn't (a phone's drag), the mouse glides there first."""
         came = time.monotonic()
         async with self._hands:
-            if self._stuck and (screen := self.browser.screen):
+            if screen := self._theirs():
                 spot = self._on(x, y)
                 if spot != screen.at and not screen.pressed:
                     await screen.glide(*spot)
@@ -396,7 +414,7 @@ class Run:
         """A key they pressed (``protocol.key``)."""
         came = time.monotonic()
         async with self._hands:
-            if self._stuck and (screen := self.browser.screen):
+            if screen := self._theirs():
                 await self._due(came)
                 await screen.key(name, ctrl, shift)
 
@@ -404,7 +422,7 @@ class Run:
         """What they typed, where the page's cursor is."""
         came = time.monotonic()
         async with self._hands:
-            if self._stuck and (screen := self.browser.screen):
+            if screen := self._theirs():
                 await self._due(came)
                 await screen.write(text)
 

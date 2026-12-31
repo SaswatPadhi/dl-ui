@@ -1,5 +1,7 @@
-// What dl-ui says and asks at the foot of a browser that's taken over (inspect.js), one thing at a time, with the part
-// of the page that it's about outlined on the picture. What the browser finds there by itself comes with the screen
+// What dl-ui says at the foot of a file host's browser (inspect.js), one thing at a time, with the part of the page that
+// it's about outlined on the picture. Watched: what its plugin does there, and what it waits for or ended by.
+//
+// Taken over, it asks too. What the browser finds there by itself comes with the screen
 // (``told``): the page's countdown; or what may be its host's limit, or say that the file was removed, which is asked
 // about. Select element (the target in the bar): the next tap is dl-ui's, not the page's, and what's there is marked as
 // one of KINDS. A pop-up that was blocked, with a button that opens it after all; and what a stuck plugin lacks, till
@@ -18,7 +20,20 @@ const ASKED = { // what dl-ui may have found, as it asks about it
   limit: ({ seconds }) => `Possible download limit: ${spelled(seconds)}`,
   gone: () => "Possible file removal",
 };
+/** What a plugin clicks, by what that says. */
+export const clicked = (says) => (says ? `Clicking “${says}”` : "Clicking a button");
+const DOES = { // what a plugin does on its page, or waits for
+  press: ({ text }) => ["bi-mouse-fill", clicked(text)],
+  close: () => ["bi-x-circle-fill", "Closing an overlay"],
+  captcha: () => ["bi-puzzle-fill", "Solve the captcha on the page"],
+  count: ({ seconds }) => ["bi-stopwatch", `Countdown: ${duration(seconds)}`],
+  limit: ({ seconds }) => ["bi-hourglass-split", seconds ? `Download limit: ${spelled(seconds)}` : "Download limit"],
+  gone: () => ["bi-file-earmark-x", "File removed"],
+  refused: () => ["bi-gem", "Premium only"],
+};
+const ENDS = ["limit", "gone", "refused"];
 const NOTICE = 5000; // ms that a notice is there
+const DONE = 1500; // and what a plugin did in a moment
 const UNITS = [[86400, "d"], [3600, "h"], [60, "min"], [1, "s"]];
 
 /** A time in words, by its two biggest units: "1 h 5 min". */
@@ -49,18 +64,18 @@ export class Guide {
     this.close();
   }
 
-  /** A download's browser is taken over: ``job``, as it is. */
-  open(job) {
+  /** A download's browser is taken over, or ``watched``: ``job``, as it is. */
+  open(job, watched = false) {
     this.close();
-    this.job = job.id;
-    this.target.hidden = false;
+    Object.assign(this, { job: job.id, watched });
+    this.target.hidden = watched;
     this.popups = new Map(job.solve?.popups);
     this.follow(job);
   }
 
   close() {
     clearTimeout(this.timer);
-    Object.assign(this, { job: null, marks: [], selecting: false, selected: null, notice: null, lacks: null, touched: false });
+    Object.assign(this, { job: null, watched: false, marks: [], selecting: false, selected: null, notice: null, lacks: null, touched: false });
     this.dismissed = new Set(); // the times that aren't a limit, by what they say
     this.popups = new Map(); // how many of each site's have been blocked
     this.target.hidden = true;
@@ -69,7 +84,7 @@ export class Guide {
 
   /** What became of it since: a pop-up blocked, its plugin stuck. */
   follow(job) {
-    if (job.id !== this.job) return;
+    if (job.id !== this.job || this.watched) return;
     this.lacks = this.touched ? null : job.solve?.lacks;
     for (const [site, n] of job.solve?.popups ?? []) {
       if (n > (this.popups.get(site) ?? 0)) this.say({ text: `Pop-up blocked: ${site}`, site });
@@ -78,11 +93,23 @@ export class Guide {
     this.draw();
   }
 
-  /** What dl-ui found on its page, as it's there now. */
+  /** What dl-ui found on its page, or its plugin does there, as it is now. */
   told(marks) {
+    const [does] = this.watched ? marks.filter(({ as }) => as === "press" || as === "close") : [];
+    if (does) this.say({ does, box: does.box }, DONE);
+    else if (this.notice?.does) this.notice.box = null; // (that part of the page may be gone)
     this.marks = marks;
     this.draw();
   }
+
+  /** Whether a place on its screen is on the captcha that the user's to solve as they watch. */
+  solves([x, y]) {
+    const { box } = (this.watched && this.marks.find(({ as }) => as === "captcha")) || {};
+    return Boolean(box) && x >= box[0] && y >= box[1] && x < box[0] + box[2] && y < box[1] + box[3];
+  }
+
+  /** Whether it says how the plugin ended. */
+  get ended() { return this.watched && this.marks.some(({ as }) => ENDS.includes(as)); }
 
   /** A press that went to the page: it goes on by hand. */
   touch() {
@@ -91,13 +118,13 @@ export class Guide {
     this.draw();
   }
 
-  say(notice) {
+  say(notice, stays = NOTICE) {
     clearTimeout(this.timer);
     this.notice = notice;
     this.timer = setTimeout(() => {
       this.notice = null;
       this.draw();
-    }, NOTICE);
+    }, stays);
   }
 
   /** Whether the next tap is dl-ui's. */
@@ -148,6 +175,12 @@ export class Guide {
   /** The first of these that there is: [the foot's, the part of the page that it's about]. */
   now() {
     const { selecting, selected, notice, marks, lacks } = this;
+    if (this.watched) {
+      const does = this.ended ? marks[0] : notice?.does ?? marks[0];
+      if (!does) return [""];
+      const [look, text] = DOES[does.as](does);
+      return [line(text, look), does === notice?.does ? notice.box : does.box];
+    }
     if (selected) {
       const kinds = KINDS.map(([as, look, name]) => button(`data-as="${as}"`, name, "plain", look)).join("");
       return [`${line("Mark selection as")}<div class="answers">${kinds}</div>`, selected.box];
@@ -175,6 +208,9 @@ export class Guide {
     this.stage.classList.toggle("selecting", this.selecting);
     this.target.setAttribute("aria-pressed", String(this.selecting));
     this.box = box;
+    // (where a phone's view goes, watched: as what's outlined is another, or much bigger)
+    const about = this.watched && box ? `${words(html)} ${box.slice(2).map((n) => Math.round(n / 100))}` : "";
+    if (about !== this.about) Object.assign(this, { about, spot: about ? [box[0] + box[2] / 2, box[1] + box[3] / 2] : null });
     this.place();
   }
 

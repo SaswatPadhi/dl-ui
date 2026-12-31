@@ -95,14 +95,16 @@ class Going:
     until: float | None = None  # when the countdown ends, it's too late to answer, or it closes
     lasts: float | None = None  # how long that is in all
     session: Session | None = None
-    alone: bool = False  # it started by itself: the user hasn't come to it
+    alone: bool = False  # nobody's there for it: it started by itself, or they've left it
     solved: bool = False  # its captcha's answered (or none's asked): the user isn't needed, for now
     asking: bool = False  # a captcha of its is there
     stop: asyncio.Event = field(default_factory=asyncio.Event)  # the user's had enough
-    leaving: asyncio.TimerHandle | None = None  # as they haven't come to its captcha
+    leaving: asyncio.TimerHandle | None = None  # as nobody's there for its captcha
+    leaves: float = 0.0  # and when it closes then (time.time())
     hand: asyncio.Lock = field(default_factory=asyncio.Lock)  # one touch after another
     hands: Hands | None = None  # plays the user's input on its screen (Take over)
     steps: list[str] = field(default_factory=list)  # of its plugin, done
+    clicks: tuple[int, str] = (0, "")  # how many buttons it has gone to, and what the last says
     stuck: dict[str, Any] | None = None  # its browser's word of it: how it failed, but for the user
     holds: float = 0.0  # seconds it waits for them then, from when they've left it
     takers: int = 0  # windows that have it taken over: it doesn't close while one does
@@ -138,6 +140,7 @@ class Going:
             self.stay()
         elif self.alone and not self.leaving:
             self.leaving = asyncio.get_running_loop().call_later(ALONE, self.stop.set)
+            self.leaves = time.time() + ALONE
 
     def stay(self) -> None:
         if self.leaving:
@@ -149,15 +152,22 @@ class Going:
         self.alone = False
         self.stay()
 
+    def leave(self) -> None:
+        """The user has left it: its plugin goes on, and a captcha waits as it would for one that
+        started by itself."""
+        self.alone = True
+        self.ask(self.asking)
+
     @property
     def captcha(self) -> Captcha | None:
         return self.session.captcha if self.session else None
 
     def shown(self) -> dict[str, Any]:
         """What the page draws of it. (Seconds, not times: its clock may be another.)"""
-        left = None if self.until is None else round(max(0, self.until - time.time()), 1)
+        until = min(filter(None, (self.until, self.leaving and self.leaves)), default=None)
+        left = None if until is None else round(max(0, until - time.time()), 1)
         said = {"state": "going", "phase": self.phase, "left": left, "of": self.lasts}
-        said |= {"solved": self.solved, "alone": self.alone}
+        said |= {"solved": self.solved, "alone": self.alone, "clicks": self.clicks}
         said["watch"] = bool(self.session and not self.session.ended.is_set())  # (Inspect)
         if self.host.plugin is None:
             said["by_hand"] = True
@@ -532,8 +542,11 @@ class Solving:
 
     async def _start_told(self) -> set[str]:
         """Those told to be solved, begun as there's room for their browsers (just looked at):
-        which have been."""
+        which have been. Where there's none, that of the captcha left first is closed for it."""
         begun = set()
+        left = [going for going in self._going.values() if going.leaving]
+        if self._told and left and len(self._begun) >= self.room:
+            min(left, key=lambda going: going.leaves).stop.set()
         while self._told and len(self._begun) < self.room:
             job_id = self._told.pop(0)
             self._begun.add(job_id)
@@ -548,17 +561,17 @@ class Solving:
                     self._due.set()
         return begun
 
-    async def close(self, ids: Collection[str]) -> None:
-        """Enough of these jobs' captchas: their browsers go, before anything's sent, and it's
-        their turn again. One that's answered goes on (a cancel stops it, as any other). (After
-        what's under way: one that's being told only now, ``solve``, is closed too.)"""
+    async def leave(self, ids: Collection[str]) -> None:
+        """The user has closed the window of these jobs' captchas: those not begun wait till it's
+        opened again; a browser that's open stays so for a while (``ALONE``), for them to come back
+        to. (After what's under way: one that's being told only now, ``solve``, is left too.)"""
         async with self._turns:
             self._told = [job_id for job_id in self._told if job_id not in ids]
             for job_id in ids:
                 if going := self._going.get(job_id):
-                    if not going.solved:
-                        going.take()
-                        going.stop.set()
+                    if going.stuck is None and not going.takers:
+                        going.leave()
+                        self._told_wait(job_id, going)
                 else:  # (its run has only just started)
                     self._begun.discard(job_id)
         self._due.set()
@@ -597,39 +610,51 @@ class Solving:
                 going.session.write(text)
 
     async def hand(self, job_id: str, did: Sequence[tuple[Any, ...]]) -> None:
-        """The user's input on a stuck browser's screen (Take over), played after what they did
-        before it (``Hands``). Its wait for them starts over."""
-        going = self._theirs(job_id)
-        if going.recording:
-            going.recording.hand(did)
-        alone = going.alone
-        going.take()
-        going.wait()
-        moved = (going.until or 0) - going.told >= 1  # (its card's time: once a second, at most)
-        if alone or moved:
-            self._told_wait(job_id, going)
+        """The user's input on a browser's screen, played after what they did before it
+        (``Hands``): a stuck one's (Take over), whose wait for them starts over; or while it asks
+        for a captcha, after which its plugin goes on."""
+        there = self._going.get(job_id)
+        if there and there.captcha and there.stuck is None:
+            going = self._come_to(job_id)
+        else:
+            going = self._theirs(job_id)
+            if going.recording:
+                going.recording.hand(did)
+            alone = going.alone
+            going.take()
+            going.wait()
+            moved = (going.until or 0) - going.told >= 1  # (its card's: once a second, at most)
+            if alone or moved:
+                self._told_wait(job_id, going)
         if going.hands is None:
             going.hands = Hands(lambda: going.session, f"Job {job_id}")
         going.hands.add(did)
 
     @contextlib.contextmanager
     def taken(self, job_id: str) -> Iterator[None]:
-        """While a window has a job's browser taken over: it waits for as long as that's open, even
-        with nothing done in it (during a host's countdown, say); then its wait starts over."""
+        """While a window shows a job's browser (Inspect, Take over): it stays open for as long as
+        that is, even with nothing done in it (during a host's countdown, say); then its wait for
+        the user starts over."""
         if not (going := self._going.get(job_id)):
             yield
             return
         going.takers += 1
         try:
-            if going.stuck is not None:
-                going.wait()
-                self._told_wait(job_id, going)
+            self._looked_at(job_id, going)
             yield
         finally:
             going.takers -= 1
-            if going.stuck is not None:
-                going.wait()
-                self._told_wait(job_id, going)
+            self._looked_at(job_id, going)
+
+    def _looked_at(self, job_id: str, going: Going) -> None:
+        """A window shows a job's browser now, or no longer."""
+        if going.stuck is not None:
+            going.wait()
+        elif going.takers:
+            going.take()
+        else:
+            going.leave()
+        self._told_wait(job_id, going)
 
     def _told_wait(self, job_id: str, going: Going) -> None:
         going.told = going.until or 0
@@ -850,6 +875,9 @@ class Solving:
         elif what == "pressed":
             going.steps.append(step := words(said.get("step"), 100) or "?")
             going.say(f"clicked: {step}")
+        elif what == "marks" and going.session and (on := going.session.marks.get("press")):
+            going.clicks = (going.clicks[0] + 1, on.text or "")
+            self.manager.publish(run.job)
         elif what == "wait" and (seconds := number(said.get("seconds"))):
             going.solved = going.solved or said.get("alone") is True
             going.say(f"the host requires a {seconds:.0f} s wait")
@@ -883,8 +911,6 @@ class Solving:
                 going.selected = None
         elif what == "fields" and going.session:
             going.session.type_at(boxes(said.get("boxes")))
-        elif what == "marks" and going.session:
-            going.session.mark_at(said.get("marks"))
 
     def _waits(self, run: Run) -> int:
         """The seconds that a run's browser waits for the user, once it's stuck (0: it fails)."""

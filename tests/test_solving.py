@@ -281,20 +281,21 @@ def other(client, settings, file_server) -> Callable[[], dict]:
 
 
 def test_as_many_at_once_as_theres_room_for(client, settings, add, other):
-    """The others whose turn it is go after them; closed, they're to be solved again."""
+    """The others whose turn it is go after them, in place of a captcha that has been left."""
     with StandIn(settings.browser_dir, lambda v: v.captcha() or v.tapped(), room=1) as browser:
         solve(client, one := add("a"), two := other())
         until(client, one, lambda now: now["solve"].get("picture"))
         state(client, two, "told")
         assert len(browser.visits) == 1
-        res = client.post("/api/jobs/solve/stop", json={"ids": [one["id"]]})
+        res = client.post("/api/jobs/solve/leave", json={"ids": [one["id"]]})
         assert res.status_code == 204
         seen = []
         until(client, two, lambda now: seen.append(now["solve"]) or now["solve"].get("picture"))
         assert {said["state"] for said in seen} <= {"told", "going"}  # (nothing else between)
         assert state(client, one, "ready")["attempts"] == 0
-        client.post("/api/jobs/solve/stop", json={"ids": [one["id"], two["id"]]})
-        state(client, two, "ready")
+        client.post("/api/jobs/solve/leave", json={"ids": [one["id"], two["id"]]})
+        time.sleep(0.5)
+        assert state(client, two, "going")["solve"]["alone"]  # (nobody else needs its room)
 
 
 def test_told_twice_at_once_its_begun_once(client, settings, add, monkeypatch):
@@ -365,7 +366,7 @@ def test_closed_as_its_told_theres_no_browser(client, settings, add, looked_at):
             begun.clear()
             solving = pool.submit(client.post, "/api/jobs/solve", **ask)
             assert begun.wait(10)
-            closing = pool.submit(client.post, "/api/jobs/solve/stop", **ask)
+            closing = pool.submit(client.post, "/api/jobs/solve/leave", **ask)
             time.sleep(0.3)
             over.set()
             assert (solving.result().status_code, closing.result().status_code) == (200, 204)
@@ -454,7 +455,7 @@ def test_closed_before_its_begun_or_once_its_answered(client, settings, file_ser
         job = add("a")
         for _ in range(2):  # (its run hardly under way)
             solve(client, job)
-            client.post("/api/jobs/solve/stop", json={"ids": [job["id"]]})
+            client.post("/api/jobs/solve/leave", json={"ids": [job["id"]]})
             state(client, job, "ready")
         seen = len(browser.seen)
         solve(client, job)
@@ -465,7 +466,7 @@ def test_closed_before_its_begun_or_once_its_answered(client, settings, file_ser
                 solve(client, one)
             now = until(client, one, lambda now: now["solve"].get("phase") == "countdown")["solve"]
             assert now["solved"] is True and "picture" not in now
-            client.post("/api/jobs/solve/stop", json={"ids": [one["id"]]})
+            client.post("/api/jobs/solve/leave", json={"ids": [one["id"]]})
             answered.set()
             assert wait_job(client, one["id"])["status"] == "completed"
         assert len(browser.seen) == seen + 2
@@ -695,6 +696,61 @@ def test_the_user_comes_to_a_captcha_thats_there(
         assert len(browser.seen) == 1
 
 
+def test_a_captcha_thats_left_waits_a_while_for_the_user_to_come_back(
+    client, settings, file_server, add, monkeypatch
+):
+    """Its window closed, its browser stays open as long as one that nobody has come to, and says
+    so; they find it as it was, and it closes if they don't come."""
+    monkeypatch.setattr("dlui.queue.solving.ALONE", 1.5)
+    to = file_server.url("/files/a.rar")
+    with StandIn(settings.browser_dir, solved(lambda visit: to)) as browser:
+        solve(client, job := add("a"))
+        there = until(client, job, lambda now: now["solve"].get("picture"))["solve"]
+        assert (there["alone"], there["left"]) == (False, None)
+        ids = {"ids": [job["id"]]}
+        client.post("/api/jobs/solve/leave", json=ids)
+        left = until(client, job, lambda now: now["solve"]["alone"])["solve"]
+        assert left["picture"] and 0 < left["left"] <= 1.5
+        assert client.post("/api/jobs/solve", json=ids).json() == {"solving": ids["ids"]}
+        time.sleep(2)
+        now = until(client, job, lambda now: not now["solve"]["alone"])["solve"]
+        assert (now["picture"], now["left"], len(browser.seen)) == (there["picture"], None, 1)
+        client.post("/api/jobs/solve/leave", json=ids)
+        assert state(client, job, "ready")["attempts"] == 0
+        assert "nobody was there" in log(client, job)
+
+
+def test_the_users_hand_goes_to_a_browser_that_asks_for_a_captcha(
+    client, settings, file_server, add
+):
+    """Anywhere on its screen, as they watch it; not before there's one, nor once it's solved."""
+    hears: list[dict] = []
+    asks, over = threading.Event(), threading.Event()
+
+    def script(visit: Visit) -> None:
+        visit.say("wait", seconds=30)
+        asks.wait(10)
+        visit.captcha()
+        hears.append(visit.heard("mouse"))
+        visit.captcha(None)
+        over.wait(10)
+        visit.leads_to(file_server.url("/files/a.rar"))
+
+    with StandIn(settings.browser_dir, script):
+        solve(client, job := add("a"))
+        until(client, job, lambda now: now["solve"].get("phase") == "countdown")
+        screen, did = f"/api/jobs/{job['id']}/screen", {"did": [{"mouse": [70, 30, True, 0]}]}
+        assert client.post(screen, json=did).status_code == 409
+        asks.set()
+        until(client, job, lambda now: now["solve"].get("picture"))
+        assert client.post(screen, json=did).status_code == 204
+        until(client, job, lambda now: not now["solve"].get("picture"))
+        assert client.post(screen, json=did).status_code == 409
+        over.set()
+        assert wait_job(client, job["id"])["status"] == "completed"
+    assert [(did["x"], did["y"], did["down"]) for did in hears] == [(70, 30, True)]
+
+
 def test_at_another_address_they_start_by_themselves_again(
     client, settings, add, alone, monkeypatch
 ):
@@ -810,7 +866,8 @@ def test_nobody_there_to_solve_it(client, settings, add):
         assert again["solve"]["why"] == "the captcha was not answered in time"
 
 
-def test_the_browser_comes_and_goes(client, settings, add):
+def test_the_browser_comes_and_goes(client, settings, add, monkeypatch):
+    monkeypatch.setattr("dlui.queue.solving.ALONE", 0.5)
     job = add("a")
     assert state(client, job, "off")["solve"]["why"] == "Browser not running"
     res = client.post("/api/jobs/solve", json={"ids": [job["id"]]})
@@ -829,7 +886,7 @@ def test_the_browser_comes_and_goes(client, settings, add):
         assert state(client, job, "ready")["solve"]["why"] == "dl-ui's browser disconnected"
         solve(client, job)
         until(client, job, lambda now: now["solve"].get("picture"))
-        client.post("/api/jobs/solve/stop", json={"ids": [job["id"]]})
+        client.post("/api/jobs/solve/leave", json={"ids": [job["id"]]})
         assert "why" not in state(client, job, "ready")["solve"]  # (the user knows)
 
 

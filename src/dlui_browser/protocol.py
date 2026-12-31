@@ -163,6 +163,7 @@ def _zone(given: object) -> str:
 DEEDS = ("press", "close", "limit", "gone", "refused")
 PATTERNS = ("on", "says", "wait", "limit", "gone", "refused")  # (the others name elements: CSS)
 WORDS = ("wait", "limit", "gone", "refused")  # looked for in one element (``in``), or on the page
+MARKS = ("press", "close", "captcha", "count", "limit", "gone", "refused")  # what's outlined on it
 
 
 # Of a run without one (``taken``): no page is known, and nothing's done on any
@@ -329,10 +330,9 @@ def element(given: object, window: tuple[int, int, int, int]) -> dict:
 
 
 def marks(given: object, window: tuple[int, int, int, int]) -> list[dict]:
-    """What's to be outlined on a page: its countdown; or what may be its host's limit, and that the
-    file's gone."""
+    """What's to be outlined on a page (``MARKS``)."""
     some = [one for one in given[:2] if isinstance(one, dict)] if isinstance(given, list) else []
-    some = [one for one in some if one.get("as") in ("count", "limit", "gone")]
+    some = [one for one in some if one.get("as") in MARKS]
     return [{"as": one["as"], **element(one, window)} for one in some]
 
 

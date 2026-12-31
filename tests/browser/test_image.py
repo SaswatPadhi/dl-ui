@@ -88,6 +88,35 @@ def test_a_link_leads_to_its_files_request(half, hosts):
     assert fetched(link, hosts) == (200, FILE)
 
 
+def marked(run: Run, kind: str) -> dict:
+    """What's next outlined of that kind, for those who watch."""
+    while True:
+        for mark in run.next("marks")["marks"]:
+            if mark["as"] == kind:
+                return mark
+
+
+def test_what_its_plugin_does_is_told_for_those_who_watch(half, hosts):
+    """Where it is on its window, as it comes: what it presses; a captcha, which the user's hand
+    goes to anywhere on the window, after which the plugin goes on; and what ends it, with what has
+    those words, where the plugin looked for them on the whole page."""
+    with half.run("https://media.test/file/abc", SCRIPTED, hosts.port) as run:
+        pressed = marked(run, "press")
+        assert pressed["text"] == "Slow download" and min(pressed["box"]) > 0
+        x, y, width, height = marked(run, "captcha")["box"]
+        assert (width, height) == (300, 65)
+        time.sleep(1)  # (Firefox takes no click on what just came)
+        run.click(x + 26, y + 32)
+        ended = run.next("ended")
+    assert ended["how"] == "link", ended.get("why")
+    whole = {**FORMS, "steps": [{"limit": "You have to wait (?<hours>\\d+) hour", "seconds": 60}]}
+    with half.run("https://media.test/taken", whole, hosts.port) as run:
+        limit = marked(run, "limit")
+        ended = run.next("ended")
+    assert limit["box"] and limit["seconds"] == ended["seconds"] == 3600
+    assert (ended["how"], ended["text"]) == ("limit", "You have to wait 1 hour") and ended["by"]
+
+
 def test_a_challenge_grows_and_the_last_form_leads_to_the_file(half, hosts):
     """A captcha that opens a challenge, which is then what's shown; and a file that a form is
     answered with, by way of a redirect."""

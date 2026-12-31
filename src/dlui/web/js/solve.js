@@ -2,9 +2,13 @@
 // download's page, and those of the others whose turn it is, as many at once as there's room for, so that
 // a host's countdown goes on for all of them meanwhile. Their captchas come here one after another, each
 // as a picture that changes as it does there; the user's finger goes to it as it moves, and what they
-// type. Closed (✕, Cancel, Esc, a tap beside it, back), it leaves those not solved: they wait to be, again.
+// type. Till one comes, it says what its page is at, and what its plugin clicks there; Inspect shows that page
+// (inspect.js; Take over, once its plugin is stuck). Closed (✕, Close, Esc, a tap beside it, back), it leaves
+// their browsers open for a while, for the user to come back to.
 
 import { opened } from "./back.js";
+import { clicked } from "./guide.js";
+import { openInspect } from "./inspect.js";
 import { closes } from "./sheet.js";
 import { on, profile, proxyBadge, secondsLeft, sortedJobs, state, UNTITLED } from "./state.js";
 import { $, api, duration, esc, toast } from "./util.js";
@@ -52,8 +56,8 @@ export async function openSolve(id) {
 let told = Promise.resolve(); // when dl-ui has all it was told till now
 
 /** The user's here for these: those that are ready are begun; those that started by themselves, and have a
- * captcha all the same, stay open for them. Or (``/stop``) they've had enough of them. One thing after
- * another, however slow the way is: closed at once, they're closed after they're begun. */
+ * captcha all the same, stay open for them. Or (``/leave``) they've closed the sheet. One thing after
+ * another, however slow the way is: closed at once, they're left after they're begun. */
 function tell(what, those) {
   const answer = told.then(() => api(`/jobs/solve${what}`, { method: "POST", body: { ids: those } }));
   told = answer.catch(() => {});
@@ -82,6 +86,7 @@ function follow(id, job) {
   const at = job?.solve?.state;
   if (at === "line" && job.solve.place == null) return; // (just back in line: what for, in a moment)
   if (at === "going" && !needsYou(job)) {
+    if (job.solve.phase === "stuck") return sheet.open ? draw() : undefined; // (Take over is there then)
     if (job.solve.phase === "countdown") return done(id);
     if (!answered.has(id)) answered.set(id, setTimeout(done, VERDICT, id));
   } else {
@@ -131,12 +136,15 @@ function draw() {
     box.replaceChildren(); // (the last one's picture)
   }
   $("#solve-title").textContent = $("#solve-title").title = job.title || UNTITLED; // (its page may say it)
-  const { host, phase, picture, width, height, typing } = job.solve || {};
-  const there = picture != null;
-  $("#solve-note").textContent = there ? "" : { countdown: `${host} requires a wait`, sent: `Waiting for ${host}…` }[phase]
-    ?? `Opening ${host || job.site}…`;
+  const { host, phase, picture, width, height, typing, watch } = job.solve || {};
+  const there = picture != null, stuck = phase === "stuck";
+  $("#solve-note").textContent = there ? "" : clicking(job)
+    ?? { countdown: `${host} requires a wait`, sent: `Waiting for ${host}…`, stuck: "Plugin failed" }[phase] ?? `Opening ${host || job.site}…`;
   $("#solve-wait").hidden = there;
-  $("#solve-wait .spinner-border").hidden = phase === "countdown";
+  $("#solve-wait .spinner-border").hidden = phase === "countdown" || stuck;
+  const inspect = $("#solve-inspect");
+  inspect.hidden = !watch;
+  inspect.innerHTML = `<i class="bi ${stuck ? "bi-hand-index-thumb-fill" : "bi-window"}" aria-hidden="true"></i> ${stuck ? "Take over" : "Inspect"}`;
   $("#solve-typing").hidden = !(there && typing);
   box.hidden = !there;
   if (there) {
@@ -151,6 +159,19 @@ function draw() {
   const more = ids.length - 1;
   $("#solve-more").textContent = more ? `${more} more after this` : "";
   return undefined;
+}
+
+const CLICKED = 1500; // ms that a button its plugin clicks is said
+let clicks = [null, 0, 0]; // whose plugin clicked last, how many it had by then, and when (performance.now()'s clock)
+
+/** What a download's plugin has just clicked, for a moment; or null. */
+function clicking({ id, solve }) {
+  const [n, says] = solve?.clicks ?? [0, ""];
+  if (n && (clicks[0] !== id || clicks[1] !== n)) {
+    clicks = [id, n, performance.now()];
+    setTimeout(() => { if (sheet.open) draw(); }, CLICKED + 1);
+  }
+  return n && performance.now() < clicks[2] + CLICKED ? clicked(says) : null;
 }
 
 /** The time left, as a bar and in words; none, where it has no limit. They go on by themselves, for as long
@@ -291,7 +312,12 @@ sheet.addEventListener("close", () => {
   box.hidden = true;
   box.replaceChildren();
   if ($("#app-view").classList.contains("d-none")) return; // (signed out: nothing more can be asked)
-  if (left.length) tell("/stop", left).catch((e) => toast(e));
+  if (left.length) tell("/leave", left).catch((e) => toast(e));
+});
+$("#solve-inspect").addEventListener("click", () => {
+  const id = now;
+  sheet.close();
+  openInspect(id, state.jobs.get(id)?.solve?.phase === "stuck");
 });
 
 on("job", ({ job }) => follow(job.id, job));

@@ -8,7 +8,7 @@
 // here and on the pages they go to: nothing's pressed then, and of the steps only those that end it
 // apply (`limit`, `gone`, `refused`); what's told is where the page's text fields are, for a phone's
 // keyboard to come up as one's tapped on its picture of the page, and what's to be outlined on that.
-/* global RUN, howLong, PATIENT, SEEN */
+/* global RUN, howLong, onDisplay, PATIENT, SEEN */
 
 (() => {
   const TICK = 250; // ms between two looks
@@ -54,7 +54,7 @@
   let over = false;
   let yours = false; // stuck: the user's, from now on
   let fielded = "[]"; // where its text fields are, as it was last said
-  let marked = "[]"; // and what's to be outlined
+  let marked = "[]"; // and what's to be outlined: what the plugin does, or once it's stuck, what's found
 
   // --- the page ---------------------------------------------------------------------------------
 
@@ -86,6 +86,26 @@
       html = html.slice(0, Math.floor((html.length * MOST) / bytes)).toWellFormed();
     }
     return html;
+  }
+
+  /** Tells where the page's text fields are, while the user's hand may go to them, as that changes. */
+  function fields(all) {
+    if (JSON.stringify(all) === fielded) return;
+    fielded = JSON.stringify(all);
+    say({ fields: all });
+  }
+
+  /** Tells what's to be outlined, as that changes. */
+  function mark(marks) {
+    if (JSON.stringify(marks) === marked) return;
+    marked = JSON.stringify(marks);
+    say({ marks });
+  }
+
+  /** The countdown that's waited for, where the page has it. */
+  function counting() {
+    const count = SEEN.marks().find(({ as }) => as === "count"), left = Math.round((until - Date.now()) / 1000);
+    return count ? [count] : left > 0 ? [{ as: "count", box: null, seconds: left }] : [];
   }
 
   /** A place in the window, as the display has it. */
@@ -253,6 +273,8 @@
       const wait = countdown(step);
       const reached = clicked(element, 2000);
       const at = spot(x + within(width), y + within(height));
+      const words = (element.innerText || element.value || element.ariaLabel || element.title || "").trim();
+      mark([{ as: step.close ? "close" : "press", box: onDisplay(element), text: words.split("\n")[0].slice(0, 60) }]);
       if ((await say({ press: at, step: step.name })) === false) return;
       if (await reached) {
         step.pressed = { at: Date.now(), times: (step.pressed?.times ?? 0) + 1 };
@@ -276,6 +298,9 @@
       const found = says(step, end);
       if (!found) return false;
       const more = end === "limit" ? { seconds: found.seconds ?? step.seconds ?? null } : {};
+      const element = step.in ? find(step.in) : SEEN.holder(found.text);
+      if (!yours) mark([{ as: end, box: element && element !== document.body ? onDisplay(element) : null, ...more }]);
+      if (element && !step.in) more.by = SEEN.named(element);
       over = (await say({ ended: end, step: step.name, text: found.text.slice(0, 500), ...more })) !== false;
       return true;
     }
@@ -306,6 +331,8 @@
       say({ captcha: place });
     }
     if (parts) busy = last = Date.now();
+    mark(place ? [{ as: "captcha", box: [place.x, place.y, place.width, place.height] }] : counting());
+    fields(parts ? typing() : []);
     const waiting = parts || Date.now() < last + CALM || coming();
     for (const step of steps) if (await apply(step, waiting)) return;
     if (Date.now() > Math.max(busy, until) + PATIENCE) await stuck("no plugin step matched this page");
@@ -325,17 +352,8 @@
       words = null;
       try {
         for (const step of ends) if (await apply(step, true)) return;
-        const fields = typing();
-        const now = JSON.stringify(fields);
-        if (now !== fielded) {
-          fielded = now;
-          say({ fields });
-        }
-        const marks = SEEN.marks();
-        if (JSON.stringify(marks) !== marked) {
-          marked = JSON.stringify(marks);
-          say({ marks });
-        }
+        fields(typing());
+        mark(SEEN.marks());
       } catch {
         // (the page's own doing, as it changes under it: the next look's)
       }

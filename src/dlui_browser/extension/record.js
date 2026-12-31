@@ -274,6 +274,7 @@
 
   /** What's to be outlined, once the run is the user's: the countdown there is; or else what may be the host's limit
    * (not a countdown yet, or one for longer than anybody waits here), and that the file's gone, a line of each. */
+  Object.assign(SEEN, { holder, named });
   SEEN.marks = () => {
     const [count] = [...counting].map((by) => document.querySelector(by)).filter((e) => e && box(e))
       .map((e) => ({ as: "count", box: onDisplay(e), seconds: howLong(e.innerText, true) }))
