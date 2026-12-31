@@ -7,21 +7,26 @@ stand-in (tests/support/browser.py)."""
 from __future__ import annotations
 
 import base64
+import gzip
 import json
 import queue
 import threading
 from collections.abc import Callable
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
+from itertools import pairwise
 from typing import Any
 from urllib.parse import urlsplit
 
+import httpx2
 import pytest
 
 from dlui.downloaders.auto import Preference
 from dlui.downloaders.filehost import FileHost
 from dlui.filehosts.hosts import PLUGINS
+from dlui.queue import learned
 from tests.conftest import wait_job
 from tests.support.browser import StandIn, Visit
+from tests.support.recorded import Told
 from tests.support.servers import TEST_IP
 from tests.test_inspect import PLUGIN, http, settings, until  # noqa: F401
 from tests.test_takeover import phase, stuck
@@ -47,15 +52,23 @@ def take(http, job: dict) -> dict:
     return until(http, job, lambda now: phase(now) == "stuck")
 
 
+def by_hand(http, job: dict) -> dict:
+    """Have a download's browser opened, and what's done in it done, till it's over."""
+    until(http, job, lambda now: (now["solve"] or {}).get("state") == "take")
+    assert http.post("/api/jobs/solve", json={"ids": [job["id"]]}).status_code == 200
+    return wait_job(http, job["id"])
+
+
 def tells(visit: Visit, *more: dict[str, Any], **press: Any) -> None:
     """What the browser records of a page and of a press on its button."""
     about = {"t": 1000, "doc": "d", "tab": 1}
     asked = {"k": "ask", "t": 900, "id": "1", "tab": 1, "type": "main_frame", "method": "GET"}
     up = [{"n": 1, "size": [90, 30], "over": False}]
+    nodes = {"1": [2, "button", {"id": "free"}], "2": [0, "body", {}]}
     for seen in (
         {**asked, "url": visit.order["link"]},
         {**about, "k": "page", "url": visit.order["link"]},
-        {**about, "k": "look", "on": [1], "fresh": {"1": FREE}},
+        {**about, "k": "look", "on": [1], "fresh": {"1": FREE}, "nodes": nodes},
         *more,
         {**about, "t": 9000, "k": "press", "n": 1, "el": FREE, "button": True, "picture": False}
         | {"by": [{"press": "#free"}], "up": up, **press},
@@ -76,7 +89,22 @@ def gets(file_server, *more: dict[str, Any], **press: Any) -> Callable[[Visit], 
     return script
 
 
-def plugin(http, job: dict) -> dict:
+def goes_by(file_server, visit: Visit, *names: str) -> None:
+    """A page is gone through by these buttons, each of which has the next in its place, up to the
+    file."""
+    file, told = file_server.url("/files/a.rar?size=5000"), Told(visit.order["link"])
+    told.page(told.recording.link, **{names[0]: names[0]})
+    for name, after in pairwise([*names, None]):
+        told.press(name)
+        if after:
+            told.shows(500, gone=name, **{after: after})
+    told.ask(file)
+    for seen in told.recording.kept()["seen"]:
+        visit.say("seen", seen=seen)
+    visit.leads_to(file)
+
+
+def review(http, job: dict) -> dict:
     res = http.get(f"/api/jobs/{job['id']}/plugin")
     assert res.status_code == 200, res.text
     return res.json()
@@ -147,7 +175,7 @@ def test_what_was_learned_is_used_once_its_merged(http, settings, file_server):
         for job in jobs:
             http.post("/api/jobs/solve", json={"ids": [job["id"]]})
             assert wait_job(http, job["id"])["learned"] is True
-        made = plugin(http, jobs[0])
+        made = review(http, jobs[0])
         assert (made["plugin"], made["new"], made["added"]) == ("127.json", True, [])
         given = json.loads(made["text"])
         assert given["steps"] == [{"name": "free download", "press": "#free"}]
@@ -207,7 +235,7 @@ def test_what_a_page_means_ends_it_and_is_learned(http, settings, file_server):
         until(http, limited, lambda now: (now["solve"] or {}).get("state") == "take")
         http.post("/api/jobs/solve", json={"ids": [limited["id"]]})
         assert wait_job(http, limited["id"])["status"] == "completed"
-    assert [step["name"] for step in json.loads(plugin(http, limited)["text"])["steps"]] == [
+    assert [step["name"] for step in json.loads(review(http, limited)["text"])["steps"]] == [
         *("download limit", "file removed", "free download")
     ]
 
@@ -272,7 +300,7 @@ def test_a_plugin_that_got_stuck_is_added_to(http, settings, file_server, known)
     assert (done["status"], done["learned"]) == ("completed", not known)
     if known:
         return
-    made = plugin(http, job)
+    made = review(http, job)
     assert (made["plugin"], made["new"]) == ("stand.json", False)
     lines = made["text"].split("\n")
     assert [json.loads(lines[n - 1]) for n in made["added"]] == [
@@ -281,6 +309,7 @@ def test_a_plugin_that_got_stuck_is_added_to(http, settings, file_server, known)
     assert http.delete(f"/api/jobs/{job['id']}/plugin").status_code == 204
     assert http.get(f"/api/jobs/{job['id']}").json()["learned"] is False
     assert path.read_text() == text
+    assert not [*(settings.config_dir / "file-host/recordings").glob("*/*")]
 
 
 def test_its_recording_can_be_had_without_what_is_the_users(http, settings, file_server):
@@ -305,3 +334,122 @@ def test_its_recording_can_be_had_without_what_is_the_users(http, settings, file
     entries = res.json()["log"]["entries"]
     assert urlsplit(entries[0]["request"]["url"]).path == f"/page/{ID}"
     assert entries[0]["response"]["content"]["text"] == "Hi ***, ***, from ***"
+
+
+# --- the recording's parts, and those that are saved ----------------------------------------------
+
+
+def says(http, job: dict, part: int | None, tag: str) -> httpx2.Response:
+    return http.put(f"/api/jobs/{job['id']}/plugin", json={"part": part, "tag": tag})
+
+
+def test_what_a_part_of_the_recording_was_is_the_users_to_say(http, settings, file_server):
+    """The plugin's made anew with it, and tried on the recording; it's kept, till it's said to be
+    what it was taken for."""
+    with StandIn(settings.browser_dir, lambda visit: goes_by(file_server, visit, "more", "free")):
+        by_hand(http, job := add(http, link(file_server)))
+    made = review(http, job)
+    ends = [(part["id"], part["kind"], part["says"], part["tag"]) for part in made["parts"]]
+    more, free = ends[0][0], ends[1][0]
+    file = [None, "file", "a.rar", "file"]
+    assert [*map(list, ends)] == [
+        *([more, "press", "“more”", "step"], [free, "press", "“free”", "step"], file)
+    ]
+    works = {"stop": None, "where": None, "why": None, "unsure": False}
+    assert (made["check"], made["saved"]) == (works, [])
+    for part, tag in ((99, "out"), (more, "count"), (more, "file"), (None, "out")):
+        assert says(http, job, part, tag).status_code == 422
+    res = says(http, job, more, "out")
+    assert res.status_code == 200, res.text
+    now = res.json()
+    assert [step["name"] for step in json.loads(now["text"])["steps"]] == ["free"]
+    why = "Only came after “more”"
+    assert now["check"] == {**works, "stop": free, "where": "“free”", "why": why}
+    assert review(http, job) == now
+    assert says(http, job, more, "step").json() == made
+    kept = json.loads((settings.jobs_dir / job["id"] / "plugin.json").read_text())
+    assert kept["tags"] == {}
+
+
+def test_all_thats_new_may_be_left_out(http, settings, file_server):
+    path = settings.config_dir / PLUGINS / "stand.json"
+
+    def script(visit: Visit) -> None:
+        stuck(visit)
+        gets(file_server)(visit)
+
+    with StandIn(settings.browser_dir, script):
+        job = add(http, file_server.url("/stand/a/a.rar.html"))
+        wait_job(http, job["id"])
+    part = review(http, job)["parts"][0]["id"]
+    now = says(http, job, part, "out").json()
+    assert (now["text"], now["added"], now["check"]["stop"]) == (path.read_text(), [], part)
+    assert review(http, job) == now
+    assert len(json.loads(says(http, job, part, "step").json()["text"])["steps"]) == 2
+
+
+@pytest.mark.parametrize("how", ["merged", "edited", "ignored"])
+def test_a_plugins_recording_is_saved_for_the_next_time_its_edited(
+    http, settings, file_server, how
+):
+    """Without what tells the file: once it's merged, or saved as edited. The plugin's tried on it
+    as it's written; and it can be deleted."""
+    with StandIn(settings.browser_dir, gets(file_server)):
+        by_hand(http, job := add(http, link(file_server)))
+    to, text = f"/api/jobs/{job['id']}/plugin", review(http, job)["text"]
+    if how == "merged":
+        assert http.post(to, json={"text": text}).status_code == 204
+    elif how == "edited":
+        plugin = "/api/tools/filehost/plugins/127.json"
+        assert http.put(plugin, json={"text": text.replace("free d", "Free d")}).status_code == 200
+        assert http.delete(f"{to}?merged=true").status_code == 204
+    else:
+        assert http.delete(to).status_code == 204
+    files = [*(settings.config_dir / "file-host/recordings").glob("*/*")]
+    assert len(files) == (how != "ignored")
+    if how == "ignored":
+        return
+    saved = gzip.decompress(files[0].read_bytes()).decode()
+    assert files[0].parent.name == "127" and ID not in saved and "Free download" in saved
+    tried = "/api/plugins/127/check"
+    (one,) = http.post(tried, json={"text": text}).json()
+    assert (one["host"], one["why"]) == ("127", None)
+    assert datetime.now(UTC) - datetime.fromisoformat(one["at"]) < timedelta(minutes=5)
+    (other,) = http.post(tried, json={"text": text.replace("#free", "#paid")}).json()
+    assert (other["where"], other["name"]) == ("“Free download”", one["name"])
+    assert http.post(tried, json={"text": "{"}).status_code == 422
+    gone = f"/api/plugins/127/recordings/{one['name']}"
+    assert http.delete(gone.replace("127/", "128/")).status_code == 404
+    assert [http.delete(gone).status_code for _ in range(2)] == [204, 404]
+    assert http.post(tried, json={"text": text}).json() == []
+
+
+def test_a_run_that_took_a_new_route_is_saved(http, settings, file_server, monkeypatch):
+    """One of each: that a plugin gets through by itself, by other buttons than in any that are.
+    Of too many, the oldest go. A plugin's tried on those of the hosts that are like it, too."""
+    monkeypatch.setattr(learned, "MOST", 2)
+    folder = settings.config_dir / PLUGINS
+    steps = [{"name": name, "press": f"#{name}"} for name in ("free", "more", "code")]
+    (folder / "stand.json").write_text(text := json.dumps({**PLUGIN, "steps": steps}))
+    like = {"like": "stand", "name": "Like", "links": "/like/", "pages": "/like/"}
+    (folder / "like.json").write_text(json.dumps(like))
+    ways = [
+        *(("free",), ("free",), ("more", "free"), ("other",), ("more", "free")),
+        *(("code", "free"), ("more", "free")),
+    ]
+    left = iter(ways)
+    saved = settings.config_dir / "file-host/recordings/stand"
+    seen: list[set[str]] = [set()]
+    with StandIn(settings.browser_dir, lambda visit: goes_by(file_server, visit, *next(left))):
+        for n in range(len(ways)):
+            job = add(http, file_server.url(f"/stand/{n}/a{n}.rar.html"))
+            assert wait_job(http, job["id"])["learned"] is False
+            seen.append({path.name for path in saved.glob("*")})
+        left = iter([("free",)])
+        wait_job(http, add(http, file_server.url("/like/a"))["id"])
+    new = [len(now - before) for before, now in pairwise(seen)]
+    assert new == [1, 0, 1, 0, 0, 1, 0] and len(seen[-1]) == 2 and not seen[1] & seen[-1]
+    tried = http.post("/api/plugins/stand/check", json={"text": text}).json()
+    assert [(one["host"], one["why"]) for one in tried] == [
+        *(("like", None), ("stand", None), ("stand", None))
+    ]

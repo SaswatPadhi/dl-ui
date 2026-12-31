@@ -4,44 +4,46 @@
 It goes backwards. The file's request came from a page; there, something was pressed, a countdown
 ended or a captcha was answered just before; the button was there since something else had been
 done; and so on, up to the link. What isn't on that way did nothing for the file: ads, and presses
-that led nowhere.
+that led nowhere. The user may know better (``Tags``), and has the last word on each.
 """
 
 from __future__ import annotations
 
 import re
-from collections.abc import Iterable, Iterator
-from dataclasses import dataclass, field
+from collections.abc import Collection, Iterable, Mapping
+from dataclasses import dataclass
 from itertools import pairwise
 from typing import Any
 from urllib.parse import parse_qsl, unquote, urlsplit
 
-from dlui.domains import domain_of
 from dlui.filehosts.hosts import python_pattern
-from dlui.filehosts.recording import (
-    Ad,
-    After,
-    Captcha,
-    Count,
-    Look,
-    Name,
-    Page,
-    Pressed,
-    Recording,
-    Request,
-    Tab,
-    Typed,
+from dlui.filehosts.recording import Count, Recording
+from dlui.filehosts.visits import (
+    AT_ONCE,
+    ENDS,
+    FROM_THE_START,
+    LATER,
+    Counted,
+    Did,
+    Own,
+    Solved,
+    Visit,
+    Visits,
+    What,
+    bare,
+    pressed,
+    site,
 )
-
-# Milliseconds, at most, between what was done and what came of it
-AT_ONCE = 5_000  # a page was left, or the file asked for
-LATER = 20_000  # a button appeared
-AN_AD = 900  # a pop-up opened
-ENDS = 4_000  # between a countdown's end, as reckoned, and what it was for (sooner or later)
-FROM_THE_START = 1_500  # after a page came, in which what's there is there by itself
 
 # What a page can mean: a plugin's steps that end a run, for the user to choose from
 MEANINGS = {"limit": "Download limit", "gone": "File removed", "refused": "Premium only"}
+
+
+# What the user says that something was, by its place among the recording's events (``Part.id``)
+Tags = Mapping[int, str]
+PRESSED = ("step", "captcha", "close", "out")  # what was pressed may be a step's, a captcha's
+# button, something that only closes what's over the page, or nothing for the plugin
+COUNTED = ("count", "out")  # and what counted down
 
 
 @dataclass
@@ -51,6 +53,19 @@ class Step:
     does: dict[str, Any]  # as the plugin has it
     about: str  # "pressed", "closed", "counted" or "said"
     why: str  # in words, for the user
+
+
+@dataclass
+class Part:
+    """Something of a recording, for the user to see what it was taken for, and say what it was."""
+
+    id: int | None  # its place among the recording's events (None: the file)
+    page: str  # its page's address
+    kind: str  # "press", "count", "captcha" (one that's known by its frame) or "file"
+    says: str  # what it was, in words
+    tag: str  # what it's taken for (``PRESSED``, ``COUNTED``; "captcha", "file": these kinds' own)
+    note: str | None = None  # why it's taken for that, where the user hasn't said so
+    fixed: bool = False  # it can't be anything else
 
 
 @dataclass
@@ -66,317 +81,223 @@ class Learned:
     captcha: str | None  # what the user did for a captcha, in words; None: there was none
     box: str | None  # what to show of it, if it's the host's own
     steps: list[Step]
-    ads: int  # presses that only opened an ad
-    nowhere: int  # and others that the file didn't come of
-
-
-# --- the recording, page by page ------------------------------------------------------------------
-
-
-@dataclass(eq=False)
-class _Did:
-    """Something the user pressed, and what came of it."""
-
-    event: Pressed
-    page: str  # its page's address
-    ad: bool  # it opened a pop-up (closed at once)
-    gone: set[int] = field(default_factory=set)  # what had left the page a moment later
-
-    @property
-    def t(self) -> int:
-        return self.event.t
-
-    @property
-    def words(self) -> str:
-        """What it says, its first line."""
-        return " ".join(self.event.el.says.strip().split("\n")[0].split())
-
-    @property
-    def only_ad(self) -> bool:
-        """It did nothing but open an ad: it's on something that says nothing, or leads there."""
-        leads = self.event.el.leads
-        return self.ad and (not self.words or (bool(leads) and _site(leads) != _site(self.page)))
-
-    @property
-    def put_away(self) -> bool:
-        """It took away something that was over the page (a notice), whatever it opened besides."""
-        over = any(part.over and part.n in self.gone for part in self.event.up)
-        return over and bool(self.words) and not self.only_ad
-
-    @property
-    def picture(self) -> bool:
-        """It's on a picture, or on something with no words that leads nowhere: a captcha's."""
-        el = self.event.el
-        if self.ad or el.leads or self.gone:
-            return False
-        ticked = el.type == "checkbox" and any(part.captcha for part in self.event.up)
-        return self.event.picture or not self.words or ticked
-
-
-@dataclass(eq=False)
-class _Page:
-    """A page, with what there was on it, and what was done there."""
-
-    url: str
-    tab: int
-    t: int
-    looks: list[Look] = field(default_factory=list)
-    did: list[_Did] = field(default_factory=list)
-    typed: list[Typed] = field(default_factory=list)
-    counts: list[Count] = field(default_factory=list)
-    captchas: list[Captcha] = field(default_factory=list)
-    names: list[Name] = field(default_factory=list)
-
-    def since(self, n: int, t: int) -> int:
-        """Since when an element had been there to be pressed, as it was at ``t``."""
-        since = t
-        for look in reversed(self.looks):
-            if look.t <= t:
-                if n not in look.on:
-                    break
-                since = look.t
-        return since
-
-    def had(self, what: _What) -> bool:
-        """Whether something that was pressed, here or on another visit, was there."""
-        if not isinstance(what, _Did | _Own):
-            return False
-        el = _pressed(what).event.el
-        return any(
-            (other.names, other.says) == (el.names, el.says)
-            for look in self.looks
-            for other in look.fresh.values()
-        )
-
-    def solved(self) -> Iterator[_Solved]:
-        """The known captchas: when each came, and when it was answered, or gone."""
-        came: Captcha | None = None
-        for event in self.captchas:
-            if came and (event.answered or not event.kind):
-                yield _Solved(came.kind or "", came.t, event.t)
-                came = None
-            elif event.kind and not event.answered and not came:
-                came = event
-
-
-@dataclass(frozen=True)
-class _Solved:
-    """A captcha that's known by its frame."""
-
-    kind: str
-    came: int
-    answered: int
-
-
-@dataclass(eq=False)
-class _Own:
-    """A captcha of the host's own: what was pressed and typed for it, then its button."""
-
-    pressed: list[_Did]
-    typed: list[Typed]
-    sent: _Did
-
-
-def _pages(recording: Recording) -> list[_Page]:
-    pages: dict[str, _Page] = {}
-    all_: list[_Page] = []
-    ads = [event.t for event in recording.events if isinstance(event, Ad)]
-    for event in recording.events:
-        if isinstance(event, Page):
-            all_.append(page := _Page(event.url, event.tab, event.t))
-            pages[event.doc] = page
-        elif isinstance(event, Tab | Ad) or (page := pages.get(event.doc)) is None:
-            continue
-        elif isinstance(event, Look):
-            page.looks.append(event)
-        elif isinstance(event, Pressed):
-            page.did.append(_Did(event, page.url, any(0 <= t - event.t + 50 < AN_AD for t in ads)))
-        elif isinstance(event, After):
-            if did := next((d for d in reversed(page.did) if d.event.n == event.n), None):
-                did.gone = set(event.gone)
-        elif isinstance(event, Typed):
-            page.typed.append(event)
-        elif isinstance(event, Count):
-            page.counts.append(event)
-        elif isinstance(event, Captcha):
-            page.captchas.append(event)
-        else:
-            page.names += event.all
-    return all_
+    parts: list[Part]
 
 
 # --- what led to the file -------------------------------------------------------------------------
 
-_What = _Did | Count | _Solved | _Own
 
-
-def _way(recording: Recording, pages: list[_Page], file: str) -> list[tuple[_Page, list[_What]]]:
+def way(visits: Visits, file: str) -> list[tuple[Visit, list[What]]]:
     """The pages on the way to the file, from the link on, each with what was done there for it."""
-    tabs = {event.id: event.opener for event in recording.events if isinstance(event, Tab)}
-    requests = recording.requests
-
-    def origin(request: Request) -> _Page | None:
-        """The page that a request came from."""
-        asked = request.asked
-        for page in reversed(pages):
-            same = page.url.split("#")[0] == (asked.origin or "").split("#")[0]
-            if same and page.t <= asked.t and page.tab in (asked.tab, tabs.get(asked.tab)):
-                return page
-        return None
-
-    def brought(page: _Page) -> Request | None:
-        """The request that a page came by: the first of those that it was sent on from."""
-        mine = [
-            request
-            for request in requests
-            if request.asked.type == "main_frame"
-            and request.asked.tab == page.tab
-            and request.asked.t <= page.t + 50
-        ]
-        return next((one for one in mine if one.asked.id == mine[-1].asked.id), None)
-
-    way: list[tuple[_Page, list[_What]]] = []
-    request = next((one for one in reversed(requests) if one.asked.url == file), None)
-    page = (request and origin(request)) or (pages[-1] if pages else None)
+    found: list[tuple[Visit, list[What]]] = []
+    request = visits.request(file)
+    page = (request and visits.origin(request)) or (visits.all[-1] if visits.all else None)
     last = max((did.t for did in page.did), default=page.t) if page else 0
     goal = request.asked.t if request else last  # (it's always told of, but where there's no room)
-    while page and all(page is not other for other, _ in way):
+    while page and all(page is not other for other, _ in found):
         led = _led(page, goal)
-        visits = [other for other in pages if other.url == page.url and other.t <= page.t]
-        closed = [did for visit in visits for did in visit.did if did.put_away]
-        until = max((_pressed(what).t for what in led if isinstance(what, _Did | _Own)), default=0)
-        way.insert(0, (page, [*(did for did in closed if did.t < until), *led]))
+        same = [other for other in visits.all if other.url == page.url and other.t <= page.t]
+        closed = [did for visit in same for did in visit.did if did.put_away]
+        until = max((pressed(what).t for what in led if isinstance(what, Did | Own)), default=0)
+        found.insert(0, (page, [*(did for did in closed if did.t < until), *led]))
         # (come back to, after a wrong turn: what was pressed then was there the first time too)
-        page = next((visit for visit in visits if led and visit.had(led[0])), page)
-        came = brought(page)
+        page = next((visit for visit in same if led and visit.had(led[0])), page)
+        came = visits.brought(page)
         if not came or not came.asked.origin:
             break
-        page, goal = origin(came), came.asked.t
-    return way
+        page, goal = visits.origin(came), came.asked.t
+    return found
 
 
-def _led(page: _Page, goal: int) -> list[_What]:
+def _led(page: Visit, goal: int) -> list[What]:
     """What was done on a page for what happened at ``goal`` (it was left for the next one, or the
     file was asked for): each thing is what the one after it came of."""
-    presses = [
-        did
-        for did in page.did
-        if did.event.button and not (did.only_ad or did.put_away or did.picture)
-    ]
-    left: list[tuple[int, _What]] = [(did.t, did) for did in presses]
-    left += [(count.at + 1000 * count.start, count) for count in page.counts]
+    presses = [did for did in page.did if did.leads]
+    left: list[tuple[int, What]] = [(did.t, did) for did in presses]
+    left += [(count.ends, count) for count in page.counts]
     left += [(solved.answered, solved) for solved in page.solved()]
-    led: list[_What] = []
+    led: list[What] = []
     at, most = goal, AT_ONCE
     while causes := [
         (min(t, at), what)
         for t, what in left
-        if (abs(t - at) <= ENDS if isinstance(what, Count) else -500 <= at - t <= most)
+        if (abs(t - at) <= ENDS if isinstance(what, Counted) else -500 <= at - t <= most)
     ]:
         _, what = max(causes, key=lambda cause: cause[0])
         left = [one for one in left if one[1] is not what]
         most = LATER
-        if isinstance(what, Count):
-            at = what.at
-        elif isinstance(what, _Solved):
+        if isinstance(what, Counted):
+            at = what.event.at
+        elif isinstance(what, Solved):
             at = what.came
-        elif isinstance(what, _Did):
+        elif isinstance(what, Did):
             at = page.since(what.event.n, what.t)
             before = max((did.t for did in presses if did.t < what.t), default=page.t)
-            if own := _own(page, what, before):
+            if own := page.own(what, before):
                 parts = [(did.event.n, did.t) for did in own.pressed]
                 parts += [(typed.n, typed.t) for typed in own.typed]
                 at = min(at, *(page.since(n, t) for n, t in parts))
                 what = own
         led.insert(0, what)
-        if isinstance(what, _Did | _Own) and at <= page.t + FROM_THE_START:
+        if isinstance(what, Did | Own) and at <= page.t + FROM_THE_START:
             break
     return led
-
-
-def _pressed(what: _Did | _Own) -> _Did:
-    return what.sent if isinstance(what, _Own) else what
-
-
-def _own(page: _Page, sent: _Did, before: int) -> _Own | None:
-    """The captcha of the page's own that a button sent, if it did: pictures were pressed near it,
-    or a field was typed in, since what was pressed ``before``."""
-    around = {part.n for part in sent.event.up[1:]}
-
-    def near(event: Pressed | Typed) -> bool:
-        return before < event.t < sent.t and any(part.n in around for part in event.up[1:])
-
-    typed = [event for event in page.typed if near(event)]
-    fields = {event.n for event in typed}
-    pressed = [d for d in page.did if d.picture and near(d.event) and d.event.n not in fields]
-    return _Own(pressed, typed, sent) if pressed or typed else None
 
 
 # --- the plugin's parts ---------------------------------------------------------------------------
 
 
-def learn(recording: Recording, file: str) -> Learned:
-    """A plugin's parts, from a recording that led to a file at that address."""
-    pages = _pages(recording)
-    way = _way(recording, pages, file)
-    done = [what for _, led in way for what in led]
-    used = {id(_pressed(what)) for what in done if isinstance(what, _Did | _Own)}
-    used |= {id(did) for what in done if isinstance(what, _Own) for did in what.pressed}
-    others = [did for page in pages for did in page.did if id(did) not in used and did.event.button]
-    own = next((what for what in reversed(done) if isinstance(what, _Own)), None)
-    solved = next((what for what in done if isinstance(what, _Solved)), None)
+def learn(recording: Recording, file: str, tags: Tags | None = None) -> Learned:
+    """A plugin's parts, from a recording that led to a file at that address; but for what the
+    user says that some of its presses and countdowns were."""
+    tags, visits, mine = tags or {}, Visits(recording), recording.mine
+    found = way(visits, file)
+    done = {_place(what): what for _, led in found for what in led}
+    inside = {did.id for what in done.values() if isinstance(what, Own) for did in what.pressed}
+    away = {id_ for id_, what in done.items() if isinstance(what, Did) and what.put_away}
+    for visit in visits.all:
+        for what in (*visit.did, *visit.counts):
+            if (tag := tags.get(what.id)) and what.id >= mine:
+                away.discard(what.id)
+                done[what.id] = what
+                if tag == "out":
+                    del done[what.id]
+                elif tag == "close":
+                    away.add(what.id)
+                elif tag == "captcha" and isinstance(what, Did):
+                    done[what.id] = visit.own(what, 0) or Own([], [], what)
+    led = sorted(done.values(), key=_when)
+    own = next((what for what in reversed(led) if isinstance(what, Own)), None)
+    solved = next((what for what in led if isinstance(what, Solved)), None)
+    pages = [page.url for page, _ in found]
     return Learned(
-        site=_site(recording.link),
+        site=site(recording.link),
         links=_links(recording.link),
-        pages=[page.url for page, _ in way] or [recording.link],
+        pages=pages or [recording.link],
         file=file,
-        file_pattern=_file(recording, [page.url for page, _ in way], file),
-        title=_title(way[0][0], _file_name(file)) if way else None,
-        captcha=_did_for(own) if own else solved and solved.kind,
+        file_pattern=_file(recording, pages, file),
+        title=_title(found[0][0], file_name(file)) if found else None,
+        captcha=did_for(own) if own else solved and solved.kind,
         box=own and _box(own),
-        steps=_steps(done),
-        ads=sum(did.ad for did in others),
-        nowhere=sum(not did.ad for did in others),
+        steps=_steps(led, away, mine),
+        parts=_parts(visits, done, away, inside, tags, file),
     )
 
 
-def _steps(done: list[_What]) -> list[Step]:
+def _place(what: What) -> int:
+    return what.sent.id if isinstance(what, Own) else what.id
+
+
+def _when(what: What) -> int:
+    if isinstance(what, Counted):
+        return what.event.at
+    return what.answered if isinstance(what, Solved) else pressed(what).t
+
+
+def _parts(
+    visits: Visits,
+    done: Mapping[int, What],
+    away: Collection[int],
+    inside: Collection[int],
+    tags: Tags,
+    file: str,
+) -> list[Part]:
+    """All that was pressed, counted down or was a captcha, in its order, with what each is taken
+    for. ``away``: those that only close something; ``inside``: pressed for a captcha's sake."""
+    parts: list[tuple[int, Part]] = []
+    mine = visits.recording.mine
+    for visit in visits.all:
+        for did in visit.did:
+            what = done.get(did.id)
+            if did.id in inside or not (did.event.button or what):
+                continue
+            part = Part(did.id, visit.url, "press", did.says, "step")
+            if what is None:
+                part.tag, part.note = "out", _why_not(visits, visit, did)
+            elif isinstance(what, Own):
+                said = did_for(what)
+                part.tag, part.says = "captcha", said[0].upper() + said[1:]
+            elif did.id in away:
+                part.tag, part.note = "close", "Took away what covered the page"
+            if did.id < mine or did.event.known:
+                note = "Done by the plugin" if did.id < mine else "In the plugin already"
+                part.fixed, part.note = True, note if what else part.note
+            elif did.id in tags:
+                part.note = None
+            parts.append((did.t, part))
+        for count in visit.counts:
+            says = f"Counted down from {count.event.start} s"
+            part = Part(count.id, visit.url, "count", says, "count" if count.id in done else "out")
+            part.fixed = count.id < mine
+            parts.append((count.event.at, part))
+        for solved in visit.solved():
+            part = Part(solved.id, visit.url, "captcha", solved.kind, "captcha", fixed=True)
+            parts.append((solved.came, part))
+    parts.sort(key=lambda part: part[0])
+    last = parts[-1][1].page if parts else visits.recording.link
+    end = Part(None, last, "file", file_name(file) or "The file", "file", fixed=True)
+    return [*(part for _, part in parts), end]
+
+
+def _why_not(visits: Visits, visit: Visit, did: Did) -> str:
+    """Why something pressed isn't in the plugin."""
+    for _, by, other in visits.nexts(visit):
+        if by is did:
+            back = any(one.url == visit.url and one.t > other.t for one in visits.all)
+            if bare(other.url) == bare(visit.url):
+                return "Led back to this page"
+            to = urlsplit(other.url).path or "/"
+            return f"Led to {to}, and you came back" if back else f"Led to {to}"
+    return "Only opened an ad" if did.ad else "Nothing came of it"
+
+
+def _steps(done: list[What], away: Collection[int], mine: int) -> list[Step]:
     """The steps, in the order that a plugin needs: the first that applies is the one done. So what
-    covers the page is closed first, and a button that came later goes before those that it came
-    of, which may be there still."""
-    presses = [what for what in done if isinstance(what, _Did) and not what.put_away]
-    asked = [n for n, what in enumerate(done) if isinstance(what, _Own | _Solved)]
-    closed, counted, pressed = [], [], []
+    covers the page is closed first (``away``: those that only close something), and a button that
+    came later goes before those that it came of, which may be there still. None of what a plugin
+    did by itself, before it was the user's (``mine``), nor of what it has already."""
+    presses = [what for what in done if isinstance(what, Did) and what.id not in away]
+    asked = [n for n, what in enumerate(done) if isinstance(what, Own | Solved)]
+    closed, counted, steps = [], [], []
     for n, what in enumerate(done):
-        if isinstance(what, Count):
-            does = {"name": "countdown", "wait": _waits(what)}
+        if _place(what) < mine:
+            continue
+        if isinstance(what, Counted):
+            does = {"name": "countdown", "wait": _waits(what.event)}
             if asked and n > asked[-1]:
                 does["alone"] = True
-            counted.append(Step(does, "counted", f"The page counted down from {what.start} s"))
-        elif isinstance(what, _Did) and not what.event.known:
+            why = f"The page counted down from {what.event.start} s"
+            counted.append(Step(does, "counted", why))
+        elif isinstance(what, Did) and not what.event.known:
             by = what.event.by[0].model_dump(exclude_none=True) if what.event.by else {}
-            by = by or {"press": what.event.el.tag, "says": f"^{escaped(what.words)}"}
+            by = by or _by_words(what)
             name = _label(by.get("says", what.words)) or _label(by["press"]) or "press"
-            if what.put_away:
+            if what.id in away:
                 close = {"name": name, "close": by.pop("press"), **by}
                 closed.append(Step(close, "closed", "It was over the page, and you closed it"))
             else:
                 place = f"{presses.index(what) + 1}. " if len(presses) > 1 else ""
                 why = f"{place}You pressed “{what.words[:40]}”"
-                pressed.insert(0, Step({"name": name, **by}, "pressed", why))
+                steps.insert(0, Step({"name": name, **by}, "pressed", why))
     unlike: dict[str, Step] = {}
-    for step in (*closed, *counted, *pressed):
+    for step in (*closed, *counted, *steps):
         unlike.setdefault(str({key: v for key, v in step.does.items() if key != "name"}), step)
     return list(unlike.values())
 
 
-def _did_for(own: _Own) -> str:
+def _by_words(did: Did) -> dict[str, str]:
+    """How to find what was pressed, where nothing found it alone: by its tag, and its words."""
+    el = did.event.el
+    return {"press": el.tag, "says": f"^{escaped(el.words)}"} if el.says else {"press": el.tag}
+
+
+def did_for(own: Own) -> str:
     """What was done for a captcha of the host's own, in words."""
     many = len(own.pressed)
-    pictures = [f"{many} pictures" if many > 1 else "a picture"] if many else []
-    letters = ["letters typed"] if own.typed else []
+    done = [f"pressed {f'{many} pictures' if many > 1 else 'a picture'}"] if many else []
+    done += ["typed letters"] if own.typed else []
     sent = f"“{own.sent.words[:40]}”" if own.sent.words else "its button"
-    return f"{' and '.join([*pictures, *letters])}, then {sent}"
+    return f"{' and '.join(done)}, then {sent}" if done else f"pressed {sent}"
 
 
 def meaning(kind: str, sentence: str) -> Step:
@@ -399,14 +320,10 @@ def seconds(pattern: str, sentence: str) -> float | None:
 # --- patterns and selectors -----------------------------------------------------------------------
 
 
-def _site(url: str) -> str:
-    return domain_of(urlsplit(url).hostname or "")
-
-
 def _anywhere(urls: Iterable[str]) -> str:
     """The start of a pattern for all the addresses of these ones' domains."""
-    sites = {_site(url): urlsplit(url).netloc.rpartition("@")[2].partition(":")[2] for url in urls}
-    names = "|".join(escaped(site) + (f":{port}" if port else "") for site, port in sites.items())
+    sites = {site(url): urlsplit(url).netloc.rpartition("@")[2].partition(":")[2] for url in urls}
+    names = "|".join(escaped(one) + (f":{port}" if port else "") for one, port in sites.items())
     return rf"^https?://([\w-]+\.)*{names if len(sites) == 1 else f'({names})'}"
 
 
@@ -503,7 +420,7 @@ def _file(recording: Recording, pages: list[str], file: str) -> str | None:
     others = [other for other in (recording.link, *pages, *documents) if other != file]
     folders = [part for part in url.path.split("/") if part][:-1]
     tries = []
-    if _site(file) not in {_site(page) for page in pages}:
+    if site(file) not in {site(page) for page in pages}:
         tries.append(f"{_anywhere([file])}/")
     elif host not in {urlsplit(page).hostname for page in pages}:
         tries.append(rf"^https?://{_plain(host)}/")
@@ -519,7 +436,7 @@ def _file(recording: Recording, pages: list[str], file: str) -> str | None:
 _DOCUMENTS = ("main_frame", "sub_frame", "other")  # requests that may be a file's
 
 
-def _file_name(file: str) -> str | None:
+def file_name(file: str) -> str | None:
     """The file's name, where its address says it."""
     url = urlsplit(file)
     for name, value in parse_qsl(url.query):
@@ -529,7 +446,7 @@ def _file_name(file: str) -> str | None:
     return last if re.search(r"\.\w{2,5}$", last) else None
 
 
-def _title(page: _Page, name: str | None) -> str | None:
+def _title(page: Visit, name: str | None) -> str | None:
     """What has the file's name on a page (which may cut it short, in its middle)."""
     start, end = (name or "")[:10].lower(), (name or "").rsplit(".", 1)[-1].lower()
     for one in page.names if name else ():
@@ -539,11 +456,11 @@ def _title(page: _Page, name: str | None) -> str | None:
     return None
 
 
-def _box(own: _Own) -> str:
+def _box(own: Own) -> str:
     """What to show of a captcha: the smallest part of the page with a name of its own that has all
     of it; if that's bigger than a phone shows, the pictures, the fields and the button in it."""
     ups = [did.event.up for did in (own.sent, *own.pressed)] + [event.up for event in own.typed]
-    for part in ups[0]:
+    for part in ups[0][1:]:
         if not part.by or not all(any(other.n == part.n for other in up) for up in ups[1:]):
             continue
         if part.size[0] <= 520 and part.size[1] <= 700:

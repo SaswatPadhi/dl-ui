@@ -13,6 +13,7 @@ from urllib.parse import parse_qsl
 
 from PIL import Image
 
+from dlui.filehosts.checking import check
 from dlui.filehosts.hosts import OURS
 from dlui.filehosts.learning import learn
 from dlui.filehosts.proposals import new
@@ -510,7 +511,11 @@ def test_a_download_done_by_hand_is_recorded_and_its_plugin_does_it_again(half, 
     assert (ended["how"], ended["link"]["url"]) == ("link", "https://media.test/files/tk/part1.rar")
     page = next(one for one in recording.requests if one.asked.url == link)
     assert page.answered.status == 200 and b"Free users" in page.body
-    learned = learn(recording, ended["link"]["url"])
+    file = ended["link"]["url"]
+    learned = learn(recording, file)
+    assert [(part.says, part.note) for part in learned.parts if part.tag == "out"] == [
+        ("“Get link (2 MB)”", "Only opened an ad")
+    ]
     states = [
         attributes.get("data-state")
         for event in recording.events
@@ -525,6 +530,7 @@ def test_a_download_done_by_hand_is_recorded_and_its_plugin_does_it_again(half, 
     ], text
     assert made["steps"][2] == {"name": "get link", "press": "button.get-link", "says": "^Get link"}
     assert made["title"] == "h1.file-name" and made["alone"] is True
+    assert check(recording, made, file).why is None
     by_itself = Recording(link)
     with half.run(link, {k: v for k, v in made.items() if k not in OURS}, hosts.port) as run:
         assert run.next("pressed")["step"] == "close offer"  # (an icon: its words aren't on it)
@@ -536,6 +542,8 @@ def test_a_download_done_by_hand_is_recorded_and_its_plugin_does_it_again(half, 
     assert (ended["how"], ended["link"]["asked"]) == ("link", False)
     asked = [request for request in by_itself.requests if request.asked.type == "main_frame"]
     assert asked and not any(request.sent or request.body for request in asked)
+    done = check(by_itself, made, file)
+    assert (done.why, done.way) == (None, ["free download", "get link"])
 
 
 def test_what_goes_wrong_is_said(half, hosts):

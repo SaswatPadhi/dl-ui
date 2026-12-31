@@ -7,6 +7,7 @@ just mended is the one tried.
 
 from __future__ import annotations
 
+import contextlib
 import json
 import logging
 import re
@@ -109,10 +110,9 @@ def _files(folder: Path) -> dict[str, tuple[Path, int, int]]:
 
 
 def _read(files: dict[str, tuple[Path, int, int]]) -> tuple[dict[str, Host], dict[str, str]]:
-    """The hosts of those files, and those that aren't plugins: why. One that's ``like`` another
-    has all of that one's but what it says itself (a site of the same system's)."""
+    """The hosts of those files, and those that aren't plugins: why."""
     given: dict[str, dict[str, Any]] = {}
-    made, wrong = {}, {}
+    wrong = {}
     for id_, (path, size, _) in files.items():
         try:
             if size > BIGGEST:
@@ -123,6 +123,14 @@ def _read(files: dict[str, tuple[Path, int, int]]) -> tuple[dict[str, Host], dic
         except (OSError, ValueError, RecursionError) as exc:
             given.pop(id_, None)
             wrong[id_] = str(exc)
+    made, more = _made(given)
+    return made, wrong | more
+
+
+def _made(given: dict[str, dict[str, Any]]) -> tuple[dict[str, Host], dict[str, str]]:
+    """The hosts of what plugins' files have, and those that aren't: why. One that's ``like``
+    another has all of that one's but what it says itself (a site of the same system's)."""
+    made, wrong = {}, {}
     for id_, own in given.items():
         like = own.get("like")
         try:
@@ -163,6 +171,23 @@ class Hosts:
             if wrong != self.wrong:
                 log.warning("Invalid plugin %s: %s", files[id_][0], why)
         self._all, self.wrong, self.plugins, self._files = made, wrong, sorted(files), files
+
+    def edited(self, plugin: str, text: str) -> dict[str, Host]:
+        """The hosts that go by a plugin, by their names, as they'd be if it had that text: its own,
+        and those of the plugins that are like it. A NotOne if it's no plugin."""
+        given = {}
+        for id_, (path, *_) in self._files.items():
+            with contextlib.suppress(OSError, ValueError, RecursionError):
+                given[id_] = json.loads(path.read_text("utf-8"))
+        try:
+            given[plugin] = json.loads(text)
+        except (ValueError, RecursionError) as exc:
+            raise NotOne(str(exc)) from None
+        made, wrong = _made({id_: own for id_, own in given.items() if isinstance(own, dict)})
+        if plugin not in made:
+            raise NotOne(wrong.get(plugin, "top level must be an object"))
+        mine = [id_ for id_ in made if plugin in (id_, given[id_].get("like"))]
+        return {id_: made[id_] for id_ in mine}
 
     def of(self, url: str) -> Host | None:
         """The host a link is of; None if there's no plugin for it."""

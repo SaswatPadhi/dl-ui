@@ -1,5 +1,5 @@
 """Plugins learned from downloads that the user did by hand (filehosts/recording.py, learning.py and
-proposals.py), on what a browser tells of them."""
+proposals.py), on what a browser tells of them (tests/support/recorded.py)."""
 
 from __future__ import annotations
 
@@ -12,89 +12,40 @@ import pytest
 
 from dlui.filehosts import recording
 from dlui.filehosts.hosts import Host, python_pattern
-from dlui.filehosts.learning import Learned, learn, meaning, seconds
+from dlui.filehosts.learning import Learned, meaning, seconds
 from dlui.filehosts.proposals import extended, new
 from dlui.filehosts.recording import Recording
-
-LINK = "https://vault.example/f/9k2m7x4t1q/Night.Sky.mkv.html"
-FILE = "https://fs12.vault.example/x/Night.Sky.mkv"
-
-
-class Told:
-    """What a browser tells, a second after another."""
-
-    def __init__(self, link: str = LINK) -> None:
-        self.recording = Recording(link)
-        self.t, self.asked, self.url, self.doc, self.tab = 0, 0, "", "", 1
-        self.there: dict[int, dict[str, Any]] = {}
-
-    def say(self, k: str, after: int = 1000, **more: Any) -> None:
-        self.t += after
-        more = {"doc": self.doc} | more if k not in ("ask", "tab", "ad") else more
-        assert self.recording.add({"k": k, "t": self.t, **more}) is not None, (k, more)
-
-    def ask(self, url: str, type_: str = "main_frame", tab: int | None = None) -> None:
-        self.asked += 1
-        origin = {"from": self.url} if self.url else {}
-        about = {"id": f"{self.asked}", "tab": tab or self.tab, "type": type_, "method": "GET"}
-        self.say("ask", 10, **about, url=url, **origin)
-
-    def page(self, url: str, tab: int | None = None, **buttons: str) -> None:
-        """A page comes, asked for by the one there was; with these buttons, by their ids."""
-        self.ask(url, tab=tab)
-        self.url, self.tab, self.doc, self.there = url, tab or self.tab, f"d{self.asked}", {}
-        self.say("page", 100, url=url, tab=self.tab)
-        self.shows(**buttons)
-
-    def shows(self, after: int = 100, **buttons: str) -> None:
-        """More buttons are there now."""
-        fresh = {}
-        for name, says in buttons.items():
-            fresh[n := len(self.there) + 1] = {"tag": "button", "says": says, "names": [f"#{name}"]}
-            self.there[n] = fresh[n]
-        self.say("look", after, on=[*self.there], fresh=fresh)
-
-    def press(self, name: str, leads: str | None = None, **more: Any) -> None:
-        n, el = next((n, el) for n, el in self.there.items() if el["names"] == [f"#{name}"])
-        up = [{"n": n, "size": [90, 30], "over": False}, *more.pop("within", ())]
-        press = {"button": True, "picture": False, "by": [{"press": f"#{name}"}], "up": up}
-        self.say("press", n=n, el=el | ({"leads": leads} if leads else {}), **press | more)
-
-    def gone(self, *numbers: int) -> None:
-        self.say("after", 700, n=self.recording.events[-1].n, gone=[*numbers])
-
-    def learned(self, file: str = FILE) -> Learned:
-        self.ask(file)
-        return learn(self.recording, file)
+from tests.support.recorded import FILE, LINK, Told
 
 
 def steps(learned: Learned) -> list[dict[str, Any]]:
     return [{k: v for k, v in step.does.items() if k != "name"} for step in learned.steps]
 
 
+def parts(learned: Learned) -> list[tuple[str, str, str | None]]:
+    return [(part.says, part.tag, part.note) for part in learned.parts]
+
+
 def test_what_led_to_the_file_is_told_from_what_did_nothing():
     """A wrong turn, an ad on a button and a layer with one, a press that did nothing: none of them
-    is in it. A button that came later goes before the one it came of; the countdown between two is
-    in it; a notice over the page is closed first."""
+    is in it, and each says why. A button that came later goes before the one it came of; the
+    countdown between two is in it; a notice over the page is closed first."""
     told = Told()
     told.page(LINK, premium="Fast download", free="Free download", ok="Accept all", ad="Get it now")
-    notice = {"n": 90, "size": [500, 300], "over": True}
-    told.press("ok", within=[notice])
-    told.gone(3, 90)
-    told.press("ad", leads="https://ads.example/win")
-    told.say("ad", 100, url="https://ads.example/pop")
+    told.closes("ok")
+    told.ad("ad")
     told.press("premium")
     told.page("https://vault.example/premium", pay="Pay")
     told.press("pay")
+    told.t += 6000
     told.page(LINK, premium="Fast download", free="Free download")
     told.press("free")
-    told.say("count", 500, line="Please wait 30 seconds", at=told.t + 100, **{"from": 30})
+    told.counts(30)
     told.shows(30_000, get="Get link")
     told.press("get")
     told.page("https://vault.example/ready", file="Download file", ad="You won")
     told.press("file")
-    told.press("ad", leads="https://ads.example/win")
-    told.say("ad", 100, url="https://ads.example/pop")
+    told.ad("ad")
     learned = told.learned()
     assert steps(learned) == [
         {"close": "#ok"},
@@ -108,7 +59,59 @@ def test_what_led_to_the_file_is_told_from_what_did_nothing():
         "2. You pressed “Get link”",
         "1. You pressed “Free download”",
     ]
-    assert (learned.ads, learned.nowhere, learned.captcha) == (2, 2, None)
+    assert learned.captcha is None
+    assert parts(learned) == [
+        ("“Accept all”", "close", "Took away what covered the page"),
+        ("“Get it now”", "out", "Only opened an ad"),
+        ("“Fast download”", "out", "Led to /premium, and you came back"),
+        ("“Pay”", "out", "Nothing came of it"),
+        ("“Free download”", "step", None),
+        ("Counted down from 30 s", "count", None),
+        ("“Get link”", "step", None),
+        ("“Download file”", "step", None),
+        ("“You won”", "out", "Only opened an ad"),
+        ("Night.Sky.mkv", "file", None),
+    ]
+
+
+def test_an_icon_and_an_ads_empty_layer_are_told_by_what_they_are():
+    told = Told()
+    told.page(LINK, layer="", icon="", free="Free download")
+    told.press("layer", under="Free download\n2 GB")
+    for size in ([1200, 800], [24, 24]):
+        n = told.number("icon")
+        told.press("icon", up=[{"n": n, "size": size, "over": False}])
+    told.press("free")
+    assert [part.says for part in told.learned().parts][:3] == [
+        *("“Free download”", "An empty part of the page", "An icon")
+    ]
+
+
+def test_the_user_has_the_last_word_on_what_each_was():
+    """A step more, one less; one that only closes something, or a captcha's button; a countdown
+    that isn't to be waited for. What they said has no other reason."""
+    told = Told()
+    told.page(LINK, more="Show more", ok="Got it", free="Free download")
+    more, ok, free = told.press("more"), told.press("ok"), told.press("free")
+    count = told.counts(5)
+    told.shows(5000, get="Get link")
+    get = told.press("get")
+    as_it_is = told.learned()
+    assert [step["press"] for step in steps(as_it_is) if "press" in step] == ["#get", "#free"]
+    form = {"by": "#ask", "size": [300, 200], "over": False}
+    told.recording.events[get].up.append(type(told.recording.events[get].up[0])(n=9, **form))
+    learned = told.learned(tags={more: "step", ok: "close", get: "captcha", count: "out"})
+    assert steps(learned) == [{"close": "#ok"}, {"press": "#free"}, {"press": "#more"}]
+    assert (learned.captcha, learned.box) == ("pressed “Get link”", "#ask")
+    assert parts(learned)[:-1] == [
+        ("“Show more”", "step", None),
+        ("“Got it”", "close", None),
+        ("“Free download”", "step", None),
+        ("Counted down from 5 s", "out", None),
+        ("Pressed “Get link”", "captcha", None),
+    ]
+    assert [part.id for part in learned.parts] == [more, ok, free, count, get, None]
+    assert steps(told.learned(tags={free: "out"})) == steps(as_it_is)[:-1]
 
 
 def test_a_captcha_of_the_hosts_own_is_shown_by_whats_around_it():
@@ -126,11 +129,12 @@ def test_a_captcha_of_the_hosts_own_is_shown_by_whats_around_it():
                 name, picture=True, within=[{"n": 80, "size": [9, 9], "over": False}, *within]
             )
         told.press("send", within=within)
-        told.say("count", 500, line="01:00", at=told.t + 100, **{"from": 60})
+        told.counts(60, line="01:00")
         told.shows(60_000, get="Get link")
         told.press("get")
         learned = told.learned()
-        assert learned.captcha == "2 pictures, then “Verify”"
+        assert learned.captcha == "pressed 2 pictures, then “Verify”"
+        assert ("Pressed 2 pictures, then “Verify”", "captcha", None) in parts(learned)
         assert json.loads(new(learned).text)["captcha"] == {"box": box}
         assert steps(learned) == [
             {"wait": r"(?<minutes>\d+):(?<seconds>\d+)", "alone": True},
@@ -143,7 +147,7 @@ def test_a_captcha_of_the_hosts_own_is_shown_by_whats_around_it():
     told.say("typed", n=70, name="code", type="text", by="#code", up=[*form, *form])
     told.press("send", within=form)
     learned = told.learned()
-    assert (learned.captcha, learned.box) == ("letters typed, then “Go”", "#ask")
+    assert (learned.captcha, learned.box) == ("typed letters, then “Go”", "#ask")
 
 
 def test_a_captcha_thats_known_by_its_frame_needs_no_box():
@@ -152,7 +156,7 @@ def test_a_captcha_thats_known_by_its_frame_needs_no_box():
     told.press("free")
     told.say("captcha", 2000, kind="Turnstile")
     told.say("captcha", 9000, kind="Turnstile", answered=True)
-    told.say("count", 100, line="Wait 5 sec", at=told.t + 100, **{"from": 5})
+    told.counts(5, line="Wait {} sec")
     told.t += 5000
     learned = told.learned()
     made = json.loads(new(learned).text)
@@ -163,12 +167,32 @@ def test_a_captcha_thats_known_by_its_frame_needs_no_box():
     ]
 
 
-def test_a_step_that_the_plugin_has_isnt_learned_again():
+def test_what_a_plugin_did_or_has_isnt_learned_again():
+    """All of what came before it was the user's, and a press on what it would press: they're fixed
+    as they are, and count among the steps."""
     told = Told()
-    told.page(LINK, wall="Accept all", free="Free download")
-    told.press("free", known="free")
-    learned = told.learned()
-    assert learned.steps == [] and learned.nowhere == 0
+    told.page(LINK, free="Free download")
+    told.press("free")
+    told.counts(60)
+    told.shows(60_000, get="Get link")
+    told.recording.handed("")
+    told.press("get", known="get")
+    told.shows(500, next="Next")
+    told.press("next")
+    told.shows(500, end="Finish")
+    told.press("end")
+    learned = told.learned(tags=dict.fromkeys(range(told.recording.mine), "out"))
+    assert [step.why for step in learned.steps] == [
+        *("4. You pressed “Finish”", "3. You pressed “Next”")
+    ]
+    assert [(part.tag, part.note, part.fixed) for part in learned.parts] == [
+        ("step", "Done by the plugin", True),
+        ("count", None, True),
+        ("step", "In the plugin already", True),
+        ("step", None, False),
+        ("step", None, False),
+        ("file", None, True),
+    ]
 
 
 @pytest.mark.parametrize(
@@ -280,8 +304,7 @@ def stuck(file: str = FILE) -> Learned:
     """What was done on a page that the plugin got stuck on, up to the file."""
     told = Told()
     told.page(LINK, ok="Accept all", free="Free download", slow="Slow download")
-    told.press("ok", within=[{"n": 90, "size": [500, 300], "over": True}])
-    told.gone(1, 90)
+    told.closes("ok")
     told.press("slow", within=[{"n": 91, "size": [300, 200], "over": False, "by": "#ask"}])
     told.recording.events.insert(-1, told.recording.add({
         "k": "typed", "t": told.t - 200, "doc": told.doc, "n": 70, "type": "text", "by": "#code",

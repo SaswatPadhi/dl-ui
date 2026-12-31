@@ -1,6 +1,12 @@
 """Plugins learned from what the user did by hand in a file host's browser (``filehosts.learning``).
 Each is kept in its job's folder, with the recording that it's from, till they've looked through it:
-then it's merged into their plugins, or ignored. It's used for nothing before."""
+then it's merged into their plugins, or ignored. It's used for nothing before.
+
+And recordings, saved for good (anonymous: ``filehosts.anonymous``), for a host's plugin to be tried
+on whenever it's edited (``filehosts.checking``): the one that each change of it came from; and that
+of a run which it got through by another route than in any saved before. The last ``MOST`` of each
+host's are.
+"""
 
 from __future__ import annotations
 
@@ -9,14 +15,19 @@ import contextlib
 import gzip
 import json
 import logging
-from collections.abc import Collection, Iterator
+import re
+from collections.abc import Collection, Iterator, Mapping
 from dataclasses import asdict
+from datetime import UTC, datetime
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from dlui import __version__, safefs
 from dlui.errors import JobError
+from dlui.filehosts.anonymous import anonymous
+from dlui.filehosts.checking import Checked, check
 from dlui.filehosts.hosts import KNOWN, PLUGINS, Host
-from dlui.filehosts.learning import Learned, Step, learn
+from dlui.filehosts.learning import COUNTED, PRESSED, Learned, Step, file_name, learn
 from dlui.filehosts.proposals import Proposal, extended, new
 from dlui.filehosts.recording import Recording
 from dlui.store import Job
@@ -26,7 +37,12 @@ if TYPE_CHECKING:
 
 log = logging.getLogger(__name__)
 
-PLUGIN, HAR = "plugin.json", "recording.har.gz"  # in a job's folder
+# In a job's folder: what it's of and what the user said of its parts, its recording, and that as
+# other tools read it
+PLUGIN, RECORDING, HAR = "plugin.json", "recording.json.gz", "recording.har.gz"
+SAVED = Path("file-host", "recordings")  # in /config: a folder for each host, by its plugin's name
+ENDING = ".json.gz"
+MOST = 20  # recordings saved of a host, at most: the newest
 MEANINGS = "page_meanings"  # the setting: what the user said that hosts' pages mean, by domain
 
 
@@ -37,6 +53,7 @@ class LearnedPlugins:
         self.store = manager.store
         self.sites: dict[str, str] = {}  # the jobs that have one to look through: its host's domain
         self._said: dict[str, list[dict[str, Any]]] = {}  # MEANINGS
+        self._turn = asyncio.Lock()  # what the user says of a recording, one thing after another
 
     async def start(self) -> None:
         with contextlib.suppress(ValueError):
@@ -81,7 +98,8 @@ class LearnedPlugins:
             folder = self.settings.jobs_dir / job.id
             har = json.dumps(recording.har(__version__, firefox, address))
             safefs.write(folder / HAR, folder, gzip.compress(har.encode()))
-            kept = {"site": site, "learned": what and asdict(what)}
+            kept = {"site": site, "file": file, "tags": {}}
+            safefs.write(folder / RECORDING, folder, _packed(recording.kept()))
             safefs.write(folder / PLUGIN, folder, json.dumps(kept))
             return True
 
@@ -97,18 +115,15 @@ class LearnedPlugins:
     def _proposed(
         self, url: str, site: str, what: Learned | None
     ) -> tuple[str, bool, Proposal] | None:
-        """The plugin for a link's host as it would be with what was learned: its file's name,
-        whether it's a new one, and its text. None: there's nothing new in it."""
+        """The plugin for a link's host as it would be with what was learned: its name, whether
+        it's a new one, and its text. None: there's nothing new in it."""
         said = [Step(**step) for step in self._said.get(site, ())]
         KNOWN.look(self.settings.config_dir)
         if (host := KNOWN.of(url)) is None:
-            if what is None:
-                return None
-            name = _unused(site, KNOWN.plugins)
-            return f"{name}.json", True, new(what, said)
+            return what and (_unused(site, KNOWN.plugins), True, new(what, said))
         name, text = self._plugin(host.id)
         made = extended(text, what, said)
-        return made and (f"{name}.json", False, made)
+        return made and (name, False, made)
 
     def _plugin(self, name: str) -> tuple[str, str]:
         """The plugin that has a host's steps, and its text: its own, or the one that it's like."""
@@ -121,20 +136,51 @@ class LearnedPlugins:
 
     # --- looked through -------------------------------------------------------------------------
 
-    async def review(self, job_id: str) -> dict[str, Any]:
-        """A job's plugin, as it would be now, for the user to look through."""
+    async def review(self, job_id: str, said: tuple[int, str] | None = None) -> dict[str, Any]:
+        """A job's plugin, as it would be now, for the user to look through, with its
+        recording's parts, and how it does on that one and those saved. ``said``: what they say now
+        that a part is (its ``id``, and its tag)."""
         job = await self.manager.get_job(job_id)
-        kept = await asyncio.to_thread(self._read, job_id) if job_id in self.sites else None
-        if kept is None:
-            raise JobError("No plugin to review for this download", 404)
-        what = _learned(kept.get("learned"))
-        site = self.sites[job_id]
-        if (found := await asyncio.to_thread(self._proposed, job.url, site, what)) is None:
+        site = self.sites.get(job_id)
+        async with self._turn:
+            kept = await asyncio.to_thread(self._read, job_id) if site else None
+            if site is None or kept is None:
+                raise JobError("No plugin to review for this download", 404)
+            made = await asyncio.to_thread(self._reviewed, job, site, kept, said)
+        if made is None:
             await self.drop(job_id)  # (merged from another download's meanwhile, say)
             raise JobError("The plugin has all of it already")
+        return made
+
+    def _reviewed(
+        self, job: Job, site: str, kept: dict[str, Any], said: tuple[int, str] | None
+    ) -> dict[str, Any] | None:
+        folder, file = self.settings.jobs_dir / job.id, kept["file"]
+        recording = Recording.again(_unpacked(safefs.read(folder / RECORDING, folder)))
+        tags = _tags(kept)
+        if said:
+            tags = _tagged(tags, said, learn(recording, file) if file else None)
+            safefs.write(folder / PLUGIN, folder, json.dumps({**kept, "tags": tags}))
+        what = learn(recording, file, tags) if file else None
+        found = self._proposed(job.url, site, what)
+        if found is None:
+            if not tags:
+                return None
+            host = KNOWN.of(job.url)  # (the user has left out all that's new)
+            assert host
+            name, text = self._plugin(host.id)
+            found = name, False, Proposal(text, [], [])
         name, is_new, made = found
-        left = {"ads": what.ads, "nowhere": what.nowhere} if what else {"ads": 0, "nowhere": 0}
-        return {"plugin": name, "new": is_new, **asdict(made), **left}
+        host = next((h for h in KNOWN.edited(name, made.text).values() if h.of(job.url)), None)
+        done = check(recording, host.plugin or {}, file, tags) if host and file else None
+        return {
+            "plugin": f"{name}.json",
+            "new": is_new,
+            **asdict(made),
+            "parts": [asdict(part) for part in what.parts] if what else [],
+            "check": done and _result(done),
+            "saved": self._tried(name, made.text),
+        }
 
     async def recording(self, job_id: str) -> bytes:
         """The recording that a job's plugin is from, a HAR."""
@@ -149,14 +195,17 @@ class LearnedPlugins:
         """A job has none to look through any more."""
         self.sites.pop(job_id, None)
         folder = self.settings.jobs_dir / job_id
-        for name in (PLUGIN, HAR):
+        for name in (PLUGIN, RECORDING, HAR):
             await asyncio.to_thread(safefs.unlink, folder / name, folder)
         self.manager.publish(await self.manager.get_job(job_id))
 
-    async def settled(self, job_id: str) -> None:
-        """The user has merged a job's plugin, or ignored it: what they said of its host's pages
-        went with it, and other downloads' that have nothing new now go too."""
+    async def settled(self, job_id: str, merged: bool) -> None:
+        """The user has ``merged`` a job's plugin, or ignored it: what they said of its host's pages
+        went with it, and other downloads' that have nothing new now go too. What was merged has
+        its recording saved."""
         site = self.sites.get(job_id, "")
+        if merged and site:
+            await self._merged(await self.manager.get_job(job_id))
         if self._said.pop(site, None):
             await self.store.set_setting(MEANINGS, json.dumps(self._said))
         await self.drop(job_id)
@@ -168,11 +217,132 @@ class LearnedPlugins:
     def removed(self, job_id: str) -> None:
         self.sites.pop(job_id, None)
 
+    # --- saved recordings -----------------------------------------------------------------------
 
-def _learned(kept: Any) -> Learned | None:
-    if not isinstance(kept, dict):
-        return None
-    return Learned(**{**kept, "steps": [Step(**step) for step in kept["steps"]]})
+    async def _merged(self, job: Job) -> None:
+        """Save the recording that a job's plugin is from, now that it's merged."""
+
+        def work() -> None:
+            KNOWN.look(self.settings.config_dir)
+            folder, kept = self.settings.jobs_dir / job.id, self._read(job.id)
+            host = KNOWN.of(job.url)
+            if host and kept and kept["file"]:
+                packed = safefs.read(folder / RECORDING, folder)
+                recording = Recording.again(_unpacked(packed))
+                self._save(host, job, recording, kept["file"], _tags(kept))
+
+        try:
+            await asyncio.to_thread(work)
+        except Exception:  # (its plugin's merged all the same)
+            log.exception("Job %s: failed to save its recording", job.id)
+
+    async def by_itself(self, job: Job, host_id: str, recording: Recording, file: str) -> bool:
+        """A host's plugin got to a file by itself: the recording's saved, if none of those that
+        are has that route, as far as the plugin tells now. Whether it has been."""
+
+        def work() -> bool:
+            KNOWN.look(self.settings.config_dir)
+            host = KNOWN.of(job.url)
+            if not host or host.id != host_id or not host.plugin:  # (edited meanwhile)
+                return False
+            took = check(recording, host.plugin, file)
+            if took.why is not None:
+                return False
+            for _, kept in self._saved(host.id):
+                done = check(Recording.again(kept), host.plugin, kept["file"], _tags(kept))
+                if done.why is None and done.way == took.way:
+                    return False
+            return self._save(host, job, recording, file, {})
+
+        try:
+            return await asyncio.to_thread(work)
+        except Exception:
+            log.exception("Job %s: failed to save its recording", job.id)
+            return False
+
+    def _save(
+        self, host: Host, job: Job, recording: Recording, file: str, tags: Mapping[int, str]
+    ) -> bool:
+        """Save a recording as a host's, unless a plugin does otherwise on it once it's anonymous.
+        Whether it has been."""
+        title = job.title if re.search(r"\.\w{2,5}$", job.title or "") else None
+        names = [*(host.of(job.url) or {}).values(), file_name(file), title]
+        kept = anonymous({**recording.kept(), "file": file}, [name for name in names if name])
+        plugin = host.plugin or {}
+        did = check(recording, plugin, file, tags)
+        does = check(Recording.again(kept), plugin, kept["file"], tags)
+        if (did.stop, did.way) != (does.stop, does.way):
+            log.warning("Job %s: its recording was not saved: it cannot be anonymized", job.id)
+            return False
+        folder, at = self.settings.config_dir / SAVED / host.id, datetime.now(UTC)
+        folder.mkdir(parents=True, exist_ok=True)
+        path = folder / f"{at:%Y%m%d-%H%M%S-%f}{ENDING}"
+        kept |= {"at": at.isoformat(timespec="seconds"), "tags": tags}
+        safefs.write(path, folder, _packed(kept))
+        for old in sorted(folder.glob(f"*{ENDING}"), reverse=True)[MOST:]:
+            safefs.unlink(old, folder)
+        return True
+
+    def _saved(self, host: str) -> Iterator[tuple[str, dict[str, Any]]]:
+        """A host's, the newest first, by their names."""
+        folder = self.settings.config_dir / SAVED / host
+        for path in sorted(folder.glob(f"*{ENDING}"), reverse=True):
+            with contextlib.suppress(OSError, ValueError, EOFError):
+                yield path.name.removesuffix(ENDING), _unpacked(safefs.read(path, folder))
+
+    def _tried(self, plugin: str, text: str) -> list[dict[str, Any]]:
+        """A plugin with that text, tried on each of the recordings saved of the hosts that go by
+        it: when each is from, and how it did."""
+        found = []
+        for host in KNOWN.edited(plugin, text).values():
+            for name, kept in self._saved(host.id):
+                recording, tags = Recording.again(kept), _tags(kept)
+                done = check(recording, host.plugin or {}, kept["file"], tags)
+                found.append({"host": host.id, "name": name, "at": kept["at"], **_result(done)})
+        return sorted(found, key=lambda one: one["name"], reverse=True)
+
+    async def tried(self, plugin: str, text: str) -> list[dict[str, Any]]:
+        """The same, as the user edits it. A NotOne if it's no plugin."""
+        await asyncio.to_thread(KNOWN.look, self.settings.config_dir)
+        return await asyncio.to_thread(self._tried, plugin, text)
+
+    async def forget(self, host: str, name: str) -> None:
+        """Delete one of a host's."""
+        top = self.settings.config_dir / SAVED
+        path = top / host / f"{name}{ENDING}"
+        if path not in top.glob(f"*/*{ENDING}"):
+            raise JobError("Recording not found", 404)
+        await asyncio.to_thread(safefs.unlink, path, top)
+
+
+def _result(done: Checked) -> dict[str, Any]:
+    """How a plugin did on a recording, for the page."""
+    return {key: getattr(done, key) for key in ("stop", "where", "why", "unsure")}
+
+
+def _tagged(tags: dict[int, str], said: tuple[int, str], what: Learned | None) -> dict[int, str]:
+    """The user's tags with one more; or less, if it's what the recording says by itself. A
+    JobError if there's no such part, or it can't be that."""
+    id_, tag = said
+    part = next((part for part in what.parts if part.id == id_), None) if what else None
+    if not part or part.fixed or tag not in (COUNTED if part.kind == "count" else PRESSED):
+        raise JobError("The recording has no such part", 422)
+    others = {other: was for other, was in tags.items() if other != id_}
+    return others if part.tag == tag else {**others, id_: tag}
+
+
+def _tags(kept: dict[str, Any]) -> dict[int, str]:
+    return {int(id_): tag for id_, tag in kept["tags"].items()}
+
+
+def _packed(what: dict[str, Any]) -> bytes:
+    return gzip.compress(json.dumps(what, ensure_ascii=False).encode())
+
+
+def _unpacked(packed: bytes | None) -> dict[str, Any]:
+    if packed is None:
+        raise ValueError("no recording")
+    return json.loads(gzip.decompress(packed))
 
 
 def _unused(site: str, names: Collection[str]) -> str:
