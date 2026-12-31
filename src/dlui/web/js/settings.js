@@ -518,7 +518,13 @@ settingsEl.addEventListener("show.bs.modal", async () => {
   loadSessions();
   loadTokens();
   try {
-    state.tools = await api("/tools"); // versions are detected after startup
+    let was;
+    let tools;
+    do { // (again, if they changed meanwhile, as dl-ui's browser stopped, say: the answer may be from before)
+      was = state.tools;
+      tools = await api("/tools"); // versions are detected after startup
+    } while (state.tools !== was);
+    state.tools = tools;
     renderTools();
   } catch { /* keep what we have */ }
 });

@@ -28,7 +28,7 @@ from dlui.filehosts.hosts import KNOWN, PLUGINS
 from dlui.jail import sandbox
 from tests.support.browser import StandIn, Visit
 from tests.support.servers import FileServer, picture, serve_app
-from tests.web.conftest import DESKTOP, MORNING, PASSWORD, PHONE, Page, open_page, until
+from tests.web.conftest import DESKTOP, MORNING, PASSWORD, PHONE, Page, open_page, stays, until
 
 LINKS = r"^https?://[^/]+/{}/(?<id>\w+)(/(?<name>[^/?#]+))?$"
 ASKS = "() => document.querySelector('#solve-box img') !== null"
@@ -643,11 +643,14 @@ def test_settings_say_whats_wrong_with_a_tool(solving: Solving) -> None:
     folder, mine = solving.container.folder, the_browser.VERSION
     plugins = "Loaded plugins: one, three, two"
 
-    def says(*lines: str, tool: str = "filehost", timeout: float = 5000) -> None:
-        until(page, TOOL, [tool, "|".join(lines)], timeout)
+    def says(*lines: str, tool: str = "filehost") -> None:
+        until(page, TOOL, [tool, "|".join(lines)])
 
     good = f"{mine} · browser {mine}, Firefox 162.0.2"
-    says(good, plugins, timeout=30_000)  # (once each tool has said its version)
+    known = """() => { const said = document.querySelector('#tool-list').textContent;
+      return said && !said.includes('checking…'); }"""
+    until(page, known, timeout=30_000)  # (once each tool has said its version)
+    says(good, plugins)
     solving.container.__exit__(None, None, None)
     says(f"{mine} · X browser, X Firefox", "dl-ui's browser is not running")
     old = "dl-ui's browser is too old for this dl-ui: update it"
@@ -661,8 +664,32 @@ def test_settings_say_whats_wrong_with_a_tool(solving: Solving) -> None:
         says(f"{mine} · browser {mine}, X Firefox 162.0.2", old)
     curl = page.locator(".tool-row", has=page.locator(".tool-curl")).locator(".tool-version")
     says(f"{OpenDirectory.VERSION} · curl {curl.text_content()}", tool="opendir")
-    page.evaluate("""async () => {
+    gone = """async ([id, says]) => {
       const { emit, state } = await import('./js/state.js');
-      state.tools.find((tool) => tool.id === 'gallerydl').version = null;
-      emit('tools'); }""")
-    says("X not installed", tool="gallerydl")
+      state.tools.find((tool) => tool.id === id).version = null;
+      emit('tools');
+      return (%s)([id, says]); }"""  # (at once: Settings may be about to be told of it anew)
+    assert page.evaluate(gone % TOOL, ["gallerydl", "X not installed"])
+
+
+def test_settings_keep_the_news_over_an_older_answer(solving: Solving) -> None:
+    """Settings asks for the tools as it opens. dl-ui's browser stops before that's answered: as the
+    answer comes, from before, Settings goes on saying that it isn't running (it asks again)."""
+    page = solving.page(DESKTOP)
+    before = page.evaluate("async () => (await fetch('api/tools')).text()")
+    assert "is not running" not in before
+    asked: list[Any] = []
+
+    def late(route: Any) -> None:
+        asked.append(route)
+        if len(asked) > 1:
+            route.continue_()
+
+    page.route("**/api/tools", late)
+    page.click('[data-bs-target="#settings-modal"]')
+    solving.container.__exit__(None, None, None)
+    gone = "() => document.querySelector('#tool-list').textContent.includes('is not running')"
+    until(page, gone)
+    asked[0].fulfill(body=before, content_type="application/json")
+    stays(page, gone)
+    assert len(asked) == 2
