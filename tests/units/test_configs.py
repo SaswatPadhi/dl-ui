@@ -123,6 +123,8 @@ def test_a_downloads_own_options_go_over_its_config_files(tmp_path):
         "--extract-audio\n--no-mtime\n-t mp3\n",
         "\ufeff-x\n--no-mtime\n-tmp3\n",
         "--extract-audi\n--preset-alias=aac\n--no-mtime\n",
+        "--alias quieter -q\n--quieter\n-x\n--no-mtime\n",
+        "--alias sound,-X '-x --audio-format {0}'\n--no-mtime\n-X mp3\n",
     ],
 )
 def test_a_video_where_a_config_file_has_the_sound_alone(tmp_path, sound):
@@ -196,6 +198,8 @@ def test_what_a_config_says_of_the_other_tools_options():
     theirs = '{"extractor": {"referer": "https://a.example/"}}'
     assert GDL.configured(['{"extractor": {"referer": false}}', "{}"]) == {}
     assert GDL.configured([theirs, '{"extractor": {"referer": false}}']) == {}
+    for none in ("5", "true", '"referer"', '["referer"]', '{"referer": 5}'):
+        assert GDL.configured([f'{{"extractor": {none}}}']) == {}
     top = '{"referer": "https://top.example/"}'  # (over any extractor's, a profile's too)
     assert GDL.configured([top, theirs]) == {"referer": "https://top.example/"}
     # dl-ui's own: what they write first is what the options were before there were any
@@ -254,7 +258,8 @@ def test_lines_that_dl_uis_own_options_go_over():
     assert YT.beaten(FIRST) == YT.beaten(FIRST, limit=1000) == []
     # What isn't an option (yet: it's being typed) is no reason to say nothing of the others
     assert YT.beaten('--proxy http://p\n--no-suc\n-o "open\n-P /elsewhere\n') == [1, 4]
-    assert YT.beaten("--proxy http://p\n" + "--no-mtime\n" * 1000) == []  # (it'd take too long)
+    for many in ("--no-mtime\n" * 1000, "--no-mtime " * 1000):  # (it'd take too long)
+        assert YT.beaten(f"--proxy http://p\n{many}") == []
     assert YT.beaten("--alia mine -x\n") == []
     with pytest.raises(Refused):  # (one config's alias is no option in another)
         YT.configured(["--mine\n"])

@@ -108,16 +108,17 @@ _DEFAULTS = """\
 """
 CONFIG = ConfigFile("curl", "curlrc", "flags", _DEFAULTS)
 # In there: the page it's to say it comes from (its Referer), and whether FTP is to have TLS
+_AT = r"^[ \t\f\v\r]*"  # (what curl takes for space there)
 _PAGE = re.compile(
-    r'^[ \t]*(?:(?:--)?referer\b[ \t]*[=:]?|-e)[ \t]*(?:"((?:[^"\\\n]|\\.)*)"|(\S*))', re.M
+    rf'{_AT}(?:(?:--)?referer\b[ \t]*[=:]?|-e)[ \t]*(?:"((?:[^"\\\n]|\\.)*)"|(\S*))', re.M
 )
-_SSL_REQD = re.compile(r"^[ \t]*(?:--)?(no-)?ssl-reqd\b", re.M)
+_SSL_REQD = re.compile(rf"{_AT}(?:--)?(no-)?ssl-reqd\b", re.M)
 # A line of it that curl can't take, as it says (its older versions only warn of it)
 _TURNED_DOWN = re.compile(r":(\d+):? (?:warning: |config file )?(.+)")
 # A pre-proxy in curl's config file, which a profile's proxy would be reached through.
-_PREPROXY = re.compile(r"^[ \t]*(?:--)?preproxy\b.*\n?", re.M)
+_PREPROXY = re.compile(rf"{_AT}(?:--)?preproxy\b.*\n?", re.M)
 # Whom it's to say it is, in there ("user-agent = ...", "-A ...")
-_AGENT = re.compile(r"^[ \t]*(?:(?:--)?user-agent\b|-A)", re.M)
+_AGENT = re.compile(rf"{_AT}(?:(?:--)?user-agent\b|-A)", re.M)
 # A file's extensions that say it may be a video, which clips of can preview (gallery-dl's).
 _VIDEOS = frozenset("mp4 m4v mov webm mkv ogv flv avi wmv".split())
 

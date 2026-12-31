@@ -293,7 +293,7 @@ def landlock(read: list[str], write: list[str], abi: int) -> None:
             for path in paths:
                 try:
                     fd = os.open(path, os.O_PATH | os.O_CLOEXEC)
-                except FileNotFoundError:
+                except (FileNotFoundError, NotADirectoryError):
                     continue
                 try:
                     allowed = rights if os.path.isdir(path) else rights & FILE_RIGHTS

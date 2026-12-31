@@ -260,7 +260,8 @@ def test_curl_leaves_out_a_config_files_pre_proxy(tmp_path):
     clear it on the command line: it reads its config file without it."""
     rc = tmp_path / "cfg" / "curl" / "curlrc"
     rc.parent.mkdir(parents=True)
-    rc.write_text("retry = 5\npreproxy = socks5h://elsewhere:1080\n  --preproxy x:1\n")
+    its = ("preproxy = socks5h://elsewhere:1080", "  --preproxy x:1", "\f\v\tpreproxy x:2")
+    rc.write_text("\n".join(["retry = 5", *its, ""]))
     opts = CURL.validate({})
     argv = CURL.build_command("https://ex.com/a.zip", opts, ctx(tmp_path, SOCKS))
     assert values(argv, "-K")[1].text == "retry = 5\n"  # (then the profile's)

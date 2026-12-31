@@ -266,6 +266,32 @@ def test_a_config_is_never_written_through_a_link(client, settings, tmp_path, wh
     assert file.read_text() == "retry = 3\n" and path.is_symlink()
 
 
+@pytest.mark.parametrize("text", ['{"extractor": 5}', "[" * 200_000], ids=["a number", "deep"])
+def test_dl_ui_goes_on_whatever_a_config_says(client, settings, text):
+    """gallery-dl takes a number for its sites' settings; and one put there on disk may be
+    anything."""
+    (settings.config_dir / "gallery-dl" / "config.json").write_text(text)
+    assert listed(client, "gallerydl")["configs"][""]["text"] == text
+    assert tool(client, "gallerydl")["defaults"][""]["referer"] == ""
+    assert client.get("/api/state").status_code == 200
+
+
+def test_a_profiles_folder_thats_a_link_or_no_folder(client, settings, tmp_path):
+    """There's no file in it to say so, and none can be put there."""
+    near, far = profile(client, "Near"), profile(client, "Far")
+    (settings.config_dir / "profiles").mkdir(exist_ok=True)
+    (settings.config_dir / "profiles" / near).symlink_to(tmp_path / "nowhere")
+    (settings.config_dir / "profiles" / far).write_text("")
+    configs = listed(client, "curl")["configs"]
+    assert "symbolic link" in configs[near]["locked"] and not configs[near]["exists"]
+    assert put(client, "curl", "retry = 9\n", near).status_code == 409
+    answer = put(client, "curl", "retry = 9\n", far)
+    assert (answer.status_code, answer.json()["detail"]) == (
+        403,
+        "Cannot write to config folder: Not a directory",
+    )
+
+
 @pytest.mark.parametrize("make", [os.mkdir, os.mkfifo])
 def test_what_isnt_a_file_in_a_configs_place(client, settings, make):
     """It's said so, and nothing waits for what a named pipe would have."""

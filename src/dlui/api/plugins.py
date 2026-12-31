@@ -73,7 +73,7 @@ def linked(folder: Path, path: str) -> bool:
         try:
             if stat.S_ISLNK(at.lstat().st_mode):
                 return True
-        except FileNotFoundError:
+        except (FileNotFoundError, NotADirectoryError):
             return False
     return False
 

@@ -383,10 +383,15 @@ class YtDlp(Downloader):
         at = argv.index(proxy)
         ours = [*_args(proxy.text), *argv[: at - 1], *argv[at + 1 : argv.index("--")]]
         lines: list[list[str]] = []  # each one's options
+        options = 0
         for line in text.split("\n"):
             lines.append([])
             with contextlib.suppress(ValueError):  # (half typed, say: the others are known)
-                _parsed(args := _args(line))
+                args = _args(line)
+                options += sum(arg.startswith("-") for arg in args)
+                if options > MANY:
+                    return []
+                _parsed(args)
                 lines[-1] = args
 
         def makes(without: int, *more: str) -> dict[str, Any]:
@@ -394,8 +399,6 @@ class YtDlp(Downloader):
             return _parsed([*its, *more])
 
         its = [number for number, args in enumerate(lines) if args]
-        if len(its) > MANY:
-            return []
         alone, together = makes(-1), makes(-1, *ours)
         return [n + 1 for n in its if makes(n) != alone and makes(n, *ours) == together]
 
@@ -1113,7 +1116,7 @@ def _added(options: dict[str, Any]) -> list[str]:
 # --- its config file ------------------------------------------------------------------------------
 
 
-MANY = 1000  # lines of a config, at most, to say which do nothing: with more, it takes seconds
+MANY = 1000  # options of a config, at most, to say which do nothing: with more, it takes seconds
 _ALIAS = re.compile(r"--ali(as?)?(=|$)")  # (its parser takes the start of a name)
 
 
@@ -1124,10 +1127,10 @@ def _parser() -> Any:
     return create_parser()
 
 
-def _parsed(args: list[str]) -> dict[str, Any]:
+def _parsed(args: list[str], parser: Any = None) -> dict[str, Any]:
     """What yt-dlp makes of options, by its own parser."""
-    # (one that's told of an alias has it from then on)
-    parser = _parser.__wrapped__() if any(map(_ALIAS.match, args)) else _parser()
+    if not parser:  # (one that's told of an alias has it from then on)
+        parser = _parser.__wrapped__() if any(map(_ALIAS.match, args)) else _parser()
     try:
         return vars(parser.parse_args(args)[0])
     except (optparse.OptParseError, SystemExit) as exc:  # (SystemExit: --version, say)
@@ -1143,11 +1146,11 @@ def _with_video(path: Path) -> Secret:
     """A config file without what has only the sound saved, which no other option undoes: ``-x``,
     or a preset that has it, however they're written."""
     kept: list[str] = []
-    args = _args(path.read_text("utf-8-sig", "replace"))
+    args, parser = _args(path.read_text("utf-8-sig", "replace")), _parser.__wrapped__()
     while args:
         for many in range(1, len(args) + 1):  # an option, with as many values as it takes
             with contextlib.suppress(Refused):
-                kept += [] if _parsed(args[:many])["extractaudio"] else args[:many]
+                kept += [] if _parsed(args[:many], parser)["extractaudio"] else args[:many]
                 break
         else:  # (one that yt-dlp doesn't know)
             kept += args

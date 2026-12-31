@@ -245,5 +245,5 @@ def _seen(path: Path) -> tuple[int, int] | None:
 def _configured(tool: Downloader, texts: tuple[str, ...]) -> dict[str, Any]:
     try:
         return tool.configured(texts)
-    except (ValueError, AttributeError):  # (its tool doesn't take it: ``_check`` says so)
-        return {}
+    except (ValueError, AttributeError, TypeError, LookupError, RecursionError):
+        return {}  # (not what it should be: if its tool doesn't take it, ``_check`` says so)

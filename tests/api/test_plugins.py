@@ -121,6 +121,11 @@ def test_only_its_own_files_by_their_names(client, settings):
         client.put("/api/tools/ytdlp/plugins/mine/x.py", json={"text": MODULE}).status_code == 422
     )
     path = "mine/yt_dlp_plugins/extractor/mine.py"
+    folder = settings.config_dir / "yt-dlp" / "plugins"
+    folder.mkdir(parents=True)
+    (folder / "mine").write_text("")  # Where the package's folder goes
+    assert client.put(f"/api/tools/ytdlp/plugins/{path}", json={"text": MODULE}).status_code == 403
+    (folder / "mine").unlink()
     assert client.put(f"/api/tools/ytdlp/plugins/{path}", json={"text": MODULE}).status_code == 200
     assert (settings.config_dir / "yt-dlp" / "plugins" / path).read_text() == MODULE
     put = client.put("/api/tools/filehost/plugins/crate.example.json", json={"text": "{}"})

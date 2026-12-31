@@ -72,12 +72,13 @@ def _at(svc: Services, tool: Downloader, profile: str) -> tuple[Path, str]:
 
 
 def _config(svc: Services, tool: Downloader, profile: str) -> dict[str, Any]:
-    configs = svc.manager.configs
+    configs, where = svc.manager.configs, _at(svc, tool, profile)
     path = configs.path(tool, profile)
-    text, locked = "", None
-    if exists := path.exists() or path.is_symlink():
+    text, locked = "", LINK_NOTE if linked(*where) else None  # (none there yet, too)
+    exists = path.exists() or path.is_symlink()
+    if exists and not locked:
         try:
-            text = decoded(read_whole(*_at(svc, tool, profile)))
+            text = decoded(read_whole(*where))
         except HTTPException as exc:
             locked = exc.detail
     return {

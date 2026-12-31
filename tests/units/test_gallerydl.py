@@ -12,8 +12,7 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-from gallery_dl.config import interpolate
-from gallery_dl.util import combine_dict
+from gallery_dl.config import interpolate, load
 
 from dlui.downloaders import Item, RunContext, default_registry, gallerydl
 from dlui.downloaders.base import JobState, told
@@ -689,17 +688,30 @@ def test_gallerydl_paths_found_by_listing(tmp_path):
     }
 
 
-@pytest.mark.parametrize("theirs", ["none", "downloader", "extractor", "top"])
-def test_gallerydl_pins_embedded_ytdl_proxy_and_cachedir(tmp_path, theirs):
+@pytest.mark.parametrize("named", [False, True], ids=["", "in a file that its config names"])
+@pytest.mark.parametrize(
+    "theirs",
+    [
+        *(None, "", "downloader", "downloader ytdl", "extractor", "extractor ytdl"),
+        *("extractor ytdl Youtube", "extractor ytdl ytdl", "extractor ytdl-generic"),
+    ],
+)
+def test_gallerydl_pins_embedded_ytdl_proxy_and_cachedir(tmp_path, theirs, named):
     """gallery-dl pins embedded yt-dlp proxy (even in Direct) and profile cachedir, wherever the
-    user's config has options for it (which stay, else): as gallery-dl itself has it."""
+    user's config has options for it (which stay, else): as gallery-dl itself has it, for a site
+    that yt-dlp knows, for any other page, and as its downloader (or an extractor's own)."""
     gdl = default_registry().get("gallerydl")
     opts = gdl.validate({})
     cache = tmp_path / "cache" / "p1"
-    config = tmp_path / "cfg" / "gallery-dl" / "config.json"
-    config.parent.mkdir(parents=True)
-    own = {"raw-options": {"proxy": "http://theirs", "cachedir": "/theirs", "retries": 7}}
-    config.write_text(json.dumps({"none": {}, "top": own}.get(theirs, {theirs: {"ytdl": own}})))
+    folder = tmp_path / "cfg" / "gallery-dl"
+    folder.mkdir(parents=True)
+    has = {"raw-options": {"proxy": "http://theirs", "cachedir": "/theirs", "retries": 7}}
+    at = None if theirs is None else theirs.split()
+    for name in reversed(at or ()):
+        has = {name: has}
+    (folder / "more.json").write_text(json.dumps({} if at is None else has))
+    more = {"subconfigs": [str(folder / "more.json")]}
+    (folder / "config.json").write_text(json.dumps(more if named or at is None else has))
     for proxy, expected in (
         (ProxyProfile("p1", "P1", "socks5h://10.0.0.1:1080"), "socks5h://10.0.0.1:1080"),
         (None, ""),
@@ -714,12 +726,16 @@ def test_gallerydl_pins_embedded_ytdl_proxy_and_cachedir(tmp_path, theirs):
         )
         argv = gdl._shared(opts, ctx)
         secret = next(a for a in argv if isinstance(a, sandbox.Secret) and a == "<proxy.json>")
-        both = combine_dict(json.loads(config.read_text()), json.loads(secret.text))
-        for group in ("downloader", "extractor"):
-            raw = interpolate((group, "ytdl"), "raw-options", conf=both)
-            assert raw["proxy"] == raw["geo_verification_proxy"] == expected
-            assert raw["cachedir"] == str(cache / "yt-dlp")
-            assert (raw.get("retries") == 7) is (theirs in (group, "top"))
+        (tmp_path / "proxy.json").write_text(secret.text)
+        load([str(folder / "config.json"), str(tmp_path / "proxy.json")], conf=(both := {}))
+        places = ("downloader ytdl", "extractor ytdl Youtube", "extractor ytdl-generic a.example")
+        found = {place: interpolate(place.split(), "raw-options", conf=both) for place in places}
+        if theirs == "extractor ytdl ytdl":
+            found[theirs] = both["extractor"]["ytdl"]["ytdl"]["raw-options"]
+        for place, raw in found.items():
+            assert raw["proxy"] == raw["geo_verification_proxy"] == expected, place
+            assert raw["cachedir"] == str(cache / "yt-dlp"), place
+            assert ("retries" in raw) is (at is not None and place.split()[: len(at)] == at), place
 
 
 @pytest.mark.parametrize(

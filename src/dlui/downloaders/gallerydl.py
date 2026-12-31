@@ -11,7 +11,7 @@ import re
 import secrets
 import shutil
 import time
-from collections.abc import Awaitable, Callable, Iterable, Iterator, Sequence
+from collections.abc import Awaitable, Callable, Collection, Iterable, Iterator, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -121,6 +121,7 @@ _DEFAULTS = """\
 _STRING = re.compile(r"""["']([^"'\\\s]+)["']""")
 _SITE = re.compile(r"""\b(?:(?:base|sub)?category|scheme) = ["']([^"']+)["']""")
 _GROUPS = {"extractor", "downloader", "output", "cache"}  # its settings', at its config's top
+_RAW = "raw-options"  # what it gives the yt-dlp it runs, over all else
 # Its log's lines that aren't its sites' extractors', by who says them
 _ITS_OWN = re.compile(
     r"(?:archive|cache|config|cookies|formatter|gallery-dl|nuxt|unsupported)$|download|postprocessor"
@@ -210,8 +211,10 @@ class GalleryDl(Downloader):
         """Its Referer for every site: at the top level, which goes over any other, or among the
         extractors' (true, false: gallery-dl's own way)."""
         top = [json.loads(text) for text in texts]
-        groups = [*(said.get("extractor") or {} for said in top), *top]
-        pages = [group["referer"] for group in groups if "referer" in group]
+        groups = [*(said.get("extractor") for said in top), *top]
+        pages = [
+            group["referer"] for group in groups if isinstance(group, dict) and "referer" in group
+        ]
         return {"referer": pages[-1]} if pages and isinstance(pages[-1], str) else {}
 
     async def refuses_config(self, text: str, read: Sequence[Path] = ()) -> str | None:
@@ -244,7 +247,7 @@ class GalleryDl(Downloader):
         an instance of a site.)"""
         try:
             said = json.loads(text or "{}")
-        except ValueError:
+        except (ValueError, RecursionError):
             return None
         names, sites = map(
             set.union, _its_names(), _names_in(self.plugin_entries(config_dir).values())
@@ -317,9 +320,8 @@ class GalleryDl(Downloader):
         if ctx.ids and (its := _its_id(ctx.url)):
             names = {"extractor": {"filename": _named(its)}}
             argv += ["-c", Secret("filename.json", json.dumps(names))]
-        theirs = [_given(path) for path in ctx.configs(self.config)]
-        for config, _ in theirs:
-            argv += ["-c", config]
+        for path in ctx.configs(self.config):
+            argv += ["-c", _given(path)]
         # The user's extractors (each *.py there), tried before gallery-dl's own, but those fixed
         # upstream
         plugins = ctx.config_dir / "gallery-dl" / "plugins"
@@ -340,8 +342,8 @@ class GalleryDl(Downloader):
         # is anyone's to read), after the user's: its top-level key beats any extractor's.
         # Some sites' videos go to yt-dlp, which gallery-dl gives its proxy; its geo checks
         # and its FFmpeg keep to it too, whatever the config file says: by options that it has as
-        # gallery-dl's downloader, and as its extractor (of a video that a post links to). Were
-        # some at the top level, those alone would count.
+        # gallery-dl's downloader, and as its extractor (of a video that a post links to), and
+        # wherever that file has some, as those nearest to a site count alone.
         proxy = ctx.proxy.url if ctx.proxy else None
         raw: dict[str, Any] = {"proxy": proxy or "", "geo_verification_proxy": proxy or ""}
         if ctx.cache_dir:
@@ -350,10 +352,14 @@ class GalleryDl(Downloader):
             raw["ffmpeg_location"] = str(ctx.ffmpeg)
         if ctx.proxy and not ctx.proxy.ffmpeg_can_use:
             raw["external_downloader"] = {"dash": "native", "m3u8": "native"}
-        its = {"ytdl": {"raw-options": raw}}
-        settings: dict[str, Any] = {"proxy": proxy, "downloader": its, "extractor": {**its}}
-        if any("raw-options" in said for _, said in theirs):
-            settings["raw-options"] = raw
+        theirs = [said for path in ctx.configs(self.config) for said in _said(path, ctx.job_dir)]
+        settings: dict[str, Any] = {}
+        for place in {("downloader",), ("extractor",), *(p for said in theirs for p in _raw(said))}:
+            group = settings
+            for name in place:
+                group = group.setdefault(name, {})
+            group[_RAW] = raw
+        settings["proxy"] = proxy
         # A link's credentials, for its server alone: a direct link's request has them, and
         # requests drops them as it's sent to another (the link goes without them: ``_link``)
         direct: dict[str, Any] = {}
@@ -363,7 +369,7 @@ class GalleryDl(Downloader):
             settings["referer"] = page = options["referer"] or True
             direct["http"] = {"headers": {"Referer": page}} if options["referer"] else {}
         if direct:
-            settings["extractor"]["directlink"] = direct
+            settings["extractor"].setdefault("directlink", {}).update(direct)
         argv += ["-c", Secret("proxy.json", json.dumps(settings))]
         # A protected folder's password, as --password gives it (top-level: it beats any
         # extractor's), in a file of its own too
@@ -836,16 +842,39 @@ def plugin_modules(folder: Path) -> dict[str, Path]:
     return {}
 
 
-def _given(path: Path) -> tuple[str, dict[str, Any]]:
-    """A config file as gallery-dl is given it (a copy without its byte order mark, if it has one,
-    which gallery-dl takes for a mistake), and what it says."""
-    config, said = str(path), None
-    with contextlib.suppress(OSError, ValueError):  # (gallery-dl says so)
-        text = path.read_text("utf-8", "replace")
-        if text.startswith("\ufeff"):
-            config = Secret(path.name, text := text[1:])
-        said = json.loads(text)
-    return config, said if isinstance(said, dict) else {}
+def _given(path: Path) -> str:
+    """A config file as gallery-dl is given it: a copy without its byte order mark, if it has one,
+    which gallery-dl takes for a mistake."""
+    with contextlib.suppress(OSError):  # (gallery-dl says so)
+        if (text := path.read_text("utf-8", "replace")).startswith("\ufeff"):
+            return Secret(path.name, text[1:])
+    return str(path)
+
+
+def _said(path: Path, folder: Path, seen: Collection[Path] = ()) -> Iterator[dict[str, Any]]:
+    """What a config file says, then those that it names (``subconfigs``), as gallery-dl finds them
+    from ``folder``."""
+    said = None
+    if path not in seen and path.is_file():
+        with contextlib.suppress(OSError, ValueError, RecursionError):  # (gallery-dl says so)
+            said = json.loads(path.read_text("utf-8-sig", "replace"))
+    if not isinstance(said, dict):
+        return
+    yield said
+    more = said.get("subconfigs")
+    for name in [more] if isinstance(more, str) else more if isinstance(more, list) else ():
+        if isinstance(name, str):
+            other = folder / os.path.expandvars(os.path.expanduser(name))
+            yield from _said(other, folder, {*seen, path})
+
+
+def _raw(said: dict[str, Any], place: tuple[str, ...] = ()) -> Iterator[tuple[str, ...]]:
+    """The places in a config that have options for the yt-dlp that gallery-dl runs."""
+    for name, value in said.items():
+        if name == _RAW:
+            yield place
+        elif isinstance(value, dict) and (place or name in ("extractor", "downloader")):
+            yield from _raw(value, (*place, name))
 
 
 def _part_file(key: str, ctx: RunContext) -> tuple[str | None, int | None]:

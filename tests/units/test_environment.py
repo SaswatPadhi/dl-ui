@@ -171,7 +171,7 @@ def test_every_command_goes_only_through_its_profile(tmp_path, proxy):
             its = {"proxy": url or "", "geo_verification_proxy": url or ""}
             its |= {"ffmpeg_location": str(c.ffmpeg)}  # the yt-dlp it hands videos to
             its |= {"external_downloader": {"dash": "native", "m3u8": "native"}} if native else {}
-            ytdl = {"ytdl": {"raw-options": its}}
+            ytdl = {"raw-options": its}
             settings = {"proxy": url, "downloader": ytdl, "extractor": ytdl}
             assert json.loads(secret(argv, "-c")) == settings
             configs = values(argv, "-c")
