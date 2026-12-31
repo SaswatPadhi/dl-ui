@@ -596,7 +596,7 @@ class Solving:
         """A site's pop-up that was closed in it, opened after all: the last one of its."""
         going = self._theirs(job_id)
         if site not in going.popups or not going.session:
-            raise JobError("No closed pop-up from this site", 404)
+            raise JobError("Pop-up not found", 404)
         going.session.open(going.popups[site][0])
 
     async def means(self, job_id: str, kind: str, x: float, y: float) -> None:
@@ -606,7 +606,7 @@ class Solving:
         going = self._theirs(job_id)
         text = await going.session.read(x, y) if going.session else None
         if text is None:
-            raise JobError("No text there: tap the sentence itself", 422)
+            raise JobError("No text found at this position", 422)
         if not going.session:  # (gone meanwhile)
             return
         step = meaning(kind, text)
@@ -669,7 +669,7 @@ class Solving:
         log_path = self.settings.logs_dir / f"{run.job.id}.log"
         with log_path.open("a", encoding="utf-8", buffering=1) as out:  # (each line as it comes)
             what = "Host pages (automatic)" if alone else "Solving the captcha"
-            what = what if host.plugin else "Host pages (by hand)"
+            what = what if host.plugin else "Host pages (manual)"
             out.write(f"\n=== {what} · {now()} · {host.name} · Via {via}\n")
             going = self._going[run.job.id] = Going(host, out, alone=alone, solved=alone)
             try:
@@ -903,11 +903,11 @@ class Solving:
         assert recording
         if going.stuck is None:
             if file and await learned.by_itself(job, going.host.id, recording, file):
-                return "saved its recording: the plugin took a new route"
+                return "recording saved: the plugin took a new route"
             return None
         firefox = (self.browser.hello or {}).get("firefox", "")
         made = await learned.by_hand(job, recording, file, going.said, firefox, going.address)
-        return "a plugin to review was learned" if made else None
+        return "plugin learned: ready for review" if made else None
 
     @staticmethod
     def _failed(why: str) -> Outcome:

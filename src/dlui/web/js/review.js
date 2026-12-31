@@ -161,7 +161,7 @@ $("#review-merge").addEventListener("click", async () => {
 
 $("#review-ignore").addEventListener("click", async () => {
   const id = job;
-  if (!await ask("Ignore this plugin? Its recording is deleted too.", { ok: "Ignore", danger: true })) return;
+  if (!await ask("Ignore this plugin? Its recording will also be deleted.", { ok: "Ignore", danger: true })) return;
   try {
     await api(`/jobs/${id}/plugin`, { method: "DELETE" });
     sheet.close();

@@ -77,7 +77,7 @@ class FileHost(OneFile):
             "select",
             "3600",
             choices=tuple(_LIMITED.items()),
-            help="How long to wait after a download limit that gives no time",
+            help="How long to wait after a download limit with no stated time",
         ),
         replace(RATE_LIMIT, follows=Curl.id),
     )

@@ -168,10 +168,10 @@ def _notes(
             notes.append({"line": line, "about": about, "text": why})
 
     if learned:
-        note('"links":', "link", "From the link you added")
-        note('"alone": true,', "captcha", "There was no captcha, so downloads start by themselves")
-        note('"file":', "file", f"Where the file came from: {urlsplit(learned.file).hostname}")
-        note('"captcha":', "captcha", f"The captcha you solved: {learned.captcha}")
+        note('"links":', "link", "From the added link")
+        note('"alone": true,', "captcha", "No captcha: downloads start automatically")
+        note('"file":', "file", f"File server: {urlsplit(learned.file).hostname}")
+        note('"captcha":', "captcha", f"Captcha: {learned.captcha}")
     for step in steps:
         note(_json(step.does), step.about, step.why)
     return sorted(notes, key=lambda one: one["line"])

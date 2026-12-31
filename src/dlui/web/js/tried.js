@@ -31,7 +31,7 @@ export class Tried {
     const works = saved.filter(({ why }) => !why).length, unsure = saved.find((one) => one.unsure);
     const count = unsure ? esc(unsure.why) : `Works on ${works} of ${saved.length} saved${check ? "" : " recordings"}`;
     const own = !check ? "" : `<button type="button" class="own ${check.why ? "bad" : "good"}" data-own>${
-      check.where ? `Stops at ${esc(check.where)}` : esc(check.why ?? "Gets to the download link")}</button>`;
+      check.where ? `Stops at ${esc(check.where)}` : esc(check.why ?? "Reaches the download link")}</button>`;
     const all = !saved.length ? "" : `<button type="button" class="${works < saved.length ? "bad" : ""}" data-saved
       aria-expanded="${open}">${count} <i class="bi bi-chevron-${open ? "down" : "up"}" aria-hidden="true"></i></button>`;
     const reason = ({ where, why }) => (where ? `Stops at ${where}: ${why[0].toLowerCase()}${why.slice(1)}` : why);

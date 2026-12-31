@@ -122,17 +122,17 @@ class _Walk:
     def go(self) -> None:
         self._addresses()
         if not self.visits.all:
-            raise _Stop("Nothing was recorded")
+            raise _Stop("The recording is empty")
         to: Visit | None = self.visits.all[0]
         for _ in range(MOST):
             if (to := self._through(to)) is None:
                 return
-        raise _Stop("Goes round in circles", self.last)
+        raise _Stop("Endless loop", self.last)
 
     def _addresses(self) -> None:
         """What the plugin knows by its address: its links, and no page for the file."""
         if "links" in self.plugin and not _finds(self.plugin["links"], self.recording.link):
-            raise _Stop("“links” doesn't match this link")
+            raise _Stop("“links” does not match this link")
         file = self.visits.request(self.file)
         for request in self.recording.requests:
             asked = request.asked
@@ -141,14 +141,14 @@ class _Walk:
             if file and asked.id == file.asked.id:  # (sent on to it)
                 continue
             if any(_finds(pattern, asked.url) for pattern in _list(self.plugin.get("file"))):
-                raise _Stop(f"“file” matches {_path(asked.url)} too")
+                raise _Stop(f"“file” also matches {_path(asked.url)}")
 
     # --- a page ---------------------------------------------------------------------------------
 
     def _through(self, visit: Visit) -> Visit | None:
         """Through a page, to the one that comes next; None: the file."""
         if not _finds(self.plugin.get("pages"), visit.url):
-            raise _Stop(f"“pages” doesn't match {_path(visit.url)}", self.last)
+            raise _Stop(f"“pages” does not match {_path(visit.url)}", self.last)
         self._ends(visit)
         nodes: dict[int, Node] = {}
         there: dict[int, Element] = {}
@@ -225,7 +225,7 @@ class _Walk:
         if whose and where == _path(whose.page):
             where = "a later page" if whose.t < visit.t else "an earlier page"
             where = "this page" if whose in visit.did else where
-        raise _Stop(f"Also presses {what} on {where}", whose)
+        raise _Stop(f"Also clicks {what} on {where}", whose)
 
     def _whose(self, step: int) -> Did | None:
         """The first press that a step is for: one that's known to be a step's, if there's any."""
@@ -259,17 +259,17 @@ class _Walk:
         if isinstance(cause, Counted):
             cause = self._waited(visit, cause)
         if cause and not self._is_done(cause, done):
-            raise _Stop(f"Only came after {cause.says}", did)
+            raise _Stop(f"Appears only after {_called(cause)}", did)
         for box in visit.did:
             if did.put_away or not box.put_away or box.t > did.t:
                 continue
             if not self._step_of(visit, box):
-                raise _Stop(f"Covered until you pressed {box.says}", did)
+                raise _Stop(f"Covered until {_called(box)} is clicked", did)
 
     def _waited(self, visit: Visit, count: Counted) -> Did | None:
         """A countdown's waited for: the press that it began with (None: it began by itself)."""
         if count.event.start >= PATIENCE and not any("wait" in step for step in self.steps):
-            raise _Stop(f"The plugin gives up after {PATIENCE} s without it", count)
+            raise _Stop(f"Times out after {PATIENCE} s without this step", count)
         at = count.event.at
         if at <= visit.t + FROM_THE_START:
             return None
@@ -288,14 +288,14 @@ class _Walk:
             for count in visit.counts if by is None else ():
                 began = self._waited(visit, count) if abs(count.ends - t) <= 2 * ENDS else None
                 if began and not self._is_done(began, done):
-                    raise _Stop(f"Only began after {began.says}", count)
+                    raise _Stop(f"Starts only after {_called(began)}", count)
             self._past(visit)
             return to
         same = [one for one in self.visits.all if one is visit or self._one_page(one, visit)]
         left = [(one, by, to) for one in same for _, by, to in self.left[id(one)] if by]
         left = [one for one in left if one[1].id in self.led] or left  # (not a wrong turn's)
         if not left:
-            raise _Stop(f"Leads to {_path(visit.url)}, and nothing leads on from there", self.last)
+            raise _Stop(f"Leads to {_path(visit.url)}, with no next step", self.last)
         on, by, to = left[0]
         if on is not visit and (step := self._step_of(on, by)):  # (pressed again, it leads on)
             self._came_of(on, by, done)
@@ -303,7 +303,7 @@ class _Walk:
             self._past(on)
             return to
         what = "the file" if to is None else "the next page"
-        raise _Stop(f"Led to {what}, and no step does", by)
+        raise _Stop(f"Leads to {what}, but no step clicks it", by)
 
     def _step_of(self, visit: Visit, did: Did) -> dict[str, Any] | None:
         """The step that would press what was pressed."""
@@ -334,7 +334,12 @@ class _Walk:
                     text = "\n".join(visit.lines)
                     if found := re.search(python_pattern(pattern), text, re.I):
                         said = " ".join(found[0].split())[:60]
-                        raise _Stop(f"“{said}” would be taken for “{means}”")
+                        raise _Stop(f"“{said}” matches “{means}”")
+
+
+def _called(did: Did) -> str:
+    """What was pressed, within a sentence."""
+    return did.says if did.says.startswith("“") else f"an {did.says.lower()}"
 
 
 def _list(value: Any) -> list:

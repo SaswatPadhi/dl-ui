@@ -182,7 +182,7 @@ def test_what_was_learned_is_used_once_its_merged(http, settings, file_server):
         assert (made["plugin"], made["new"], made["added"]) == ("127.json", True, [])
         given = json.loads(made["text"])
         assert given["steps"] == [{"name": "free download", "press": "#free"}]
-        assert {"line": 3, "about": "link", "text": "From the link you added"} in made["notes"]
+        assert {"line": 3, "about": "link", "text": "From the added link"} in made["notes"]
         path, to = settings.config_dir / PLUGINS / "127.json", f"/api/jobs/{jobs[0]['id']}/plugin"
         assert http.post(to, json={"text": made["text"] + " "}).status_code == 409
         assert not path.exists()
@@ -366,7 +366,7 @@ def test_what_a_part_of_the_recording_was_is_the_users_to_say(http, settings, fi
     assert res.status_code == 200, res.text
     now = res.json()
     assert [step["name"] for step in json.loads(now["text"])["steps"]] == ["free"]
-    why = "Only came after “more”"
+    why = "Appears only after “more”"
     assert now["check"] == {**works, "stop": free, "where": "“free”", "why": why}
     assert review(http, job) == now
     assert says(http, job, more, "step").json() == made
@@ -449,7 +449,7 @@ def test_a_plugins_recording_is_saved_for_the_next_time_its_edited(
     assert (other["where"], other["name"]) == ("“Free download”", one["name"])
     others = json.dumps({**json.loads(text), "links": "^https://other/(?<id>.+)"})
     (other,) = http.post(tried, json={"text": others}).json()
-    assert other["why"] == "“links” doesn't match this link"
+    assert other["why"] == "“links” does not match this link"
     big = json.dumps({**json.loads(text), "notes": "n" * BIGGEST})
     assert [http.post(tried, json={"text": wrong}).status_code for wrong in ("{", big)] == [422] * 2
     # None but a host's own, by its name; nor one that isn't what it was, or is far too big

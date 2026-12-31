@@ -514,7 +514,7 @@ def test_a_download_done_by_hand_is_recorded_and_its_plugin_does_it_again(half, 
     file = ended["link"]["url"]
     learned = learn(recording, file)
     assert [(part.says, part.note) for part in learned.parts if part.tag == "out"] == [
-        ("“Get link (2 MB)”", "Only opened an ad")
+        ("“Get link (2 MB)”", "Opened an ad")
     ]
     states = [
         attributes.get("data-state")

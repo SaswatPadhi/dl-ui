@@ -153,7 +153,7 @@ class LearnedPlugins:
         made = await asyncio.to_thread(self._reviewed, job, site, kept, said)
         if made is None:
             await self._drop(job.id)  # (merged from another download's meanwhile, say)
-            raise JobError("The plugin has all of it already")
+            raise JobError("The plugin is already up to date")
         return made
 
     def _reviewed(
@@ -163,7 +163,7 @@ class LearnedPlugins:
         try:
             recording = Recording.again(_unpacked(safefs.read(folder / RECORDING, folder)))
         except ValueError as exc:
-            raise JobError(f"Cannot read its recording: {exc}") from None
+            raise JobError(f"Cannot read the recording: {exc}") from None
         tags = _tags(kept)
         if said:
             tags = _tagged(tags, said, learn(recording, file) if file else None)
@@ -353,7 +353,7 @@ def _tagged(tags: dict[int, str], said: tuple[int, str], what: Learned | None) -
     id_, tag = said
     part = next((part for part in what.parts if part.id == id_), None) if what else None
     if not part or part.fixed or tag not in (COUNTED if part.kind == "count" else PRESSED):
-        raise JobError("The recording has no such part", 422)
+        raise JobError("Recording part not found", 422)
     others = {other: was for other, was in tags.items() if other != id_}
     return others if part.tag == tag else {**others, id_: tag}
 
@@ -379,9 +379,9 @@ def _unzipped(packed: bytes, most: int) -> bytes:
     try:
         data = unpack.decompress(packed, most)
     except zlib.error as exc:
-        raise ValueError(f"cannot unpack: {exc}") from None
+        raise ValueError(f"invalid data: {exc}") from None
     if not unpack.eof:
-        raise ValueError(f"over {most >> 20} MB, or cut short")
+        raise ValueError(f"larger than {most >> 20} MB, or incomplete")
     return data
 
 

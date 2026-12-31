@@ -71,7 +71,7 @@ export function drawMachine(now = null) {
     show(tiles.disk, {
       n: known ? String(Math.round(used)) : "—", unit: known ? "%" : "", share: share && `(${share})`,
       of: speed == null ? "" : `${bytes(speed)}/s`, fill: used ?? 0, tone: toneOf(used ?? 0),
-      title: [known && `Programs waited for the disk ${Math.round(used)}% of the time`, share && `dl-ui ${share}`,
+      title: [known && `Disk wait: ${Math.round(used)}% of the time`, share && `dl-ui ${share}`,
         `${bytes(pending)} not written yet`].filter(Boolean).join(" · "),
     });
   } else show(tiles.disk, {});

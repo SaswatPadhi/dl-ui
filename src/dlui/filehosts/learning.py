@@ -218,15 +218,15 @@ def _parts(
                 said = did_for(what)
                 part.tag, part.says = "captcha", said[0].upper() + said[1:]
             elif did.id in away:
-                part.tag, part.note = "close", "Took away what covered the page"
+                part.tag, part.note = "close", "Closed an overlay"
             if did.id < mine or did.event.known:
-                note = "Done by the plugin" if did.id < mine else "In the plugin already"
+                note = "Clicked by the plugin" if did.id < mine else "Already in the plugin"
                 part.fixed, part.note = True, note if what else part.note
             elif did.id in tags:
                 part.note = None
             parts.append((did.t, part))
         for count in visit.counts:
-            says = f"Counted down from {count.event.start} s"
+            says = f"Countdown from {count.event.start} s"
             part = Part(count.id, visit.url, "count", says, "count" if count.id in done else "out")
             part.fixed = count.id < mine
             parts.append((count.event.at, part))
@@ -245,10 +245,10 @@ def _why_not(visits: Visits, visit: Visit, did: Did) -> str:
         if by is did:
             back = any(one.url == visit.url and one.t > other.t for one in visits.all)
             if bare(other.url) == bare(visit.url):
-                return "Led back to this page"
+                return "Returned to this page"
             to = urlsplit(other.url).path or "/"
-            return f"Led to {to}, and you came back" if back else f"Led to {to}"
-    return "Only opened an ad" if did.ad else "Nothing came of it"
+            return f"Opened {to}, then returned" if back else f"Opened {to}"
+    return "Opened an ad" if did.ad else "No effect"
 
 
 def _steps(done: list[What], away: Collection[int], mine: int) -> list[Step]:
@@ -266,7 +266,7 @@ def _steps(done: list[What], away: Collection[int], mine: int) -> list[Step]:
             does = {"name": "countdown", "wait": _waits(what.event)}
             if asked and n > asked[-1]:
                 does["alone"] = True
-            why = f"The page counted down from {what.event.start} s"
+            why = f"Countdown from {what.event.start} s"
             counted.append(Step(does, "counted", why))
         elif isinstance(what, Did) and not what.event.known:
             by = what.event.by[0].model_dump(exclude_none=True) if what.event.by else {}
@@ -274,10 +274,10 @@ def _steps(done: list[What], away: Collection[int], mine: int) -> list[Step]:
             name = _label(by.get("says", what.words)) or _label(by["press"]) or "press"
             if what.id in away:
                 close = {"name": name, "close": by.pop("press"), **by}
-                closed.append(Step(close, "closed", "It was over the page, and you closed it"))
+                closed.append(Step(close, "closed", "Closes an overlay"))
             else:
                 place = f"{presses.index(what) + 1}. " if len(presses) > 1 else ""
-                why = f"{place}You pressed “{what.words[:40]}”"
+                why = f"{place}Clicked “{what.words[:40]}”"
                 steps.insert(0, Step({"name": name, **by}, "pressed", why))
     unlike: dict[str, Step] = {}
     for step in (*closed, *counted, *steps):
@@ -294,17 +294,17 @@ def _by_words(did: Did) -> dict[str, str]:
 def did_for(own: Own) -> str:
     """What was done for a captcha of the host's own, in words."""
     many = len(own.pressed)
-    done = [f"pressed {f'{many} pictures' if many > 1 else 'a picture'}"] if many else []
-    done += ["typed letters"] if own.typed else []
+    done = [f"selected {f'{many} images' if many > 1 else 'an image'}"] if many else []
+    done += ["entered text"] if own.typed else []
     sent = f"“{own.sent.words[:40]}”" if own.sent.words else "its button"
-    return f"{' and '.join(done)}, then {sent}" if done else f"pressed {sent}"
+    return f"{' and '.join(done)}, then {sent}" if done else f"clicked {sent}"
 
 
 def meaning(kind: str, sentence: str) -> Step:
     """The step for a sentence on a page, whose meaning the user said (``MEANINGS``)."""
     pattern = _time(sentence) if kind == "limit" else _plain(sentence)
     says = MEANINGS[kind]
-    return Step({"name": says.lower(), kind: pattern}, "said", f"You said this means “{says}”")
+    return Step({"name": says.lower(), kind: pattern}, "said", f"Marked as “{says}”")
 
 
 def seconds(pattern: str, sentence: str) -> float | None:

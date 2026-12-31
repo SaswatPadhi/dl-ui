@@ -119,7 +119,7 @@ def test_a_learned_plugin_is_looked_through_then_merged(solving):  # noqa: F811
     through any more."""
     page, job = reviewed(solving, "/page/9k2m7x4t1q", PHONE)
     text = page.inner_text("#review-code")
-    assert "From the link you added" in text and f"You pressed “{FREE['says']}”" in text
+    assert "From the added link" in text and f"Clicked “{FREE['says']}”" in text
     assert page.inner_text("#review-title") == "Review Plugin file-host · 127"
     assert page.locator("#review-new").is_visible()
     page.click("#review-merge")
@@ -182,7 +182,7 @@ def test_what_each_part_was_is_said_in_a_menu(solving, viewport):  # noqa: F811
     """The plugin's made anew as it's said, and tried on the recording: what it stops at says why,
     there and at the foot, which leads to it."""
     page, _ = reviewed(solving, "/page/9k2m7x4t1q", viewport, ("more", "free"))
-    assert page.evaluate(FOOT) == "Gets to the download link"
+    assert page.evaluate(FOOT) == "Reaches the download link"
     page.click("#review-tab-parts")
     assert not page.locator("#review-code").is_visible()
     as_it_was = [["“more”", "Step 1"], ["“free”", "Step 2"], ["a.rar\n4.9\u00a0KB", ""]]
@@ -193,7 +193,7 @@ def test_what_each_part_was_is_said_in_a_menu(solving, viewport):  # noqa: F811
     first = "#review-parts .part:nth-of-type(2)"
     page.click(f"{first} .tag")
     page.click(f"{first} [data-tag=out]")
-    now = [["“more”", "Left out"], ["“free”\nOnly came after “more”", "Step 1"], as_it_was[2]]
+    now = [["“more”", "Excluded"], ["“free”\nAppears only after “more”", "Step 1"], as_it_was[2]]
     until(page, f"(now) => JSON.stringify(({ROWS})()) === JSON.stringify(now)", now)
     assert page.evaluate(FOOT) == "Stops at “free”" and page.evaluate(ticked) == 0
     page.click("#review-tab-plugin")
@@ -224,7 +224,7 @@ def test_a_plugin_is_tried_on_the_saved_recordings_as_its_edited(solving):  # no
     until(page, said, "Works on 0 of 1 saved recordings")
     page.click("#plugins-tried [data-saved]")
     row = page.inner_text("#plugins-tried .saved")
-    assert "Stops at “Free download”: led to the file, and no step does" in row
+    assert "Stops at “Free download”: leads to the file, but no step clicks it" in row
     page.fill("#plugins-text", text.replace("#free", "#paid")[:-3])
     until(page, "() => document.querySelector('#plugins-tried').matches('.stale')")
     assert page.evaluate(said, "Works on 0 of 1 saved recordings")

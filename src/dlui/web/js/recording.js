@@ -6,10 +6,10 @@ import { state } from "./state.js";
 import { bytes, esc } from "./util.js";
 
 const ICONS = { press: "bi-hand-index-thumb-fill", count: "bi-hourglass-split", captcha: "bi-puzzle-fill", file: "bi-file-earmark-check" };
-const NAMES = { close: "Closes a box", captcha: "Captcha", count: "Countdown", out: "Left out" }; // (a step has its number)
-const STEP = ["step", "bi-hand-index-thumb", "Step"], OUT = ["out", "bi-slash-circle", "Leave out"];
+const NAMES = { close: "Close overlay", captcha: "Captcha", count: "Countdown", out: "Excluded" }; // (a step has its number)
+const STEP = ["step", "bi-hand-index-thumb", "Step"], OUT = ["out", "bi-slash-circle", "Exclude"];
 const MENUS = {
-  press: [STEP, ["captcha", "bi-puzzle", "Captcha"], ["close", "bi-window-x", "Closes a box"], OUT],
+  press: [STEP, ["captcha", "bi-puzzle", "Captcha"], ["close", "bi-window-x", "Close overlay"], OUT],
   count: [["count", "bi-hourglass-split", "Countdown"], OUT],
 };
 const TICK = '<i class="bi bi-check-circle-fill tick" aria-hidden="true"></i>';

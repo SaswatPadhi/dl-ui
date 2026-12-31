@@ -357,7 +357,7 @@ function actions(job) {
   const done = endedWell(job);
   if (job.status === "completed" && !unavailable(job) && !failedFiles(job)) return last;
   // The page that dl-ui's browser gave up on, at a file host: what its plugin is mended by
-  const what = "Download the page where the plugin failed (to fix it)";
+  const what = "Download the page where the plugin failed";
   const page = job.status === "failed" && job.stats?.page ? group(`<a class="btn btn-outline-secondary" href="api/jobs/${id}/page"
     download title="${what}" aria-label="${what}"><i class="bi bi-file-earmark-zip"></i></a>`) : "";
   const again = [failedFiles(job) && "the files that failed", unavailable(job) && "the unavailable files",

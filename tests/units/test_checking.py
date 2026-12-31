@@ -66,13 +66,13 @@ def test_a_plugin_gets_to_the_file_by_what_was_learned(told):
 @pytest.mark.parametrize(
     ("without", "where", "why"),
     [
-        ("accept all", "“Free download”", "Covered until you pressed “Accept all”"),
-        ("free download", "“Free download”", "Led to the next page, and no step does"),
-        ("create link", "“Get link”", "Only came after “Create link”"),
-        ("countdown", "the countdown", "The plugin gives up after 45 s without it"),
-        ("get link", "“Get link”", "Led to the next page, and no step does"),
-        ("captcha", "“Download file”", "Only came after “Continue”"),
-        ("download file", "“Download file”", "Led to the file, and no step does"),
+        ("accept all", "“Free download”", "Covered until “Accept all” is clicked"),
+        ("free download", "“Free download”", "Leads to the next page, but no step clicks it"),
+        ("create link", "“Get link”", "Appears only after “Create link”"),
+        ("countdown", "the countdown", "Times out after 45 s without this step"),
+        ("get link", "“Get link”", "Leads to the next page, but no step clicks it"),
+        ("captcha", "“Download file”", "Appears only after “Continue”"),
+        ("download file", "“Download file”", "Leads to the file, but no step clicks it"),
     ],
 )
 def test_each_part_that_mattered_is_missed(told, without, where, why):
@@ -98,11 +98,11 @@ def test_a_step_that_presses_something_else_too_is_wrong():
     told.learned()
     steps = ["more", "file", "free"]
     done = check(told.recording, plugin(*steps), FILE)
-    assert (done.stop, done.why) == (presses["more"], "Also presses “Show more” on /next")
+    assert (done.stop, done.why) == (presses["more"], "Also clicks “Show more” on /next")
     every = plugin({"name": "x", "press": "button"})
     for tags, name in ({presses["more"]: "step"}, "more"), ({}, "free"):
         done = check(told.recording, every, FILE, tags)
-        assert (done.stop, done.why) == (presses[name], "Also presses “Sign up” on this page")
+        assert (done.stop, done.why) == (presses[name], "Also clicks “Sign up” on this page")
     assert check(told.recording, plugin("file", "free"), FILE).why is None
 
 
@@ -128,7 +128,7 @@ def test_a_page_may_put_another_element_in_ones_place():
     told.press("free")
     told.learned()
     assert first["names"] == ["#free"]
-    assert check(told.recording, plugin("free"), FILE).why == "Also presses “Free” on this page"
+    assert check(told.recording, plugin("free"), FILE).why == "Also clicks “Free” on this page"
 
 
 def test_a_button_is_pressed_again_as_the_user_did():
@@ -174,7 +174,7 @@ def test_a_captcha_of_the_hosts_own_has_to_be_shown(box, works):
     sent = told.press("send", within=up, nodes={90: [1, "div", {"id": "ask"}]})
     told.learned()
     made = plugin(**({"captcha": {"box": box}} if box else {}))
-    assert check(told.recording, made, FILE).why == "Led to the file, and no step does"
+    assert check(told.recording, made, FILE).why == "Leads to the file, but no step clicks it"
     done = check(told.recording, made, FILE, {sent: "captcha"})
     assert (done.why is None) == works
     assert done.way == (["captcha"] if works else [])
@@ -207,11 +207,11 @@ def test_a_known_captcha_is_waited_for():
 @pytest.mark.parametrize(
     ("changes", "why"),
     [
-        ({"links": "^https?://other/"}, "“links” doesn't match this link"),
+        ({"links": "^https?://other/"}, "“links” does not match this link"),
         ({"links": r"vault\.example/f/(?<id>\w{10})"}, None),
-        ({"pages": r"vault\.example/f/"}, "“pages” doesn't match /code"),
-        ({"pages": None}, "“pages” doesn't match /f/9k2m7x4t1q/Night.Sky.mkv.html"),
-        ({"file": [r"/x/", r"/code$"]}, "“file” matches /code too"),
+        ({"pages": r"vault\.example/f/"}, "“pages” does not match /code"),
+        ({"pages": None}, "“pages” does not match /f/9k2m7x4t1q/Night.Sky.mkv.html"),
+        ({"file": [r"/x/", r"/code$"]}, "“file” also matches /code"),
         ({"file": [r"^https?://fs\d+\."]}, None),
     ],
 )
@@ -228,7 +228,7 @@ def test_the_addresses_that_it_knows_are_right(changes, why):
 @pytest.mark.parametrize(
     ("step", "why"),
     [
-        ({"limit": r"wait (?<minutes>\d+)"}, "“wait 90” would be taken for “Download limit”"),
+        ({"limit": r"wait (?<minutes>\d+)"}, "“wait 90” matches “Download limit”"),
         ({"gone": "not found"}, None),
         ({"refused": "Premium", "on": "/premium"}, None),
     ],
@@ -252,7 +252,7 @@ def test_a_plugin_that_goes_round_in_circles_is_told():
     told.press("other")
     told.learned()
     done = check(told.recording, plugin("free", "back", "other"), FILE)
-    assert done.why == "Goes round in circles" and done.where in ("“Free download”", "“Back”")
+    assert done.why == "Endless loop" and done.where in ("“Free download”", "“Back”")
     assert check(told.recording, plugin("other", "free", "back"), FILE).why is None
 
 

@@ -49,9 +49,7 @@ async def purge(kind: Literal["trash", "partials", *KINDS], svc: Svc) -> None:
         used = await _in_use(svc)
         if left := await svc.temporaries.purge(kind, used):
             names = ", ".join(sorted(used[key] for key in left))
-            raise JobError(
-                f"Cannot purge the tool caches of {names}: downloads are using them", 409
-            )
+            raise JobError(f"Cannot purge tool caches of {names}: in use by running downloads", 409)
     else:
         await svc.temporaries.purge(kind)
         svc.peeks.again()

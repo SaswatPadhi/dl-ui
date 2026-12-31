@@ -262,7 +262,7 @@ function point(means) {
   clearTimeout(hinting);
   stage.classList.toggle("pointing", Boolean(means));
   dialog.classList.toggle("hinting", Boolean(means));
-  hint.textContent = "Tap the sentence that says so";
+  hint.textContent = "Tap the message on the page";
   hint.classList.remove("gone");
   hint.hidden = !means;
 }

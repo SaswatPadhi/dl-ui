@@ -56,21 +56,21 @@ def test_what_led_to_the_file_is_told_from_what_did_nothing():
         {"press": "#free"},
     ]
     assert [step.why for step in learned.steps if step.about == "pressed"] == [
-        "3. You pressed “Download file”",
-        "2. You pressed “Get link”",
-        "1. You pressed “Free download”",
+        "3. Clicked “Download file”",
+        "2. Clicked “Get link”",
+        "1. Clicked “Free download”",
     ]
     assert learned.captcha is None
     assert parts(learned) == [
-        ("“Accept all”", "close", "Took away what covered the page"),
-        ("“Get it now”", "out", "Only opened an ad"),
-        ("“Fast download”", "out", "Led to /premium, and you came back"),
-        ("“Pay”", "out", "Nothing came of it"),
+        ("“Accept all”", "close", "Closed an overlay"),
+        ("“Get it now”", "out", "Opened an ad"),
+        ("“Fast download”", "out", "Opened /premium, then returned"),
+        ("“Pay”", "out", "No effect"),
         ("“Free download”", "step", None),
-        ("Counted down from 30 s", "count", None),
+        ("Countdown from 30 s", "count", None),
         ("“Get link”", "step", None),
         ("“Download file”", "step", None),
-        ("“You won”", "out", "Only opened an ad"),
+        ("“You won”", "out", "Opened an ad"),
         ("Night.Sky.mkv", "file", None),
     ]
 
@@ -84,7 +84,7 @@ def test_an_icon_and_an_ads_empty_layer_are_told_by_what_they_are():
         told.press("icon", up=[{"n": n, "size": size, "over": False}])
     told.press("free")
     assert [part.says for part in told.learned().parts][:3] == [
-        *("“Free download”", "An empty part of the page", "An icon")
+        *("“Free download”", "Empty area", "Icon")
     ]
 
 
@@ -103,13 +103,13 @@ def test_the_user_has_the_last_word_on_what_each_was():
     told.recording.events[get].up.append(type(told.recording.events[get].up[0])(n=9, **form))
     learned = told.learned(tags={more: "step", ok: "close", get: "captcha", count: "out"})
     assert steps(learned) == [{"close": "#ok"}, {"press": "#free"}, {"press": "#more"}]
-    assert (learned.captcha, learned.box) == ("pressed “Get link”", "#ask")
+    assert (learned.captcha, learned.box) == ("clicked “Get link”", "#ask")
     assert parts(learned)[:-1] == [
         ("“Show more”", "step", None),
         ("“Got it”", "close", None),
         ("“Free download”", "step", None),
-        ("Counted down from 5 s", "out", None),
-        ("Pressed “Get link”", "captcha", None),
+        ("Countdown from 5 s", "out", None),
+        ("Clicked “Get link”", "captcha", None),
     ]
     assert [part.id for part in learned.parts] == [more, ok, free, count, get, None]
     assert steps(told.learned(tags={free: "out"})) == steps(as_it_is)[:-1]
@@ -134,8 +134,8 @@ def test_a_captcha_of_the_hosts_own_is_shown_by_whats_around_it():
         told.shows(60_000, get="Get link")
         told.press("get")
         learned = told.learned()
-        assert learned.captcha == "pressed 2 pictures, then “Verify”"
-        assert ("Pressed 2 pictures, then “Verify”", "captcha", None) in parts(learned)
+        assert learned.captcha == "selected 2 images, then “Verify”"
+        assert ("Selected 2 images, then “Verify”", "captcha", None) in parts(learned)
         assert json.loads(new(learned).text)["captcha"] == {"box": box}
         assert steps(learned) == [
             {"wait": r"(?<minutes>\d+):(?<seconds>\d+)", "alone": True},
@@ -144,14 +144,14 @@ def test_a_captcha_of_the_hosts_own_is_shown_by_whats_around_it():
         ]
         # If the user says that it's no captcha, its pictures are theirs to tell too
         again = [part[:2] for part in parts(told.learned(tags={sent: "step"}))]
-        assert again[1:4] == [("An icon", "out"), ("An icon", "out"), ("“Verify”", "step")]
+        assert again[1:4] == [("Icon", "out"), ("Icon", "out"), ("“Verify”", "step")]
     told = Told()
     told.page(LINK, send="Go")
     form = [{"n": 90, "size": [300, 200], "over": False, "by": "#ask"}]
     told.say("typed", n=70, name="code", type="text", by="#code", up=[*form, *form])
     told.press("send", within=form)
     learned = told.learned()
-    assert (learned.captcha, learned.box) == ("typed letters, then “Go”", "#ask")
+    assert (learned.captcha, learned.box) == ("entered text, then “Go”", "#ask")
 
 
 def test_a_host_with_a_long_name_has_a_plugin_too():
@@ -193,13 +193,11 @@ def test_what_a_plugin_did_or_has_isnt_learned_again():
     told.shows(500, end="Finish")
     told.press("end")
     learned = told.learned(tags=dict.fromkeys(range(told.recording.mine), "out"))
-    assert [step.why for step in learned.steps] == [
-        *("4. You pressed “Finish”", "3. You pressed “Next”")
-    ]
+    assert [step.why for step in learned.steps] == [*("4. Clicked “Finish”", "3. Clicked “Next”")]
     assert [(part.tag, part.note, part.fixed) for part in learned.parts] == [
-        ("step", "Done by the plugin", True),
+        ("step", "Clicked by the plugin", True),
         ("count", None, True),
-        ("step", "In the plugin already", True),
+        ("step", "Already in the plugin", True),
         ("step", None, False),
         ("step", None, False),
         ("file", None, True),

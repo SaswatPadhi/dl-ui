@@ -12,14 +12,14 @@ import { $, api, bytes, toast } from "./util.js";
 // much), if what's gone isn't made or fetched again. (Fingerprints would be made again at once: no Purge.)
 const KINDS = {
   trash: ["Trash", "Deleted files, {}", "Empty the trash ({})? This cannot be undone."],
-  partials: ["Removed downloads", "Partial files, {}", "Purge the partial files of removed downloads ({})? Added again, they start over."],
-  thumbnails: ["Thumbnails", "Until file or download is gone"],
-  clips: ["Preview clips", "Until file or download is gone"],
+  partials: ["Removed downloads", "Partial files, {}", "Purge partial files of removed downloads ({})? These downloads can no longer be resumed."],
+  thumbnails: ["Thumbnails", "Until the file is removed"],
+  clips: ["Preview clips", "Until the file is removed"],
   ends: ["File ends", "Until the file is downloaded"],
-  fingerprints: ["Fingerprints", "Until the file is gone"],
-  logs: ["Logs", "Until the download is removed", "Purge the logs ({})? Running downloads keep theirs."],
-  recordings: ["Recordings", "Last {} of each file host", "Purge the recordings ({})? Plugins are then checked only on new ones."],
-  caches: ["Tool caches", "Sign-ins and scripts, forever", "Purge the tool caches ({})? Tools sign in again, except where a token is kept only there."],
+  fingerprints: ["Fingerprints", "Until the file is removed"],
+  logs: ["Logs", "Until the download is removed", "Purge logs ({})? Logs of running downloads are kept."],
+  recordings: ["Recordings", "Last {} per file host", "Purge recordings ({})? Plugins can no longer be tested against them."],
+  caches: ["Tool caches", "Sign-ins and scripts, forever", "Purge tool caches ({})? Sign-ins stored only there will be lost."],
 };
 const CHOICES = { trash: [7, 14, 30, 90, null], partials: [1, 3, 7, 14, 30], recordings: [5, 10, 20, 50] };
 
@@ -60,7 +60,7 @@ function draw() {
       kept.innerHTML = pick(kind);
     }
   }
-  $("#storage-total").textContent = now ? `${bytes(Object.values(now).reduce((sum, n) => sum + n, 0))} in all` : "";
+  $("#storage-total").textContent = now ? `${bytes(Object.values(now).reduce((sum, n) => sum + n, 0))} total` : "";
   refocus();
 }
 

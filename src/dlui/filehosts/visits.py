@@ -68,7 +68,7 @@ class Did:
         if says := self.words or (self.event.under or "").split("\n")[0].strip():
             return f"“{says[:80]}”"
         wide, high = self.event.up[0].size if self.event.up else (0, 0)
-        return "An empty part of the page" if wide * high > EMPTY else "An icon"
+        return "Empty area" if wide * high > EMPTY else "Icon"
 
     @property
     def only_ad(self) -> bool:
