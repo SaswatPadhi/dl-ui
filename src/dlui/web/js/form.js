@@ -9,7 +9,7 @@
 // https://…!"), several pasted on a line each put on a line of its own; lines without one stay in the
 // box as the links are queued. A link needn't have its scheme ("example.com/page": links.js).
 
-import { covered } from "./back.js";
+import { still } from "./back.js";
 import { linkBox } from "./linkbox.js";
 import { hasLink, LINK, SCHEMES, withScheme } from "./links.js";
 import { dot } from "./live.js";
@@ -347,7 +347,7 @@ async function openLine(i) {
   const found = linesNow()[i];
   if (!found?.length || !state.tools.length) return;
   const [first] = found;
-  const mine = ++opening;
+  const mine = ++opening, here = still();
   if (!picks.has(first)) {
     try {
       const [answer] = await api("/resolve", { method: "POST", body: { urls: [first] } });
@@ -357,7 +357,7 @@ async function openLine(i) {
       return toast(e);
     }
     show();
-    if (mine !== opening || covered()) return;
+    if (mine !== opening || !here() || !parse().urls.includes(first)) return;
   }
   const defaults = Object.fromEntries(state.tools.map((t) => [t.id, configured(t, proxyShown)]));
   openLink(found, picks.get(first), own.get(first), defaults, (tool, options) => {
@@ -390,6 +390,7 @@ async function submit(ev, paused = false) {
     box.focus();
     return;
   }
+  opening++; // (a link's options still to come would be for one that's gone)
   $("#queue-btn").disabled = $("#paused-btn").disabled = true;
   try {
     const jobs = [];

@@ -9,6 +9,7 @@
 // window with changes not saved, has its entry before that, from the change on.
 
 const windows = new Map(); // Bootstrap's modals, open (true) or opening (false)
+const closing = new Set(); // those of them that fade out
 const inside = new Map(); // modal -> {steps, back, asks}: what back does in it before it closes (onBack)
 const over = new Set(); // <dialog>s of the page's own, open over them
 let tapped = false; // a tap (a click, a key) since the last step back
@@ -17,8 +18,14 @@ let at = 0; // dl-ui's entries up to the one shown, as of the last step or the l
 let fitting = 0;
 const depth = () => history.state?.dialog || 0; // those up to the one shown, now
 
-/** Whether a window's open: what comes late, asked for before it was, isn't opened over it. */
-export const covered = () => Boolean(document.querySelector("body.modal-open, dialog[open]"));
+/** The window on top, if one's open. */
+const top = () => [...over].filter((el) => el.open).at(-1) ?? [...windows.keys()].filter((el) => !closing.has(el)).at(-1);
+
+/** For what's asked for now, to be opened once it comes: whether what's on top now (nothing, maybe) still is, by then. */
+export function still() {
+  const was = top();
+  return () => top() === was;
+}
 
 /** How many entries what's open needs. */
 function needed() {
@@ -52,7 +59,11 @@ document.addEventListener("show.bs.modal", (ev) => {
   fit();
 });
 document.addEventListener("shown.bs.modal", (ev) => windows.set(ev.target, true));
+document.addEventListener("hide.bs.modal", (ev) => {
+  if (!ev.defaultPrevented) closing.add(ev.target);
+});
 document.addEventListener("hidden.bs.modal", (ev) => {
+  closing.delete(ev.target);
   windows.delete(ev.target);
   fit();
 });

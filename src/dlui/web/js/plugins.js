@@ -13,7 +13,7 @@
 // closing with unsaved changes, and Tab inserting two spaces.
 
 import { choose } from "./ask.js";
-import { opened } from "./back.js";
+import { opened, still } from "./back.js";
 import { fadeAfterNames } from "./form.js";
 import { closes } from "./sheet.js";
 import { proxyBadge, state, toolBadge } from "./state.js";
@@ -66,6 +66,7 @@ let wrong = "";
 let flagged = null; // The line an error names and the text it refers to; marked only while that text is unchanged
 let digits = 3; // Width of the line-number gutter in digits (--digits), at least 3
 let picked = 0; // Number of the file, or tool, last picked: what comes later than that of another isn't shown
+let opens = 0; // How many times it was opened
 let given = null; // What the editor was opened with, to be changed and saved: its path, its text, and what's called then
 let prism = null; // Promise for Prism, once loading has started
 let under = null; // Promise for the save under way: a config's takes as long as its tool does to check it
@@ -77,7 +78,8 @@ export const openConfigs = (t) => open(t);
 export const openPlugins = (t, unsaved) => open(t, unsaved);
 
 async function open(t, unsaved = null) {
-  const mine = ++picked;
+  const mine = ++picked, here = still();
+  opens++;
   tool = t;
   files = [];
   path = null;
@@ -85,7 +87,7 @@ async function open(t, unsaved = null) {
   try {
     const [configs, plugins] = await Promise.all([
       t.config ? api(`/tools/${t.id}/configs`) : null, t.plugin_kind ? api(`/tools/${t.id}/plugins`) : null]);
-    if (mine !== picked) return;
+    if (mine !== picked || !here()) return;
     if (configs) took(configs);
     if (plugins) took(plugins);
   } catch (e) {
@@ -337,12 +339,14 @@ async function show(to) {
   let text = at?.text ?? "";
   if (at?.editable && !at.config && !at.fresh) {
     typed.readOnly = true;
+    let failed = null;
     try {
       text = (await api(address(tool, at))).text;
     } catch (e) {
-      Object.assign(at, { editable: false, locked: e.message }); // Never overwrite a file that failed to load.
+      failed = e.message;
     }
     if (mine !== picked) return false;
+    if (failed) Object.assign(at, { editable: false, locked: failed }); // Never overwrite a file that failed to load.
   }
   path = to;
   wrong = "";
@@ -418,7 +422,7 @@ async function remove() {
     await show(others());
     return;
   }
-  const [text, t] = [saved ?? "", tool];
+  const [text, t, mine] = [saved ?? "", tool, opens];
   let now;
   try {
     now = await api(address(t, at), { method: "DELETE" });
@@ -426,18 +430,18 @@ async function remove() {
     toast(e);
     return;
   }
-  if (tool === t) { // Otherwise, the editor was closed meanwhile.
+  if (tool?.id === t.id) { // Otherwise, the editor was closed meanwhile.
     took(now);
-    if (path === at.path) {
+    if (path === at.path && (mine === opens || !changed())) {
       path = null;
       typed.value = "";
       await show(at.config ? at.path : others());
-    } else draw(); // Another file was picked meanwhile, and stays open.
+    } else draw(); // Another file was picked meanwhile, or this one again and typed in: it stays open.
   }
   undoable(`Deleted ${named(at)}`, async () => {
     try {
       const now = await api(address(t, at), { method: "PUT", body: { text, ...(at.profile && { use_global: at.use_global }) } });
-      if (sheet.open && tool === t && !changed()) {
+      if (sheet.open && tool?.id === t.id && !changed()) {
         took(now);
         path = null; // Nothing unsaved.
         await show(at.path);
@@ -514,14 +518,21 @@ sheet.addEventListener("close", () => {
   typed.value = "";
 });
 
+/** Another file's picked; or the one that's open, which stays then, whatever else is being loaded. */
+function pick(to) {
+  if (to !== path) return show(to);
+  picked++;
+  return draw();
+}
+
 list.addEventListener("click", (ev) => {
   const file = ev.target.closest("[data-path]");
-  if (file && file.dataset.path !== path) show(file.dataset.path);
+  if (file) pick(file.dataset.path);
   else if (ev.target.closest("[data-new]")) name(ev.target.closest(".plugins-new"));
 });
 menu.addEventListener("click", (ev) => {
-  const to = ev.target.closest("[data-path]")?.dataset.path;
-  if (to && to !== path) show(to);
+  const file = ev.target.closest("[data-path]");
+  if (file) pick(file.dataset.path);
 });
 chosen.addEventListener("shown.bs.dropdown", fade);
 sheet.querySelector(".plugins-pick [data-new]").addEventListener("click", () => name(sheet.querySelector(".plugins-pick")));

@@ -7,7 +7,7 @@
 // on it, its files or its folder.
 
 import { ask } from "./ask.js";
-import { covered } from "./back.js";
+import { still } from "./back.js";
 import {
   BUTTONS, STATUS, changed, drop, lightning, lineUp, nodes, put, render, stuck, takeOver, tick,
 } from "./card.js";
@@ -338,9 +338,9 @@ let folders = 0; // how many times one was asked for
 
 /** Open a job's folder in the download folder's window: but not once another's asked for, or anything's open. */
 async function openFolder(id) {
-  const mine = ++folders;
+  const mine = ++folders, here = still();
   const { path: folder } = await api(`/jobs/${id}/folder`);
-  if (mine === folders && !covered()) openDownloads({ id, folder });
+  if (mine === folders && here()) openDownloads({ id, folder });
 }
 
 /** Open what tapping a card opens, but on its status bar (pick()): its file picker, or its folder; or nothing. */

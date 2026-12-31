@@ -5,7 +5,7 @@
 // plugin editor with it, Ignore forgets it; HAR downloads what it was learned from.
 
 import { ask } from "./ask.js";
-import { covered, opened } from "./back.js";
+import { opened, still } from "./back.js";
 import { loadPrism, openPlugins, rowsOf } from "./plugins.js";
 import { drawParts } from "./recording.js";
 import { closes } from "./sheet.js";
@@ -49,12 +49,13 @@ async function again() {
 }
 
 export async function openReview(id) {
+  const here = still();
   try {
     if (!await load(id)) return;
   } catch (e) {
     return toast(e);
   }
-  if (!sheet.open && covered()) {
+  if (!sheet.open && !here()) {
     [job, made] = [null, null];
     return;
   }

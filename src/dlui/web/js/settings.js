@@ -38,6 +38,7 @@ async function runTest(btn, out, body) {
   let result;
   try {
     result = testResult(await api("/proxies/test", { method: "POST", body, signal }));
+    if (signal.aborted) return;
   } catch (e) {
     if (signal.aborted) return;
     result = e.unreachable ? "" : testResult({ ok: false, error: e.message });
@@ -188,6 +189,7 @@ function dropAsked() {
   asked.abort();
   asked = new AbortController();
   $("#proxy-form-result").innerHTML = "";
+  $("#proxy-save").disabled = false;
 }
 
 /** No profile in the form: none edited or added, and what was typed or picked gone. */
@@ -294,7 +296,7 @@ $("#proxy-form").addEventListener("submit", async (ev) => {
     if (e.unreachable || signal.aborted) toast(e);
     else $("#proxy-form-result").innerHTML = `<span class="text-danger">${esc(e.message)}</span>`;
   } finally {
-    saveBtn.disabled = false;
+    if (!signal.aborted) saveBtn.disabled = false;
   }
 });
 
@@ -359,7 +361,7 @@ $("#token-form").addEventListener("submit", async (ev) => {
   if (submitBtn) submitBtn.disabled = true;
   try {
     const created = await api("/auth/tokens", { method: "POST", body: { name } });
-    $("#token-name").value = "";
+    if ($("#token-name").value.trim() === name) $("#token-name").value = ""; // (else another's typed since)
     const apiBase = new URL("api/jobs", document.baseURI).href;
     const box = $("#token-created");
     box.innerHTML = `<div class="fw-medium mb-1">Token “${esc(created.name)}” created. Copy it now; it won't be shown again.</div>

@@ -10,7 +10,7 @@ import pytest
 
 from tests.web.conftest import DESKTOP, NOWHERE, open_page, serve, stays, until
 from tests.web.test_configs import choose, configs_of, profile
-from tests.web.test_plugins import OPEN, TYPED
+from tests.web.test_plugins import MODULE, OPEN, TYPED, folder
 
 SETTINGS = '[data-bs-target="#settings-modal"]'
 ONE, TWO = NOWHERE.format("one"), NOWHERE.format("two")
@@ -40,6 +40,46 @@ def test_a_tools_config_isnt_taken_for_anothers(page):
     with page.expect_response("**/api/tools/ytdlp/configs"):
         came(page, held)[0].continue_()
     stays(page, f"(text) => ({TYPED})() === text", text)
+
+
+@pytest.mark.parametrize("closed", [True, False], ids=["closed", "closing"])
+def test_a_tools_config_isnt_opened_once_settings_is_closed(page, closed):
+    """Config tapped, and Settings closed before it has come, or on its way out still."""
+    page.click(SETTINGS)
+    page.click("#tab-btn-tools")
+    held = []
+    page.route("**/api/tools/ytdlp/configs", held.append)
+    page.click("#tool-list [data-config=ytdlp]")
+    came(page, held)
+    page.click("#settings-modal .btn-close")
+    if closed:
+        page.wait_for_selector("#settings-modal", state="hidden")
+    held[0].continue_()
+    stays(page, f"() => !({OPEN})() && !document.querySelector('.modal.show')")
+
+
+def test_a_file_thats_slow_to_load_is_passed_over_for_another(page, site):
+    """The one that's open still, too: tapped, it stays. And one that failed to load once another
+    was picked isn't locked for that: it's loaded once it's picked again."""
+    (folder(site) / "one.py").write_text(MODULE)
+    configs_of(page, "gallerydl")
+    held = []
+    page.route("**/api/tools/gallerydl/plugins/one.py", held.append)
+    for n, other in enumerate(("config ", "config direct"), 1):
+        choose(page, "one.py")
+        choose(page, other)
+        came(page, held, n)[-1].abort()
+        stays(
+            page,
+            "(path) => document.querySelector(`#plugins-list [data-path='${path}']`)"
+            ".ariaCurrent === 'true'",
+            other,
+        )
+        assert not page.evaluate("document.querySelector('#plugins-text').readOnly")
+    page.unroute("**/api/tools/gallerydl/plugins/one.py")
+    choose(page, "one.py")
+    until(page, f"(text) => ({TYPED})() === text", MODULE)
+    assert not page.evaluate("document.querySelector('#plugins-text').readOnly")
 
 
 def deleting(page, held) -> None:
@@ -75,6 +115,27 @@ def test_a_tools_config_opened_as_anothers_is_deleted_stays(page):
     page.wait_for_selector(".toast.undoable")
     stays(page, f"(text) => ({TYPED})() === text", text)
     assert page.inner_text("#plugins-list") == listed and "Away" in listed
+
+
+def test_whats_typed_in_the_editor_opened_again_as_one_is_deleted_stays(page, site):
+    """Closed before it's gone, and opened for the same tool, with that profile's config picked."""
+    away = profile(page)
+    config = site.downloads.parent / "config" / "profiles" / away / "yt-dlp" / "config"
+    config.parent.mkdir(parents=True)
+    config.write_text("--no-mtime\n")
+    configs_of(page)
+    choose(page, f"config {away}")
+    held = []
+    page.route("**/api/tools/ytdlp/config?profile=*", held.append)
+    page.click("#plugins-delete")
+    page.click("#plugins-sheet .btn-close")
+    page.click("#tool-list [data-config=ytdlp]")
+    until(page, OPEN)
+    choose(page, f"config {away}")
+    page.fill("#plugins-text", "--mtime\n")
+    came(page, held)[0].continue_()
+    page.wait_for_selector(".toast.undoable")
+    assert page.evaluate(TYPED) == "--mtime\n" and page.is_enabled("#plugins-save")
 
 
 def test_a_plugins_review_isnt_taken_for_anothers(browser):
@@ -136,9 +197,12 @@ def test_a_proxys_test_isnt_taken_for_anothers(page):
     page.click("#proxy-save")
     page.click(edit.format(one))
     page.fill("#proxy-name", "Typed")
-    came(page, held, 3)[2].continue_()
-    page.wait_for_selector("#proxy-save:enabled")  # (saved)
-    assert page.input_value("#proxy-name") == "Typed" and page.is_visible("#proxy-form")
+    came(page, held, 3)
+    assert page.is_enabled("#proxy-save")  # (its own)
+    with page.expect_response(f"**/api/proxies/{two}"):
+        held[2].continue_()
+    stays(page, "() => document.querySelector('#proxy-name').value === 'Typed'")
+    assert page.is_visible("#proxy-form")
 
 
 def test_sites_taken_off_autos_list_in_a_row_all_go(page):
@@ -257,6 +321,26 @@ def test_a_links_options_arent_taken_for_anothers(page):
     stays(page, "() => !document.querySelector('#link-sheet').open")
 
 
+@pytest.mark.parametrize("since", ["being queued", "typed over"])
+def test_the_options_of_a_link_thats_gone_arent_shown(page, since):
+    """They were tapped before its tool was known, and it isn't one to have some by then."""
+    held, queued = [], []
+    page.route("**/api/resolve", held.append)
+    page.route("**/api/jobs", queued.append)
+    page.click("#urls")
+    page.keyboard.type(ONE)
+    page.click(".link-opts[data-line='0']")
+    came(page, held)
+    if since == "being queued":
+        page.click("#paused-btn")
+        came(page, queued)
+    else:
+        page.fill("#urls", TWO)
+    for route in held:
+        route.continue_()
+    stays(page, "() => !document.querySelector('#link-sheet').open")
+
+
 def test_a_profiles_browser_opened_twice_is_shown_once(page):
     """Its button tapped again before it's open: the window is the browser's still."""
     one = profile(page, "One")
@@ -282,8 +366,8 @@ def test_a_downloads_folder_isnt_opened_over_anothers(browser):
         page.route("**/api/jobs/*/folder", held.append)
         for job in ("done00", "done01"):
             page.click(f".job[data-id={job}] [data-action=folder]")
-        for route, folder in zip(came(page, held, 2), ("one", "two"), strict=True):
-            route.fulfill(json={"path": folder})
+        for route, its in zip(came(page, held, 2), ("one", "two"), strict=True):
+            route.fulfill(json={"path": its})
         until(page, SHOWN, ["#files-path", "two"])
         page.click("#files-modal .btn-close")
         page.wait_for_selector("#files-modal", state="hidden")
