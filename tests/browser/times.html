@@ -1,0 +1,35 @@
+<!doctype html>
+<meta charset="utf-8" />
+<title>Times</title>
+<body style="margin: 0; font: 16px sans-serif">
+  <p data-seconds="3900">You have to wait <b>1 hour</b>, 5 minutes till the next download</p>
+  <p data-seconds="7500">Come back in 2h 5m</p>
+  <p data-seconds="3900">Next one in 01:05:00</p>
+  <p data-seconds="3600">1 file per 24 hours. Try again in an hour!</p>
+  <p data-seconds="93600">Unavailable for 1 day and 2 hours</p>
+  <p data-seconds="">Night.Sky.2160p.mkv, 5 MB</p>
+  <p id="two">1 file per 24 hours.<br /><b>Come&nbsp;back in 1&nbsp;hour, 30 minutes</b></p>
+  <p id="left">90</p>
+  <div class="css-1x9d3k" style="width: 300px; height: 60px; background: #ccc"></div>
+  <script>
+    // Times as hosts write them, a countdown, and a captcha that nothing's known of, without a name of its own
+    // (test_image.py). Where each is on the display is sent to /found, and how many seconds it says.
+    let n = 90;
+    setInterval(() => (left.textContent = --n), 1000);
+    const box = (element) => {
+      const { x, y, width, height } = element.getBoundingClientRect();
+      return [x, y, width, height];
+    };
+    addEventListener("load", () => {
+      const times = [...document.querySelectorAll("[data-seconds]")];
+      const found = {
+        at: [mozInnerScreenX, mozInnerScreenY, devicePixelRatio],
+        times: times.map((one) => [box(one), one.innerText, Number(one.dataset.seconds) || null]),
+        second: box(document.querySelector("#two b")),
+        left: box(left),
+        puzzle: box(document.querySelector("div")),
+      };
+      fetch("/found", { method: "POST", body: JSON.stringify(found) });
+    });
+  </script>
+</body>

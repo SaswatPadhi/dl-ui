@@ -15,4 +15,5 @@ export default [
   { ignores: ["src/dlui/web/vendor/"] },
   js.configs.recommended,
   { languageOptions: { globals: Object.fromEntries(NAMES.split(/\s+/).map((name) => [name, "readonly"])) } },
+  { files: ["src/dlui_browser/extension/*"], languageOptions: { sourceType: "script" } }, // (scripts that share their names)
 ];

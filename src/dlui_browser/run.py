@@ -174,12 +174,16 @@ class Run:
 
     def _yours(self, said: dict) -> dict | None:
         """What the extension says while the run's the user's, as they take it over: where the
-        page's text fields are, the sentence they asked for, and what ends it (how it ended,
-        then)."""
+        page's text fields are, what's to be outlined on it, what's at the place they asked about,
+        and what ends it (how it ended, then)."""
+        window = self.browser.desktop.window
         if "fields" in said:
             self._fields(said["fields"])
+        elif "marks" in said:
+            self.say("marks", marks=protocol.marks(said["marks"], window))
         elif "read" in said:
-            self.say("read", text=protocol.words(said["read"]))
+            found = said["read"]
+            self.say("read", found=protocol.element(found, window) if found else None)
         elif "page" in said:
             self._at(said["page"])
         elif "title" in said:
@@ -205,6 +209,9 @@ class Run:
         page = page if isinstance(page, dict) else {}
         self._page = {key: protocol.words(page.get(key), 8000) for key in ("address", "title")}
         self._page["status"] = int(protocol.number(page.get("status"), 999)) or None
+        if self._stuck:  # (its own are told as it finds them)
+            self._fields([])
+            self.say("marks", marks=[])
         self._asked(None)
         self._answer_by = None  # (another captcha has its own time)
 
@@ -356,6 +363,11 @@ class Run:
             self.browser.asks.put_nowait({"open": link})
 
     def read(self, x: object, y: object) -> None:
-        """The sentence at a place on its window, which dl-ui is told then (``read``)."""
+        """What's at a place on its window, which dl-ui is told then (``read``)."""
         if self._stuck:
             self.browser.asks.put_nowait({"read": self._on(x, y)})
+
+    def mark(self, kind: object) -> None:
+        """What was there is the page's countdown (``count``), or its ``captcha``: recorded."""
+        if self._stuck and kind in ("count", "captcha"):
+            self.browser.asks.put_nowait({"mark": kind})

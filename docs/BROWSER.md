@@ -25,7 +25,7 @@ How to go about a host: dl-ui's plugins for them, `/config/file-host/plugins/<ho
   "captcha": {"box": "#tiles", "within": 100},
   "steps": [
     {"gone": "File not found"},
-    {"limit": "wait (?:(?<hours>\\d+) hours?, )?(?<minutes>\\d+) minutes?", "seconds": 7200},
+    {"limit": "Come back in", "in": "#notice", "seconds": 7200},
     {"name": "start", "press": "a.free", "wait": "var secs = (\\d+)"},
     {"name": "send", "press": "#captcha button"},
     {"name": "download", "press": "a.download"}
@@ -43,6 +43,7 @@ How to go about a host: dl-ui's plugins for them, `/config/file-host/plugins/<ho
   - `wait` by itself: a countdown that's on the page.
   - `alone`, with either: by then the captcha is solved, if there was any to see, so the user needn't stay.
   - `limit`, `gone`, `refused`: words on the page that end it. A limit's length is in the pattern's groups (`days`, `hours`, `minutes`, `seconds`, or the first, in seconds), or else in `seconds`.
+  - `in`, with any of these three or `wait`: the element that has the words, by a selector: they're looked for in it alone. How long it says is read from its text then, however that's written ("1 hour, 5 minutes", "2h 5m", "an hour", "1:05:00"), with no groups; of several times, the shortest. A countdown's number by itself (`"wait": "^\\d+$"`) is of seconds, and one of more than 5 minutes is taken for a limit, not waited for.
   - `on`: only at these addresses. `name`: what it's called in `pressed`, and where it fails.
 - **`captcha`**: Cloudflare's, hCaptcha's and Google's are found by themselves, on any page, and nothing's pressed until one is answered (nor before it has come, where the page has its place). `box`: another kind's, with its own button in it; what the selector names is shown, all of it together. A button alone will do, on a host that wants a person's own press. `within`: how many seconds an answer is good for; then the browser is closed, before anything is sent. `typing`: `true` for one that's typed into in another site's frame, which can't be seen from the page (a field of the page's own is found by itself).
 
@@ -51,9 +52,11 @@ How to go about a host: dl-ui's plugins for them, `/config/file-host/plugins/<ho
 A host without a plugin has none of its pages gone through by itself. Take over its download, and get to the file as you would in any browser: dl-ui learns a plugin from what you did. It's to be reviewed first (**Review plugin**, on the download's card): each line says where it's from, and nothing is used before you merge it.
 
 - **What it learns:** which links are the host's, from the one you added; where the file came from; each button that led to it, and none that did nothing; countdowns; a captcha of the host's own, and what closes a box that covers the page. What it can't know from one download, it leaves out: how long the host wants between two (`between`), say.
-- **Ads:** another site's page that would open in a new tab is closed before it loads. The window's menu (⋮) lists those, and opens one after all.
-- **A page that says no:** the menu has what it can mean (a download limit, a removed file, premium alone). Choose that, then tap the sentence that says so: the download goes by it, and it's in the plugin.
-- **A plugin that got stuck** is learned from in the same way, as you take over: it only gets lines added.
+- **Ads:** another site's page that would open in a new tab is closed before it loads. The window says so for 5 seconds, with a button that opens it after all.
+- **What it finds** is outlined on the page. A countdown is shown as it goes. What may be the host's limit ("Come back in 1 hour and 5 minutes": from 5 minutes to 2 days, beside a word such as *wait*, *limit*, *again* or *next*), or say that the file was removed ("The owner took this file down"), is asked about once it's been there for 3 seconds: confirmed, the download waits that long, or fails, and it's in the plugin.
+- **What it doesn't find,** you can show it: **Select element** (the target in the window's bar), then the part of the page, then what that is: a countdown, a captcha, a download limit, a removed file or premium alone. The last three end it at once, as the plugin will from then on. What's inside another site's frame can't be selected, nor can words in a picture be read.
+- **By their elements:** a plugin has where these are on the page (`in`, above), so that each time, what's there then is read. A limit that gives no time, or gives it in another language than English, takes as long as its download's *Wait if limited* says.
+- **A plugin that got stuck** is learned from in the same way, as you take over: the window says which button it's missing, and it only gets lines added.
 - **What was what:** *Recording* has all that you did, page by page, and what each was taken for: a step, a captcha, a button that only closes what's over the page, a countdown, or nothing, and why. If one was something else, say so: the plugin is made again with it.
 - **Tried on the recording:** at each change, the plugin goes through the recorded pages, without asking the host for anything: what it gets past is ticked, and what it stops at says why. (A click left out that changed nothing to be seen can't be told from one that did nothing.)
 - **Saved recordings:** the one that each change of a plugin came from is saved, and that of a download which the plugin got through by another route than in any that is: other buttons, another order, another captcha. The last 20 of each host are (or as Settings has it), a few KB each, in `/config/file-host/recordings/<plugin>/`, with made-up names in place of the file's, its link's and other codes. *Review plugin* and the plugin editor try the plugin on all of them, as it's edited (*Works on 4 of 5*).
@@ -79,8 +82,9 @@ dl-ui listens on `control.sock` in the folder they share, and the browser's cont
 | `captcha` | Its `picture` (PNG, base64), each time it changes, `width` by `height`; `typing`: it has a text field; `seconds` left to answer it, if the plugin has a limit. No `picture`: it's answered, or gone |
 | `stuck` | The plugin's stuck, and the run held for the user (`hold`): `why`, `page`, `picture` and `html`, as `failed` has them. Its browser waits for them till dl-ui ends it, on the pages they go to too; nothing of the plugin's is done from then on but what ends it: the file's request, or the host's `limit`, `gone` or `refused` |
 | `fields` | While it's held: where the page's text fields are on its window, as it's sent (below), each time that changes: `boxes`, each its x, y, width and height (32 at most). Those a tap reaches alone: in view, and not under anything else. In a profile's browser (`browse`), Firefox's address bar first, from the start |
+| `marks` | While it's held: what's to be outlined on its page, each time that changes: `marks`, each what it is (`as`: the page's countdown, `count`; or what may be the host's `limit`, or say that the file's `gone`), its `box` on that window (x, y, width and height; `null`: out of view), the `text` there, how many `seconds` that says, and `by`, a selector for its element |
 | `seen` | What happens in a run, each thing as it does, for dl-ui to learn a plugin from what the user did, and to try plugins on (`seen`: its kind is `k`, its time `t`, in milliseconds since 1970; below). Nothing of a profile's browser |
-| `read` | The sentence at a place, as dl-ui asked (`read`, below): `text` (`null`: there's none) |
+| `read` | What's at a place, as dl-ui asked (`read`, below): `found`, its `box`, `text`, `seconds` and `by`, as `marks` has them (`null`: there's nothing) |
 | `ended` | `how`, below. Nothing's left of that browser by then |
 
 | `how` | |
@@ -100,7 +104,8 @@ dl-ui listens on `control.sock` in the folder they share, and the browser's cont
 | `after` | 0.7 s later: which of those had `gone` |
 | `typed` | They typed in a field: which, and never what |
 | `text` | `lines` of the page's text that are new, but for their numbers |
-| `count` | A `line` of the page counts down, `from` so many seconds |
+| `count` | A `line` of the page counts down, `from` so many seconds, in the element that the selector `by` names, which `says` this by itself; `marked`: the user says so |
+| `mark` | The user says that a part of the page is its captcha: `n`, `up` and `nodes`, as `press` has them |
 | `captcha` | One of a `kind` known has come, is `answered`, or is gone (`null`) |
 | `names` | What there is on the page that looks like a file's name, and a selector for each |
 | `tab`, `ad` | A page opened another in a new tab: the host's own, which the run goes on in, or another site's (`url`), closed before it was asked for |
@@ -118,7 +123,8 @@ dl-ui listens on `control.sock` in the folder they share, and the browser's cont
 | `key` | While it's held: a key they pressed, by its name as a page has it (`KeyboardEvent.key`): one of ASCII's letters, or `Enter`, `Backspace`, `Tab`, `Delete`, the arrows, `Home`, `End`, `PageUp`, `PageDown` or `F5`; with `shift`, and with `ctrl`, which goes with `a`, `c`, `v`, `x`, `y`, `z`, `Backspace`, `Delete`, `ArrowLeft`, `ArrowRight`, `Home` and `End` alone (none that closes the browser, or opens another) |
 | `type` | While it's held: `text` they typed, where the page's cursor is, as `write` has it |
 | `open` | While it's held: a pop-up that was closed (`ad`), after all, by its `link`. Its site's are let through from then on |
-| `read` | While it's held: the sentence at `x`, `y` on its window, to be told (`read`, above) |
+| `read` | While it's held: what's at `x`, `y` on its window, to be told (`read`, above) |
+| `mark` | While it's held: that is the page's countdown (`as`: `count`) or its `captcha`, in the user's word, to be recorded (`seen`) |
 | `watch` | Its screen, sent to `screen`, the name of a socket of dl-ui's in the shared folder, once its browser is up, for as long as dl-ui keeps that open (another `watch` takes its place) |
 | `end` | That's enough |
 | `usage` | Not about a run: how much CPU time and memory the container has used (`usage`, above). dl-ui asks once a second while a page shows the Tasks window, and only if the `hello` said `usage` |

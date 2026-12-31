@@ -120,10 +120,14 @@ class Run:
     def type(self, text: str) -> None:
         self.half.say(do="type", run=self.name, text=text)
 
-    def read(self, x: int, y: int) -> str | None:
-        """The sentence at a place on its window."""
+    def read(self, x: int, y: int) -> dict | None:
+        """What's at a place on its window."""
         self.half.say(do="read", run=self.name, x=x, y=y)
-        return self.next("read")["text"]
+        return self.next("read")["found"]
+
+    def mark(self, kind: str) -> None:
+        """Say what that was."""
+        self.half.say(do="mark", run=self.name, **{"as": kind})
 
     def open(self, link: str) -> None:
         """A pop-up that it closed, after all."""

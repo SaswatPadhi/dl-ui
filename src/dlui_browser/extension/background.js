@@ -269,12 +269,13 @@ function record() {
 async function obey() {
   for (;;) {
     const answer = await fetch(DRIVER, { cache: "no-store" }).catch(() => null);
-    const { open, read } = answer?.status === 200 ? await answer.json() : {};
+    const { open, read, mark } = answer?.status === 200 ? await answer.json() : {};
     if (open) {
       sites.add(domain(open)); // (it was closed as another site's: it's the user's now)
       browser.tabs.create({ url: open }).catch(() => {});
     }
     if (read) tell({ read: await browser.tabs.sendMessage(ours, { read }).catch(() => null) });
+    if (mark) browser.tabs.sendMessage(ours, { mark }).catch(() => {});
     if (!answer) await new Promise((resolve) => setTimeout(resolve, 1000));
   }
 }

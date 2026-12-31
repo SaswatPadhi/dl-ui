@@ -36,15 +36,33 @@ def folder(solving: Any) -> Path:  # noqa: F811
     return solving.container.folder.parent / "config" / PLUGINS
 
 
+GUIDE = """() => document.querySelector('.inspect-guide').innerText.trim()
+  .replace(/\\s*\\n\\s*/g, '|')"""
+# Where the outline is on the picture, in the screen's pixels (null: there's none)
+OUTLINED = """() => {
+  const outline = document.querySelector('.inspect-outline');
+  if (outline.hidden) return null;
+  const canvas = document.querySelector('.inspect-screen'), on = canvas.getBoundingClientRect();
+  const { x, y, width, height } = outline.getBoundingClientRect();
+  const scale = on.width / canvas.width; // (its edge is 3 px around it)
+  return [x + 3 - on.x, y + 3 - on.y, width - 6, height - 6].map((n) => Math.round(n / scale));
+}"""
+
+
+def reads(page: Any, said: str) -> None:
+    until(page, f"(said) => ({GUIDE})() === said", said)
+
+
 @pytest.mark.parametrize("viewport", [DESKTOP, PHONE], ids=["desktop", "phone"])
 def test_a_host_without_a_plugin_is_taken_over(solving, viewport):  # noqa: F811
     """Its card says so, and its hand opens the browser: nothing did before, and its window waits
-    till there's something to see. The window's menu opens a pop-up that was closed, and says what
-    the page means: what's tapped then is the sentence that says so, not the page."""
+    till there's something to see. A pop-up that's blocked is said, and opened by a button. With
+    Select element, what's tapped is dl-ui's, not the page's: it's outlined, and marked as what it
+    is."""
     one = Stuck(solving.files)
     opens = threading.Event()
     closed = {"k": "ad", "t": 1, "url": "https://a.ads.test/1"}
-    says: list[str | None] = [None, "Wait 2 hours"]
+    found = {"box": [140, 80, 60, 20], "text": "Wait 2 hours", "seconds": 7200, "by": "#sorry"}
 
     def script(visit: Visit) -> None:
         assert opens.is_set()
@@ -66,25 +84,84 @@ def test_a_host_without_a_plugin_is_taken_over(solving, viewport):  # noqa: F811
     opens.set()
     page.click(TAKE.format(job))
     assert page.evaluate(OPEN)
+    reads(page, "Pop-up blocked: ads.test|Open")
+    page.click("#inspect [data-open]")
+    assert one.next("open")["link"] == closed["url"]
     until(page, NEAR, [10, 10, RED])
     tap(*on_window(page, 160, 100, one.size))
     assert one.clicked() == (160, 100)
-    page.click("#inspect .inspect-more")
-    page.click('#inspect [data-popup="ads.test"]')
-    assert one.next("open")["link"] == closed["url"]
-    page.click("#inspect .inspect-more")
-    page.click('#inspect [data-means="limit"]')
-    for text in says:
+    page.click("#inspect .inspect-select")
+    for there in (None, found):
+        reads(page, "Select an element on the page")  # (nothing's there: another tap is waited for)
         tap(*on_window(page, 150, 90, one.size))
         told = one.did.get(timeout=10)
         while told["do"] == "mouse" and not told["down"]:  # (moved there; not pressed)
             told = one.did.get(timeout=10)
         assert (told["do"], told["x"], told["y"]) == ("read", 150, 90)
-        solving.container.say(say="read", run=told["run"], text=text)
-        if text is None:  # (another tap is waited for)
-            until(page, "() => document.querySelector('.inspect-stage').matches('.pointing')")
+        solving.container.say(say="read", run=told["run"], found=there)
+    marks = "Countdown|Captcha|Download limit|File removed|Premium only"
+    reads(page, f"Mark selection as|{marks}")
+    assert page.evaluate(OUTLINED) == found["box"]
+    page.click('#inspect [data-as="limit"]')
     until(page, f"() => !({OPEN})()")
     until(page, SAYS, [job, "Bandwidth limit reached"])
+
+
+def test_what_dl_ui_finds_on_a_page_is_outlined_and_asked_about(solving):  # noqa: F811
+    """What the plugin lacks is said till the page is touched. A countdown is said as it goes; what
+    may be a limit, or a removed file, is asked about, and once dismissed, not again, though it
+    counts down. Each is outlined where it's in view, and as the picture's moved. A captcha that's
+    marked is the browser's to record. Esc puts Select element away before the window."""
+    one = Stuck(solving.files)
+    solving.script = one.script
+    page = solving.page(DESKTOP)
+    job = solving.add(page, "/three/a/a.rar")[0]
+    page.click(f'.job[data-id="{job}"] [data-action="take"]')
+    until(page, NEAR, [10, 10, RED])
+    reads(page, "Button covered: “Free”|Continue manually")
+    page.mouse.click(*on_window(page, 100, 50, one.size))
+    reads(page, "")
+    run = one.next("mouse")["run"]
+
+    def marks(*given: dict) -> None:
+        solving.container.say(say="marks", run=run, marks=list(given))
+
+    marks({"as": "count", "box": [20, 10, 30, 20], "text": None, "seconds": 65})
+    reads(page, "Countdown: 1:05")
+    assert page.evaluate(OUTLINED) == [20, 10, 30, 20]
+    page.click("#inspect .inspect-fit")  # (as big as it is)
+    until(page, f"() => String(({OUTLINED})()) === '20,10,30,20'")
+    marks({"as": "count", "box": None, "text": None, "seconds": 64})
+    reads(page, "Countdown: 1:04")
+    assert page.evaluate(OUTLINED) is None  # (out of view)
+    gone = {"as": "gone", "box": [0, 0, 9, 9], "text": "Not found", "seconds": None}
+    marks({"as": "limit", "box": None, "text": "Wait 1:05:00", "seconds": 3900}, gone)
+    reads(page, "Possible download limit: 1 h 5 min|Confirm|Dismiss")
+    page.click("#inspect [data-dismiss]")
+    reads(page, "Possible file removal|Confirm|Dismiss")
+    page.click("#inspect [data-dismiss]")
+    reads(page, "")
+    later = {"as": "limit", "box": None, "text": "Wait 1:04:59", "seconds": 3899}
+    marks(later, gone, {"as": "count", "box": None, "text": None, "seconds": 9})
+    reads(page, "Countdown: 0:09")  # (neither is asked about anew)
+    marks()
+    reads(page, "")
+    page.click("#inspect .inspect-select")
+    page.keyboard.press("Escape")
+    reads(page, "")
+    page.click("#inspect .inspect-select")
+    page.mouse.click(*on_window(page, 100, 50, one.size))
+    found = {"box": [90, 40, 40, 30], "text": None, "seconds": None, "by": "#puzzle"}
+    solving.container.say(say="read", run=one.next("read")["run"], found=found)
+    page.click('#inspect [data-as="captcha"]')
+    assert one.next("mark")["as"] == "captcha"
+    reads(page, "Captcha marked")
+    assert page.evaluate(OUTLINED) == found["box"]
+    marks({"as": "gone", "box": None, "text": "No such file", "seconds": None, "by": "#sorry"})
+    reads(page, "Possible file removal|Confirm|Dismiss")  # (once the notice has gone)
+    page.click("#inspect [data-confirm]")
+    until(page, f"() => !({OPEN})()")
+    until(page, SAYS, [job, "Three: No such file"])
 
 
 def reviewed(

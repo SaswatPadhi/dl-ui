@@ -44,7 +44,7 @@ PLUGIN, RECORDING, HAR = "plugin.json", "recording.json.gz", "recording.har.gz"
 ENDING = ".json.gz"
 BIGGEST = 4 * WORDS  # bytes of a recording, at most: what was told, with what's left out as usual
 TRIES = 20  # to make up codes that are ones for the host's links too ("[a-z2-7]{16}", say)
-MEANINGS = "page_meanings"  # the setting: what the user said that hosts' pages mean, by domain
+MEANINGS = "page_marks"  # the setting: what the user said that hosts' pages mean, by domain
 
 
 class LearnedPlugins:

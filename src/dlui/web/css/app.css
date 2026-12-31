@@ -777,7 +777,7 @@ dialog.inspect .viewer-name { display: flex; align-items: baseline; gap: .75rem;
   --bs-dropdown-link-active-color: #fff; }
 .inspect-qualities .dropdown-item:not(.active) .bi { visibility: hidden; }
 .inspect-wait { position: absolute; inset: 0; display: grid; place-items: center; pointer-events: none; color: rgba(255, 255, 255, .6); }
-.inspect-stage { position: relative; place-items: stretch; }
+.inspect-stage { position: relative; grid-area: 2 / 1; place-items: stretch; }
 .inspect-screen { width: 100%; height: 100%; object-fit: contain; object-position: 50% 0; }
 dialog.inspect.big .inspect-stage { place-items: start; overflow: auto; touch-action: auto; }
 dialog.inspect.big .inspect-screen { width: auto; height: auto; object-fit: none; }
@@ -819,11 +819,31 @@ dialog.inspect.hinting .inspect-pill { visibility: hidden; }
   dialog.inspect.taking .inspect-type { display: inline-block; }
 }
 .inspect-stage.over .inspect-screen { opacity: .4; transition: opacity .3s; }
-/* Its menu (what its page can mean, its closed pop-ups); a sentence on it to be tapped (.pointing) */
-.inspect-more-at { flex-shrink: 0; }
-.inspect-menu { --bs-dropdown-min-width: 15rem; --bs-dropdown-font-size: .875rem; }
-.inspect-menu .bi { margin-right: .4rem; }
-.inspect-stage.pointing { cursor: crosshair; }
+/* What dl-ui says and asks there (guide.js), at its foot, over the picture as that's scrolled: a line, its answers under
+   it; or a notice, its button beside it. The part of the page that it's about is outlined. Select element, pressed: the
+   next tap is dl-ui's */
+.inspect-guide { grid-area: 2 / 1; place-self: end center; z-index: 1; max-width: calc(100% - 1.5rem); margin-bottom: 1rem; padding: .875rem 1rem;
+  border-radius: 1rem; font-size: .9375rem; text-align: center; color: #fff; background: rgba(20, 20, 24, .92);
+  box-shadow: 0 .25rem 1rem rgba(0, 0, 0, .4); }
+dialog.inspect.guiding :is(.inspect-hint, .inspect-pill) { visibility: hidden; }
+.inspect-guide .line { display: flex; justify-content: center; align-items: center; gap: .45rem; min-height: 1rem; }
+.inspect-guide .line .bi { flex-shrink: 0; font-size: 1em; line-height: 1; }
+.inspect-guide .line > span { line-height: 1.35; text-box: trim-both cap alphabetic; }
+.inspect-guide .more { margin-top: .45rem; font-size: .875rem; color: rgba(255, 255, 255, .65); }
+.inspect-guide .answers { display: flex; flex-wrap: wrap; justify-content: center; gap: .45rem; margin-top: .875rem; }
+.inspect-guide .said { display: flex; align-items: center; gap: .75rem; }
+.inspect-guide .said:has(.btn) { margin: -.4rem -.5rem -.4rem 0; }
+.inspect-guide .btn { --bs-btn-padding-y: 0; --bs-btn-padding-x: .75rem; --bs-btn-font-size: .875rem; --bs-btn-border-radius: 2rem; --bs-btn-color: #fff;
+  --bs-btn-bg: rgba(255, 255, 255, .13); --bs-btn-border-color: transparent; --bs-btn-hover-color: #fff; --bs-btn-hover-bg: rgba(255, 255, 255, .22);
+  --bs-btn-hover-border-color: transparent; --bs-btn-active-color: #fff; --bs-btn-active-bg: rgba(255, 255, 255, .28); --bs-btn-active-border-color: transparent;
+  display: inline-flex; justify-content: center; align-items: center; gap: .4rem; min-height: 1.875rem; }
+.inspect-guide .btn.main { --bs-btn-bg: #0d6efd; --bs-btn-hover-bg: #0b5ed7; --bs-btn-active-bg: #0a58ca; min-width: 4.5rem; }
+.inspect-guide .btn .bi { font-size: .875em; line-height: 1; }
+.inspect-guide .btn > span { display: block; text-box: trim-both cap alphabetic; }
+.inspect-outline { position: absolute; border: 2px solid #0d6efd; border-radius: .4rem; box-sizing: content-box; margin: -3px 0 0 -3px; padding: 1px;
+  box-shadow: 0 0 0 1.5px rgba(255, 255, 255, .85); pointer-events: none; }
+.inspect-select[aria-pressed="true"] { border-radius: var(--bs-border-radius-sm); color: #fff; background: #0d6efd; }
+.inspect-stage.selecting { cursor: crosshair; }
 /* A file not downloaded yet, tapped in its picker (about.js): what's known of it, over the picker. Its clips,
    picture or icon as big as a 16:9 box lets them be, whole (a phone's: all the room what's known of it leaves,
    at least 40% of its height), what's known under them; its title and buttons stay as it scrolls */

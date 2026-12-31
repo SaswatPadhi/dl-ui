@@ -3,9 +3,9 @@
 // user did, and try plugins on it (docs/BROWSER.md, "seen"): the buttons and links there are, with what they're in,
 // as they come and go; what's pressed, and what that takes off the page; which fields are typed in, never what; the
 // page's text; countdowns; known captchas; and elements that show a file's name. It looks at the page a few times a
-// second and changes nothing on it. It also reads the sentence at a place on the page, when the user says what that
-// page means.
-/* global RUN */
+// second and changes nothing on it. Once the run is the user's, it also says what's to be outlined there (`marks`), and
+// what's at a place on the page, for them to say what that is (`at`).
+/* global RUN, howLong, onDisplay, PATIENT, SEEN */
 
 (() => {
   if (RUN.browse) return;
@@ -14,8 +14,23 @@
   const MOST = 400; // buttons and links in a look, at most
   const DEEP = 12; // ancestors described, at most
   const LONG = 200; // characters of a sentence, or of an attribute, at most
+  const FAR = 480; // of an element's place on the page, from its nearest part on
   const LINES = 2000; // of a page's text, at most
   const CHANGES = 8; // times that an element's told anew as its attributes change, at most
+  const STAYS = 3000; // ms that a line that may end it is there before it's outlined
+  const LONGEST = 172_800; // seconds of a host's limit: more are how long files are kept, say
+  // Words of one, which tell it from other times on a page ("Uploaded 2 hours ago")
+  const LIMIT = /\b(wait|limit|again|back|next|reached|exceeded|remaining|delay|(available|download) in)\b/i;
+  // Words of a removed file's page, as hosts have them; not of a rule ("Files are deleted after 30 days"), a condition, a
+  // question, or of what else can be missing
+  const THING = "(file|link|page|video|folder|content)";
+  const GONE = new RegExp([
+    String.raw`\b(not (\w+ )?(found|exist)|(\w+n['’]t|can ?not) (\w+ )?(find|found|exist)|no longer (\w+ )?(exists?|available)|no such file`,
+    String.raw`(was|were|been|got) (\w+ )?(removed|deleted|disabled|suspended|banned|taken down)|(deleted|removed) (this|the) \w+|took .{0,60} down`,
+    String.raw`${THING}\b.{0,40}(\bnot (\w+ )?available|n['’]t available|\bunavailable|\bis gone|\b(deleted|removed|expired|dead))`,
+    String.raw`(invalid|expired|dead) (\w+ )?(file|link))\b(?! (after|if|when))|^\W*(error )?404\b`,
+  ].join("|"), "i");
+  const ELSE = /^\W*if\b|\?|\b(preview|session)\b/i;
   const BUTTONS = `a, button, summary, label, input:is([type="submit"], [type="button"], [type="image"], [type="radio"],
     [type="checkbox"]), [role="button"], [role="link"], [onclick]`;
   const FIELDS = `input:not([type]), input:is([type="text"], [type="number"], [type="tel"], [type="email"], [type="url"],
@@ -163,6 +178,28 @@
     return all;
   }
 
+  /** A selector that finds an element alone: the most telling one, if it has a name; or else its place in the nearest
+   * part around it that has. */
+  function named(element) {
+    if (element === document.body) return "body";
+    const own = selectors(element).slice(0, -1).find((selector) => document.querySelectorAll(selector).length === 1);
+    if (own) return own;
+    const { parentElement: around } = element;
+    const place = `${named(around)} > :nth-child(${[...around.children].indexOf(element) + 1})`;
+    return place.length > FAR ? place.slice(place.indexOf(" > ", place.length - FAR) + 3) : place;
+  }
+
+  /** The smallest element with a line of the page's text in it; with ``value``, the smallest part of it that says so
+   * many seconds. */
+  function holder(line, value) {
+    const into = (at, has) => {
+      for (let next = at; next; next = [...at.children].find((e) => box(e) && has(e.innerText ?? ""))) at = next;
+      return at;
+    };
+    const all = into(document.body, (text) => text.includes(line));
+    return value === undefined ? all : into(all, (text) => howLong(text, true) === value);
+  }
+
   // --- what's there to be pressed -----------------------------------------------------------------
 
   const told = new Map(); // elements described already: their numbers, and the words they had
@@ -192,21 +229,26 @@
   const read = new Set(); // lines told, but for their numbers
   const lines = new Map(); // a line of the page's text, by its words: the number it had, and since when
   const falling = new Set(); // those that turned out to count down
+  const counting = new Set(); // selectors for the elements that do
+  let ends = new Map(); // lines that may end it, by their words: as what, since when, and what they say
 
-  /** The seconds a line says: "01:59" and "1:01:59" too; null if it has no number, or several. */
-  function seconds(line) {
-    const clock = line.match(/(\d+):(\d+)(?::(\d+))?/);
-    if (clock) {
-      const [, first, second, third] = clock.map(Number);
-      return third >= 0 ? 3600 * first + 60 * second + third : 60 * first + second;
-    }
-    const all = line.match(/\d+/g);
-    return all?.length === 1 ? Number(all[0]) : null;
+  /** What a line of the page may be: its host's limit, or that the file's gone. */
+  function may(line) {
+    const long = LIMIT.test(line) ? howLong(line) : null;
+    if (long >= PATIENT && long <= LONGEST) return "limit"; // (less: a countdown, which may not have begun)
+    return GONE.test(line) && !ELSE.test(line) ? "gone" : null;
   }
 
-  /** Tell the lines of text that are new, and one whose number goes down by about one a second. */
+  /** Tell of an element that counts down: how it's found, and what it says by itself. */
+  function counts(element, about) {
+    const by = element === document.body ? undefined : named(element);
+    if (by) counting.add(by);
+    say({ k: "count", ...about, by, says: by && printed(element).slice(0, LONG) });
+  }
+
+  /** Tell the lines of text that are new, and one whose time goes down by about a second a second. */
   function text() {
-    const now = Date.now(), fresh = [];
+    const now = Date.now(), fresh = [], there = new Map();
     for (const line of (document.body?.innerText ?? "").split("\n")) {
       const key = line.replace(/\d+/g, "#").trim();
       if (!key || line.length > LONG) continue;
@@ -214,7 +256,8 @@
         read.add(key);
         fresh.push(line.trim());
       }
-      const value = seconds(line), before = lines.get(key);
+      const value = howLong(line, true), before = lines.get(key), as = may(line);
+      if (as) there.set(key, { since: now, ...ends.get(key), as, line: line.trim(), value });
       if (value === null || falling.has(key)) continue;
       if (!before || value > before.last) lines.set(key, { line: line.trim(), from: value, last: value, at: now, falls: 0 });
       else if (value < before.last) {
@@ -222,13 +265,28 @@
         before.last = value;
         if (++before.falls < 2 || fell > took + 2 || fell < took / 2 - 1) continue;
         falling.add(key);
-        // (a page's text may be the number alone: the element it's in tells it then)
-        const own = [...document.querySelectorAll("body *")].find((e) => !e.children.length && e.textContent.trim() === `${value}` && box(e));
-        say({ k: "count", line: before.line, from: before.from, at: before.at, id: own?.id || undefined });
+        counts(holder(line.trim(), value), { line: before.line, from: Math.round(before.from), at: before.at });
       }
     }
+    ends = there;
     if (fresh.length) say({ k: "text", lines: fresh });
   }
+
+  /** What's to be outlined, once the run is the user's: the countdown there is; or else what may be the host's limit
+   * (not a countdown yet, or one for longer than anybody waits here), and that the file's gone, a line of each. */
+  SEEN.marks = () => {
+    const [count] = [...counting].map((by) => document.querySelector(by)).filter((e) => e && box(e))
+      .map((e) => ({ as: "count", box: onDisplay(e), seconds: howLong(e.innerText, true) }))
+      .filter(({ seconds }) => seconds > 0 && seconds <= PATIENT).sort((a, b) => a.seconds - b.seconds);
+    if (count) return [count];
+    return ["limit", "gone"].flatMap((kind) => {
+      const one = [...ends].find(([key, { as, since, value }]) =>
+        as === kind && Date.now() - since >= STAYS && !(falling.has(key) && value <= PATIENT))?.[1];
+      if (!one) return [];
+      if (!one.element?.isConnected) one.by = named(one.element = holder(one.line));
+      return [{ as: kind, box: onDisplay(one.element), seconds: howLong(one.line), text: one.line, by: one.by }];
+    });
+  };
 
   // --- known captchas -----------------------------------------------------------------------------
 
@@ -322,12 +380,11 @@
     say({ k: "typed", n: number(target), name: name || undefined, type, by: selectors(target)[0], up: chain(target), nodes: place(target) });
   }
 
-  // --- the sentence at a place ------------------------------------------------------------------------
+  // --- what's at a place ------------------------------------------------------------------------------
 
-  /** The sentence at a place on the display, or null: of the text there, the line, and if that's long, the sentence
-   * that has the word there. */
-  function sentence(x, y) {
-    const [left, top] = [x / devicePixelRatio - mozInnerScreenX, y / devicePixelRatio - mozInnerScreenY];
+  /** The text at a place in the window, or null: the element that has it, and of its text, the line there, and if
+   * that's long, the sentence that has the word there. */
+  function sentence(left, top) {
     const place = document.caretPositionFromPoint(left, top), node = place?.offsetNode;
     if (node?.nodeType !== Node.TEXT_NODE) return null;
     const range = document.createRange();
@@ -346,14 +403,52 @@
         before -= size;
         continue;
       }
-      if (line.length <= LONG) return line.trim();
+      if (line.length <= LONG) return { element: block, text: line.trim() };
       for (const part of line.split(/(?<=[.!?])\s+/)) {
         const long = part.replace(/\s+/g, "").length;
-        if (before <= long) return part.trim().slice(0, LONG);
+        if (before <= long) return { element: block, text: part.trim().slice(0, LONG) };
         before -= long;
       }
     }
     return null;
+  }
+
+  /** The line of an element's text that's beside a place in it, or nearest to that, up and down; or null. */
+  function beside(element, top) {
+    const texts = document.createTreeWalker(element, NodeFilter.SHOW_TEXT), range = document.createRange(), all = [];
+    while (texts.nextNode()) {
+      range.selectNodeContents(texts.currentNode);
+      all.push(...range.getClientRects());
+    }
+    const far = (line) => Math.max(line.top - top, top - line.bottom, 0);
+    const [line] = all.filter(({ width }) => width > 1).sort((a, b) => far(a) - far(b));
+    return (line && sentence(line.left + line.width / 2, line.top + line.height / 2)?.text) ?? null;
+  }
+
+  let picked = null; // what was at the last place asked for
+
+  /** What's at a place on the display, for the user to say what it is: the text there, and the part of the page that
+   * has it; or else the smallest part there (a picture, a frame, the space beside a line), with its text there, if it
+   * hasn't much; with how long it says. Null if there's nothing. */
+  function at(x, y) {
+    const [left, top] = [x / devicePixelRatio - mozInnerScreenX, y / devicePixelRatio - mozInnerScreenY];
+    const element = document.elementFromPoint(left, top), little = element?.innerText?.trim().length <= LONG;
+    picked = sentence(left, top);
+    if (!picked && element && !element.matches("html, body")) picked = { element, text: little ? beside(element, top) : null };
+    if (!picked) return null;
+    const { element: own, text } = picked, seconds = howLong(text ?? "") ?? howLong(own.innerText ?? "");
+    return { box: onDisplay(own), text, seconds, by: named(own) };
+  }
+
+  /** The user says what that is: the page's countdown, or its captcha. */
+  function mark(as) {
+    if (!picked?.element.isConnected) return;
+    const { element, text: line } = picked;
+    if (as === "count") {
+      return counts(element, { line, from: Math.round(howLong(printed(element), true) ?? 0), at: Date.now(), marked: true });
+    }
+    const [own, ...around] = chain(element);
+    if (own) say({ k: "mark", n: own.n, up: [{ ...own, by: named(element) }, ...around], nodes: place(element) });
   }
 
   // --- the recording ----------------------------------------------------------------------------------
@@ -385,5 +480,8 @@
   });
   if (document.readyState === "loading") addEventListener("DOMContentLoaded", watch);
   else watch();
-  browser.runtime.onMessage.addListener((what) => (what.read ? Promise.resolve(sentence(...what.read)) : undefined));
+  browser.runtime.onMessage.addListener((what) => {
+    if (what.mark) mark(what.mark);
+    return what.read ? Promise.resolve(at(...what.read)) : undefined;
+  });
 })();

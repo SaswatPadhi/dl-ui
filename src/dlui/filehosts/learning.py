@@ -12,12 +12,10 @@ from __future__ import annotations
 import re
 from collections.abc import Collection, Iterable, Mapping
 from dataclasses import dataclass
-from itertools import pairwise
 from typing import Any
 from urllib.parse import parse_qsl, unquote, urlsplit
 
-from dlui.filehosts.hosts import python_pattern
-from dlui.filehosts.recording import Count, Recording
+from dlui.filehosts.recording import Count, Marked, Recording
 from dlui.filehosts.visits import (
     AT_ONCE,
     ENDS,
@@ -37,7 +35,7 @@ from dlui.filehosts.visits import (
 
 # What a page can mean: a plugin's steps that end a run, for the user to choose from
 MEANINGS = {"limit": "Download limit", "gone": "File removed", "refused": "Premium only"}
-
+SELECTED = "selected on the page"  # a captcha that the user marked
 
 # What the user says that something was, by its place among the recording's events (``Part.id``)
 Tags = Mapping[int, str]
@@ -150,7 +148,9 @@ def _led(page: Visit, goal: int) -> list[What]:
 def learn(recording: Recording, file: str, tags: Tags | None = None) -> Learned:
     """A plugin's parts, from a recording that led to a file at that address; but for what the
     user says that some of its presses and countdowns were."""
-    tags, visits, mine = tags or {}, Visits(recording), recording.mine
+    visits, mine = Visits(recording), recording.mine
+    marked = {count.id: "count" for page in visits.all for count in page.counts if count.marked}
+    tags = {**marked, **(tags or {})}
     found = way(visits, file)
     done = {_place(what): what for _, led in found for what in led}
     away = {id_ for id_, what in done.items() if isinstance(what, Did) and what.put_away}
@@ -169,6 +169,7 @@ def learn(recording: Recording, file: str, tags: Tags | None = None) -> Learned:
     led = sorted(done.values(), key=_when)
     own = next((what for what in reversed(led) if isinstance(what, Own)), None)
     solved = next((what for what in led if isinstance(what, Solved)), None)
+    box = next((visit.marked[1] for visit in reversed(visits.all) if visit.marked), None)
     pages = [page.url for page, _ in found]
     return Learned(
         site=site(recording.link),
@@ -177,8 +178,8 @@ def learn(recording: Recording, file: str, tags: Tags | None = None) -> Learned:
         file=file,
         file_pattern=_file(recording, pages, file),
         title=_title(found[0][0], file_name(file)) if found else None,
-        captcha=did_for(own) if own else solved and solved.kind,
-        box=own and _box(own),
+        captcha=did_for(own) if own else solved.kind if solved else box and SELECTED,
+        box=_box(own, box) if own or box else None,
         steps=_steps(led, away, mine),
         parts=_parts(visits, done, away, inside, tags, file),
     )
@@ -230,9 +231,11 @@ def _parts(
             part = Part(count.id, visit.url, "count", says, "count" if count.id in done else "out")
             part.fixed = count.id < mine
             parts.append((count.event.at, part))
-        for solved in visit.solved():
-            part = Part(solved.id, visit.url, "captcha", solved.kind, "captcha", fixed=True)
-            parts.append((solved.came, part))
+        known = [(solved.came, solved.id, solved.kind) for solved in visit.solved()]
+        if visit.marked:
+            known.append((visit.marked[1].t, visit.marked[0], SELECTED.capitalize()))
+        for t, id_, says in known:
+            parts.append((t, Part(id_, visit.url, "captcha", says, "captcha", fixed=True)))
     parts.sort(key=lambda part: part[0])
     last = parts[-1][1].page if parts else visits.recording.link
     end = Part(None, last, "file", file_name(file) or "The file", "file", fixed=True)
@@ -263,7 +266,7 @@ def _steps(done: list[What], away: Collection[int], mine: int) -> list[Step]:
         if _place(what) < mine:
             continue
         if isinstance(what, Counted):
-            does = {"name": "countdown", "wait": _waits(what.event)}
+            does = {"name": "countdown", **_waits(what.event)}
             if asked and n > asked[-1]:
                 does["alone"] = True
             why = f"Countdown from {what.event.start} s"
@@ -300,21 +303,12 @@ def did_for(own: Own) -> str:
     return f"{' and '.join(done)}, then {sent}" if done else f"clicked {sent}"
 
 
-def meaning(kind: str, sentence: str) -> Step:
-    """The step for a sentence on a page, whose meaning the user said (``MEANINGS``)."""
-    pattern = _time(sentence) if kind == "limit" else _plain(sentence)
+def meaning(kind: str, sentence: str, by: str) -> Step:
+    """The step for a part of a page, whose meaning the user said (``MEANINGS``): by its words, in
+    the element that has them. How long a limit is, is read from that each time."""
     says = MEANINGS[kind]
-    return Step({"name": says.lower(), kind: pattern}, "said", f"Marked as “{says}”")
-
-
-def seconds(pattern: str, sentence: str) -> float | None:
-    """How long a sentence says to wait, by its pattern (as extension/page.js counts it)."""
-    found = re.search(python_pattern(pattern), sentence, re.I)
-    each = {"days": 86400, "hours": 3600, "minutes": 60, "seconds": 1}
-    groups = {unit: int(n) for unit, n in (found.groupdict() if found else {}).items() if n}
-    if groups:
-        return float(sum(each[unit] * number for unit, number in groups.items())) or None
-    return float(found[1]) if found and found.groups() and found[1] else None
+    does = {"name": says.lower(), kind: _telling(sentence), "in": by}
+    return Step(does, "said", f"Marked as “{says}”")
 
 
 # --- patterns and selectors -----------------------------------------------------------------------
@@ -333,45 +327,44 @@ def escaped(text: str) -> str:
 
 
 def _plain(text: str) -> str:
-    """A sentence's pattern: its numbers may be others the next time."""
-    return re.sub(r"\d+", r"\\d+", escaped(text))
+    """A sentence's pattern: its numbers may be others the next time. (Its spaces are plain ones,
+    one at a time, as those of what it's looked for in are: extension/page.js.)"""
+    return re.sub(r"\d+", r"\\d+", escaped(" ".join(text.split())))
 
 
-_UNITS = {"d": "days", "h": "hours", "m": "minutes", "s": "seconds"}  # by how they start
-_AMOUNT = re.compile(r"(\d+)(\s*)(d|days?|h|hrs?|hours?|m|mins?|minutes?|s|secs?|seconds?)\b", re.I)
-_CLOCK = re.compile(r"(\d+:)?\d+:\d+")
+_WORDS = 64  # characters of a sentence that tell it from others
+_LONG = re.compile(r"\d\s*(d|h|m)", re.I)  # a time in more than seconds
+_OTHERS = re.compile(  # what may be another the next time: a time, any other number, a file's name,
+    r"\S*\d\S*(\s*(days?|h|hrs?|hours?|m|mins?|minutes?|s|secs?|seconds?)\b)?|\S+\.[a-z]\w{1,4}\b|"
+    r"\b(jan(uary)?|feb(ruary)?|mar(ch)?|apr(il)?|may(?= \d)|june?|july?|aug(ust)?|sept?(ember)?|"
+    r"oct(ober)?|nov(ember)?|dec(ember)?)\b",  # a month
+    re.I,
+)
 
 
-def _time(text: str) -> str:
-    """The pattern of a sentence that says how long to wait, with that in groups by their units.
-    Of several ("1 hour, 5 minutes"), each may be missing the next time."""
-    if clock := _CLOCK.search(text):
-        hours = r"(?:(?<hours>\d+):)?" if clock[1] else ""
-        time = rf"{hours}(?<minutes>\d+):(?<seconds>\d+)"
-        return _plain(text[: clock.start()]) + time + _plain(text[clock.end() :])
-    amounts = list(_AMOUNT.finditer(text))
-    if not amounts:  # (a number alone is of seconds)
-        return re.sub(r"\d+", r"(\\d+)", escaped(text), count=1)
-    out, seen = [_plain(text[: amounts[0].start()])], set[str]()
-    for one, after in pairwise([*amounts, None]):
-        if one is None:
-            break
-        unit, word = _UNITS[one[3][0].lower()], one[3]
-        number = r"\d+" if unit in seen else rf"(?<{unit}>\d+)"
-        seen.add(unit)
-        word = f"{word.removesuffix('s')}s?" if len(word) > 2 else word
-        between = _plain(text[one.end() : after.start()]) if after else ""
-        part = f"{number}{one[2]}{word}{between}"
-        out.append(f"(?:{part})?" if len(amounts) > 1 else part)
-    return "".join(out) + _plain(text[amounts[-1].end() :])
+def _telling(text: str) -> str:
+    """The pattern of a sentence, by the most words of it that are the same the next time; or, of
+    one without ("1 hour, 5 minutes", "01:05:00"), by its kind of time: the same place may have a
+    countdown on one page, and on another a limit."""
+    parts = [" ".join(part.split()) for part in _OTHERS.sub("\n", text).split("\n")]
+    parts = [part.strip(" ,;:.()") for part in parts]
+    words = max(parts, key=len)
+    if len(words) > _WORDS:
+        words = words[: _WORDS + 1].rpartition(" ")[0] or words[:_WORDS]
+    if re.search(r"[^\W\d_]{3}", words):
+        return escaped(words)
+    return r"\d+\s*(d|h|m)" if _LONG.search(text) else f"^{_plain(text)}$"
 
 
-def _waits(count: Count) -> str:
-    """The pattern of a countdown: its line's; or, if that has the number alone, its element's, in
-    the page's source."""
-    if count.id and count.line.isdigit():
-        return rf'id="{escaped(count.id)}"[^>]*>\s*(\d+)'
-    return _time(count.line)
+def _waits(count: Count) -> dict[str, str]:
+    """How a countdown is found: in its element, by what that says. An element without a name is
+    known by its place alone, which may be another the next time: by its line on the page then, if
+    that has words, as where a recording doesn't say (an old one; or it had gone)."""
+    if (by := count.element) and (
+        ":nth-child" not in by or not re.search(r"[a-z]", count.line, re.I)
+    ):
+        return {"wait": _telling(count.says or count.line), "in": by}
+    return {"wait": _plain(count.line), "in": "body"}
 
 
 def _given(name: str) -> bool:
@@ -456,20 +449,25 @@ def _title(page: Visit, name: str | None) -> str | None:
     return None
 
 
-def _box(own: Own) -> str:
+def _box(own: Own | None, marked: Marked | None) -> str:
     """What to show of a captcha: the smallest part of the page with a name of its own that has all
-    of it; if that's bigger than a phone shows, the pictures, the fields and the button in it."""
-    ups = [did.event.up for did in (own.sent, *own.pressed)] + [event.up for event in own.typed]
+    of it, what the user ``marked`` too; if that's bigger than a phone shows, the pictures, the
+    fields and the button in it."""
+    ups = [did.event.up for did in (own.sent, *own.pressed)] if own else []
+    ups += [event.up for event in own.typed] if own else []
+    ups += [marked.up] if marked else []
     for part in ups[0][1:]:
         if not part.by or not all(any(other.n == part.n for other in up) for up in ups[1:]):
             continue
         if part.size[0] <= 520 and part.size[1] <= 700:
             return part.by
+        if not own:
+            break
         el = own.sent.event.el
         button = f'{el.tag}[type="{el.type}"]' if el.tag == "input" else el.tag
         inside = dict.fromkeys(["img", "canvas", *(event.by for event in own.typed), button])
         return ", ".join(f"{part.by} {one}" for one in inside)
-    return "form"
+    return (marked and marked.up[0].by) or "form"
 
 
 def _label(text: str) -> str:

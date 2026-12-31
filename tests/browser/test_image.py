@@ -283,12 +283,30 @@ def test_a_host_says_why_there_is_no_file(half, hosts):
         ("waiting", "FORMS"): {"how": "limit", "seconds": 5025},
         ("gone", "SCRIPTED"): {"how": "gone", "text": "File not found"},
         ("premium", "FORMS"): {"how": "refused", "text": "Premium only"},
+        ("taken", "THERE"): {
+            "how": "limit",
+            "seconds": 5400,
+            "text": "You have to wait 1 hour, 30 minutes till the next download",
+        },
+        ("times", "SPACED"): {
+            "how": "limit",
+            "seconds": 5400,
+            "text": "Come back in 1 hour, 30 minutes",
+        },
     }
+    # What's looked for in one element, and is elsewhere on the page alone, isn't there; nor is a
+    # limit there taken for a countdown
+    steps = [
+        {"gone": "Free download", "in": "#sorry"},
+        {"wait": "wait", "in": "#sorry"},
+        {"limit": "You have to wait", "in": "p"},
+    ]
+    plugins = {"SCRIPTED": SCRIPTED, "FORMS": FORMS, "THERE": {**FORMS, "steps": steps}}
+    plugins["SPACED"] = {**FORMS, "steps": [{"limit": "Come back in", "in": "#two"}]}
     for (path, plugin), expected in ends.items():
-        steps = {"SCRIPTED": SCRIPTED, "FORMS": FORMS}[plugin]
-        with half.run(f"https://media.test/{path}", steps, hosts.port) as run:
+        with half.run(f"https://media.test/{path}", plugins[plugin], hosts.port) as run:
             ended = run.next("ended")
-        assert {key: ended.get(key) for key in expected} == expected
+        assert {key: ended.get(key) for key in expected} == expected and "wait" not in run.heard
 
 
 def test_a_captcha_answered_too_late_isnt_sent(half, hosts):
@@ -349,6 +367,13 @@ def fields(run, where: tuple[int, int]) -> None:
         for left, top, width, height in run.next("fields")["boxes"]
     ):
         pass
+
+
+def marks(run) -> list[dict]:
+    """What's to be outlined on a run's page, as it's told next that there's anything."""
+    while not (told := run.next("marks")["marks"]):
+        pass
+    return told
 
 
 def test_a_run_its_plugin_gets_stuck_in_is_held_and_taken_over_to_its_file(half, hosts):
@@ -478,17 +503,22 @@ def test_a_profiles_browser_leaves_its_users_tabs_alone(half, hosts):
 
 def test_a_download_done_by_hand_is_recorded_and_its_plugin_does_it_again(half, hosts):
     """No plugin: the user's from the start. A pop-up is closed before it's asked for, and opened
-    after all as they want it; the sentence they point at is read. What's recorded of what they do,
-    up to the file's request, makes a plugin that gets there by itself."""
+    after all as they want it; what they point at is told, and so is what may be a limit, and the
+    countdown. What's recorded of what they do, up to the file's request, makes a plugin that gets
+    there by itself."""
     link = "https://media.test/taken"
     recording = Recording(link)
     with half.run(link, None, hosts.port) as run:
         desktop = run.next("opened")["desktop"]
         places = found(hosts, "#free")
         x, y = middle(desktop, places["at"], places["#sorry"])
+        *_, width, height = places["#sorry"]
+        box = [x - width // 2, y - height // 2, width, height]
         sentence = "You have to wait 1 hour, 30 minutes till the next download"
-        assert run.read(x - 200, y + 8) == sentence
-        assert run.read(x + 500, y) is None  # (none there)
+        sorry = {"box": box, "text": sentence, "seconds": 5400, "by": "#sorry"}
+        assert run.read(x - 200, y + 8) == sorry
+        assert run.read(x - 200, y + 500) is None  # (nothing's there)
+        assert marks(run) == [{"as": "limit", **sorry}]
         run.click(*middle(desktop, places["at"], places[".close-offer"]))
         ad = run.seen("ad")
         found(hosts, "closed")
@@ -496,7 +526,7 @@ def test_a_download_done_by_hand_is_recorded_and_its_plugin_does_it_again(half, 
         assert not [asked for asked in hosts.asked if asked.host == "ads.test"]
         run.open(ad["url"])
         assert run.seen("page")["url"] == ad["url"]  # (it closes itself then)
-        while run.read(x - 200, y + 8) != sentence:
+        while run.read(x - 200, y + 8) != sorry:
             time.sleep(0.5)
         run.click(*middle(desktop, places["at"], places["#free"]))
         places |= found(hosts, ".get-link")
@@ -544,6 +574,46 @@ def test_a_download_done_by_hand_is_recorded_and_its_plugin_does_it_again(half, 
     assert asked and not any(request.sent or request.body for request in asked)
     done = check(by_itself, made, file)
     assert (done.why, done.way) == (None, ["free download", "get link"])
+
+
+def test_what_a_page_has_is_read_as_a_person_would_and_marked(half, hosts):
+    """However it says how long something is; and a countdown's told as it goes. What the user says
+    that an element is, is recorded with where it is: a captcha that nothing's known of, say."""
+    with half.run("https://media.test/times", None, hosts.port) as run:
+        desktop = run.next("opened")["desktop"]
+        places = found(hosts, "times")
+        for box, text, seconds in places["times"]:
+            said = run.read(*middle(desktop, places["at"], box))
+            assert (said["text"], said["seconds"]) == (text, seconds)
+        x, y, width, height = places["second"]  # (beside it: of two lines, the one that's there)
+        said = run.read(*middle(desktop, places["at"], [x + 600, y, width, height]))
+        assert (said["text"], said["by"]) == ("Come\u00a0back in 1\u00a0hour, 30 minutes", "#two")
+        count = run.seen("count")
+        assert (count["from"], count["by"], count.get("marked")) == (90, "#left", None)
+        (mark,) = marks(run)
+        assert mark["as"] == "count" and 80 < mark["seconds"] < 90
+        x, y = middle(desktop, places["at"], places["left"])
+        left, top, width, height = mark["box"]
+        assert left <= x < left + width and top <= y < top + height
+        assert run.read(*middle(desktop, places["at"], places["puzzle"]))["text"] is None
+        run.mark("captcha")
+        assert run.seen("mark")["up"][0]["by"] == "body > :nth-child(9)"  # (it has no name)
+        assert run.read(x, y)["by"] == "#left"
+        run.mark("count")
+        assert run.seen("count")["marked"] is True
+        run.end()
+        assert run.next("ended")["how"] == "stopped"
+
+
+def test_a_page_that_says_that_there_is_no_file_is_told_of(half, hosts):
+    """With where it says so, for the user to confirm it. A limit is one though it counts down: it's
+    for longer than anybody waits there."""
+    for page, kind, text in (("gone", "gone", "File not found"), ("clock", "limit", "1:05:0")):
+        with half.run(f"https://media.test/{page}", None, hosts.port) as run:
+            (mark,) = marks(run)
+        assert mark["as"] == kind and text in mark["text"] and mark["box"]
+        assert mark["seconds"] is None if kind == "gone" else 3900 < mark["seconds"] < 3909
+        assert mark["by"] == "body > :nth-child(1)"  # (it has no name)
 
 
 def test_what_goes_wrong_is_said(half, hosts):

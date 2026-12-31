@@ -7,8 +7,8 @@
 // Once the plugin's stuck, the run is the user's to take over (if dl-ui holds it: else it's over),
 // here and on the pages they go to: nothing's pressed then, and of the steps only those that end it
 // apply (`limit`, `gone`, `refused`); what's told is where the page's text fields are, for a phone's
-// keyboard to come up as one's tapped on its picture of the page.
-/* global RUN */
+// keyboard to come up as one's tapped on its picture of the page, and what's to be outlined on that.
+/* global RUN, howLong, PATIENT, SEEN */
 
 (() => {
   const TICK = 250; // ms between two looks
@@ -53,6 +53,7 @@
   let over = false;
   let yours = false; // stuck: the user's, from now on
   let fielded = "[]"; // where its text fields are, as it was last said
+  let marked = "[]"; // and what's to be outlined
 
   // --- the page ---------------------------------------------------------------------------------
 
@@ -120,7 +121,27 @@
     }
     return Number.parseInt(found?.[1], 10) || null;
   }
-  const countdown = ({ wait }) => wait && seconds(text().match(wait) ?? source().match(wait));
+  const even = (one) => one.replace(/[^\S\n]+/g, " ").trim(); // (its spaces plain ones, and one at a time)
+
+  /** What a step's words (``key``) find on the page, and how long that says, by the pattern's groups. In the elements
+   * that its ``in`` names, it's the line that has them (of the least of those), and how long is read as anybody
+   * would. */
+  function says(step, key) {
+    const parts = step.in && step.in !== "body" ? [...document.querySelectorAll(step.in)].filter(seen) : null;
+    const all = parts?.map((e) => even(e.innerText ?? "")) ?? [step.in ? even(text()) : text()];
+    const whole = all.filter((one) => step[key].test(one)).sort((a, b) => a.length - b.length)[0];
+    const found = whole?.match(step[key]);
+    if (!found || !step.in) return found && { text: found[0], seconds: seconds(found) };
+    const line = whole.split("\n").find((one) => step[key].test(one)) ?? found[0], count = key === "wait";
+    const near = () => howLong(line, count) ?? (step.in === "body" ? null : howLong(whole, count));
+    return { text: line, seconds: seconds(found) ?? howLong(found[0]) ?? near() };
+  }
+  function countdown(step) {
+    if (!step.wait) return null;
+    if (!step.in) return seconds(text().match(step.wait) ?? source().match(step.wait));
+    const left = says(step, "wait")?.seconds;
+    return left <= PATIENT ? left : null; // (else it's the host's limit, in the same place)
+  }
 
   // --- the captcha ------------------------------------------------------------------------------
 
@@ -250,11 +271,11 @@
     if (step.on && !step.on.test(location.href)) return false;
     const end = ["limit", "gone", "refused"].find((kind) => step[kind]);
     if (end) {
-      const found = text().match(step[end]);
+      const found = says(step, end);
       if (!found) return false;
       over = true;
-      const more = end === "limit" ? { seconds: seconds(found) ?? step.seconds ?? null } : {};
-      say({ ended: end, step: step.name, text: found[0].slice(0, 500), ...more });
+      const more = end === "limit" ? { seconds: found.seconds ?? step.seconds ?? null } : {};
+      say({ ended: end, step: step.name, text: found.text.slice(0, 500), ...more });
       return true;
     }
     if (!step.press && !step.close) {
@@ -295,8 +316,8 @@
     say({ stuck: why, html: excerpt() });
   }
 
-  /** The user's: the steps that end it, looked for, and where the page's text fields are, told as
-   * they change; nothing else. */
+  /** The user's: the steps that end it, looked for, and where the page's text fields are, and what's to be
+   * outlined, told as they change; nothing else. */
   async function takenOver() {
     const ends = steps.filter((step) => ["limit", "gone", "refused"].some((kind) => step[kind]));
     while (!over) {
@@ -308,6 +329,11 @@
         if (now !== fielded) {
           fielded = now;
           say({ fields });
+        }
+        const marks = SEEN.marks();
+        if (JSON.stringify(marks) !== marked) {
+          marked = JSON.stringify(marks);
+          say({ marks });
         }
       } catch {
         // (the page's own doing, as it changes under it: the next look's)
@@ -337,7 +363,7 @@
   }
 
   // (its tab's come into view again: they're said anew, those of the one before being gone)
-  browser.runtime.onMessage.addListener(({ again }) => void (again && (fielded = "[]")));
+  browser.runtime.onMessage.addListener(({ again }) => void (again && (fielded = marked = "[]")));
 
   // Once the page is read, or after a while: what's on it can keep it from ever being
   const read = new Promise((resolve) => {

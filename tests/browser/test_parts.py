@@ -72,10 +72,10 @@ def test_an_order():
     assert protocol.order({**ORDER, "plugin": FORMS}).plugin["captcha"]["within"] is None
     alone = {
         **FORMS,
-        "steps": [{"wait": "in (\\d+)", "alone": True}, {"press": "a", "says": "^Go"}],
+        "steps": [{"wait": "\\d+", "in": "#left", "alone": True}, {"press": "a", "says": "^Go"}],
     }
     first, second = protocol.order({**ORDER, "plugin": alone}).plugin["steps"]
-    assert first == {"name": "wait", "wait": "in (\\d+)", "alone": True}
+    assert first == {"name": "wait", "wait": "\\d+", "in": "#left", "alone": True}
     assert second == {"name": "press", "press": "a", "says": "^Go", "alone": False}
 
 
@@ -127,6 +127,7 @@ def test_whose_a_run_is():
             "step 1 must have exactly one action",
         ),
         ({"plugin": {**SCRIPTED, "steps": [{"press": 1}]}}, "step 1: press"),
+        ({"plugin": {**SCRIPTED, "steps": [{"press": "a", "in": "b"}]}}, "step 1: in requires"),
     ],
 )
 def test_an_order_that_isnt_one(changed, why):
@@ -621,8 +622,9 @@ async def test_a_run_the_plugin_gets_stuck_in_is_held_for_the_users_hand_on_its_
 
 
 async def test_what_the_user_does_in_a_run_of_theirs_is_told_as_the_extension_records_it():
-    """And as they want it, a pop-up that was closed is opened, and the sentence at a place on its
-    window is read: by the extension, which is asked to. Not before the run is theirs."""
+    """And as they want it, a pop-up that was closed is opened, and what's at a place on its window
+    is told, and marked: by the extension, which is asked to. Not before the run is theirs. What's
+    to be outlined is where it is on the window; of another page, there's nothing till it's told."""
     said: list[dict] = []
     one = Run(protocol.order({**ORDER, "plugin": None}), 1, lambda m: said.append(m) or True)
     left, top, _, _ = one.browser.desktop.window
@@ -634,16 +636,32 @@ async def test_what_the_user_does_in_a_run_of_theirs_is_told_as_the_extension_re
     one.read(10, 20)
     assert one.browser.asks.get_nowait() == {"open": "https://ads.test/"}
     assert one.browser.asks.get_nowait() == {"read": (left + 10, top + 20)}
+    one.mark("ad")  # (none of what there is to be marked as)
+    one.mark("captcha")
+    assert one.browser.asks.get_nowait() == {"mark": "captcha"}
     press = {"k": "press", "t": 1, "n": 3}
-    for word in ({"seen": press}, {"read": "Wait 2\u00a0hours"}, {"read": None}):
+    found = {"text": "Wait 2 hours", "seconds": 7200, "by": "#sorry"}
+    there = {**found, "box": [left + 10, top + 5, 30, 20]}
+    marks = [{"as": "limit", **there}, {"as": "ad", **there}]
+    page = {"address": "https://media.test/b", "title": "b", "status": 200}
+    for word in (
+        {"seen": press},
+        {"read": there},
+        {"read": None},
+        {"marks": marks},
+        {"page": page},
+    ):
         one.browser.heard.put_nowait(word)
     the_file = {"url": "https://media.test/files/a/part1.rar", "method": "GET"}
     one.browser.heard.put_nowait({"link": {**the_file, "headers": [["Host", "media.test"]]}})
     assert (await following)["how"] == "link"
     assert said == [
         {"say": "seen", "run": "a1", "seen": press},
-        {"say": "read", "run": "a1", "text": "Wait 2\u00a0hours"},
-        {"say": "read", "run": "a1", "text": None},
+        {"say": "read", "run": "a1", "found": {**found, "box": [10, 5, 30, 20]}},
+        {"say": "read", "run": "a1", "found": None},
+        {"say": "marks", "run": "a1", "marks": [{"as": "limit", **found, "box": [10, 5, 30, 20]}]},
+        {"say": "fields", "run": "a1", "boxes": []},
+        {"say": "marks", "run": "a1", "marks": []},
     ]
 
 

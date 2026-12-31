@@ -12,8 +12,8 @@ from urllib.parse import quote_plus
 import pytest
 
 from dlui.filehosts import recording
-from dlui.filehosts.hosts import Host, python_pattern
-from dlui.filehosts.learning import Learned, meaning, seconds
+from dlui.filehosts.hosts import Host
+from dlui.filehosts.learning import Learned, meaning
 from dlui.filehosts.proposals import extended, new
 from dlui.filehosts.recording import Recording
 from tests.support.recorded import FILE, LINK, Told
@@ -50,7 +50,7 @@ def test_what_led_to_the_file_is_told_from_what_did_nothing():
     learned = told.learned()
     assert steps(learned) == [
         {"close": "#ok"},
-        {"wait": r"Please wait (?<seconds>\d+) seconds?"},
+        {"wait": r"^\d+$", "in": "#left"},
         {"press": "#file"},
         {"press": "#get"},
         {"press": "#free"},
@@ -130,7 +130,7 @@ def test_a_captcha_of_the_hosts_own_is_shown_by_whats_around_it():
                 name, picture=True, within=[{"n": 80, "size": [9, 9], "over": False}, *within]
             )
         sent = told.press("send", within=within)
-        told.counts(60, line="01:00")
+        told.counts(60)
         told.shows(60_000, get="Get link")
         told.press("get")
         learned = told.learned()
@@ -138,7 +138,7 @@ def test_a_captcha_of_the_hosts_own_is_shown_by_whats_around_it():
         assert ("Selected 2 images, then “Verify”", "captcha", None) in parts(learned)
         assert json.loads(new(learned).text)["captcha"] == {"box": box}
         assert steps(learned) == [
-            {"wait": r"(?<minutes>\d+):(?<seconds>\d+)", "alone": True},
+            {"wait": r"^\d+$", "in": "#left", "alone": True},
             {"press": "#get"},
             {"press": "#free"},
         ]
@@ -167,13 +167,14 @@ def test_a_captcha_thats_known_by_its_frame_needs_no_box():
     told.press("free")
     told.say("captcha", 2000, kind="Turnstile")
     told.say("captcha", 9000, kind="Turnstile", answered=True)
-    told.counts(5, line="Wait {} sec")
+    told.say("mark", n=70, up=[{"n": 70, "size": [300, 65], "over": False, "by": "#ts"}])
+    told.counts(5)
     told.t += 5000
     learned = told.learned()
     made = json.loads(new(learned).text)
     assert "captcha" not in made and "alone" not in made
     assert steps(learned) == [
-        {"wait": r"Wait (?<seconds>\d+) secs?", "alone": True},
+        {"wait": r"^\d+$", "in": "#left", "alone": True},
         {"press": "#free"},
     ]
 
@@ -265,34 +266,77 @@ def test_a_files_address_is_told_from_the_pages(file, pattern):
 
 
 @pytest.mark.parametrize(
-    ("sentence", "wait", "others"),
+    ("sentence", "words"),
     [
-        ("Wait 90 seconds", 90, {"wait 1 second": 1}),
-        ("Delay must be not less than 120 min.", 7200, {"Delay must be not less than 1 min.": 60}),
+        ("You have to wait 1 hour, 30 minutes till the next download", "till the next download"),
         (
-            "You have to wait 1 hour, 23 minutes, 45 seconds till next download",
-            5025,
-            {"You have to wait 5 minutes, 1 second till next download": 301},
+            "You have reached the\u00a0limit for free downloads. Come back in 1 hour and 5 min.",
+            r"You have reached the limit for free downloads\. Come back in",
         ),
-        ("Next one in 01:30:00 (your IP: 203.0.113.9)", 5400, {
-            "Next one in 00:10 (your IP: 198.51.100.200)": 10,
-        }),
-        ("Come back in 2h 5m", 7500, {"Come back in 2h ": 7200}),
-        ("Try again tomorrow", None, {}),
+        (
+            "You have reached the limit for free downloads from this address today: wait 2 h",
+            "You have reached the limit for free downloads from this address",
+        ),
+        ("The file Night.Sky.2.mkv was removed (404)", "was removed"),
+        ("Removed on December 12, 2026 by its owner", "by its owner"),
+        ("D\u00e9sol\u00e9 : r\u00e9essayez dans 2h 5m", "D\u00e9sol\u00e9 : r\u00e9essayez dans"),
+        ("Premium only (why?)", r"Premium only \(why\?"),
+        ("1 hour, 5 minutes", r"\d+\s*(d|h|m)"),
+        ("in 45 s", r"^in \d+ s$"),
+        ("a" * 80, "a" * 64),
     ],
-)  # fmt: skip
-def test_a_limits_sentence_says_how_long_the_next_time_too(sentence, wait, others):
-    step = meaning("limit", sentence)
-    pattern = step.does["limit"]
-    assert seconds(pattern, sentence) == wait
-    assert {text: seconds(pattern, text) for text in others} == others
-    assert re.search(python_pattern(pattern), sentence, re.I)
+)
+def test_what_a_page_means_is_told_by_words_that_are_the_same_the_next_time(sentence, words):
+    """In the element that has them: the most of them between its times, other numbers and names of
+    files; where there are none, by its kind of time, as a countdown may be in the same place."""
+    step = meaning("limit", sentence, "#notice")
+    assert step.does == {"name": "download limit", "limit": words, "in": "#notice"}
 
 
-def test_what_else_a_page_can_mean():
-    gone = meaning("gone", "File 12 was removed (404)")
-    assert gone.does == {"name": "file removed", "gone": r"File \d+ was removed \(\d+\)"}
-    assert meaning("refused", "Premium only").does["refused"] == "Premium only"
+@pytest.mark.parametrize(
+    ("by", "says", "line", "step"),
+    [
+        ("#left", "29", "Wait 30 s", {"wait": r"^\d+$", "in": "#left"}),
+        ("#box", "Please wait 29 s", "Please wait 30 s", {"wait": "Please wait", "in": "#box"}),
+        ("#box > :nth-child(2)", "29", "30", {"wait": r"^\d+$", "in": "#box > :nth-child(2)"}),
+        ("#box > :nth-child(2)", "29", "Wait 30 s", {"wait": r"Wait \d+ s", "in": "body"}),
+        (None, None, "Wait 30 s", {"wait": r"Wait \d+ s", "in": "body"}),
+    ],
+)
+def test_a_countdown_is_found_in_its_element_or_else_by_its_line(by, says, line, step):
+    """Of one without a name, its place on the page may be another the next time: that's gone by if
+    it has nothing else."""
+    told = Told()
+    told.page(LINK, free="Free download")
+    told.press("free")
+    told.counts(30, by, says=says, line=line)
+    told.shows(30_000, get="Get link")
+    told.press("get")
+    assert steps(told.learned())[0] == step
+
+
+def test_what_the_user_marks_goes_into_the_plugin():
+    """A countdown, once, though nothing came of it as it ended; and a captcha that nothing was
+    pressed or typed for, as a slider's isn't: the part of the page that it's in is shown."""
+    told = Told()
+    told.page(LINK, free="Free download")
+    count = told.counts(90, by="#timer")
+    told.counts(85, by="#timer", marked=True)
+    form = {"n": 90, "size": [300, 200], "over": False, "by": "#puzzle"}
+    slider = {"n": 80, "size": [40, 40], "over": False, "by": ".knob"}
+    told.say("mark", n=70, up=[{**slider, "n": 70, "by": "#ad"}])
+    told.say("mark", n=80, up=[slider, form])
+    told.press("free")
+    learned = told.learned()
+    assert steps(learned) == [{"wait": r"^\d+$", "in": "#timer"}, {"press": "#free"}]
+    assert (learned.captcha, learned.box) == ("selected on the page", "#puzzle")
+    made = json.loads(new(learned).text)
+    assert made["captcha"] == {"box": "#puzzle"} and "alone" not in made
+    assert parts(learned)[:2] == [
+        ("Countdown from 90 s", "count", None),
+        ("Selected on the page", "captcha", None),
+    ]
+    assert steps(told.learned(tags={count: "out"})) == [{"press": "#free"}]
 
 
 PLUGIN = """{
@@ -328,7 +372,7 @@ def test_a_plugin_that_got_stuck_gets_what_it_lacked_and_loses_nothing():
     """Each line that was there is there still, as it was written; what closes something goes before
     its steps, and so does what the user said that a page means; the rest after them."""
     learned = stuck("https://cdn.example/a/Night.Sky.mkv")
-    said = [meaning("limit", "Wait 5 min")]
+    said = [meaning("limit", "Wait 5 min", ".err")]
     made = extended(PLUGIN, learned, said)
     assert made is not None
     given, now = json.loads(PLUGIN), json.loads(made.text)
@@ -361,9 +405,10 @@ def test_a_plugin_on_one_line_is_added_to_too():
         *("accept all", None, "free", "get it")
     ]
     for empty in ('{"steps": []}', '{"steps":[ ]}'):
-        made = extended(empty, None, [meaning("gone", "Not here")])
+        made = extended(empty, None, [meaning("gone", "Not here", "#it")])
         assert made is not None
-        assert json.loads(made.text)["steps"] == [{"name": "file removed", "gone": "Not here"}]
+        step = {"name": "file removed", "gone": "Not here", "in": "#it"}
+        assert json.loads(made.text)["steps"] == [step]
 
 
 def test_a_file_that_isnt_a_plugin_isnt_added_to():

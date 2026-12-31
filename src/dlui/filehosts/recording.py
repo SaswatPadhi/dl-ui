@@ -169,7 +169,24 @@ class Count(_Event):
     line: Text
     start: int = Field(alias="from")  # what it began with, in seconds
     at: int  # and when that was
-    id: Text | None = None  # of the element that has the number alone
+    by: Text | None = None  # a selector for the element that says so
+    says: Text | None = None  # and what that says by itself, as it's found
+    marked: bool = False  # the user said that it's one
+    id: Text | None = None  # (older recordings': of the element that has the line's number alone)
+
+    @property
+    def element(self) -> str | None:
+        return self.by or (f"#{self.id}" if self.id and self.line.isdigit() else None)
+
+
+class Marked(_Event):
+    """The user said that a part of the page is its captcha."""
+
+    k: Literal["mark"]
+    doc: Text
+    n: int
+    up: list[Around]  # it, and what it's in
+    nodes: dict[int, Node] = {}
 
 
 class Captcha(_Event):
@@ -249,7 +266,7 @@ class Over(_Event):
 
 
 Event = Annotated[
-    Page | Look | Pressed | After | Typed | Lines | Count | Captcha | Names | Tab | Ad
+    Page | Look | Pressed | After | Typed | Lines | Count | Marked | Captcha | Names | Tab | Ad
     | Asked | Sent | Answered | Body | Over,
     Field(discriminator="k"),
 ]  # fmt: skip

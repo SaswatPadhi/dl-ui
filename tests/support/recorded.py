@@ -74,9 +74,10 @@ class Told:
         self.say("after", 700, n=n, gone=[n, box])
         return at
 
-    def counts(self, seconds: int, line: str = "Please wait {} seconds") -> int:
-        """The page counts down from now on: it's told of a little later."""
-        about = {"line": line.format(seconds), "from": seconds, "at": self.t + 100}
+    def counts(self, seconds: int, by: str | None = "#left", **more: Any) -> int:
+        """The page counts down from now on, in an element: it's told of a little later."""
+        about = {"line": f"Please wait {seconds} seconds", "by": by, "says": f"{seconds - 2}"}
+        about |= {"from": seconds, "at": self.t + 100, **more}
         self.say("count", 500, **about)
         return len(self.recording.events) - 1
 

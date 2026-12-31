@@ -200,6 +200,8 @@ class _Handler(BaseHTTPRequestHandler):
             "/gone": "<h1>File not found</h1>",
             "/later": "Delay between downloads must be not less than 120 min.",
             "/waiting": "You have to wait 1 hour, 23 minutes, 45 seconds till next download",
+            "/clock": "<p>Next download in <b id=left>1:05:09</b></p><script>let n = 9;"
+            "setInterval(() => { left.innerText = `1:05:0${--n}` }, 1000)</script>",
             "/premium": "Premium only",
             "/new": "<p>We have a new design</p>",
             "/huge": f"<p>We have a new design</p><script type=text/plain>{HUGE}</script>",

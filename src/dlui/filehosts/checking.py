@@ -330,6 +330,8 @@ class _Walk:
         """A step that ends a run mustn't find its words on a page that led on."""
         for step in self.steps:
             for kind, means in MEANINGS.items():
+                if "in" in step:  # (what was in an element isn't recorded)
+                    continue
                 if isinstance(pattern := step.get(kind), str) and _on(step, visit):
                     text = "\n".join(visit.lines)
                     if found := re.search(python_pattern(pattern), text, re.I):

@@ -78,12 +78,18 @@ class Popup(BaseModel):
     site: str = Field(min_length=1, max_length=253)  # its domain
 
 
-class Meaning(BaseModel):
-    """What a page means, and where on the browser's screen the sentence is that says so."""
+class Place(BaseModel):
+    """A place on the browser's screen."""
 
-    means: Literal["limit", "gone", "refused"]
     x: At
     y: At
+
+
+class Mark(BaseModel):
+    """What the element selected on a page is; or (``found``) the one that dl-ui found."""
+
+    kind: Literal["count", "captcha", "limit", "gone", "refused"] = Field(alias="as")
+    found: bool = False
 
 
 class Hand(BaseModel):
@@ -186,12 +192,21 @@ async def popup(job_id: str, body: Popup, svc: Svc) -> None:
     svc.manager.solving.popup(job_id, body.site)
 
 
-@router.post("/jobs/{job_id}/screen/meaning", status_code=204)
-async def meaning(job_id: str, body: Meaning, svc: Svc) -> None:
-    """What the page there means: that there's no file, for now (``limit``: for as long as the
-    sentence at that place says) or for good (``gone``; ``refused``: for those who pay alone). The
-    download goes by it at once, and it's learned for the host's plugin. 422 if there's no text."""
-    await svc.manager.solving.means(job_id, body.means, body.x, body.y)
+@router.post("/jobs/{job_id}/screen/select")
+async def select(job_id: str, body: Place, svc: Svc) -> dict[str, Any]:
+    """Select the element at that place on the page of a browser that's taken over: where it is on
+    the screen (``box``), what it says there (``text``) and how long that says to wait
+    (``seconds``). 422 if there's none."""
+    return (await svc.manager.solving.select(job_id, body.x, body.y)).shown()
+
+
+@router.post("/jobs/{job_id}/screen/mark", status_code=204)
+async def mark(job_id: str, body: Mark, svc: Svc) -> None:
+    """Say what the element selected is, for the host's plugin: the page's countdown (``count``) or
+    its ``captcha``; or that there's no file, for now (``limit``: for as long as it says) or for
+    good (``gone``; ``refused``: for those who pay alone), which the download goes by at once.
+    ``found``: of what the browser took for one, not of what's selected."""
+    svc.manager.solving.mark(job_id, body.kind, body.found)
 
 
 @router.get("/jobs/{job_id}/page")

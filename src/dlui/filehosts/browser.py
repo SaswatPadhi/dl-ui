@@ -257,6 +257,21 @@ class Captcha:
     until: float | None  # when it's too late (time.time()), if its host has it so
 
 
+@dataclass(frozen=True)
+class Found:
+    """A part of its page: what's at a place that the user asked about, or what the browser found by
+    itself (``Session.marks``)."""
+
+    box: Box | None  # where it is on its screen (None: out of view)
+    text: str | None  # what it says there
+    seconds: float | None  # how long that says to wait
+    by: str | None  # a CSS selector for it
+
+    def shown(self) -> dict[str, Any]:
+        """As the user's page is told of it."""
+        return {"box": self.box, "text": self.text, "seconds": self.seconds}
+
+
 @dataclass(eq=False)
 class Session:
     """A browser that's open, for one run."""
@@ -269,7 +284,9 @@ class Session:
     looks: int = 0  # how often it has changed
     screen: Screen | None = None  # its screen, while a page watches it
     typed: list[Box] = field(default_factory=list)  # where its page's text fields are, if stuck
-    asking: asyncio.Future[str | None] | None = None  # what its page says at a place (``read``)
+    marks: dict[str, Found] = field(default_factory=dict)  # and its countdown (``count``), or what
+    # may be its host's ``limit``, or say that the file's ``gone``
+    asking: asyncio.Future[Found | None] | None = None  # what its page has at a place (``read``)
 
     @contextlib.asynccontextmanager
     async def watched(self, quality: int, fields: bool = False) -> AsyncIterator[Watcher]:
@@ -278,7 +295,7 @@ class Session:
         while one does."""
         if self.screen is None or self.screen.over:
             self.screen = screen = Screen(self.browser.folder, self.name, self.browser.say)
-            screen.typed = self.typed
+            screen.typed, screen.marks = self.typed, self._marked()
             try:
                 await screen.start()
             except BaseException:
@@ -309,7 +326,7 @@ class Session:
             message = {"say": "captcha"}
         elif message.get("say") == "read":
             if self.asking and not self.asking.done():
-                self.asking.set_result(words(message.get("text")))
+                self.asking.set_result(_found(message.get("found")))
             return
         elif message.get("say") == "ended":  # (the last thing there is: heard, whatever was)
             self.captcha = None
@@ -338,6 +355,18 @@ class Session:
         if self.screen:
             self.screen.type_at(boxes)
 
+    def mark_at(self, given: Any) -> None:
+        """What there is to be outlined on its page now (``marks``): pages that watch are told."""
+        self.marks = {}
+        for one in given if isinstance(given, list) else ():
+            if (found := _found(one)) and one.get("as") in ("count", "limit", "gone"):
+                self.marks[one["as"]] = found
+        if self.screen:
+            self.screen.mark_at(self._marked())
+
+    def _marked(self) -> list[dict[str, Any]]:
+        return [{"as": kind, **found.shown()} for kind, found in self.marks.items()]
+
     def mouse(self, x: float, y: float, down: bool) -> None:
         self.browser.say(do="mouse", run=self.name, x=x, y=y, down=down)
 
@@ -354,14 +383,18 @@ class Session:
         """A pop-up that was closed, after all."""
         self.browser.say(do="open", run=self.name, link=link)
 
-    async def read(self, x: float, y: float) -> str | None:
-        """What its page says at a place on its screen, the sentence; None if there's none, or it
-        doesn't answer."""
+    async def read(self, x: float, y: float) -> Found | None:
+        """What its page has at a place on its screen; None if there's nothing, or it doesn't
+        answer."""
         self.asking = asyncio.get_running_loop().create_future()
         self.browser.say(do="read", run=self.name, x=x, y=y)
         with contextlib.suppress(TimeoutError):
             return await asyncio.wait_for(self.asking, READS)
         return None
+
+    def mark(self, kind: str) -> None:
+        """What was read last is its page's countdown (``count``), or its ``captcha``."""
+        self.browser.say(do="mark", run=self.name, **{"as": kind})
 
     def over(self, **how: Any) -> None:
         """How it ends, by dl-ui's own word: heard as the browser's own is, and then it's closed."""
@@ -422,6 +455,14 @@ def boxes(said: Any, most: int = 32) -> list[Box]:
         if all(type(side) is int and 0 <= side <= 0xFFFF for side in one) and one[2] and one[3]:
             found.append((one[0], one[1], one[2], one[3]))
     return found
+
+
+def _found(said: Any) -> Found | None:
+    """A part of its page, as its browser says."""
+    if not isinstance(said, dict):
+        return None
+    box = next(iter(boxes([said.get("box")])), None)
+    return Found(box, words(said.get("text")), number(said.get("seconds")), words(said.get("by")))
 
 
 def link(said: Any) -> dict[str, Any] | None:

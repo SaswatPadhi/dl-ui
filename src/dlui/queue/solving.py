@@ -38,10 +38,20 @@ from dlui.downloaders import Outcome
 from dlui.downloaders.filehost import FileHost
 from dlui.downloaders.matchers import same_key
 from dlui.errors import JobError
-from dlui.filehosts.browser import Browser, Captcha, Session, boxes, link, new_name, number, words
+from dlui.filehosts.browser import (
+    Browser,
+    Captcha,
+    Found,
+    Session,
+    boxes,
+    link,
+    new_name,
+    number,
+    words,
+)
 from dlui.filehosts.hosts import KNOWN, Host
-from dlui.filehosts.learning import Step, meaning, seconds
-from dlui.filehosts.recording import Ad, Recording
+from dlui.filehosts.learning import MEANINGS, Step, meaning
+from dlui.filehosts.recording import Ad, Page, Recording
 from dlui.filehosts.relay import way_out
 from dlui.proxies import DIRECT_ID, cache_key, check_proxy, redact
 from dlui.reasons import short
@@ -60,6 +70,9 @@ MOST_POINTS = 400  # of a finger's way, at once
 PAUSE = 0.25  # seconds between two of them, at most
 BY_HAND = 300.0  # seconds a browser without a plugin waits for the user, where "stuck" is Off
 NO_PLUGIN = "No plugin for this host"
+# How a plugin gets stuck, as its browser says (extension/page.js)
+UNMATCHED = "no plugin step matched this page"
+COVERED = re.compile("(.+): another element covers it")
 READY = ("ready", "take")  # a job's states that a browser can be opened in (``solve``)
 AGAIN = Outcome(ok=False, again=True)  # back in line, for its turn again: no failed try
 # In a job's folder: the page a browser gave up on, for its plugin to be mended by
@@ -94,6 +107,7 @@ class Going:
     popups: dict[str, tuple[str, int]] = field(default_factory=dict)  # those closed, by their
     # domains: the last one's link, and how many
     said: list[Step] = field(default_factory=list)  # what they said that its pages mean
+    selected: Found | None = None  # what they pointed at last, on its page
     address: str | None = None  # its exit's
 
     def held(self) -> float | None:
@@ -145,10 +159,37 @@ class Going:
             said["by_hand"] = True
         if self.stuck is not None:
             said["popups"] = [[site, times] for site, (_, times) in self.popups.items()]
+            said["lacks"] = self._lacks()
         if (captcha := self.captcha) and self.session:
             said |= {"width": captcha.width, "height": captcha.height, "typing": captcha.typing}
             said["picture"] = self.session.looks
         return said
+
+    def _lacks(self) -> str | None:
+        """What its plugin is stuck for, in words for the user: a button that's under something; or
+        those that it hasn't pressed, none of which is there (which is next can't be told). None if
+        there's no plugin, or it's something else."""
+        why = str(self.stuck.get("why")) if self.stuck and self.host.plugin else ""
+        steps = (self.host.plugin or {}).get("steps") or []
+        named = {step.get("name") or "press": step for step in steps if step.get("press")}
+        if covered := COVERED.fullmatch(why):
+            return f"Button covered: {_called(named.get(covered[1]) or {'name': covered[1]})}"
+        if why != UNMATCHED:
+            return None
+        # (a learned plugin's go from the last to the first)
+        left = [_called(step) for name, step in reversed(named.items()) if name not in self.steps]
+        if not left:
+            return "Download link not found"
+        return f"Button{'s' if len(left) > 1 else ''} not found: {', '.join(left)}"
+
+
+def _called(step: dict[str, Any]) -> str:
+    """What a plugin's button is called: what it says, if that's by plain words; else its name."""
+    says = (step.get("says") or "").removeprefix("^")
+    if not says or re.search(r"[\\^$.|?*+()\[\]{}]", re.sub(r"\\\W", "", says)):
+        says = step.get("name") or step["press"]
+    says = re.sub(r"\\(\W)", r"\1", says)
+    return f"“{says[0].upper()}{says[1:]}”"
 
 
 class Solving:
@@ -599,19 +640,32 @@ class Solving:
             raise JobError("Pop-up not found", 404)
         going.session.open(going.popups[site][0])
 
-    async def means(self, job_id: str, kind: str, x: float, y: float) -> None:
-        """What the page there means, in the user's word (``learning.MEANINGS``): there's no file,
-        for now or for good. The sentence at that place on its screen says so, and does the next
-        time (it goes into the host's plugin)."""
+    async def select(self, job_id: str, x: float, y: float) -> Found:
+        """What its page has at a place on its screen, for the user to say what it is (``mark``)."""
         going = self._theirs(job_id)
-        text = await going.session.read(x, y) if going.session else None
-        if text is None:
-            raise JobError("No text found at this position", 422)
-        if not going.session:  # (gone meanwhile)
+        going.selected = found = await going.session.read(x, y) if going.session else None
+        if found is None:
+            raise JobError("No element found at this position", 422)
+        return found
+
+    def mark(self, job_id: str, kind: str, found: bool = False) -> None:
+        """What the user selected (or the browser ``found``: what it took for one) is its page's
+        countdown or captcha, which goes into what's recorded; or it says that there's no file, for
+        now or for good (``learning.MEANINGS``): that ends it. The host's plugin looks for it there
+        the next time."""
+        going = self._theirs(job_id)
+        what = going.session.marks.get(kind) if found and going.session else going.selected
+        if what is None or not going.session:
+            raise JobError("No element selected")
+        if kind not in MEANINGS:
+            if kind == "count" and not re.search(r"\d", what.text or ""):
+                raise JobError("No time found at this position", 422)
+            going.session.mark(kind)
             return
-        step = meaning(kind, text)
-        going.said.append(step)
-        going.session.over(how=kind, text=text, seconds=seconds(step.does[kind], text))
+        if not what.text or not what.by:
+            raise JobError("No text found at this position", 422)
+        going.said.append(meaning(kind, what.text, what.by))
+        going.session.over(how=kind, text=what.text, seconds=what.seconds)
 
     # --- a run's browser --------------------------------------------------------------------------
 
@@ -814,8 +868,12 @@ class Solving:
                 going.popups[site] = (event.url, times + 1)
                 if going.stuck is not None:
                     self.manager.publish(run.job)
+            elif isinstance(event, Page):  # (what was on the last one isn't there)
+                going.selected = None
         elif what == "fields" and going.session:
             going.session.type_at(boxes(said.get("boxes")))
+        elif what == "marks" and going.session:
+            going.session.mark_at(said.get("marks"))
 
     def _hand_over(self, run: Run, going: Going, said: dict[str, Any], why: str) -> None:
         """A browser is the user's from now on, to be taken over for a while: its plugin is stuck

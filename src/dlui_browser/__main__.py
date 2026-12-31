@@ -156,6 +156,8 @@ class Driver:
                 run.open(link_of(message))
             elif do == "read":
                 run.read(message.get("x"), message.get("y"))
+            elif do == "mark":
+                run.mark(message.get("as"))
             elif do == "watch":
                 run.watch(screen(message))
             elif do == "end":

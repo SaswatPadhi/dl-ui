@@ -8,7 +8,7 @@
   "content_scripts": [
     {
       "matches": ["http://*/*", "https://*/*"],
-      "js": ["run.js", "record.js", "page.js"],
+      "js": ["run.js", "shared.js", "record.js", "page.js"],
       "run_at": "document_start"
     }
   ]

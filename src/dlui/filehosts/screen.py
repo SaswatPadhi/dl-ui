@@ -10,12 +10,14 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import json
 import logging
 import os
 import struct
 import sys
 from collections.abc import AsyncIterator, Callable
 from pathlib import Path
+from typing import Any
 
 from dlui.jail import sandbox
 from dlui.proxies import scrubbed_env
@@ -160,6 +162,7 @@ class Screen:
         self.encoder = Encoder()
         self.over = False  # nothing more comes: the browser's closed, or what it sent was wrong
         self.typed: list[Box] = []  # where its page's text fields are (a stuck one's, taken over)
+        self.marks: list[dict[str, Any]] = []  # and what's to be outlined on that
         self._server: asyncio.Server | None = None
         self._writer: asyncio.StreamWriter | None = None
         self._late: asyncio.TimerHandle | None = None
@@ -258,18 +261,25 @@ class Screen:
 
     def join(self, quality: int = QUALITY, fields: bool = False) -> Watcher:
         """A page that watches it, sent JPEGs of that quality (and with ``fields``, where its
-        page's text fields are)."""
+        page's text fields are, and what's to be outlined on it)."""
         watcher = Watcher(self, quality, fields)
         self.watchers.add(watcher)
         if self.size:  # (all of it, at once)
             watcher.dirty = tiles([(0, 0, *self.size)])
-        if self.size or self.typed:
+        if self.size or self.typed or self.marks:
             watcher.wake.set()
         return watcher
 
     def type_at(self, boxes: list[Box]) -> None:
         """Where its page's text fields are now: told to the pages that asked."""
         self.typed = boxes
+        for watcher in self.watchers:
+            watcher.wake.set()
+
+    def mark_at(self, marks: list[dict[str, Any]]) -> None:
+        """What's to be outlined on its page now (each ``as``: "count", its countdown; "limit" or
+        "gone", what may be its host's, or say that there's no file): told to them too."""
+        self.marks = marks
         for watcher in self.watchers:
             watcher.wake.set()
 
@@ -281,7 +291,7 @@ class Screen:
 
 class Watcher:
     """A page that watches a screen: what's to be sent to it, as JPEGs of its ``quality``, and
-    (``fields``) where the page's text fields are."""
+    (``fields``) where the page's text fields are, and what's to be outlined on it."""
 
     def __init__(self, screen: Screen, quality: int, fields: bool = False) -> None:
         self.screen, self.quality, self.fields = screen, quality, fields
@@ -290,12 +300,13 @@ class Watcher:
         self._size: tuple[int, int] | None = None  # as it was told
         self._mouse: Mouse | None = None
         self._typed: list[Box] = []
+        self._marks: list[dict[str, Any]] = []
 
     async def said(self) -> AsyncIterator[bytes]:
         """What the page is sent, as docs/API.md has it: ``S`` and the screen's size, first and
-        as it changes; ``T``, where its page's text fields are, as that changes, if it asked;
-        ``F`` for each frame, the mouse and the parts that changed (JPEGs); ``E`` once the
-        browser's closed."""
+        as it changes; ``T``, where its page's text fields are, and ``M``, what's to be outlined
+        on it, as that changes, if it asked; ``F`` for each frame, the mouse and the parts that
+        changed (JPEGs); ``E`` once the browser's closed."""
         screen = self.screen
         while True:
             try:
@@ -311,6 +322,10 @@ class Watcher:
             if self.fields and screen.typed != self._typed:
                 self._typed = typed = screen.typed
                 yield b"T" + _COUNT.pack(len(typed)) + b"".join(_PART.pack(*box) for box in typed)
+            if self.fields and screen.marks != self._marks:
+                self._marks = marks = screen.marks
+                told = json.dumps(marks).encode()
+                yield b"M" + _LENGTH.pack(len(told)) + told
             if screen.size != self._size:  # (another came as that was sent: it's told first)
                 continue
             if screen.size and (self.dirty or screen.mouse != self._mouse):

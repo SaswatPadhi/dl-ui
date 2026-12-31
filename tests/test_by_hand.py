@@ -197,50 +197,109 @@ def test_what_was_learned_is_used_once_its_merged(http, settings, file_server):
 
 
 def test_what_a_page_means_ends_it_and_is_learned(http, settings, file_server):
-    """As the user says it does: the sentence they tapped is asked for, and how long it says is
-    waited for. It's in the plugin too, once there's one for its host, whichever download that's
-    from; and one that's said of a removed file fails its download at once."""
+    """As the user says it does: what's at the place they tapped is asked for, and how long it says
+    is waited for; or it's what the browser took for a limit by itself. It's in the plugin too, once
+    there's one for its host, whichever download that's from: where it was, and its words. One
+    that's said of a removed file fails its download at once."""
     asked: queue.Queue[dict] = queue.Queue()
-    says: list[str | None] = [None, "You have to wait 1 hour, 30 minutes", "File was removed"]
+    limit = {"text": "You have to wait 1 hour, 30 minutes", "seconds": 5400, "by": "#sorry"}
+    removed = {"text": "File was removed", "seconds": None, "by": "p.err"}
+    says: list[dict | None] = [None, {**limit, "box": [280, 190, 200, 40]}, removed]
 
     def script(visit: Visit) -> None:
         if not says:
             return gets(file_server)(visit)
         while says:
             asked.put(visit.heard("read"))
-            if text := says.pop(0):
-                visit.say("read", text=text)
+            visit.say("read", found=(found := says.pop(0)))
+            if found:
                 visit.heard("end")
                 return None
-            visit.say("read", text=None)
         return None
 
-    def means(job: dict, what: str) -> int:
-        spot = {"means": what, "x": 300, "y": 200}
-        return http.post(f"/api/jobs/{job['id']}/screen/meaning", json=spot).status_code
+    def select(job: dict) -> Any:
+        return http.post(f"/api/jobs/{job['id']}/screen/select", json={"x": 300, "y": 200})
+
+    def mark(job: dict, kind: str, **more: Any) -> int:
+        to = f"/api/jobs/{job['id']}/screen/mark"
+        return http.post(to, json={"as": kind, **more}).status_code
 
     with StandIn(settings.browser_dir, script):
         limited, gone = add(http, link(file_server)), add(http, link(file_server, "5h8j2k9m3n"))
         take(http, limited)
-        assert means(limited, "limit") == 422  # (no text there)
-        assert means(limited, "limit") == 204
+        assert mark(limited, "limit") == 409  # (nothing's selected)
+        assert select(limited).status_code == 422  # (nothing's there)
+        there = {"box": [280, 190, 200, 40], "text": limit["text"], "seconds": 5400}
+        assert select(limited).json() == there
+        assert mark(limited, "limit", found=True) == 409  # (the browser took nothing for one)
+        assert mark(limited, "limit") == 204
         assert [(one["x"], one["y"]) for one in (asked.get(), asked.get())] == [(300, 200)] * 2
         now = until(http, limited, lambda now: (now["solve"] or {}).get("state") == "wait")
         left = datetime.fromisoformat(now["solve"]["until"]) - datetime.now(UTC)
         assert 5300 < left.total_seconds() <= 5400 and now["learned"] is False
-        assert means(limited, "limit") == 409  # (its browser's closed)
+        assert mark(limited, "limit") == 409  # (its browser's closed)
         http.post(f"/api/jobs/{gone['id']}/next")  # (not to wait with it, through the same address)
         take(http, gone)
-        assert means(gone, "gone") == 204
+        assert select(gone).status_code == 200 and mark(gone, "count") == 422  # (no time there)
+        assert mark(gone, "gone") == 204
         failed = wait_job(http, gone["id"])
         assert (failed["status"], failed["error"]) == ("failed", "127.0.0.1: File was removed")
         http.post(f"/api/jobs/{limited['id']}/next")
         until(http, limited, lambda now: (now["solve"] or {}).get("state") == "take")
         http.post("/api/jobs/solve", json={"ids": [limited["id"]]})
         assert wait_job(http, limited["id"])["status"] == "completed"
-    assert [step["name"] for step in json.loads(review(http, limited)["text"])["steps"]] == [
-        *("download limit", "file removed", "free download")
+    assert json.loads(review(http, limited)["text"])["steps"] == [
+        {"name": "download limit", "limit": "You have to wait", "in": "#sorry"},
+        {"name": "file removed", "gone": "File was removed", "in": "p.err"},
+        {"name": "free download", "press": "#free"},
     ]
+
+
+def test_what_the_browser_takes_for_a_limit_is_one_once_the_user_says_so(
+    http, settings, file_server
+):
+    """A page that watches is told of it, as it is on the screen; and a countdown they mark is the
+    browser's to record."""
+    limit = {"text": "Next download in 2 hours", "seconds": 7200, "by": "#next"}
+    gone = {"text": "No such file", "seconds": None, "by": "h2"}
+    marked: queue.Queue[dict] = queue.Queue()
+
+    def script(visit: Visit) -> None:
+        visit.say("read", found=None)  # (nobody asked)
+        found = [{"as": "gone", **gone}, {"as": "limit", **limit, "box": [5, 5, 90, 9]}]
+        visit.say("marks", marks=[*found, {"as": "?"}, 1])
+        visit.heard("read")
+        visit.say("read", found={"text": "42", "seconds": None, "by": "#left"})
+        marked.put(visit.heard("mark"))
+        page = {"k": "page", "t": 1, "doc": "b", "tab": 1, "url": visit.order["link"]}
+        visit.say("seen", seen=page)
+        visit.say("fields", boxes=[[1, 1, 9, 9]])  # (by when dl-ui knows)
+        visit.heard("end")
+
+    with StandIn(settings.browser_dir, script):
+        take(http, job := add(http, link(file_server)))
+        until(http, job, lambda now: now["solve"]["phase"] == "stuck")
+        to = f"/api/jobs/{job['id']}/screen"
+        with http.stream("GET", f"{to}?fields=true", timeout=10) as screen:  # (as it joins)
+            told = b""
+            for part in screen.iter_raw():
+                if b"]" in (told := told + part):
+                    break
+        assert told[:1] == b"M" and int.from_bytes(told[1:5], "little") == len(told) - 5
+        assert json.loads(told[5:]) == [
+            {"as": "gone", "box": None, "text": "No such file", "seconds": None},
+            {"as": "limit", "box": [5, 5, 90, 9], "text": limit["text"], "seconds": 7200},
+        ]
+        assert http.post(f"{to}/select", json={"x": 1, "y": 1}).json()["text"] == "42"
+        assert http.post(f"{to}/mark", json={"as": "count"}).status_code == 204
+        assert marked.get(timeout=10)["as"] == "count"
+        with http.stream("GET", f"{to}?fields=true", timeout=10) as screen:
+            assert any(b"T\x01" in part for part in screen.iter_raw())
+        assert http.post(f"{to}/mark", json={"as": "count"}).status_code == 409  # (another page)
+        assert http.post(f"{to}/mark", json={"as": "limit", "found": True}).status_code == 204
+        now = until(http, job, lambda now: (now["solve"] or {}).get("state") == "wait")
+        left = datetime.fromisoformat(now["solve"]["until"]) - datetime.now(UTC)
+        assert 7100 < left.total_seconds() <= 7200
 
 
 def test_a_closed_pop_up_is_opened_after_all(http, settings, file_server):
@@ -284,6 +343,40 @@ def test_left_alone_it_can_be_taken_over_again(http, settings, file_server, monk
             http.post("/api/jobs/solve", json={"ids": [job["id"]]})
             assert closed.wait(20)
         assert wait_job(http, job["id"])["status"] == "completed"
+
+
+@pytest.mark.parametrize(
+    ("pressed", "why", "lacks"),
+    [
+        ((), "no plugin step matched this page", "Buttons not found: “Free download”, “Get link”"),
+        (("free",), "no plugin step matched this page", "Button not found: “Get link”"),
+        (("free", "link"), "no plugin step matched this page", "Download link not found"),
+        ((), "free: another element covers it", "Button covered: “Free download”"),
+        ((), "SyntaxError: '#' is not a valid selector", None),
+    ],
+)
+def test_a_stuck_plugin_says_which_button_it_lacks(
+    http, settings, file_server, pressed, why, lacks
+):
+    """Each by its words, or its name, where a pattern has them; none that it has pressed."""
+    steps = [
+        {"name": "link", "press": "a", "says": r"^Get\b.*link"} | {"name": "get link"},
+        {"name": "free", "press": "button", "says": "^Free download"},
+    ]
+    plugin = {**PLUGIN, "steps": [{"gone": "Not here"}, *steps]}
+    (settings.config_dir / PLUGINS / "stand.json").write_text(json.dumps(plugin))
+    names = {"free": "free", "link": "get link"}
+
+    def script(visit: Visit) -> None:
+        for step in pressed:
+            visit.say("pressed", step=names[step])
+        visit.say("stuck", why=why, page=None, picture=None, html=None)
+        visit.heard("end")
+
+    with StandIn(settings.browser_dir, script):
+        job = add(http, file_server.url("/stand/a/a.rar.html"))
+        now = until(http, job, lambda now: phase(now) == "stuck")
+        assert now["solve"]["lacks"] == lacks
 
 
 @pytest.mark.parametrize("known", [False, True])

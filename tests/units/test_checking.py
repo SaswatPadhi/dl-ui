@@ -231,6 +231,7 @@ def test_the_addresses_that_it_knows_are_right(changes, why):
         ({"limit": r"wait (?<minutes>\d+)"}, "“wait 90” matches “Download limit”"),
         ({"gone": "not found"}, None),
         ({"refused": "Premium", "on": "/premium"}, None),
+        ({"limit": "users wait", "in": "#notice"}, None),  # (that they weren't in it isn't known)
     ],
 )  # fmt: skip
 def test_a_page_that_led_on_says_nothing_that_ends_it(step, why):

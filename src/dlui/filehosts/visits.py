@@ -17,6 +17,7 @@ from dlui.filehosts.recording import (
     Count,
     Lines,
     Look,
+    Marked,
     Name,
     Node,
     Page,
@@ -122,6 +123,7 @@ class Counted:
 
     id: int
     event: Count
+    marked: bool = False  # the user said that it's one
 
     @property
     def ends(self) -> int:
@@ -145,6 +147,7 @@ class Visit:
     typed: list[Typed] = field(default_factory=list)
     counts: list[Counted] = field(default_factory=list)
     captchas: list[tuple[int, Captcha]] = field(default_factory=list)
+    marks: list[tuple[int, Marked]] = field(default_factory=list)
     names: list[Name] = field(default_factory=list)
     lines: list[str] = field(default_factory=list)
 
@@ -157,9 +160,15 @@ class Visit:
         before = [did for did in self.did if -50 <= t - did.t <= AT_ONCE]
         return max(before, key=lambda did: did.t, default=None)
 
+    @property
+    def marked(self) -> tuple[int, Marked] | None:
+        """The captcha that the user marked last, unless one was solved that's known by itself."""
+        return self.marks[-1] if self.marks and not any(self.solved()) else None
+
     def nodes(self) -> dict[int, Node]:
         """The places of all that there was."""
-        all_ = (*self.looks, *(did.event for did in self.did), *self.typed)
+        marks = (mark for _, mark in self.marks)
+        all_ = (*self.looks, *(did.event for did in self.did), *self.typed, *marks)
         return {n: node for event in all_ for n, node in event.nodes.items()}
 
     def since(self, n: int, t: int) -> int:
@@ -239,9 +248,15 @@ class Visits:
             elif isinstance(event, Typed):
                 visit.typed.append(event)
             elif isinstance(event, Count):
-                visit.counts.append(Counted(id_, event))
+                told = (one for one in visit.counts if one.event.element == event.element)
+                if event.marked and (same := next(told, None)):
+                    same.marked = True
+                else:
+                    visit.counts.append(Counted(id_, event, event.marked))
             elif isinstance(event, Captcha):
                 visit.captchas.append((id_, event))
+            elif isinstance(event, Marked):
+                visit.marks.append((id_, event))
             elif isinstance(event, Lines):
                 visit.lines += event.lines
             else:

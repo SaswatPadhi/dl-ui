@@ -160,6 +160,7 @@ def _zone(given: object) -> str:
 
 DEEDS = ("press", "close", "limit", "gone", "refused")
 PATTERNS = ("on", "says", "wait", "limit", "gone", "refused")  # (the others name elements: CSS)
+WORDS = ("wait", "limit", "gone", "refused")  # looked for in one element (``in``), or on the page
 
 
 # Of a run without one (``taken``): no page is known, and nothing's done on any
@@ -202,10 +203,12 @@ def _step(given: object, where: str) -> dict:
     if not isinstance(given, dict):
         raise Wrong(f"{where} must be an object")
     where = f"{where} ({given['name']})" if isinstance(given.get("name"), str) else where
-    _known(given, where, ("name", "on", "says", "wait", "alone", "seconds", *DEEDS))
+    _known(given, where, ("name", "on", "says", "wait", "in", "alone", "seconds", *DEEDS))
     deeds = [deed for deed in DEEDS if deed in given]
     if len(deeds) > 1 or not (deeds or "wait" in given):
         raise Wrong(f"{where} must have exactly one action: {', '.join(DEEDS)} or wait")
+    if "in" in given and not any(key in given for key in WORDS):
+        raise Wrong(f"{where}: in requires one of {', '.join(WORDS)}")
     texts = [key for key in given if key not in ("seconds", "alone")]
     step = {key: _text(given[key], f"{where}: {key}") for key in texts}
     step.setdefault("name", deeds[0] if deeds else "wait")
@@ -309,6 +312,26 @@ def within(given: list[int], window: tuple[int, int, int, int]) -> list[int] | N
     x0, y0 = max(x, 0), max(y, 0)
     x1, y1 = min(x + width, window[2]), min(y + height, window[3])
     return [x0, y0, x1 - x0, y1 - y0] if x1 > x0 and y1 > y0 else None
+
+
+def element(given: object, window: tuple[int, int, int, int]) -> dict:
+    """A part of a page, as the extension says it (record.js): where it is on its window (None: out
+    of view), what it says, how long that says to wait, and a CSS selector for it."""
+    given = given if isinstance(given, dict) else {}
+    return {
+        "box": next(iter(boxes([given.get("box")], window)), None),
+        "text": words(given.get("text")),
+        "seconds": number(given.get("seconds"), 604_800) or None,
+        "by": words(given.get("by")),
+    }
+
+
+def marks(given: object, window: tuple[int, int, int, int]) -> list[dict]:
+    """What's to be outlined on a page: its countdown; or what may be its host's limit, and that the
+    file's gone."""
+    some = [one for one in given[:2] if isinstance(one, dict)] if isinstance(given, list) else []
+    some = [one for one in some if one.get("as") in ("count", "limit", "gone")]
+    return [{"as": one["as"], **element(one, window)} for one in some]
 
 
 def number(given: object, most: float) -> float:
