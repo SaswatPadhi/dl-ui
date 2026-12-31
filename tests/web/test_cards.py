@@ -158,8 +158,10 @@ def test_todays_time_alone_its_day_after_midnight(browser, base):
     assert re.fullmatch(time, page.inner_text(ended))
     page.clock.run_for(4000)
     until(page, f"(sel) => !/^\\d/.test(({shown})(sel))", f"{card(added)} .added")
-    assert page.evaluate(shown, f"{card(added)} .added") == title.removeprefix("Added ")
-    assert re.fullmatch(r"[A-Z][a-z]{2} \d{1,2}", page.inner_text(ended))
+    said = page.evaluate(shown, f"{card(added)} .added")
+    year = r", \d{4}"  # (with its day, once the year's another: on Dec 31)
+    assert re.sub(year, "", said) == title.removeprefix("Added ")
+    assert re.fullmatch(rf"[A-Z][a-z]{{2}} \d{{1,2}}({year})?", page.inner_text(ended))
     page.context.close()
     assert not page.errors
 
