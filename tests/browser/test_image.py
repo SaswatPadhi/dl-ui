@@ -639,7 +639,7 @@ def test_what_a_page_has_is_read_as_a_person_would_and_marked(half, hosts):
         assert left <= x < left + width and top <= y < top + height
         assert run.read(*middle(desktop, places["at"], places["puzzle"]))["text"] is None
         run.mark("captcha")
-        assert run.seen("mark")["up"][0]["by"] == "body > :nth-child(9)"  # (it has no name)
+        assert run.seen("mark")["up"][0]["by"] == "body > :nth-child(10)"  # (it has no name)
         assert run.read(x, y)["by"] == "#left"
         run.mark("count")
         assert run.seen("count")["marked"] is True

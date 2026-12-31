@@ -27,7 +27,7 @@ import base64
 import dataclasses
 import logging
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Coroutine
 
 from dlui_browser import protocol
 from dlui_browser.browser import Browser
@@ -69,6 +69,8 @@ class Run:
         self._played = 0.0  # when it was played
         self._task: asyncio.Task | None = None
         self._stopped = False
+        self._doing: set[asyncio.Task] = set()  # what the user does, till it's done
+        self._over = False
         self._shown = asyncio.Event()  # its display's there
         self._watched: asyncio.Task | None = None  # its screen, sent to dl-ui
         self._stuck: dict | None = None  # how it failed, held for the user: theirs
@@ -90,6 +92,10 @@ class Run:
         except Exception as exc:
             log.exception("Run %s failed", self.order.run)
             ended = {"how": "failed", "why": f"{type(exc).__name__}: {exc}"}
+        self._over = True
+        for task in self._doing:
+            task.cancel()
+        await asyncio.gather(*self._doing, return_exceptions=True)
         await self.unwatch()
         await asyncio.shield(self.browser.wipe())
         lasted = time.monotonic() - began
@@ -306,6 +312,16 @@ class Run:
         if watched := self._watched:
             watched.cancel()
             await asyncio.gather(watched, return_exceptions=True)
+
+    def does(self, work: Coroutine) -> asyncio.Task | None:
+        """Something the user does on its screen (``point``, ``mouse``...), dropped where it is as
+        the run ends: its screen goes then."""
+        if self._over:
+            return work.close()
+        task = asyncio.create_task(work)
+        self._doing.add(task)
+        task.add_done_callback(self._doing.discard)
+        return task
 
     async def point(self, x: object, y: object, down: bool) -> None:
         """The user's finger, on its picture: never out of it. (After what's typed before.)"""

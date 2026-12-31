@@ -815,6 +815,35 @@ async def test_a_button_held_as_its_window_closes_is_let_go(monkeypatch):
     assert not pointer.pressed
 
 
+async def test_what_the_user_does_ends_with_the_run(monkeypatch):
+    """What they do in a row stops where it is as the run ends, and what comes after that isn't
+    begun: its screen goes then."""
+    one, pointer, _ = held()
+    gliding, does = asyncio.Event(), []
+
+    async def glide(x: int, y: int) -> None:
+        gliding.set()
+        await asyncio.Event().wait()
+
+    async def wiped() -> None:
+        later = one.does(one.typed("late"))
+        await asyncio.sleep(0.01)
+        does.extend([later, one.browser.screen, [task.done() for task in doing]])
+
+    async def browsing() -> dict:
+        one._stuck = {"how": "failed"}
+        doing.extend([one.does(one.mouse(10, 20, True)), one.does(one.typed("after"))])
+        await gliding.wait()
+        return {"how": "link"}
+
+    doing: list[asyncio.Task | None] = []
+    monkeypatch.setattr(pointer, "glide", glide)
+    monkeypatch.setattr(one, "_browse", browsing)
+    monkeypatch.setattr(one.browser, "wipe", wiped)
+    await asyncio.wait_for(one.go(), 10)
+    assert does == [None, pointer, [True, True]] and pointer.did == []
+
+
 async def test_a_run_not_held_has_failed_as_its_plugin_gets_stuck():
     one, _, said = held(hold=False)
     one.browser.heard.put_nowait({"stuck": "no plugin step matched this page", "html": "<p>"})

@@ -138,20 +138,20 @@ class Driver:
                 return None
             if do == "point":
                 spot = message.get("x"), message.get("y")
-                self._later(run.point(*spot, message.get("down") is True))
+                run.does(run.point(*spot, message.get("down") is True))
             elif do == "write":
-                self._later(run.write(_typed(message.get("text"))))
+                run.does(run.write(_typed(message.get("text"))))
             elif do == "mouse":
                 spot = message.get("x"), message.get("y")
-                self._later(run.mouse(*spot, message.get("down") is True))
+                run.does(run.mouse(*spot, message.get("down") is True))
             elif do == "wheel":
                 spot = message.get("x"), message.get("y")
                 turned = clicks(message.get("down")), clicks(message.get("right"))
-                self._later(run.wheel(*spot, *turned))
+                run.does(run.wheel(*spot, *turned))
             elif do == "key":
-                self._later(run.key(*key(message)))
+                run.does(run.key(*key(message)))
             elif do == "type":
-                self._later(run.typed(_typed(message.get("text"))))
+                run.does(run.typed(_typed(message.get("text"))))
             elif do == "open":
                 run.open(link_of(message))
             elif do == "read":

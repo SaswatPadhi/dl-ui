@@ -8,6 +8,9 @@
   <p data-seconds="3600">1 file per 24 hours. Try again in an hour!</p>
   <p data-seconds="93600">Unavailable for 1 day and 2 hours</p>
   <p data-seconds="">Night.Sky.2160p.mkv, 5 MB</p>
+  <svg data-seconds="180" style="display: block; width: 150px; height: 30px">
+    <text y="20">Come back in 3 minutes</text>
+  </svg>
   <p id="two">1 file per 24 hours.<br /><b>Come&nbsp;back in 1&nbsp;hour, 30 minutes</b></p>
   <p id="left">90</p>
   <div class="css-1x9d3k" style="width: 300px; height: 60px; background: #ccc"></div>
@@ -24,7 +27,7 @@
       const times = [...document.querySelectorAll("[data-seconds]")];
       const found = {
         at: [mozInnerScreenX, mozInnerScreenY, devicePixelRatio],
-        times: times.map((one) => [box(one), one.innerText, Number(one.dataset.seconds) || null]),
+        times: times.map((one) => [box(one), one.innerText ?? one.textContent.trim(), Number(one.dataset.seconds) || null]),
         second: box(document.querySelector("#two b")),
         left: box(left),
         puzzle: box(document.querySelector("div")),
