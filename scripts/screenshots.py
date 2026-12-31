@@ -44,7 +44,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
-from urllib.parse import quote
+from urllib.parse import quote, urlsplit
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
@@ -61,6 +61,7 @@ from dlui.filehosts.hosts import PLUGINS  # noqa: E402
 from dlui.media.previews import preview_id, starts  # noqa: E402
 from dlui.media.thumbs import thumb_id  # noqa: E402
 from dlui.proxies import ProxyProfile  # noqa: E402
+from dlui.queue import liveness  # noqa: E402
 from dlui.queue.dupes import folder as dupes_folder  # noqa: E402
 from dlui.queue.tasks import CLIPS, FILES, FOLDER, HASHING, PICTURES, SIZES, TITLE, Task  # noqa: E402
 from dlui.store import Job, Store  # noqa: E402
@@ -72,6 +73,13 @@ OUT = ROOT / "docs" / "screenshots"
 WEB = ROOT / "src" / "dlui" / "web"
 PASSWORD = "demo-password"
 HOSTS = ("media.example.net", "archive.example.org", "ip.example.org")
+# What each proxy profile's check finds, by its proxy's host (None: Direct's): made up, as they'd
+# need the Internet
+EXITS = {
+    None: ("198.51.100.24", "Amsterdam, Netherlands", "NL", "Example Fiber", 0.021),
+    "127.0.0.1": ("203.0.113.7", "Lisbon, Portugal", "PT", "Example Telecom", 0.048),
+    "vps.example.net": ("192.0.2.80", "Frankfurt am Main, Germany", "DE", "Example Hosting", 0.036),
+}
 
 # An open directory of the Apollo 11 mission's photos, downloading live: the file server's tree
 # for this run, listed as nginx lists a folder, its files sent at 9 MB/s (illustrative sizes: each
@@ -744,12 +752,20 @@ def show_inspect(page: Page, phone: bool, dlui: Running) -> None:
     page.wait_for_timeout(1500)  # (its frames counted for a second)
 
 
+async def checked(url: str | None, *_: Any) -> dict[str, Any]:
+    """What a proxy profile's check finds (``EXITS``)."""
+    ip, place, country, org, seconds = EXITS[url and urlsplit(url).hostname]
+    found = {"ip": ip, "place": place, "country_code": country, "org": org}
+    return {"ok": True, "seconds": seconds, "error": None, **found}
+
+
 def show_proxies(page: Page, phone: bool, dlui: Running) -> None:
-    """Settings' profiles, the first one's check come."""
+    """Settings' profiles, each one checked."""
     page.click("[data-bs-target='#settings-modal']")
     page.wait_for_selector("#settings-modal.show")
     page.click("#tab-btn-proxies")
-    page.wait_for_selector("[data-live='home-ssh'].up")
+    for profile in ("direct", "home-ssh", "vps-fra"):
+        page.wait_for_selector(f"#proxy-list [data-live='{profile}'].up")
 
 
 def show_settings(page: Page, phone: bool, dlui: Running) -> None:
@@ -848,6 +864,7 @@ def main() -> None:
     listings.TREE = APOLLO_TREE  # (in this run alone: the tests keep theirs)
 
     dupes_folder.FIRST_WALK = 0  # (the download folder's pictures compared at once: their copies)
+    liveness.check_proxy = checked
     with FileServer() as files, local_proxy() as proxy:
         settings = Settings(
             config_dir=tmp / "config",

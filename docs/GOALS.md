@@ -13,7 +13,7 @@ Downloading from the web to a home server, from a phone as easily as from a desk
 
 ## Rules
 
-- **Simple to run.** One container, two volumes, sensible defaults. (A browser, for file hosts, is a container more, for who wants it.)
+- **Simple to run.** One container, three volumes, sensible defaults. (A browser, for file hosts, is a container more, for who wants it.)
 - **Few taps.** Essentials visible with their defaults, exceptions a tap away, no pagination.
 - **Precise and concise.** Each control says what it does, in as few words as it takes.
 - **Secure by default.** Sign-in required, unprivileged, every tool jailed.
@@ -56,13 +56,11 @@ Downloading from the web to a home server, from a phone as easily as from a desk
 | 3.7 | Duplicate review, of the download folder's files too: by their pictures, names, videos' clips and bytes; hashing among the running tasks |
 | 3.8 | File hosts, through a browser of dl-ui's own; what dl-ui asks for itself looks like Firefox; a status bar on each card, and nothing left out unsaid; windows that hold thousands of files |
 | 3.9 | Files shared on cloud storage and file hosts, with cyberdrop-dl; each site to the tool that's best there; a tab for each profile in the queue; archives open as folders, nothing extracted, before they're downloaded too; files open as they download; a file tapped opens, in a window of its own |
+| 4.0 | A file host's browser watched live, and taken over where its plugin gets stuck; any new host done by hand once, its plugin learned from that; config files for each profile, checked by their tools; videos streamed before they're downloaded; links' IDs in names |
 
 ## Next
 
-- **4.0,** in this order:
-  1. A file host's browser, live from its card, taken over where its plugin gets stuck.
-  2. Plugins learned from what's done by hand: a stuck one mended by how it was got going again, and any new file host's written as it's done once; each change shown as a diff of its plugin, to merge, edit or ignore.
-  3. Offline copies of modern pages full of scripts: a page, and those of its site that it links to as many links deep as asked, saved as a folder with all that they loaded, the scripts still running and the links pointing within it, opened apart from dl-ui and never reaching the live web.
+- **Offline copies** of modern pages full of scripts: a page, and those of its site that it links to as many links deep as asked, saved as a folder with all that they loaded, the scripts still running and the links pointing within it, opened apart from dl-ui and never reaching the live web.
 - **Ideas** (nothing promised): per-site proxy rules; a profile's health, and a queue held while it's down; fallback profiles; presets (*Music: m4a, Direct*); subscriptions; a share target, an iOS Shortcut, a bookmarklet; notifications (ntfy, Apprise, a webhook); more tools as plugins (aria2c, spotdl, gdown, wget); cookie files uploaded in Settings.
 
 ## Decisions
@@ -104,7 +102,7 @@ Downloading from the web to a home server, from a phone as easily as from a desk
 - **Shared files with cyberdrop-dl, which only lists**: curl downloads them, so that they resume, keep to limits and go through profiles as all else does, and it can't download what wasn't chosen. Where gallery-dl does as well, that goes first.
 - **MEGA with megatools**, built from its signed source with dl-ui's patches (MEGA's quota, its collections, links' IDs in names); keys, pictures and clips through MEGA's API, in Python.
 - **Open directories** with curl and a crawler of dl-ui's own, not wget2: 20 folders deep, 100,000 files, 5,000 folders.
-- **File hosts in a real browser**: Mozilla's Firefox as it ships, in a container of its own without a network, new for each download and gone after. The user solves the captchas; no solving service, no premium, nothing faked. Never two downloads of a host at once through a profile, and nothing asked of a host till the user's there, but of one that mostly asks for nothing back (its plugin says so).
+- **File hosts in a real browser**: Mozilla's Firefox as it ships, in a container of its own without a network, new for each download and gone after. The user solves the captchas; no solving service, no premium, nothing faked. One download of a host at a time through a profile, unless its plugin says more, and nothing asked of a host till the user's there, but of one that mostly asks for nothing back (its plugin says so).
 - **curl downloads what the browser found**: Firefox stops at the file's request, and curl_cffi makes it, as the same browser would, through the same profile, once.
 - **A host is a plugin**, a JSON file in `/config`, none of them in the repo, nor any host's name: one that changes needs neither a new dl-ui nor a new image.
 - **Plugins from `/config`**, run in their tools' jails, never in dl-ui; one whose upstream bug is fixed isn't loaded.

@@ -105,9 +105,9 @@ On a phone, this page shows dl-ui as it looks there.
 <p align="center">
   <picture>
     <source media="(max-width: 767px)" srcset="screenshots/proxies-phone.webp">
-    <img src="screenshots/proxies.webp" width="100%" alt="Three proxy profiles, one of them tested">
+    <img src="screenshots/proxies.webp" width="100%" alt="Three proxy profiles, each with where it exits">
   </picture>
-  <br><sub>Proxy profiles, each with its own limits. A test shows where one exits, and the kernel lets a download connect to its proxy alone.</sub><br><br>
+  <br><sub>Proxy profiles, each with its own limits, checked while they're shown: whether one works, and where it exits. The kernel lets a download connect to its proxy alone.</sub><br><br>
 </p>
 
 <p align="center">
@@ -125,7 +125,7 @@ On a phone, this page shows dl-ui as it looks there.
     <source media="(max-width: 767px)" srcset="screenshots/tasks-phone.webp">
     <img src="screenshots/tasks.webp" width="100%" alt="The running tasks, by proxy profile, site and kind">
   </picture>
-  <br><sub>All that's running or waiting, by proxy profile, site and kind. Any of it can be stopped.</sub>
+  <br><sub>All that's running or waiting, by proxy profile, site and kind, under how busy the machine is. Any of it can be stopped.</sub>
 </p>
 
 ## On any screen

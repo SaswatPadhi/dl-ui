@@ -68,7 +68,7 @@ class OpenDirectory(ListedFiles):
     # Its own version, not curl's or dl-ui's. Each release of dl-ui that changes what it does
     # raises the second number, once; the first is for what people rely on, such as where files
     # are saved.
-    VERSION = "1.3"  # (its pictures come from behind its link's password)
+    VERSION = "1.4"  # (its defaults are in a config file of its own)
     curl: str | None = None  # its curl's (``version``)
     homepage = "https://github.com/SaswatPadhi/dl-ui#open-directories"
     description = "Open directories (Index of /…), S3 buckets and FTP servers."
