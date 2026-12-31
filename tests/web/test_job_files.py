@@ -989,6 +989,24 @@ def test_a_streamed_videos_window_has_no_clip_cut_for_it(browser):
         assert not page.errors
 
 
+def test_a_pickers_tool_chip_opens_its_jobs_options(browser):
+    """The file picker's tool chip, as its card's, opens the job's options and its log, over the
+    picker, which is there as it was once they are closed."""
+    with serve(jobs=[gallery()], items={"done00": [Item("0", "0.jpg")]}) as site:
+        page = open_page(browser, site.url, DESKTOP)
+        page.click(CARD)
+        until(page, FADED_IN)
+        page.click("#files-via .job-tool")
+        page.wait_for_selector("#job-sheet[open]")
+        assert page.locator("#job-sheet-tool .tool-gallerydl").count() == 1
+        page.keyboard.press("Escape")
+        until(page, "() => !document.querySelector('#job-sheet').open")
+        until(page, FADED_IN)
+        assert page.is_visible("#files-list [data-idx='0']")
+        page.context.close()
+        assert not page.errors
+
+
 def test_a_stream_of_any_extension_the_browser_may_play_plays(browser):
     """A stream whose extension, as the server finds it, is not one the browser is asked about
     plays, whatever word it is: even the name of what every object has ("constructor")."""

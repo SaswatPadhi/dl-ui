@@ -22,11 +22,12 @@ import { openAbout } from "./about.js";
 import { ask } from "./ask.js";
 import { openArchive } from "./downloads.js";
 import { openInside } from "./inside.js";
+import { openOptions } from "./jobsheet.js";
 import {
   address, baseName, current, entryAt, EXTRA, Files, hollow, join, list, modal, modalEl, nameQuery, noPreview, OPENS, openWindow, parentOf, PLAYS,
   plural, put, tiles, UNFOUND,
 } from "./files.js";
-import { endedWell, leftOut, on, profile, proxyBadge, siteBadge, state, toolBadge, UNTITLED } from "./state.js";
+import { endedWell, leftOut, on, profile, proxyBadge, siteBadge, state, toolButton, UNTITLED } from "./state.js";
 import { $, api, bytes, copyText, esc, failures, storage, toast, trashed } from "./util.js";
 
 const FINISHED = new Set(["completed", "failed", "cancelled"]);
@@ -411,11 +412,12 @@ class JobFiles extends Files {
     put("#files-cut", lacks && `<i class="bi bi-exclamation-triangle" aria-hidden="true"></i> ${esc(lacks)}`);
   }
 
-  /** Its tag line: with which tool, from which site, on which profile. */
+  /** Its tag line: with which tool (its chip opens the job's options and log, as its card's does), from which
+   * site, on which profile. */
   via() {
     const { job } = this;
     const site = job.site ? ` from ${siteBadge(job.site)}` : "";
-    return `with ${toolBadge(job.tool)}${site} on ${proxyBadge(profile(job.proxy))}`;
+    return `with ${toolButton(job)}${site} on ${proxyBadge(profile(job.proxy))}`;
   }
 
   marks(it) {
@@ -800,6 +802,10 @@ on("job", ({ job, prev }) => shownOf(job.id)?.changed(job, prev));
 
 $("#files-save").addEventListener("click", () => current.save());
 $("#files-copy").addEventListener("click", (ev) => copyText(ev.currentTarget, current.job?.url));
+$("#files-via").addEventListener("click", (ev) => {
+  const chip = ev.target.closest('[data-action="options"]'); // (its tool's: over the picker)
+  if (chip) openOptions(chip.dataset.id);
+});
 list.addEventListener("click", (ev) => {
   const btn = ev.target.closest("[data-bin], [data-now]");
   const it = btn && entryAt(btn);

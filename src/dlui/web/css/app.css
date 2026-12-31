@@ -536,16 +536,17 @@ main *:not(.urls *, .urls-layer *) { scroll-margin-top: calc(var(--banner-height
 .job .top .added { flex-shrink: 0; margin-left: auto; white-space: nowrap; font-variant-numeric: tabular-nums;
   text-box: trim-both cap alphabetic; translate: 0 var(--figure-shift-400, 0em); } /* (a 3's middle on its chips' middle line) */
 .job .top :is(.tool, .job-inspect) { flex-shrink: 0; }
-/* Its tool's chip, a button for its own options and its log, and Inspect, a button for its file host's
-   browser: each tappable as a whole, and a little beyond its edges. Their icons a little smaller than their
-   words, centered as they were (scaled: the space they had, kept, counted in), a little apart from them. */
-.job .top :is(.job-tool, .job-inspect) { position: relative; border: 0; }
-.job .top :is(.job-tool, .job-inspect)::after { content: ""; position: absolute; inset: -.35rem -.25rem -.2rem; }
-.job .top :is(.job-tool, .job-inspect) .bi { margin: 0 .3em 0 -.075em; }
-.job .top :is(.job-tool, .job-inspect) .bi::before { transform: scale(.85); }
-.job .top :is(.job-tool, .job-inspect):focus-visible { outline: 0; box-shadow: 0 0 0 .25rem rgba(var(--bs-secondary-rgb), .5); }
-@media (hover: hover) { .job .top :is(.job-tool, .job-inspect):hover { filter: brightness(.94); } }
-@media (forced-colors: active) { .job .top :is(.job-tool, .job-inspect) { border: 1px solid ButtonText; } }
+/* Its tool's chip (the file picker's too), a button for its own options and its log, and Inspect, a button
+   for its file host's browser: each tappable as a whole, and a little beyond its edges. Their icons a little
+   smaller than their words, centered as they were (scaled: the space they had, kept, counted in), a little
+   apart from them. */
+:is(.job .top, .files-tagline) :is(.job-tool, .job-inspect) { position: relative; border: 0; }
+:is(.job .top, .files-tagline) :is(.job-tool, .job-inspect)::after { content: ""; position: absolute; inset: -.35rem -.25rem -.2rem; }
+:is(.job .top, .files-tagline) :is(.job-tool, .job-inspect) .bi { margin: 0 .3em 0 -.075em; }
+:is(.job .top, .files-tagline) :is(.job-tool, .job-inspect) .bi::before { transform: scale(.85); }
+:is(.job .top, .files-tagline) :is(.job-tool, .job-inspect):focus-visible { outline: 0; box-shadow: 0 0 0 .25rem rgba(var(--bs-secondary-rgb), .5); }
+@media (hover: hover) { :is(.job .top, .files-tagline) :is(.job-tool, .job-inspect):hover { filter: brightness(.94); } }
+@media (forced-colors: active) { :is(.job .top, .files-tagline) :is(.job-tool, .job-inspect) { border: 1px solid ButtonText; } }
 /* Inspect: the purple status's tint (a file host's browser is purple on its card), as on its card's status bar */
 .job .top .job-inspect { background: #e2d9f3; color: #2c1a4d; font-weight: 500; }
 [data-bs-theme="dark"] .job .top .job-inspect { background: #160d27; color: #a98eda; }
