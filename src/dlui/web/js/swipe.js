@@ -143,7 +143,8 @@ export function swipes(list, press, done) {
     swipe = null;
     if (!s.on) return;
     ended = ev.timeStamp;
-    const far = lifted && s.btn && Math.abs(s.x) >= PRESS * s.card.offsetWidth;
+    // (a card gone from the list meanwhile has no width, and nothing to press)
+    const far = lifted && s.btn && s.card.isConnected && Math.abs(s.x) >= PRESS * s.card.offsetWidth;
     const now = far ? buttonOf(s.card, s.side) : null;
     const btn = now && now.dataset.action === s.action && nameOf(now) === s.name ? now : null;
     if (btn?.dataset.action === "remove") {

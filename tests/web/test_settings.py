@@ -381,6 +381,7 @@ def test_storage_is_kept_as_chosen_and_purged_as_asked(page, site):
     page.click('[data-bs-target="#settings-modal"]')
     page.click("#tab-btn-storage")
     until(page, row, ["thumbnails", "4.0 KB", True])
+    page.evaluate("() => document.querySelector('#storage-list').click()")  # (between its rows)
     page.click("#storage-list [data-kind=trash] .pick")
     page.click("#storage-list [data-kind=trash] [data-keep=null]")
     until(page, "async () => (await (await fetch('api/storage')).json()).keep.trash === null")

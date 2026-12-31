@@ -101,7 +101,7 @@ async function purge(kind) {
 }
 
 list.addEventListener("click", (ev) => {
-  const { kind } = ev.target.closest("[data-kind]").dataset, choice = ev.target.closest("[data-keep]");
+  const kind = ev.target.closest("[data-kind]")?.dataset.kind, choice = ev.target.closest("[data-keep]");
   if (choice) choose(kind, JSON.parse(choice.dataset.keep));
   else if (ev.target.closest("[data-purge]")) purge(kind);
 });

@@ -239,6 +239,24 @@ def test_a_button_that_changed_under_the_finger_isnt_pressed(browser):
         assert not page.errors
 
 
+def test_a_card_gone_under_the_finger_presses_nothing(browser):
+    """Removed in another window, as it's swiped a little way."""
+    with serve(jobs=[finished_job(0), gallery(1)]) as site:
+        page = open_page(browser, site.url, PHONE, **TOUCH)
+        hand = Hand(page)
+        page.wait_for_selector(CARD.format("done00"))
+        asked = recording(page, through=("DELETE",))
+        swipe(page, hand, "done00", 0.1, lift=False)
+        page.evaluate("() => fetch('api/jobs/done00', { method: 'DELETE' })")
+        until(page, "(card) => !document.querySelector(card)", CARD.format("done00"))
+        hand.up()
+        page.wait_for_timeout(500)
+        shown = "() => document.querySelector('.modal.show, .swipe-under, .toast.show') === null"
+        assert asked == ["DELETE done00"] and page.evaluate(shown)
+        page.context.close()
+        assert not page.errors
+
+
 def test_a_removal_not_confirmed_brings_the_card_back(browser):
     """A download that checks for new files asks first, as its Remove button does: answered
     Cancel, its card, slid out of its place, comes back to it."""

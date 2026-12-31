@@ -17,7 +17,7 @@ const sheet = $("#review-sheet");
 const tabs = $("#review-tabs");
 const code = $("#review-code");
 const parts = $("#review-parts");
-const tried = new Tried($("#review-tried"), () => load(job).then(draw, toast));
+const tried = new Tried($("#review-tried"), again);
 const AROUND = 2; // lines shown around those added
 const FEW = 3; // lines that aren't worth folding
 const ICONS = {
@@ -33,6 +33,20 @@ async function load(id, said = null) {
   const now = await api(`/jobs/${id}/plugin`, said ? { method: "PUT", body: said } : {});
   if (said && id !== job) return; // (closed meanwhile)
   [job, made] = [id, now];
+}
+
+/** The same, with one of its host's recordings less (deleted here): nothing if it's closed by now. */
+async function again() {
+  const id = job;
+  if (!id) return;
+  try {
+    const now = await api(`/jobs/${id}/plugin`);
+    if (id !== job) return;
+    made = now;
+    draw();
+  } catch (e) {
+    toast(e);
+  }
 }
 
 export async function openReview(id) {
