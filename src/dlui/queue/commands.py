@@ -9,6 +9,7 @@ import contextlib
 import os
 import secrets
 import shlex
+import shutil
 import signal
 from collections.abc import Awaitable, Callable, Iterator
 from pathlib import Path
@@ -154,10 +155,13 @@ class Commands:
                     safefs.unlink(cache / "cookies" / lent, cache)
 
     def tidy(self) -> None:
-        """Take away the cookies files lent to commands that dl-ui didn't see end (it was
-        killed), as it starts."""
+        """Take away what's left of commands that dl-ui didn't see end (it was killed), as it
+        starts: the cookies files lent to them, and cyberdrop-dl's folders (``cyberdl_run``), of
+        which each job had its last run's before."""
         for cache in (self.settings.config_dir / "cache" / "profiles").glob("*"):
             self._take_back(cache, LENT)
+        for left in self.settings.jobs_dir.glob("*/*cyberdrop-dl*"):
+            shutil.rmtree(left, ignore_errors=True)
 
     async def context(self, job: Job) -> tuple[Downloader, RunContext]:
         if job.tool not in self.registry:

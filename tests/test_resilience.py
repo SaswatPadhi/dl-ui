@@ -317,7 +317,7 @@ def test_commands_at_once_each_have_their_cookies_whole(client, settings):
 def test_a_download_stopped_as_it_writes_its_cookies_leaves_them_whole(settings, registry):
     """So does a download: one stopped as it wrote its cookies file left half of it to every one
     after it, till the user's changed. What's left of a command that dl-ui didn't see end (it
-    was killed) is taken away as it starts."""
+    was killed) is taken away as it starts: cyberdrop-dl's settings too."""
     settings.ensure_dirs()
     (settings.cookies_dir / "site.txt").write_text(COOKIES)
     cookies = settings.config_dir / "cache" / "profiles" / "direct" / "cookies"
@@ -337,6 +337,12 @@ def test_a_download_stopped_as_it_writes_its_cookies_leaves_them_whole(settings,
         client.post(f"/api/jobs/{job}/resume")
         assert wait_job(client, job)["status"] == "completed"
         assert (cookies / "site.txt").read_text() == COOKIES + SET
+    folder = settings.jobs_dir / job
+    for left in ("cyberdrop-dl", ".cyberdrop-dl-ab12"):
+        (folder / left).mkdir()
+        (folder / left / "config.yaml").write_text("")
+    with TestClient(create_app(settings, registry)):
+        assert folder.is_dir() and not [*folder.glob("*cyberdrop-dl*")]
 
 
 def test_a_listing_stopped_midway_leaves_nothing_running(client, tmp_path):

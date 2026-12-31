@@ -3,7 +3,8 @@ what dl-ui needs of it that its options don't have.
 
     python -I cyberdl_start.py [SPEC]
 
-SPEC is a JSON file (a command line is anyone's to read, and a link may have a password in it):
+SPEC is a JSON file, gone once it's read (a command line is anyone's to read, and a link may have a
+password in it):
 
 - ``args``: cyberdrop-dl's own
 - ``plugins``: the user's (a folder): each ``*.py`` there is loaded first, by name
@@ -223,6 +224,7 @@ def main(argv: list[str]) -> None:
     if len(argv) < 2:
         return print(json.dumps(about()), flush=True)
     spec = json.loads(Path(argv[1]).read_text("utf-8"))
+    Path(argv[1]).unlink()
     for change in CHANGES:
         try:
             change(spec)

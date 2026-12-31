@@ -20,7 +20,7 @@ from dlui.downloaders.cyberdl_run import ENDLESS, Fetch, Lister
 from dlui.downloaders.listed import tag
 from dlui.downloaders.opendir_run import Curl
 from dlui.queue import pictures
-from tests.conftest import enabled, refresh_listing, wait_job, wait_listed
+from tests.conftest import enabled, refresh_listing, wait_job, wait_listed, wait_until
 from tests.support.servers import Socks5Proxy, make_payload, picture, video
 from tests.support.shares import CRAWLER, HOST, Shares, id_of
 
@@ -417,6 +417,37 @@ def test_direct_with_the_users_own_settings(client, settings, shares):
         assert wait_job(client, job["id"])["status"] == "completed", log(client, job)
         agents = {agent for how, _, agent in shares.requests if how == "GET"}
         assert agents == {agent} if agent else not {"Near/2.0", "Mine/1.0"} & agents
+
+
+def test_its_settings_arent_left_in_the_jobs_folder(client, settings, shares, through, monkeypatch):
+    """Nor a share's password: the job's next tool, or profile, isn't to see them. They're gone once
+    it has them, as it may be killed. Its own files are where dl-ui looks, whatever they say."""
+    config = settings.config_dir / "cyberdrop-dl" / "config.yaml"
+    config.write_text("logs: {files: {main: my.log, unsupported: my.csv}}  # s3cret\n")
+    shares.shares["Safe"] = {"a.txt": 10}
+    shares.locked["Safe"] = "sesame"
+
+    def left() -> list[Path]:
+        files = [path for path in settings.jobs_dir.rglob("*") if path.is_file()]
+        return [path for path in files if re.search(rb"s3cret|sesame", safe(path))]
+
+    def safe(path: Path) -> bytes:
+        try:
+            return path.read_bytes()
+        except FileNotFoundError:  # (gone meanwhile)
+            return b""
+
+    listed, at_the_site = shares.listed, []
+
+    def listing(*args):
+        wait_until(lambda: not left())
+        at_the_site.append(True)
+        return listed(*args)
+
+    monkeypatch.setattr(shares, "listed", listing)
+    job = queue(client, f"http://{HOST}/s/Safe", through, options={"password": "sesame"})
+    assert wait_job(client, job["id"])["status"] == "completed", log(client, job)
+    assert at_the_site and not left()
 
 
 CONFIG = "/api/tools/cyberdl/config"

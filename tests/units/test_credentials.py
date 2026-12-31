@@ -114,8 +114,8 @@ def test_a_links_credentials_are_its_servers_alone_whichever_tool_has_it(tmp_pat
     tool = cyberdl.Cyberdl()
     monkeypatch.setattr(cyberdl.Cyberdl, "_python", lambda self: Path(sys.executable))
     spec: dict = {"mode": "download"}
-    assert "s3cret" not in told(tool._run({"password": None}, c, spec))
-    assert spec["list"]["url"] == "https://files.test/share/x.jpg#k"
+    said = told(tool._run({"password": None}, c, spec))
+    assert "s3cret" not in said and "https://files.test/share/x.jpg#k" in said
     gdl = gallerydl.GalleryDl()
     argv = gdl._shared({}, c) + gallerydl._link(link)
     assert "s3cret" not in " ".join(map(str, argv))

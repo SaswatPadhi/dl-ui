@@ -235,7 +235,6 @@ class Cyberdl(ListedFiles):
         plugins = given_plugins(self.id, folder, plugin_modules, ctx.config_dir)
         spec["list"] = {
             "link": ctx.url,
-            "url": url,
             "dir": str(ctx.job_dir),
             "python": str(python),
             "configs": [str(path) for path in ctx.configs(self.config)],
@@ -247,7 +246,7 @@ class Cyberdl(ListedFiles):
         if ctx.proxy:
             proxy = [sandbox.Listener("http-proxy"), sandbox.Secret("profile", ctx.proxy.url)]
         at_ = argv.index(str(self.runner)) + 2  # (after its spec)
-        return [*argv[:at_], *proxy, *argv[at_:]]
+        return [*argv[:at_], *proxy, sandbox.Secret("link", url), *argv[at_:]]
 
     # --- listing ----------------------------------------------------------------------------------
 

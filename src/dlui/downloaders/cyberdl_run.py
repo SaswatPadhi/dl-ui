@@ -1,13 +1,14 @@
 """cyberdrop-dl for dl-ui: list the files behind a link with it, and download those chosen with
 curl, as an open directory's are (``opendir_run``'s ``Get``).
 
-    python -I cyberdl_run.py SPEC SOCKET PROXY CURL [OPTION...]
+    python -I cyberdl_run.py SPEC SOCKET PROXY LINK CURL [OPTION...]
 
 Listing (``mode`` "list"): cyberdrop-dl goes through the link as it would to download it, but skips
 every file (``--skip-and-mark-completed``), and writes what it knows of each (``--dump-json``): its
 name and folders, its link, and what to ask for that with. Each is a JSON line here, as it's found;
 why some, or all, couldn't be listed comes after them. What it has for this run alone (its history,
-its log, its settings) is in a folder of the job's: its last run's stays there.
+its log) is in a folder of the job's, which goes as it ends; its settings (the user's) go as soon as
+it has read them: the job's next tool, or profile, isn't to see them.
 
 Downloading (``mode`` "get"): their links may be dead by their turn (many are signed for an hour or
 so, or for one use), so one turned down has the files listed again, once, and is tried by its new
@@ -15,7 +16,8 @@ one. A file is told from the others by its site's own id for it, not by its link
 
 cyberdrop-dl takes HTTP proxies alone: it goes through one served here (``httpproxy``), at SOCKET
 (a descriptor of dl-ui's), which goes on through the job's PROXY (a file with its URL); "-" for
-both, for none. It runs in its own Python (``cyberdl_start``).
+both, for none. LINK is a file with the link as cyberdrop-dl takes it (a share's password in it). It
+runs in its own Python (``cyberdl_start``).
 """
 
 from __future__ import annotations
@@ -52,12 +54,14 @@ from dlui.downloaders.opendir_run import (
 )
 
 _START = Path(__file__).with_name("cyberdl_start.py")
-# In the job's folder: where each file goes, by its key, once it's listed; the cookies cyberdrop-dl
-# had by the end of its last run (and a download's, as it began), and the rest that has of it
+# In the job's folder: where each file goes, by its key, once it's listed; and the cookies
+# cyberdrop-dl had by the end of its last run (and a download's, as it began)
 PATHS = "cyberdl-paths.json"
 JAR = "cyberdl-cookies.txt"
 _MINE = "cyberdl-get-cookies.txt"
-_LAST = "cyberdrop-dl"
+# In a run's own: its settings, dl-ui's over them, and its log, which is there once it has those
+_SETTINGS = ("config.yaml", "config.override.yaml")
+_LOG = "downloader.log"
 UNKNOWN = "cyberdrop-dl does not support this link"
 # Files behind a link, and folders deep, at most: with more, it's going round in circles (a crawler
 # that takes a folder's for its share's, say)
@@ -129,10 +133,15 @@ class Lister:
             "restrict_path": ["unix"],
             "logs": {
                 "folder": self.folder,
-                "level": "INFO",
+                "level": "WARNING",  # (below that, it says the link, with its password)
                 "console_level": "WARNING",
                 "http_traffic": False,
                 "rotate": False,
+                "files": {
+                    "main": _LOG,
+                    "scrape_errors": "scrape_errors.csv",
+                    "unsupported": "unsupported.csv",
+                },
             },
             "ui": {"mode": "disabled", "show_stats": False},
             "min_free_space": "512MiB",  # (the least it takes)
@@ -151,15 +160,15 @@ class Lister:
         """Its folder (another may run for the job meanwhile), and its command. The cookies of its
         last listing go first: they aren't for this one's links, nor for another profile's site."""
         Path(self.jar).unlink(missing_ok=True)
-        self.folder = tempfile.mkdtemp(prefix=f".{_LAST}-", dir=self.job)
+        self.folder = tempfile.mkdtemp(prefix=".cyberdrop-dl-", dir=self.job)
         self.out = os.path.join(self.folder, "out")
-        config = Path(self.folder, "config.yaml")
+        config, over = (Path(self.folder, name) for name in _SETTINGS)
         theirs = [Path(path).read_bytes() for path in self.spec["configs"]]
         config.write_bytes(theirs[0] if theirs else b"")
         named = re.compile(rb"(?m)^\s*[\"']?user_agent[\"']?\s*:")
         self.named = any(map(named.search, theirs))
         # (it lays this one over that; JSON is YAML)
-        config.with_suffix(".override.yaml").write_text(json.dumps(self.settings()), "utf-8")
+        over.write_text(json.dumps(self.settings()), "utf-8")
         # (else it asks PeerTube's list of servers at each start; yt-dlp has them)
         args = ["download", self.spec["url"], "--config-file", str(config)]
         args += ["--crawlers.disabled", "+", "peertube"]
@@ -207,6 +216,9 @@ class Lister:
         ):
             while True:
                 over = proc.poll() is not None
+                if over or os.path.exists(os.path.join(self.folder, _LOG)):
+                    for name in _SETTINGS:
+                        Path(self.folder, name).unlink(missing_ok=True)
                 for line in lines.new():
                     if why := (line.get("extra_info") or {}).get(MARK):
                         listed.left[why] += 1
@@ -232,8 +244,7 @@ class Lister:
         for line in said:
             log(line)
         self.errors(listed, said, proc.returncode)
-        shutil.rmtree(last := os.path.join(self.job, _LAST), ignore_errors=True)
-        os.replace(self.folder, last)
+        shutil.rmtree(self.folder, ignore_errors=True)
         return listed
 
     def said(self, line: dict[str, Any]) -> dict[str, Any] | None:
@@ -484,18 +495,18 @@ def _ids_beside(path: str) -> set[str]:
 
 
 def main(argv: list[str]) -> int:
-    if len(argv) < 5:
-        print("usage: cyberdl_run.py SPEC SOCKET PROXY CURL [OPTION...]", file=sys.stderr)
+    if len(argv) < 6:
+        print("usage: cyberdl_run.py SPEC SOCKET PROXY LINK CURL [OPTION...]", file=sys.stderr)
         return 2
     sys.stdout.reconfigure(encoding="utf-8", errors="replace", line_buffering=True)  # type: ignore[union-attr]
     spec = json.loads(Path(argv[1]).read_text("utf-8"))
     proxy = None
     if argv[2] != "-":
         proxy = httpproxy.serve(int(argv[2]), Path(argv[3]).read_text("utf-8"))
-    lister = Lister(spec["list"], proxy)
+    lister = Lister(spec["list"] | {"url": Path(argv[4]).read_text("utf-8")}, proxy)
     if spec["mode"] == "list":
         return listing(spec["list"], lister)
-    return Fetch(spec, Curl(argv[4:], spec), lister).run()
+    return Fetch(spec, Curl(argv[5:], spec), lister).run()
 
 
 if __name__ == "__main__":
