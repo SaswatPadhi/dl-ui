@@ -120,16 +120,19 @@ def counted(listed: str, dupes: dict) -> Any:
     name)."""
 
     def answer(route: Any) -> None:
+        if route.request.method != "GET":
+            return route.continue_()
         try:
             said = route.fetch().json()
         except Exception:  # (the page closed meanwhile)
-            return
+            return None
         add = lambda it: it | ({"dupes": dupes[it[listed]]} if it[listed] in dupes else {})  # noqa: E731
         route.fulfill(
             json=[add(it) for it in said]
             if isinstance(said, list)
             else said | {"entries": [add(e) for e in said["entries"]]}
         )
+        return None
 
     return answer
 
@@ -170,6 +173,13 @@ def test_a_files_copies_open_from_its_icon_and_back_as_it_was(browser):
         page.go_back()
         until(page, f"() => ({WINDOW})() === 'job'")
         says(page, "Save 3 files")
+        page.click(f"{row('b.jpg')} [data-dupes]")
+        until(page, f"() => ({WINDOW})() === 'dupes'")
+        page.click("#files-modal .btn-close")
+        with page.expect_request("**/api/jobs/done00/items") as saved:
+            page.click("dialog.ask button[value=ok]")  # (Save: the choice it came from)
+        assert 3 not in saved.value.post_data_json["selected"]
+        page.wait_for_selector("#files-modal", state="hidden")
         page.context.close()
         assert not page.errors
 

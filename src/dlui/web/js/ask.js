@@ -14,9 +14,9 @@ export async function ask(question, { ok = "OK", cancel = "Cancel", danger = fal
 }
 
 /** Ask ``question``, with an answer more, ``also`` (Don't save, as changes are about to go): "ok", "also", or ""
- * for none (Cancel, Esc, a tap beside it, back). */
-export function choose(question, { ok, also, cancel = "Cancel" }) {
-  return asking(question, { ok, also, cancel, danger: false });
+ * for none (Cancel, Esc, a tap beside it, back). ``danger``: that one can't be undone (its button is red). */
+export function choose(question, { ok, also, cancel = "Cancel", danger = false }) {
+  return asking(question, { ok, also, cancel, danger });
 }
 
 function asking(question, { ok, also = "", cancel, danger }) {
@@ -25,12 +25,13 @@ function asking(question, { ok, also = "", cancel, danger }) {
     const id = `ask-${++asked}`;
     dialog.className = "ask";
     dialog.setAttribute("aria-labelledby", id);
-    const more = also ? `<button type="submit" value="also" class="btn btn-outline-secondary me-auto">${esc(also)}</button>` : "";
+    const [first, last] = also ? [danger, false] : [false, danger]; // (which of them is the red one)
+    const more = also ? `<button type="submit" value="also" class="btn ${first ? "btn-danger" : "btn-outline-secondary"} me-auto">${esc(also)}</button>` : "";
     dialog.innerHTML = `<form method="dialog">
         <p id="${id}">${esc(question)}</p>
         <div class="buttons">${more}
           <button type="submit" value="" class="btn btn-outline-secondary">${esc(cancel)}</button>
-          <button type="submit" value="ok" class="btn ${danger ? "btn-danger" : "btn-primary"}">${esc(ok)}</button>
+          <button type="submit" value="ok" class="btn ${last ? "btn-danger" : "btn-primary"}">${esc(ok)}</button>
         </div>
       </form>`;
     let downOnBackdrop = false;
@@ -50,7 +51,7 @@ function asking(question, { ok, also = "", cancel, danger }) {
     setTimeout(() => {
       if (!dialog.isConnected) return; // (answered already: dismissAll)
       dialog.showModal();
-      dialog.querySelector(`[value="${danger ? "" : "ok"}"]`).focus();
+      dialog.querySelector(`[value="${last ? "" : "ok"}"]`).focus();
       opened(dialog);
     });
   });

@@ -46,6 +46,43 @@ def says(page: Any, label: str) -> None:
     until(page, f"(label) => ({SAVE})() === label", label)
 
 
+def test_a_choice_not_saved_is_saved_or_lost_as_the_window_closes(browser):
+    """Closed with changes, it asks: Save saves them, and it closes, but stays with them where they
+    can't be; Exit loses them. So it does from an archive opened in it."""
+    files = [Item("a.jpg", "a.jpg"), Item("b.zip", "b.zip", size=9), Item("c.jpg", "c.jpg")]
+    listed = {"path": "", "entries": [], "more": False, "archive": {"name": "b.zip"}}
+    with serve(jobs=[gallery()], items={"done00": files}) as site:
+        page = open_page(browser, site.url, DESKTOP)
+        page.route("**/items/1/inside*", lambda route: route.fulfill(json=listed))
+        save, close = "dialog.ask button[value=ok]", "#files-modal .btn-close"
+        page.click(CARD)
+        page.uncheck(f"{row('a.jpg')} input")
+        page.route("**/api/jobs/done00/items", lambda route: route.abort())
+        page.click(close)
+        page.click(save)
+        page.wait_for_selector(".toast")
+        says(page, "Save 2 files")
+        assert page.is_visible("#files-modal") and page.locator("dialog.ask").count() == 0
+        page.unroute("**/api/jobs/done00/items")
+        page.click("#files-list [title='b.zip'] .pic, #files-list [title='b.zip']")
+        page.wait_for_selector("#files-modal[data-window=inside]")
+        page.click(close)
+        with page.expect_request("**/api/jobs/done00/items") as saved:
+            page.click(save)
+        assert saved.value.post_data_json["selected"] == [1, 2]
+        page.wait_for_selector("#files-modal", state="hidden")
+        page.click(CARD)
+        says(page, "Save 2 files")
+        page.check(f"{row('a.jpg')} input")
+        page.click(close)
+        page.click("dialog.ask button[value=also]")  # (Exit)
+        page.wait_for_selector("#files-modal", state="hidden")
+        page.click(CARD)
+        says(page, "Save 2 files")
+        page.context.close()
+        assert not page.errors
+
+
 def test_what_is_chosen_is_what_is_saved(browser):
     """Files chosen by their boxes, their folder's, a Shift range, or none at once: those are
     saved, and no others (nor one that can't be: gone, or downloaded). Closed with changes, the

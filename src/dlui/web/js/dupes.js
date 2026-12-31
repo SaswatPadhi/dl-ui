@@ -132,6 +132,8 @@ class Dupes extends FolderFiles {
 
   get saving() { return Boolean(this.from.saving); }
 
+  save() { return this.from.save(); }
+
   /** As its like were shown last, or as the window it came from is, the first time. */
   begin() {
     super.begin();

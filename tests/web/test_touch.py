@@ -175,7 +175,7 @@ def test_back_with_a_choice_not_saved_keeps_the_window(browser):
             assert hand.sees(window) and asked[n] == "beforeunload"
         hand.tap("#files-modal .btn-close")
         hand.waits(asks)
-        hand.tap("dialog.ask button[value=ok]")
+        hand.tap("dialog.ask button[value=also]")  # (Exit)
         hand.waits(f"!{window} && !history.state?.dialog")
         page.context.close()
         assert not page.errors

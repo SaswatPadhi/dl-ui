@@ -28,6 +28,7 @@ class Inside extends FolderFiles {
 
   constructor(picker, it, answer) {
     super();
+    delete this.dirty; // (the field all windows have would hide this one's: its picker's)
     this.picker = picker;
     this.jobId = picker.jobId;
     this.idx = it.idx;
@@ -37,6 +38,15 @@ class Inside extends FolderFiles {
   }
 
   get job() { return this.picker.job; }
+
+  // What its picker has chosen and not saved: closing asks about that first
+  get dirty() { return this.picker.dirty; }
+
+  set dirty(dirty) { this.picker.dirty = dirty; }
+
+  get saving() { return this.picker.saving; }
+
+  save() { return this.picker.save(); }
 
   get kind() { return "inside"; }
 

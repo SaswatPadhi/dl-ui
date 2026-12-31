@@ -19,7 +19,7 @@
 // titles may have a "/": its tool says, ``folders``).
 
 import { openAbout } from "./about.js";
-import { ask } from "./ask.js";
+import { ask, choose } from "./ask.js";
 import { openArchive } from "./downloads.js";
 import { openInside } from "./inside.js";
 import { openOptions } from "./jobsheet.js";
@@ -791,7 +791,7 @@ class JobFiles extends Files {
 }
 
 /** A job's files, if the window shows them: opened again since, say (as an Undo comes). */
-const shownOf = (jobId) => (current?.jobId === jobId ? current : null);
+const shownOf = (jobId) => (current instanceof JobFiles && current.jobId === jobId ? current : null);
 
 /** Open a job's files. */
 export function openFiles(jobId) {
@@ -848,10 +848,10 @@ modalEl.addEventListener("hide.bs.modal", (ev) => {
   ev.preventDefault();
   if (files.asking) return;
   files.asking = true;
-  ask("Close without saving your file choices?", { ok: "Close", cancel: "Keep choosing", danger: true }).then((yes) => {
+  choose("Save file choices before exiting?", { also: "Exit", cancel: "Keep choosing", ok: "Save", danger: true }).then(async (answer) => {
     files.asking = false;
-    if (!yes) return;
-    files.dirty = false;
-    if (files.shown) modal.hide();
+    if (answer === "ok") await files.save(); // (not saved, it stays: it says why, or asks once more)
+    else if (answer) files.dirty = false;
+    if (answer && files.shown && !files.dirty) modal.hide();
   });
 });
