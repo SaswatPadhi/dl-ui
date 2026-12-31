@@ -86,7 +86,7 @@ class ListedFiles(Downloader):
         if not as_itself(ctx):
             argv = [look.CURL or argv[0], "-q", "--user-agent", look.AGENT]
         argv += [*user_config(ctx), "--location", "--max-redirs", "10", "--connect-timeout", "30"]
-        argv += [*protocols(ctx.url, options), *limit_rate(options.get("rate_limit") or "")]
+        argv += [*protocols(ctx.url, options), *limit_rate(ctx)]
         if ctx.cookies:
             argv += ["--cookie", str(ctx.cookies)]
         argv += self._credentials(ctx)

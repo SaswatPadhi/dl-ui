@@ -55,9 +55,8 @@ function controls(tool, specs, prefix, vals) {
   }).join("");
 }
 
-/** Whether an option is one of Settings' (new downloads'): not a link's own, nor one that follows another
- * tool's (curl's speed, where curl downloads for it). */
-export const inSettings = (spec) => !spec.per_link && !spec.follows;
+/** Whether an option is one of Settings' (new downloads'): not a link's own. */
+export const inSettings = (spec) => !spec.per_link;
 
 /** A tool's options as ``vals`` has them (all shown, essentials first): their controls, ids under
  * ``prefix``; with ``own``, the links' own too (a download's, a link's: those of ``links``). */

@@ -338,9 +338,9 @@ ASKED = {
     "retry": (FILES_DUE, lambda m: m.retry("j1"), "running", None),
     "options": (
         {},
-        lambda m: m.set_options("j1", {"rate_limit": "1M"}),
+        lambda m: m.set_options("j1", {"password": "sesame"}),
         "running",
-        lambda run: run.job.options["rate_limit"] == "1M",
+        lambda run: run.job.options["password"] == "sesame",
     ),
     "hide": ({}, lambda m: m.set_hidden("j1", True), "running", lambda run: run.job.hidden),
     "refresh": ({}, lambda m: m.set_refresh("j1", 6), "running", lambda run: run.job.refresh_hours),

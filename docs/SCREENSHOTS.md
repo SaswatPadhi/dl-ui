@@ -15,9 +15,9 @@ On a phone, this page shows dl-ui as it looks there.
 <p align="center">
   <picture>
     <source media="(max-width: 767px)" srcset="screenshots/options-phone.webp">
-    <img src="screenshots/options.webp" width="100%" alt="The options of a YouTube link: its tool, quality, format, subtitles and speed">
+    <img src="screenshots/options.webp" width="100%" alt="The options of a YouTube link: its tool, quality, format and subtitles">
   </picture>
-  <br><sub>A link's tool and options can be set by hand: quality, format, subtitles, a speed limit and more.</sub>
+  <br><sub>A link's tool and options can be set by hand: quality, format, subtitles and more.</sub>
 </p>
 
 ## Choosing files

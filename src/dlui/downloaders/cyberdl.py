@@ -16,7 +16,6 @@ import os
 import re
 import shutil
 from collections.abc import Awaitable, Callable
-from dataclasses import replace
 from pathlib import Path
 from typing import Any
 from urllib.parse import quote, unquote_plus
@@ -25,7 +24,6 @@ from dlui import safefs
 from dlui.downloaders import ids
 from dlui.downloaders.auto import best
 from dlui.downloaders.base import (
-    RATE_LIMIT,
     Details,
     Item,
     JobState,
@@ -42,7 +40,6 @@ from dlui.downloaders.base import (
     url_basename,
     without_credentials,
 )
-from dlui.downloaders.curl import Curl
 from dlui.downloaders.cyberdl_run import ENDLESS, JAR, PASSWORD, PATHS, UNKNOWN, unlocked
 from dlui.downloaders.gallerydl import plugin_modules
 from dlui.downloaders.listed import DONE, PICTURES, ListedFiles, part
@@ -87,7 +84,6 @@ class Cyberdl(ListedFiles):
             per_link=True,
             secret=True,
         ),
-        replace(RATE_LIMIT, follows=Curl.id),
     )
     lists_by = frozenset({"password"})
     # (what no retry changes: the link, its password, what's behind it, and what it can't do)

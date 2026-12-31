@@ -10,14 +10,12 @@ import json
 import os
 import re
 from collections.abc import Awaitable, Callable
-from dataclasses import replace
 from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qsl, quote, unquote, urlsplit
 
 from dlui import safefs
 from dlui.downloaders.base import (
-    RATE_LIMIT,
     Details,
     Item,
     JobState,
@@ -61,7 +59,6 @@ class OpenDirectory(ListedFiles):
     # may: a server's rate limit.)
     permanent_errors = re.compile(r"Not an open directory|Not a bucket listing|A web page instead")
     options = (
-        replace(RATE_LIMIT, follows=Curl.id),
         OptionSpec(
             "depth",
             "Depth",

@@ -19,7 +19,6 @@ from dlui import safefs
 from dlui.downloaders import ids
 from dlui.downloaders.base import (
     NO_ANSWER,
-    RATE_LIMIT,
     SERVER_BUSY,
     Details,
     Downloader,
@@ -176,7 +175,6 @@ class GalleryDl(Downloader):
             per_link=True,
             secret=True,
         ),
-        RATE_LIMIT,
     )
     # Which of its files: those chosen in its file picker (all, videos too, unless chosen
     # otherwise); a file already on disk isn't downloaded again (gallery-dl's own way).
@@ -287,7 +285,7 @@ class GalleryDl(Downloader):
         argv += ["--Print", rf"error:\fE '{_FAILED_KEY}' + category + chr(9) + {_KEY} + chr(10)"]
         if cursor := ctx.last.get("cursor"):  # (from where the last run stopped, its site failing)
             argv += ["-o", f"cursor={cursor}"]
-        argv += limit_rate(options["rate_limit"])
+        argv += limit_rate(ctx)
         conditions = []
         if ctx.selection is not None:
             conditions.append(f"{_KEY} in {_literal({item.key for item in ctx.selection})}")

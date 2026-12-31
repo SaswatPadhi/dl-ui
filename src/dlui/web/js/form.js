@@ -177,17 +177,6 @@ function initValues() {
       return [spec.key, valid ? v : spec.default];
     }));
   }
-  follow();
-}
-
-/** The options that follow another tool's (curl's speed), as that one's are. */
-function follow() {
-  for (const tool of state.tools) {
-    for (const { key, follows } of tool.options.filter((spec) => spec.follows)) {
-      const theirs = values[follows]?.[key];
-      if (theirs !== undefined && values[tool.id]) values[tool.id][key] = theirs;
-    }
-  }
 }
 
 // --- rendering ------------------------------------------------------------------
@@ -311,7 +300,6 @@ export function toolDefaults(tool, prefix) {
 /** One of a tool's options, set in Settings: new downloads', remembered. */
 export function setOption(tool, key, value) {
   values[tool][key] = value;
-  follow();
   remember();
 }
 

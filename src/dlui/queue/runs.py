@@ -249,7 +249,7 @@ class Run:
         job = self.job
         tool = self.tool or self.manager.registry.get(job.tool)
         return (
-            self.manager.limit_of(job) != self.limit
+            self.manager.speed_limit != self.limit
             and not tool.needs_solving  # (its link may work but once)
             and tool.resumable(job.url, job.options, self.state.stats)
         )
@@ -730,10 +730,8 @@ class Run:
         state.step(tool.begins)
         self.pace.tool_starts()
         self.recorded = tool.done_keys(ctx)  # (what this run saves: new to them)
-        # The tool keeps the speed limit, as it starts: the job's own, else the overall one.
-        self.limit = self.manager.limit_of(job)
-        options = {**job.options, "rate_limit": format_rate(self.limit) if self.limit else ""}
-        argv = tool.build_command(job.url, options, ctx)
+        self.limit = ctx.limit = self.manager.speed_limit  # (the tool keeps to it, as it starts)
+        argv = tool.build_command(job.url, job.options, ctx)
         # What the plugin noted for the job's next runs (curl's own file): saved before the
         # tool starts, so that a restart can't lose it.
         if noted := {k: v for k, v in kept_stats(ctx.last).items() if state.stats.get(k) != v}:

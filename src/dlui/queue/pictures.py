@@ -263,7 +263,7 @@ class Pictures:
         whole = await asyncio.to_thread(tool.destination, ctx, item)
         if not (whole and _inside(whole, ctx.download_dir)):
             return None
-        path = await fetch(whole=whole, rate=self.manager.limit_of(job))
+        path = await fetch(whole=whole, rate=self.manager.speed_limit)
         if path and await asyncio.to_thread(safefs.exists, whole, root, safefs.LINKS):
             await self._kept_whole(job.id, tool, ctx, item, whole)
         return path

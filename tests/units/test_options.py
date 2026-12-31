@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import contextlib
 import json
-import re
 
 import pytest
 
@@ -23,7 +22,7 @@ from dlui.proxies import (
     remote_dns,
     submitted_url,
 )
-from tests.units.common import CURL, GDL, MEGA, MEGA_FILE, REG, YT, ctx
+from tests.units.common import CURL, REG
 
 
 def test_options_fill_defaults_and_coerce():
@@ -44,8 +43,8 @@ def test_options_fill_defaults_and_coerce():
 def test_every_plugin_default_validates():
     for downloader in REG.all():
         validate_options(downloader.options, {})
-    # An option a tool no longer has is dropped (curl's own, before 3.4)
-    assert CURL.validate({"user_agent": "Mine/1.0"}) == CURL.validate({})
+    # Options that a tool no longer has are dropped (curl's, before 3.4; every tool's, before 4.0)
+    assert CURL.validate({"user_agent": "Mine/1.0", "rate_limit": "5M"}) == CURL.validate({})
 
 
 @pytest.mark.parametrize(
@@ -124,21 +123,6 @@ def test_exit_info():
     assert exit_info("<!doctype html><title>Hi</title>") is None
     assert exit_info('{"origin": "1.2.3.4"}') is None
     assert Settings.model_fields["proxy_test_url"].default == GEO_URL
-
-
-def test_speed_limits_in_either_case(tmp_path):
-    for tool in (YT, GDL, CURL, MEGA):
-        spec = next(o for o in tool.options if o.key == "rate_limit")
-        assert re.fullmatch(spec.pattern, "5m") and re.fullmatch(spec.pattern, "1.5G")
-        opts = validate_options(tool.options, {"rate_limit": "5m"})
-        assert opts["rate_limit"] == "5m"
-        assert tool.validate({"rate_limit": "1024G"})["rate_limit"] == "1024G"
-        with pytest.raises(OptionError, match=r"Max speed: .* cannot exceed 1024G"):
-            tool.validate({"rate_limit": "99999999999999G"})  # (more than the tools take)
-        # One an older dl-ui took: none
-        url, old = MEGA_FILE if tool is MEGA else "https://a.b/c", "99999999999999G"
-        argv = tool.build_command(url, {**tool.validate({}), "rate_limit": old}, ctx(tmp_path))
-        assert not {"--limit-rate", "--limit-speed"} & set(argv)
 
 
 def test_speed_limits_read_as_the_tools_do():

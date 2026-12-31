@@ -15,13 +15,11 @@ import json
 import os
 import sys
 from collections.abc import Awaitable, Callable
-from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
 from dlui import look, safefs
 from dlui.downloaders.base import (
-    RATE_LIMIT,
     Item,
     JobState,
     Media,
@@ -34,7 +32,6 @@ from dlui.downloaders.base import (
 from dlui.downloaders.curl import Curl, OneFile
 from dlui.downloaders.matchers import same_key
 from dlui.downloaders.options import OptionSpec
-from dlui.downloaders.rates import kept_rate
 from dlui.errors import UserError
 from dlui.filehosts.browser import VERSION, Browser
 from dlui.filehosts.hosts import KNOWN, PLUGINS, Host
@@ -79,11 +76,10 @@ class FileHost(OneFile):
             choices=tuple(_LIMITED.items()),
             help="How long to wait after a download limit with no stated time",
         ),
-        replace(RATE_LIMIT, follows=Curl.id),
     )
     # Its runs go on as these change, and get them the next time: a link may work but once (a
     # stuck browser's wait, the next time it's stuck; a limit's, the next time there's one)
-    lists_alone = frozenset({"filename", "rate_limit", "take_over", "limit_wait"})
+    lists_alone = frozenset({"filename", "take_over", "limit_wait"})
     needs_solving = True
     one_connection = True
 
@@ -204,7 +200,7 @@ class FileHost(OneFile):
             "name": fit_name(name) if name else None,
             "title": self.initial_title(url, {}),
             "resume": ctx.last.get("ranges") is not False and not _no_resume(url),
-            "limit": kept_rate(options.get("rate_limit")),
+            "limit": ctx.limit,
         }
         python = sys.executable or "python3"
         return [python, "-I", str(_RUN), Secret("its-link.json", json.dumps(spec))]

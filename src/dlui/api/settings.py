@@ -94,8 +94,7 @@ class KeepIn(BaseModel):
 
 class SettingsIn(BaseModel):
     default_proxy: str | None = None
-    # Each download's, unless it has a limit of its own: "5M"; "" or null: none. Moved from
-    # one speed to another, it moves the downloads' own limits in proportion.
+    # Each download's: "5M"; "" or null: none
     speed_limit: str | int | None = None
     max_active: AtOnce | None = None  # downloads at once
     # And per proxy profile, e.g. {"direct": 1}; null: as many as overall.

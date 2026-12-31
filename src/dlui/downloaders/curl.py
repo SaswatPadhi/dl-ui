@@ -17,7 +17,6 @@ from dlui import safefs
 from dlui.downloaders.base import (
     DIRECT_EXTENSIONS,
     NO_ANSWER,
-    RATE_LIMIT,
     SERVER_BUSY,
     Downloader,
     Item,
@@ -460,7 +459,6 @@ class Curl(OneFile):
             max_length=255,
             per_link=True,
         ),
-        RATE_LIMIT,
         OptionSpec(
             "referer",
             "Referer",
@@ -631,7 +629,7 @@ class Curl(OneFile):
         argv += [*protocols(url, options), "--create-dirs", "--output-dir", str(folder)]
         argv += ["--write-out", f"\n{_said(ctx)}%{{json}}\n"]
         argv += ["-D", "-", "--suppress-connect-headers"]  # whether the server can resume
-        argv += [*saved, *limit_rate(options["rate_limit"])]
+        argv += [*saved, *limit_rate(ctx)]
         return [*argv, *credentials(url), *_asked_as(ctx), "--", bare_url(url)]
 
     @staticmethod

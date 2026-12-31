@@ -16,8 +16,7 @@ import pytest
 
 from dlui.config import Settings
 from dlui.downloaders import Item, RunContext, default_registry
-from dlui.downloaders.base import fetch_args, limit_rate
-from dlui.downloaders.options import validate_options
+from dlui.downloaders.base import fetch_args
 from dlui.jail import sandbox
 from dlui.jail.ffmpeg import around
 from dlui.jail.sandbox import Secret
@@ -119,7 +118,7 @@ async def _commands(tool, url: str, c: RunContext) -> list[list[str]]:
         seen.append(argv)
         return ""
 
-    opts = validate_options(tool.options, {})
+    opts = tool.validate({})
     for step in (tool.list_items, tool.find_title):
         with contextlib.suppress(Exception):  # nothing listed: that's all we need
             await step(url, opts, c, run)
@@ -203,25 +202,26 @@ def test_every_command_goes_only_through_its_profile(tmp_path, proxy):
 def test_tools_keep_a_cache_per_profile(tmp_path):
     c = ctx(tmp_path, SOCKS)
     c.cache_dir = tmp_path / "cache" / cache_key(SOCKS)
-    argv = YT.build_command("https://vimeo.com/1", validate_options(YT.options, {}), c)
+    argv = YT.build_command("https://vimeo.com/1", YT.validate({}), c)
     assert flag(argv, "--cache-dir") == str(c.cache_dir / "yt-dlp")
-    argv = GDL.build_command("https://x.com/u", validate_options(GDL.options, {}), c)
+    argv = GDL.build_command("https://x.com/u", GDL.validate({}), c)
     assert f"cache.file={c.cache_dir / 'gallery-dl.sqlite3'}" in argv
     moved = ProxyProfile("home", "Home", "socks5h://elsewhere:1080")
     keys = {cache_key(None), cache_key(SOCKS), cache_key(HTTP), cache_key(moved)}
     assert len(keys) == 4 and cache_key(None) == "direct"  # a new place, a new cache
 
 
-def test_tools_get_their_own_speed_limit_in_bytes(tmp_path):
-    assert limit_rate("1.5M") == ["--limit-rate", str(3 << 19)]  # curl can't read "1.5M"
-    assert limit_rate("0") == limit_rate("") == []  # yt-dlp turns 0 down: no limit of its own
+def test_tools_get_the_speed_limit_in_bytes(tmp_path):
+    """curl can't read "1.5M", and yt-dlp turns "0" down: none is given then."""
     for tool, url in (
         (YT, "https://vimeo.com/1"),
         (GDL, "https://x.com/u"),
         (CURL, "https://e.x/a"),
     ):
-        opts = validate_options(tool.options, {"rate_limit": "409.6K"})
-        assert flag(tool.build_command(url, opts, ctx(tmp_path)), "--limit-rate") == "419430"
+        opts, c = tool.validate({}), ctx(tmp_path)
+        assert "--limit-rate" not in tool.build_command(url, opts, c)
+        c.limit = 419_430
+        assert flag(tool.build_command(url, opts, c), "--limit-rate") == "419430"
 
 
 def test_tools_load_the_users_plugins(tmp_path):
@@ -233,13 +233,13 @@ def test_tools_load_the_users_plugins(tmp_path):
     url, gallery = "https://vimeo.com/1", "https://x.com/u"
 
     def ytdlp_runs() -> list[list[str]]:
-        opts = validate_options(YT.options, {})
+        opts = YT.validate({})
         return [YT.build_command(url, opts, c), YT._shared(opts, c), YT._shared(opts, c, False)]
 
     def gallerydl_runs() -> list[list[str]]:
         return [
-            GDL.build_command(gallery, validate_options(GDL.options, {}), c),
-            GDL._shared(validate_options(GDL.options, {}), c),
+            GDL.build_command(gallery, GDL.validate({}), c),
+            GDL._shared(GDL.validate({}), c),
         ]
 
     assert not any("--plugin-dirs" in argv for argv in ytdlp_runs())

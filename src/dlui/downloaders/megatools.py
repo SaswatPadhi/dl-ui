@@ -21,7 +21,6 @@ from typing import Any
 from dlui import safefs
 from dlui.downloaders import ids, mega
 from dlui.downloaders.base import (
-    RATE_LIMIT,
     Downloader,
     Folders,
     Item,
@@ -41,7 +40,6 @@ from dlui.downloaders.megatools_run import (
     on_mega,
     size_of,
 )
-from dlui.downloaders.rates import kept_rate
 from dlui.errors import UserError
 from dlui.jail.sandbox import Secret
 
@@ -123,7 +121,6 @@ class Megatools(Downloader):
         r"\b(?:ENOENT|EBLOCKED|EKEY|EACCESS|EARGS|EEXPIRED)\b|invalid Mega download link"
         r"|wrong key in the link|Node not found|: Invalid key$"
     )
-    options = (RATE_LIMIT,)
 
     def score(self, url: str) -> int:
         # Every MEGA link, of those it can't take too (which it says, as they're added): yt-dlp,
@@ -152,8 +149,8 @@ class Megatools(Downloader):
         # Its input is the files' numbers: it never asks for a password (a login in the
         # config file without one goes without).
         argv.append("--no-ask-password")
-        if limit := kept_rate(options.get("rate_limit") or None):
-            argv += ["--limit-speed", str(max(1, round(limit / 1024)))]  # KiB/s
+        if ctx.limit:
+            argv += ["--limit-speed", str(max(1, round(ctx.limit / 1024)))]  # KiB/s
         return argv
 
     def _run(self, options: dict[str, Any], ctx: RunContext, spec: dict[str, Any]) -> list[str]:

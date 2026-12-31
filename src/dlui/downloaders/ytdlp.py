@@ -19,7 +19,6 @@ from urllib.parse import unquote, urlparse, urlsplit
 from dlui import safefs
 from dlui.downloaders.base import (
     NO_ANSWER,
-    RATE_LIMIT,
     SERVER_BUSY,
     Details,
     Downloader,
@@ -279,7 +278,6 @@ class YtDlp(Downloader):
             )
             for category, label, what in _CUTS
         ),
-        RATE_LIMIT,
     )
     # A playlist's link gets the playlist, a video's the video (one inside a playlist too); a
     # video already on disk isn't downloaded again (the tools' own way), however it was before.
@@ -400,7 +398,7 @@ class YtDlp(Downloader):
             argv += ["--parse-metadata", _THUMB_LEFT]
         if cuts := [category for category, *_ in _CUTS if options[f"cut_{category}"]]:
             argv += ["--sponsorblock-remove", ",".join(cuts)]
-        argv += limit_rate(options["rate_limit"])
+        argv += limit_rate(ctx)
 
         site = self.save_root(url)
         # Names are cut to fit file systems' 255 bytes, with room for ".f137.mp4.part".

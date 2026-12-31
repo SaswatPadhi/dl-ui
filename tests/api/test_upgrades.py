@@ -380,7 +380,7 @@ def test_downloads_options_from_before_as_they_are_now(settings, registry):
     with TestClient(create_app(settings, registry)) as c:
         job = wait_job(c, add(c)["id"])
     older = {"quality": "720", "embed": False, "playlist": True, "archive": True}
-    older |= {"sponsorblock": True, "rate_limit": "99999999999999G"}  # (as 3.3 took it)
+    older |= {"sponsorblock": True, "rate_limit": "5M", "container": "avi"}  # (never taken)
     fallback = {"tool": "gallerydl", "options": {"range": "1-5", "images_only": True}}
     db = sqlite3.connect(settings.db_path)
     db.execute(
@@ -407,8 +407,8 @@ def test_downloads_options_from_before_as_they_are_now(settings, registry):
         False,
         False,
     )
-    assert options["rate_limit"] == "99999999999999G"  # (its runs: no limit, as before)
-    assert not {"embed", "playlist", "archive", "sponsorblock"} & set(options)
+    assert options["container"] == "avi"  # (as it was)
+    assert not {"embed", "playlist", "archive", "sponsorblock", "rate_limit"} & set(options)
     gallery = registry.get("gallerydl").validate({})
     assert json.loads(next_tool) == {"tool": "gallerydl", "options": gallery}
 

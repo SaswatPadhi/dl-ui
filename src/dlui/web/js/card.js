@@ -9,7 +9,7 @@ import {
   ACTIVE, endedWell, here, leftOut, profile, proxyBadge, secondsLeft, siteBadge, state, toolName, UNTITLED,
 } from "./state.js";
 import {
-  bytes, clock, duration, esc, eta, format, parseSpeed, speed, stamp,
+  bytes, clock, duration, esc, eta, format, stamp,
 } from "./util.js";
 
 export const nodes = new Map(); // job id -> its card, made as its tab is first opened
@@ -530,10 +530,7 @@ export function render(job) {
     : button("hide", "bi-eye", "Hide from the queue", esc(job.id), "quiet job-eye");
   put(el.querySelector(".top"), `${tool}${inspect}${restarts}
     <span class="added" title="Added ${esc(addedAt(job.added_at))}"><span class="visually-hidden">Added </span>${when}</span>${eye}`);
-  const own = parseSpeed(job.options?.rate_limit); // its own speed limit
-  const limit = own ? `<span class="badge rounded-pill site number" title="Speed limit for this download">
-    <i class="bi bi-speedometer2"></i> ${speed(own)}</span>` : "";
-  put(el.querySelector(".chips"), `${job.site ? siteBadge(job.site) : ""}${limit}`);
+  put(el.querySelector(".chips"), job.site ? siteBadge(job.site) : "");
   put(el.querySelector(".stats"), esc(statsText(job)));
   put(el.querySelector(".actions"), actions(job));
   put(el.querySelector(".way"), exit(job));

@@ -29,8 +29,7 @@ from urllib.parse import unquote, urlsplit, urlunsplit
 
 from dlui import look, safefs
 from dlui.downloaders import ids
-from dlui.downloaders.options import OptionError, OptionSpec, validate_options
-from dlui.downloaders.rates import kept_rate, parse_rate
+from dlui.downloaders.options import OptionSpec, validate_options
 from dlui.errors import UserError
 from dlui.jail import sandbox
 from dlui.proxies import ProxyProfile, curl_proxy_args, curl_quoted, redact, scrubbed_env
@@ -158,6 +157,7 @@ class RunContext:
     tool: str = ""  # its tool's id, whose config files its jail can read
     installed: tuple[Path, ...] = ()  # where that is, if the jails don't know (installed_in)
     lookups: int = 4  # its lookups that run at once (its profile's): a listing's own too
+    limit: int | None = None  # bytes per second, at most (Settings' Speed limit), as it starts
     ids: bool = True  # whether its files' names have its link's ID (``its_id``): its job's word
     # The run's own, which nothing a site sends can have: a mark of the lines a tool's run says
     # itself, among those it passes on from a site (curl's result, among a server's headers)
@@ -381,8 +381,9 @@ class Downloader:
     def upgrade(self, raw: dict[str, Any]) -> dict[str, Any]:
         """``raw`` with the options it no longer has (``retired``) as those it has now: one of
         those given too goes first."""
-        options = {key: value for key, value in raw.items() if key not in self.retired}
-        for key, now in self.retired.items():
+        retired = {"rate_limit": ()} | self.retired  # (every tool's, before 4.0)
+        options = {key: value for key, value in raw.items() if key not in retired}
+        for key, now in retired.items():
             if key in raw:
                 for new in now:
                     options.setdefault(new, raw[key])
@@ -390,15 +391,8 @@ class Downloader:
 
     def validate(self, raw: dict[str, Any] | None) -> dict[str, Any]:
         """Complete, checked options for this tool (see ``validate_options``), those it no
-        longer has as it has them now (``upgrade``); a speed limit (``rate_limit``) one the
-        tools can take."""
-        options = validate_options(self.options, self.upgrade(raw or {}), self.name)
-        try:
-            parse_rate(options.get("rate_limit"))
-        except ValueError as exc:
-            spec = next(spec for spec in self.options if spec.key == "rate_limit")
-            raise OptionError(f"{self.name}: {spec.label}: {exc}") from None
-        return options
+        longer has as it has them now (``upgrade``)."""
+        return validate_options(self.options, self.upgrade(raw or {}), self.name)
 
     def score(self, url: str) -> int:
         """How well this tool fits ``url``: 0 = can't, higher = better (Auto)."""
@@ -976,21 +970,9 @@ def find_binary(name: str) -> str:
     return shutil.which(name) or name
 
 
-# Every tool's speed limit of its own, as the tools take it (validate checks it: parse_rate)
-RATE_LIMIT = OptionSpec(
-    "rate_limit",
-    "Max speed",
-    "text",
-    "",
-    advanced=True,
-    placeholder="e.g. 5M",
-    pattern=r"\d+(\.\d+)?[KMGkmg]?",
-)
-
-
-def limit_rate(rate: str) -> list[str]:
-    """A tool's own speed limit, in bytes per second (curl can't read "1.5M"); none for 0."""
-    return ["--limit-rate", str(limit)] if (limit := kept_rate(rate)) else []
+def limit_rate(ctx: RunContext) -> list[str]:
+    """A run's speed limit, as the tools take it (curl can't read "1.5M": bytes per second)."""
+    return ["--limit-rate", str(ctx.limit)] if ctx.limit else []
 
 
 def firefox(

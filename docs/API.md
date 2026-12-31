@@ -66,14 +66,14 @@ Each tool's options, as `GET /api/tools` lists them:
 
 | Tool | Options |
 |---|---|
-| `ytdlp` | `quality` (`best`, `2160`, `1440`, `1080`, `720`, `480` or `audio`), `container` (`mp4`, `mkv`, `webm`), `audio_format` (`m4a`, `mp3`, `opus`, `flac`), `subtitles`, `sub_langs` (`en.*,de`), `auto_subs` (the site's automatic ones too, for languages with no others; `true`), `embed_metadata` (`true`), `embed_thumbnail` (`true`; not into `webm`), `cut_sponsor`, `cut_selfpromo`, `cut_interaction` (SponsorBlock's segments of each, cut out: paid promotions, unpaid self-promotion, reminders to like or subscribe), `rate_limit` |
-| `gallerydl` | `password` (a protected folder's or album's: Gofile, Koofr, Filester, Chevereto sites; as gallery-dl's `--password` gives it, in a file of its own, never on its command line or in the log), `rate_limit` |
-| `cyberdl` | `password` (a protected file's or folder's; never on a command line or in the log; one in the link, as `?password=...`, becomes it), `rate_limit` |
-| `curl` | `filename`, `referer`, `ftp_tls`, `rate_limit` |
-| `filehost` | `filename`, `rate_limit` (as each run starts: one under way keeps its own) |
-| `opendir` | `depth`, `files`, `folders` (how far its listing goes), `ftp_tls`, `rate_limit` |
+| `ytdlp` | `quality` (`best`, `2160`, `1440`, `1080`, `720`, `480` or `audio`), `container` (`mp4`, `mkv`, `webm`), `audio_format` (`m4a`, `mp3`, `opus`, `flac`), `subtitles`, `sub_langs` (`en.*,de`), `auto_subs` (the site's automatic ones too, for languages with no others; `true`), `embed_metadata` (`true`), `embed_thumbnail` (`true`; not into `webm`), `cut_sponsor`, `cut_selfpromo`, `cut_interaction` (SponsorBlock's segments of each, cut out: paid promotions, unpaid self-promotion, reminders to like or subscribe) |
+| `gallerydl` | `password` (a protected folder's or album's: Gofile, Koofr, Filester, Chevereto sites; as gallery-dl's `--password` gives it, in a file of its own, never on its command line or in the log) |
+| `cyberdl` | `password` (a protected file's or folder's; never on a command line or in the log; one in the link, as `?password=...`, becomes it) |
+| `curl` | `filename`, `referer`, `ftp_tls` |
+| `filehost` | `filename` |
+| `opendir` | `depth`, `files`, `folders` (how far its listing goes), `ftp_tls` |
 
-`rate_limit` is a download's own speed limit, such as `"5M"` or `"500k"`, up to `"1024G"` (on the page, `filehost`'s, `opendir`'s and `cyberdl`'s follow curl's in Settings: an option's `follows`, in `GET /api/tools`). `ftp_tls` is an FTP link's TLS: `offered` (TLS if the server offers it, any certificate), `required` (its certificate checked) or `any` (required, any certificate); an `ftps://` link has it from the start, its certificate checked unless `any`. curl saves to `<host>/<file>`; a name taken already is `<file> (1)`, and so on, never another job's file. A file on disk already is skipped, whichever the tool; a playlist's link gets its videos (to choose from), a video's link inside a playlist the video alone; gallery-dl goes into a folder's subfolders, always (`recursive`). Options from before 3.4 are still taken, as those that took their place: yt-dlp's `embed` as both `embed_…`, `sponsorblock` as `cut_sponsor`; yt-dlp's `playlist` and `archive`, gallery-dl's `range`, `images_only` and `archive`, and curl's `user_agent` (the browser chosen, `agent`, is curl's too) are left out.
+`ftp_tls` is an FTP link's TLS: `offered` (TLS if the server offers it, any certificate), `required` (its certificate checked) or `any` (required, any certificate); an `ftps://` link has it from the start, its certificate checked unless `any`. curl saves to `<host>/<file>`; a name taken already is `<file> (1)`, and so on, never another job's file. A file on disk already is skipped, whichever the tool; a playlist's link gets its videos (to choose from), a video's link inside a playlist the video alone; gallery-dl goes into a folder's subfolders, always (`recursive`). Options from before are still taken, as those that took their place, or left out: `rate_limit`, each tool's before 4.0; yt-dlp's `embed` as both `embed_…`, `sponsorblock` as `cut_sponsor`; yt-dlp's `playlist` and `archive`, gallery-dl's `range`, `images_only` and `archive`, and curl's `user_agent` (the browser chosen, `agent`, is curl's too) are left out.
 
 ## Jobs
 

@@ -109,9 +109,8 @@ def test_megatools_command(tmp_path):
     chosen; through the job's profile whatever its config file says, never asking; as the job's
     browser, else as megatools (its own User-Agent, as dl-ui's requests to MEGA send it)."""
     c = ctx(tmp_path, SOCKS, url=MEGA_FOLDER)
-    argv = MEGA.build_command(
-        MEGA_FOLDER, validate_options(MEGA.options, {"rate_limit": "409.6K"}), c
-    )
+    c.limit = 419_430
+    argv = MEGA.build_command(MEGA_FOLDER, {}, c)
     assert argv[1:3] == ["-I", str(Path(megatools.__file__).with_name("megatools_run.py"))]
     assert json.loads(Path(argv[3]).read_text()) == {
         "mode": "get",
@@ -130,7 +129,9 @@ def test_megatools_command(tmp_path):
     rc = c.config_dir / "megatools" / "megarc"
     rc.parent.mkdir(parents=True)
     rc.write_text("[Login]\nUsername = me\n[Network]\nProxy = socks5h://elsewhere:1080\n")
-    chosen = replace(c, proxy=None, selection=[Item("hhhhhhhn", "a.txt"), Item("hhhhhhhx", "b")])
+    chosen = replace(
+        c, proxy=None, limit=None, selection=[Item("hhhhhhhn", "a.txt"), Item("hhhhhhhx", "b")]
+    )
     argv = MEGA.build_command(MEGA_FOLDER, validate_options(MEGA.options, {}), chosen)
     assert json.loads(Path(argv[3]).read_text())["keys"] == ["hhhhhhhn", "hhhhhhhx"]
     assert secret(argv, "--config") == "[Login]\nUsername = me\n[Network]\n\n"

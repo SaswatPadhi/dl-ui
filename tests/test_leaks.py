@@ -347,14 +347,13 @@ def test_speed_limited_runs_keep_their_profiles(client, file_server, proxies, ne
     a, b = proxies
     alpha, bravo = add_proxy(client, "Alpha", a.url()), add_proxy(client, "Bravo", b.url())
     client.put("/api/settings", json={"speed_limit": "50M", "max_active": 4})
-    own = {"ytdlp": {**NO_EMBED["ytdlp"], "rate_limit": "20M"}}
     jobs = [
         queue(
             client,
             f"{site(file_server, 'a.test')}/files/a.mp4?size=300000",
             "ytdlp",
             alpha,
-            options=own,
+            options=NO_EMBED,
         ),
         queue(client, f"{site(file_server, 'b.test')}/files/b.jpg?size=300000", "gallerydl", bravo),
         queue(client, f"{site(file_server, 'b.test')}/files/b.bin?size=300000", "curl", bravo),

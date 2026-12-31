@@ -211,12 +211,6 @@ export function bytes(n) {
 export const speed = (rate) => (rate >= 1048576 ? `${+(rate / 1048576).toFixed(1)}\u00a0MB/s`
   : rate >= 1024 ? `${Math.round(rate / 1024)}\u00a0KB/s` : `${Math.round(rate)}\u00a0B/s`);
 
-/** Bytes per second from a limit as the tools take it: "5M", "409.6K", "300". */
-export function parseSpeed(text) {
-  const match = /^(\d+(?:\.\d+)?)([KMG]?)$/i.exec(text || "");
-  return match ? Math.round(match[1] * 1024 ** " KMG".indexOf(match[2].toUpperCase() || " ")) : null;
-}
-
 export function duration(seconds) {
   if (seconds == null || !isFinite(seconds)) return "";
   seconds = Math.max(0, Math.round(seconds));

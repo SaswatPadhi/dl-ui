@@ -256,7 +256,6 @@ def test_chips_hold_what_they_hold_on_their_middle_line(browser, monkeypatch):
     files = [Item(name, name) for name in ("a.jpg", "b.jpg")]
     files[1].done = True
     jobs = [gallery(0), gallery(1, status="completed", new=12)]
-    jobs[0].options = {"rate_limit": "20M"}
     found = dict.fromkeys(("hyphen", "3", "icon", "times sign", "on the text's hyphen"), 0)
     off = []
     with serve(jobs=jobs, items={"done00": files}) as site:
@@ -287,6 +286,9 @@ def test_chips_hold_what_they_hold_on_their_middle_line(browser, monkeypatch):
         page.wait_for_selector(".job-name .badge")
         page.wait_for_function(
             "!document.querySelector('#tasks-count').classList.contains('d-none')"
+        )
+        page.wait_for_function(  # (the tools' chips are drawn anew as their versions are known)
+            "import('./js/state.js').then(({ state }) => state.tools.every((t) => t.checked))"
         )
 
         def check(scope: str) -> None:

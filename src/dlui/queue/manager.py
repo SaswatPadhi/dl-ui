@@ -26,7 +26,7 @@ from dlui.downloaders.base import forget_failed, forget_gone
 from dlui.downloaders.filehost import FileHost
 from dlui.downloaders.matchers import same_key, site_label, site_shown
 from dlui.downloaders.options import masked, unmasked
-from dlui.downloaders.rates import MOST, format_rate, kept_rate
+from dlui.downloaders.rates import kept_rate
 from dlui.downloaders.registry import given_after
 from dlui.downloaders.ytdlp import FORMATS
 from dlui.errors import JobError, UserError
@@ -129,7 +129,7 @@ class JobManager:
         self.dispatcher = Dispatcher(self)
         self.active: dict[str, Run] = {}  # by job: those running
         self.anonymous_volumes: list[str] = []  # where Docker made them: /downloads, say
-        self.speed_limit: int | None = None  # bytes/s for downloads without a limit of their own
+        self.speed_limit: int | None = None  # bytes/s, each download's
         # Settings' Retries: how many times a download that fails is tried again by itself (None:
         # no end), and how many seconds apart; None till they're set (runs.RETRIES)
         self.retries: tuple[int | None, int] | None = None
@@ -272,7 +272,7 @@ class JobManager:
             "max_active": self.dispatcher.max_active,  # downloads at once
             "free": free,  # bytes free in /downloads
             "total": total,
-            "speed_limit": self.speed_limit,  # bytes/s, each download without a limit of its own
+            "speed_limit": self.speed_limit,  # bytes/s, each download's
             "retries": self.retry_choice(),  # Settings' Retries
             "sort": self.order.sorted_by,  # the sort last chosen for all: None till one is
             "sorts": self.order.sorts,  # by profile: those sorted by themselves since
@@ -306,18 +306,10 @@ class JobManager:
         await self.learned.prune()
 
     async def set_speed_limit(self, rate: int | None) -> None:
-        """Set the speed limit of each download without a limit of its own. Moved from one
-        speed to another, it moves each download's own limit in proportion. Running
-        downloads take theirs as they start over (``Run.takes_new_limit``), if they can resume."""
-        old, self.speed_limit = self.speed_limit, rate
+        """Set the speed limit of each download. Running ones take it as they start over
+        (``Run.takes_new_limit``), if they can resume."""
+        self.speed_limit = rate
         await self.store.set_setting("speed_limit", str(rate or ""))
-        if old and rate and rate != old:
-            for job in await self.list_jobs():  # running ones: their live copies
-                if own := kept_rate(job.options.get("rate_limit")):
-                    scaled = format_rate(min(max(round(own * rate / old), 1024), MOST))
-                    job.options = {**job.options, "rate_limit": scaled}
-                    await self.store.set_options(job.id, job.options)
-                    self.publish(job)
         self.publish_queue()
 
     def taking_new_limit(self) -> int:
@@ -361,10 +353,6 @@ class JobManager:
         ):
             for job in await self.list_jobs():
                 self.listings.prefetch_again(job)
-
-    def limit_of(self, job: Job) -> int | None:
-        """The speed limit a job's tool keeps: the job's own, else the overall one."""
-        return kept_rate(job.options.get("rate_limit")) or self.speed_limit
 
     async def _in_view(self, ids: Collection[str] | None) -> list[Job]:
         """The jobs ``ids`` names (all those the queue shows: none hidden), in its order."""

@@ -301,52 +301,40 @@ def timed(client: TestClient, url: str, tool: str, proxy: str, **extra) -> tuple
 
 
 def test_speed_limits(client, file_server, socks_proxy):
-    """Each download keeps the speed limit (its own, else the overall one) with its tool's
-    own option, through its profile. A running download takes a new one as it starts
-    over, if it can resume; one that can't keeps its speed."""
+    """Each download keeps to the speed limit by its tool's own option, through its profile. A
+    running one takes a new limit as it starts over, if it can resume; else it keeps its speed."""
     proxy_id = add_proxy(client, socks_proxy)
 
-    def url(name: str, size: int = 300_000, more: str = "") -> str:
+    def url(name: str, size: int, more: str = "") -> str:
         return file_server.url(f"/files/{name}.bin?size={size}{more}", host=FAKE_HOST)
 
+    def limit(rate: str) -> dict:
+        return client.put("/api/settings", json={"speed_limit": rate}).json()
+
     assert client.put("/api/settings", json={"speed_limit": "fast"}).status_code == 422
-    assert client.put("/api/settings", json={"speed_limit": "150K"}).json()["speed_limit"] == 153600
+    assert limit("150K")["speed_limit"] == 153600
     limited, log = timed(client, url("overall", 600_000), "curl", proxy_id)
     # 600 KB at 150 KB/s: 4 s, less the first part, which curl lets through at once
     assert limited > 2 and flag(log, "--limit-rate") == "153600"
     assert "· At most 150KB/s" in log
     assert ("domain", FAKE_HOST, file_server.port) in socks_proxy.connections  # remote DNS still
-    own = {"curl": {"rate_limit": "8M"}}  # a download's own limit applies instead
-    _, log = timed(client, url("own"), "curl", proxy_id, options=own)
-    assert flag(log, "--limit-rate") == str(8 << 20)
-
-    # Moved from one speed to another, the overall limit moves the own limits in proportion:
-    # 100K at 150K is 200K at 300K. Through no limit and back, they stay as they are.
-    client.post("/api/queue/pause")
-    slow = {"curl": {"rate_limit": "100K"}}
-    job = queue(client, url("moved"), "curl", proxy_id, options=slow)
-    for limit in ("300K", None, "1M"):
-        client.put("/api/settings", json={"speed_limit": limit})
-    assert client.get(f"/api/jobs/{job['id']}").json()["options"]["rate_limit"] == "200K"
-    client.post("/api/queue/resume")
-    assert wait_job(client, job["id"])["status"] == "completed"
-    assert flag(client.get(f"/api/jobs/{job['id']}/log").text, "--limit-rate") == str(200 << 10)
 
     # A running download takes a new limit at once, resuming: 1 MB at 100 KB/s, then 10 MB/s.
-    job = queue(client, url("faster", 1_000_000), "curl", proxy_id, options=slow)
+    limit("100K")
+    job = queue(client, url("faster", 1_000_000), "curl", proxy_id)
     wait_job(client, job["id"], until=("running",))
     receiving(client, job["id"])  # its server is found to send parts of files
-    res = client.put("/api/settings", json={"speed_limit": "100M"})  # from 1M: 100K becomes 10M
-    assert res.json()["restarting"] == 1  # (the page says so)
+    assert limit("10M")["restarting"] == 1  # (the page says so)
     assert wait_job(client, job["id"])["status"] == "completed"
     log = client.get(f"/api/jobs/{job['id']}/log").text
     commands = [line for line in log.splitlines() if line.startswith("$ ")]
     assert len(commands) == 2 and " -C - " in commands[1]  # resumed
     # One that can't resume keeps its speed, rather than start over
-    job = queue(client, url("whole", 400_000, "&noranges=1"), "curl", proxy_id, options=slow)
+    limit("100K")
+    job = queue(client, url("whole", 400_000, "&noranges=1"), "curl", proxy_id)
     wait_job(client, job["id"], until=("running",))
     receiving(client, job["id"])
-    assert client.put("/api/settings", json={"speed_limit": "1M"}).json()["restarting"] == 0
+    assert limit("1M")["restarting"] == 0
     assert wait_job(client, job["id"])["status"] == "completed"
     assert client.get(f"/api/jobs/{job['id']}/log").text.count("$ ") == 1
 
@@ -361,15 +349,14 @@ def receiving(client, job_id: str) -> None:
     raise AssertionError("no bytes came")
 
 
-def test_each_tool_keeps_its_speed_limit(client, file_server):
-    """Given in bytes per second: curl can't read "1.5M", and yt-dlp turns "0" down."""
-    client.put("/api/settings", json={"speed_limit": "50M"})
-    tools = (("curl", "bin", "1.5M"), ("ytdlp", "mp4", "0"), ("gallerydl", "jpg", ""))
-    for tool, ext, limit in tools:
-        options = {tool: {"rate_limit": limit} | (NO_EMBED["ytdlp"] if tool == "ytdlp" else {})}
-        url = file_server.url(f"/files/own-{tool}.{ext}?size=20000")
+def test_each_tool_keeps_the_speed_limit(client, file_server):
+    """Given in bytes per second: curl can't read "1.5M"."""
+    client.put("/api/settings", json={"speed_limit": "1.5M"})
+    for tool, ext in (("curl", "bin"), ("ytdlp", "mp4"), ("gallerydl", "jpg")):
+        options = NO_EMBED if tool == "ytdlp" else {}
+        url = file_server.url(f"/files/limited-{tool}.{ext}?size=20000")
         _, log = timed(client, url, tool, "direct", options=options)
-        assert flag(log, "--limit-rate") == str({"1.5M": 3 << 19}.get(limit, 50 << 20)), log
+        assert flag(log, "--limit-rate") == str(3 << 19), log
 
 
 def test_curl_failure_reports_http_error(client, file_server):
