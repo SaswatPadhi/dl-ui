@@ -12,7 +12,7 @@ import re
 import shlex
 import sys
 import zipfile
-from collections.abc import Awaitable, Callable, Collection, Sequence
+from collections.abc import Awaitable, Callable, Collection, Mapping, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -590,7 +590,7 @@ class YtDlp(Downloader):
         if not videos or not (ctx.job_dir / _PLAYLIST).is_file():
             return None
         fields = (
-            "playlist_index,filesize,filesize_approx,width,height,"
+            "playlist_index,filesize,filesize_approx,width,height,ext,"
             "duration,timestamp,upload_date,title,"
             "playlist_title,playlist_channel,playlist_uploader,channel,uploader"
         )
@@ -607,7 +607,7 @@ class YtDlp(Downloader):
             found = _item(info)
             details = {"size": found.size, "duration": found.duration, "date": found.date}
             if options["quality"] != "audio":
-                details |= _sized(info)
+                details |= _sized(info) | ({"ext": found.ext} if found.ext else {})
             if found.titled and _untitled(item):  # (listed without its title)
                 details["name"] = found.name
             if found.thumb and not item.thumb:  # (listed without its picture)
@@ -754,6 +754,19 @@ class YtDlp(Downloader):
 
     def previews(self, item: Item) -> bool:
         return True  # a video, or else what its extraction says
+
+    def listed_as(self, item: Item, options: Mapping[str, Any]) -> tuple[str, str | None]:
+        """A video is listed by its title. Its file's extension: as it was saved, once it's
+        downloaded; with its sound alone saved, the format asked for, which yt-dlp converts it to
+        (none: it's kept as it comes, not known till then); else as its lookup found."""
+        audio = options["quality"] == "audio"
+        kind = "audio" if audio else "video"
+        if item.done and item.path and (suffix := os.path.splitext(item.path)[1][1:]):
+            return kind, suffix.lower()
+        if audio:
+            given = options.get("audio_format")
+            return kind, None if given in (None, IN_CONFIG) else given
+        return kind, item.ext
 
     async def preview_source(
         self,
@@ -990,7 +1003,9 @@ class YtDlp(Downloader):
 
 
 def _picked(options: dict[str, Any]) -> list[str]:
-    """The format that a download is to have by its own word, over what the config files say."""
+    """The format that a download is to have by its own word, over what the config files say: in
+    its listing and lookups too, so that what they find (a video's size, its picture's, its
+    file's extension) is the download's."""
     its, quality = own(options), options["quality"]
     if not {"quality", "container"} & set(its):
         return []
@@ -1011,6 +1026,8 @@ def _picked(options: dict[str, Any]) -> list[str]:
         sort += [part for part in theirs if not _SIZE_OR_FORMAT.match(part)]
     if sort and sort != ["res"]:  # (Best in mkv: yt-dlp's own order, which is by size)
         argv += ["-S", ",".join(sort)]
+    if "container" in its:
+        argv += ["--merge-output-format", options["container"]]
     return argv
 
 
@@ -1028,8 +1045,6 @@ def _added(options: dict[str, Any]) -> list[str]:
         if "audio_format" in its:
             argv += ["--audio-format", options["audio_format"]]
     else:
-        if "container" in its:
-            argv += ["--merge-output-format", options["container"]]
         switch("subtitles", "--embed-subs", "--write-subs")
         if options["subtitles"]:
             theirs = options.get("langs")  # (the config files': others are added to them)
@@ -1379,6 +1394,8 @@ def _item(info: dict[str, Any], data: dict[str, Any] | None = None, picture: boo
         date = f"{day[:4]}-{day[4:6]}-{day[6:8]}"
     size = info.get("filesize") or info.get("filesize_approx")
     thumb = _thumb(info)  # (a link's credentials, which yt-dlp keeps in links on its server: apart)
+    # (a playlist's entry, listed by its link alone, says nothing of the format chosen)
+    ext = info.get("ext") if picture and info.get("_type", "video") == "video" else None
     return Item(
         key=key,
         name=info.get("title") or _stand_in(info, key),
@@ -1388,5 +1405,6 @@ def _item(info: dict[str, Any], data: dict[str, Any] | None = None, picture: boo
         date=date,
         thumb=thumb and without_credentials(thumb),
         data=data,
+        ext=ext if isinstance(ext, str) and ext.isalnum() else None,
         **(_sized(info) if picture else {}),
     )

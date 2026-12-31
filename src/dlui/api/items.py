@@ -4,6 +4,7 @@ they're on disk, and sent to the trash."""
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Mapping
 from dataclasses import asdict, dataclass
 from typing import Annotated, Any
 
@@ -83,21 +84,25 @@ class Seen:
     clips: set[str]
     trashed: set[int]
     count: int  # each video's clips, as Settings has them
+    options: Mapping[str, Any]  # the job's, its own over its config files' (``JobManager.options``)
 
 
 async def seen_of(svc: Services, job_id: str) -> Seen:
     """What there is of a job's files' pictures and clips (404 for a job that isn't there)."""
     job = await svc.manager.get_job(job_id)
+    tool = svc.registry.find(job.tool)
     return Seen(
-        svc.registry.find(job.tool),
+        tool,
         await asyncio.to_thread(svc.manager.pictures.kept, job_id, "thumbs"),
         await asyncio.to_thread(svc.manager.pictures.kept, job_id, "previews"),
         await svc.trash.trashed(job_id),
         len(previews.chosen.clip_places),
+        svc.manager.options(job) if tool else {},
     )
 
 
-_UNSAID = ("url", "data", "path", "via", "width", "height")  # (the last two: only if known)
+_UNSAID = ("url", "data", "path", "via", "width", "height", "ext")  # (width, height: only if
+# known; ext: as ``listed_as`` says, below)
 
 
 def shown_item(job_id: str, item: Item, seen: Seen, svc: Services) -> dict[str, Any]:
@@ -124,6 +129,7 @@ def shown_item(job_id: str, item: Item, seen: Seen, svc: Services) -> dict[str, 
     if f"{preview}{previews.NO_CLIPS}" in clips and not item.done:  # (else from its file)
         preview = None
     cut = [n for n in range(seen.count) if f"{preview}-{n}.mp4" in clips] if preview else []
+    listed = tool.listed_as(item, seen.options) if tool else None  # (a title, not a file's name)
     return (
         {k: v for k, v in asdict(item).items() if k not in _UNSAID}
         | {"thumb": thumb, "pictured": bool(thumb) and f"{thumb}.webp" in pictures}
@@ -131,6 +137,7 @@ def shown_item(job_id: str, item: Item, seen: Seen, svc: Services) -> dict[str, 
         | {"dupes": svc.manager.copies.counts(key_of(job_id, item))}
         | ({"archive": True} if unpack.is_archive(item.name) and not video else {})
         | ({"width": item.width, "height": item.height} if item.width and not item.done else {})
+        | ({"kind": listed[0], "ext": listed[1]} if listed else {})
     )
 
 

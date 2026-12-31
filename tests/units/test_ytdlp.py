@@ -160,6 +160,50 @@ def test_ytdlp_user_config(tmp_path):
     assert locations[1:] == [str(c.config_dir / "yt-dlp" / "config")]
 
 
+async def test_ytdlp_says_what_a_video_listed_by_its_title_is(tmp_path):
+    """Its kind, and its file's extension: as its lookup found it, in the format its download is
+    to have (which its listing and lookups take too), kept as it's listed again till its sizes
+    are looked up anew; with its sound alone saved, the format asked for (none: it's kept as it
+    comes); once downloaded, as it was saved. A playlist's entry, listed by its link alone, says
+    nothing of it."""
+    entry = {"_type": "url", "url": "https://s.test/v1", "title": "Lecture 3.1", "ext": "mp4"}
+    playlist = {"_type": "playlist", "id": "p", "extractor_key": "Site", "entries": [entry]}
+    c = ctx(tmp_path)
+    run, _ = runner({"https://s.test/p": playlist})
+    video = YT.validate({"container": "mkv"})
+    [item] = await YT.list_items("https://s.test/p", video, c, run)
+    assert item.ext is None
+    assert flag(YT._flat(video, c, "https://s.test/p"), "--merge-output-format") == "mkv"
+    argv, read = YT.details_command(video, c, [item])
+    assert flag(argv, "--merge-output-format") == "mkv" and ",ext," in flag(argv, "--print")
+    _, details = read(json.dumps({"playlist_index": 1, "ext": "mkv", "width": 1920, "height": 1}))
+    assert details["ext"] == "mkv"
+    sound = YT.validate({"quality": "audio", "audio_format": "mp3"})
+    _, read_sound = YT.details_command(sound, c, [item])
+    assert "ext" not in read_sound(json.dumps({"playlist_index": 1, "ext": "webm"}))[1]
+    db = Database(tmp_path / "db.sqlite")
+    await db.connect()
+    try:
+        store = Store(db)
+        await store.add_job(Job("j", "https://s.test/p", "ytdlp", "yt-dlp"))
+        await store.save_items("j", [item])
+        await store.update_items("j", {0: details})
+        await store.merge_items("j", await YT.list_items("https://s.test/p", video, c, run), True)
+        [kept] = await store.list_items("j")
+        assert YT.listed_as(kept, video) == ("video", "mkv")
+        await store.forget_sizes("j")
+        [forgotten] = await store.list_items("j")
+        assert YT.listed_as(forgotten, video) == ("video", None)
+    finally:
+        await db.close()
+    assert YT.listed_as(kept, sound) == ("audio", "mp3")
+    assert YT.listed_as(kept, YT.validate({"quality": "audio"})) == ("audio", None)
+    kept.done, kept.path = True, "s/Lecture 3.1 [v1].webm"
+    assert YT.listed_as(kept, video) == ("video", "webm")
+    whole = {"id": "v2", "title": "Lecture 3.2", "ext": "webm", "extractor_key": "Site"}
+    assert ytdlp._item(whole).ext == "webm" and ytdlp._item(whole, picture=False).ext is None
+
+
 async def test_ytdlp_videos_listed_without_titles(tmp_path):
     """Some sites' playlists list their videos by their links alone: named by what follows the
     links' last "/" (else by their ids) till their titles are found, with their sizes or from

@@ -45,7 +45,7 @@ _SET_ALONE = ("listing", "options", "fallback")
 _PROXY_COLUMNS = "id, name, url, color, icon"
 _ITEM_COLUMNS = (
     "idx, key, name, size, duration, date, url, thumb, data, selected, done, gone, failed, new, via"
-    ", width, height"
+    ", width, height, ext"
 )
 _SELECT_ITEMS = f"SELECT {_ITEM_COLUMNS}, path, deleted FROM items"
 # A list given as JSON, one variable, however long (one each would be SQLite's limit: 32,766)
@@ -539,14 +539,14 @@ class Store:
         async with self.db.transaction():
             await self.db.execute("DELETE FROM items WHERE job_id = ?", (job_id,))
             await self.db.executemany(
-                f"INSERT INTO items (job_id, {_ITEM_COLUMNS}) VALUES ({', '.join('?' * 18)})",
+                f"INSERT INTO items (job_id, {_ITEM_COLUMNS}) VALUES ({', '.join('?' * 19)})",
                 [
                     (
                         *(job_id, i, it.key, it.name, it.size, it.duration, it.date, it.url),
                         it.thumb,
                         json.dumps(it.data) if it.data is not None else None,
                         *(it.selected, it.done, it.gone, it.failed, it.new, it.via),
-                        *(it.width, it.height),
+                        *(it.width, it.height, it.ext),
                     )
                     for i, it in enumerate(items)
                 ],
@@ -579,12 +579,13 @@ class Store:
                 " duration = coalesce(:duration, duration),"
                 " date = coalesce(:date, date),"
                 " size = CASE WHEN done THEN size ELSE coalesce(:size, size) END,"
-                " width = coalesce(:width, width), height = coalesce(:height, height)"
+                " width = coalesce(:width, width), height = coalesce(:height, height),"
+                " ext = coalesce(:ext, ext)"
                 " WHERE job_id = :job_id AND key = :key",
                 [
                     {"titled": it.titled, "name": it.name, "url": it.url, "thumb": it.thumb}
                     | {"data": data[i], "duration": it.duration, "date": it.date, "size": it.size}
-                    | {"width": it.width, "height": it.height}
+                    | {"width": it.width, "height": it.height, "ext": it.ext}
                     | {"job_id": job_id, "key": it.key, "via": it.via, "gone": it.gone}
                     for i, it in enumerate(items)
                     if it.key in known
@@ -594,12 +595,12 @@ class Store:
             for n, (_, it) in enumerate(added):
                 it.idx = start + n
             await self.db.executemany(
-                f"INSERT INTO items (job_id, {_ITEM_COLUMNS}) VALUES ({', '.join('?' * 18)})",
+                f"INSERT INTO items (job_id, {_ITEM_COLUMNS}) VALUES ({', '.join('?' * 19)})",
                 [
                     (
                         *(job_id, start + n, it.key, it.name, it.size, it.duration, it.date),
                         *(it.url, it.thumb, data[i], chosen or it.done, it.done, it.gone),
-                        *(it.failed, new, it.via, it.width, it.height),
+                        *(it.failed, new, it.via, it.width, it.height, it.ext),
                     )
                     for n, (i, it) in enumerate(added)
                 ],
@@ -662,11 +663,12 @@ class Store:
             "UPDATE items SET size = coalesce(:size, size), name = coalesce(:name, name),"
             " duration = coalesce(:duration, duration), date = coalesce(:date, date),"
             " thumb = coalesce(:thumb, thumb),"
-            " width = coalesce(:width, width), height = coalesce(:height, height)"
+            " width = coalesce(:width, width), height = coalesce(:height, height),"
+            " ext = coalesce(:ext, ext)"
             f" WHERE job_id = :job_id AND idx = :idx{' AND NOT done' if undone_only else ''}",
             [
                 {"size": None, "name": None, "duration": None, "date": None, "thumb": None}
-                | {"width": None, "height": None}
+                | {"width": None, "height": None, "ext": None}
                 | info
                 | {"job_id": job_id, "idx": idx}
                 for idx, info in details.items()
@@ -674,10 +676,10 @@ class Store:
         )
 
     async def forget_sizes(self, job_id: str) -> None:
-        """Its files' sizes (and its videos' pictures') as not known, but those downloaded (theirs
-        are as on disk): to be looked up again (by its new options)."""
+        """Its files' sizes (and its videos' pictures and extensions) as not known, but those
+        downloaded (theirs are as on disk): to be looked up again (by its new options)."""
         await self.db.execute(
-            "UPDATE items SET size = NULL, width = NULL, height = NULL"
+            "UPDATE items SET size = NULL, width = NULL, height = NULL, ext = NULL"
             " WHERE job_id = ? AND NOT done",
             (job_id,),
         )

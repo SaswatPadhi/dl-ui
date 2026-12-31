@@ -386,6 +386,11 @@ MIGRATIONS: list[str] = [
     -- old, whose files are listed, and there, by the names they have.
     ALTER TABLE jobs ADD COLUMN ids INTEGER NOT NULL DEFAULT 0;
     """,
+    """
+    -- The extension a listed video's file is to have, where its name is its title, as yt-dlp
+    -- says once it's looked up (4.0; Item.ext).
+    ALTER TABLE items ADD COLUMN ext TEXT;
+    """,
 ]
 
 

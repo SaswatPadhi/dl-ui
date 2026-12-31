@@ -104,6 +104,9 @@ class Item:
     # A video's picture, as it's to be downloaded, where its site says how big it is (yt-dlp's)
     width: int | None = None
     height: int | None = None
+    # The extension its file is to have, where its name is its title, as its tool says once it's
+    # looked up (yt-dlp's videos; ``Downloader.listed_as``)
+    ext: str | None = None
 
 
 @dataclass
@@ -675,6 +678,12 @@ class Downloader:
     def previews(self, item: Item) -> bool:
         """Whether a listed file may be a video, which clips of can preview."""
         return False
+
+    def listed_as(self, item: Item, options: Mapping[str, Any]) -> tuple[str, str | None] | None:
+        """What a listed file is, where its name is a title rather than a file's name: its kind
+        ("video" or "audio") and the extension its file is to have, if known. None: its name
+        says."""
+        return None
 
     async def preview_source(
         self,
