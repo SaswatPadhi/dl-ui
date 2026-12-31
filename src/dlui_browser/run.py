@@ -106,8 +106,7 @@ class Run:
         """How it ended, as dl-ui is told (docs/BROWSER.md)."""
         await self.browser.start()
         self._shown.set()
-        if self.order.link:
-            await self.browser.screen.open(self.order.link)
+        await self.browser.open()
         self.say("opened", desktop=dataclasses.asdict(self.browser.desktop))
         if self.order.taken:
             self._stuck = {"how": "taken"}  # (the user's, from the start)

@@ -1,0 +1,5 @@
+<!doctype html>
+<title>referrer</title>
+<script>
+  fetch("/found", { method: "POST", body: JSON.stringify({ referrer: document.referrer }) });
+</script>

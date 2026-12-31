@@ -70,6 +70,9 @@ def test_an_order():
     for given in ({}, {"exit": None}, {"exit": {"address": "2001:db8::1", "timezone": "Mars"}}):
         order = protocol.order({**{k: v for k, v in ORDER.items() if k != "exit"}, **given})
         assert (order.address, order.timezone) == (None, "UTC")
+    assert order.referer is None and protocol.order({**ORDER, "referer": None}).referer is None
+    page = "https://forum.test/topic/12?page=3"
+    assert protocol.order({**ORDER, "referer": page}).referer == page
     assert protocol.order({**ORDER, "plugin": FORMS}).plugin["captcha"]["within"] is None
     alone = {
         **FORMS,
@@ -108,6 +111,7 @@ def test_whose_a_run_is():
         ({"link": "javascript:alert(1)"}, "link"),
         ({"link": "https://media.test/\n"}, "link"),
         ({"link": "https://médias.test/"}, "link"),
+        ({"referer": "forum.test"}, "referer"),
         ({"relay": "../control.sock"}, "relay"),
         ({"relay": "control.sock"}, "relay"),
         ({"relay": None}, "relay"),

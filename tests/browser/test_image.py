@@ -232,6 +232,22 @@ def test_a_link_thats_a_file_elsewhere(half, hosts):
     assert ended["link"]["url"] == "https://ads.test/cdn/part9.rar" and ended["link"]["asked"]
 
 
+def test_a_link_thats_said_to_come_from_a_page(half, hosts):
+    """It's opened as one that was clicked there: that page, whole, is what its host and its own
+    scripts are told, and what goes with a file's request. It's never asked for."""
+    page = "https://forum.test/topic/12?page=3"
+    with half.run("https://media.test/referrer", None, hosts.port, referer=page):
+        assert found(hosts, "referrer") == {"referrer": page}
+    said = dict(hosts.asked[0].headers)
+    assert said["Referer"] == page
+    assert (said["Sec-Fetch-Site"], said["Sec-Fetch-User"]) == ("cross-site", "?1")
+    with half.run("https://media.test/direct", SCRIPTED, hosts.port, referer=page) as run:
+        ended = run.next("ended")
+    assert ended["how"] == "link", ended.get("why")
+    assert dict(ended["link"]["headers"])["Referer"] == page
+    assert {asked.host for asked in hosts.asked} == {"media.test", "ads.test"}
+
+
 def test_a_file_thats_a_forms_answer(half, hosts):
     """Its fields are handed over as Firefox sends them, and the host hasn't had them."""
     with half.run("https://media.test/form", FORMS, hosts.port) as run:

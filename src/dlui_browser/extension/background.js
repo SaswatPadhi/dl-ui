@@ -12,6 +12,7 @@ const PLAYED = /^(video|audio)\//i;
 const ALL = { urls: ["<all_urls>"] };
 
 let ours = null; // the run's tab (once it's the user's: the one in view)
+let first = null; // the request for the run's link
 const tabs = new Set(); // all of its tabs (but a profile's browser's, which are all the user's)
 let files = []; // the addresses of files, as the plugin tells them
 let pages = null; // and of the host's pages
@@ -117,8 +118,8 @@ browser.webRequest.onBeforeSendHeaders.addListener(
 );
 
 // One the plugin doesn't know by its address shows as it's answered: too late for a link that
-// works once, which is said (`asked`). Only the host's own pages lead to one, or the link itself,
-// typed (which comes from no page), wherever it's sent on to.
+// works once, which is said (`asked`). Only the host's own pages lead to one, or the link itself (or
+// one that's typed, which comes from no page), wherever it's sent on to.
 browser.webRequest.onBeforeRequest.addListener(
   ({ requestId, method, requestBody }) => {
     if (method === "POST" && requestBody) forms.set(requestId, requestBody);
@@ -140,9 +141,9 @@ browser.webRequest.onHeadersReceived.addListener(
     const saved = /^\s*attachment/i.test(header("content-disposition"));
     const shown = SHOWN.test(type) || (request.type !== "main_frame" && PLAYED.test(type));
     if (![200, 206].includes(request.statusCode) || !(saved || (type && !shown))) return {};
-    const { originUrl } = request;
-    if (originUrl === undefined ? request.tabId === ours : own(originUrl)) {
-      hand(request, sent.get(request.requestId) ?? [], true);
+    const { originUrl, requestId } = request;
+    if (requestId === first || (originUrl === undefined ? request.tabId === ours : own(originUrl))) {
+      hand(request, sent.get(requestId) ?? [], true);
     }
     return { cancel: true };
   },
@@ -186,8 +187,9 @@ browser.tabs.onCreated.addListener(({ id }) => {
   leave(id); // (one that stays empty)
 });
 browser.webRequest.onBeforeRequest.addListener(
-  ({ tabId, type, url }) => {
+  ({ requestId, tabId, type, url }) => {
     if (tabId === ours && type === "main_frame") {
+      first ??= requestId;
       tell({ loading: true }); // (it's not stuck)
       sites.add(domain(url)); // (not of a tab left behind, which often goes to an ad)
     }

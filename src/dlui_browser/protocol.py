@@ -49,6 +49,7 @@ class Order:
     hold: bool = False  # stuck, it waits for the user (Take over), till dl-ui ends it
     taken: bool = False  # no plugin: the user's from the start
     browse: bool = False  # nor a link: a profile's browser
+    referer: str | None = None  # the page that the link is said to come from; None: it's typed
 
 
 def order(message: dict, shared: Path = SHARED) -> Order:
@@ -78,14 +79,15 @@ def order(message: dict, shared: Path = SHARED) -> Order:
         hold=message.get("hold") is True,
         taken=taken,
         browse=browse,
+        referer=link_of(message, "referer") if message.get("referer") else None,
     )
 
 
-def link_of(message: dict) -> str:
+def link_of(message: dict, key: str = "link") -> str:
     """The link that a message has (``open``)."""
-    link = message.get("link")
+    link = message.get(key)
     if not isinstance(link, str) or not _LINK.fullmatch(link):
-        raise Wrong("link must be an ASCII http(s) URL")
+        raise Wrong(f"{key} must be an ASCII http(s) URL")
     return link
 
 

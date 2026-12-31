@@ -1,7 +1,8 @@
 """Putting the extension in: through Firefox's debugging socket, as a developer would, since
 Mozilla's build takes no unsigned one from a folder. A page can't tell that the socket is there
 (``navigator.webdriver`` stays false), and nothing in the run's jail can connect to it. In a
-profile's browser, where its address bar is is read through it too, as its toolbox would.
+profile's browser, where its address bar is is read through it too, as its toolbox would; and a link
+that's said to come from a page is opened through it.
 """
 
 from __future__ import annotations
@@ -48,6 +49,25 @@ async def bar(socket: str) -> list[int]:
     return sides
 
 
+# A link, opened as one that was clicked on a page is: its first request has that page as its
+# Referer, and so has document.referrer
+FROM = """((link, page) => {
+  const window = Services.wm.getMostRecentWindow("navigator:browser");
+  const from = Services.io.newURI(page);
+  const referrerInfo = Cc["@mozilla.org/referrer-info;1"].createInstance(Ci.nsIReferrerInfo);
+  referrerInfo.init(Ci.nsIReferrerInfo.UNSAFE_URL, true, from); // (whole, whatever site it's for)
+  const triggeringPrincipal = Services.scriptSecurityManager.createContentPrincipal(from, {});
+  const how = { referrerInfo, triggeringPrincipal, hasValidUserGestureActivation: true };
+  window.gBrowser.loadURI(Services.io.newURI(link), how);
+  return "true";
+})"""
+
+
+async def follow(socket: str, link: str, page: str) -> None:
+    """Open a link as if it were clicked on the page at that address, which isn't asked for."""
+    await evaluated(socket, f"{FROM}({json.dumps(link)}, {json.dumps(page)})")
+
+
 async def evaluated(socket: str, script: str) -> object:
     """What a script comes to in Firefox's main process, where its own windows are (JSON, as the
     script gives it), once Firefox listens on that socket."""
@@ -64,7 +84,7 @@ async def evaluated(socket: str, script: str) -> object:
         while (said := await firefox.heard()).get("resultID") != asked["resultID"]:
             pass  # (news of its own)
         if said.get("exception") or not isinstance(said.get("result"), str):
-            raise RuntimeError(f"Could not read Firefox's window: {str(said)[:300]}")
+            raise RuntimeError(f"Script failed in Firefox's main process: {str(said)[:300]}")
         return json.loads(said["result"])
     finally:
         writer.close()

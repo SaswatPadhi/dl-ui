@@ -65,6 +65,7 @@ class Browser:
         self.jail: jail.Jail | None = None  # Firefox's
         self.screen: Screen | None = None
         self.bar: list[int] | None = None  # where its address bar is, on its window (``browse``)
+        self._debugging = self.folder / "home/debugger"
         self._processes: dict[str, asyncio.subprocess.Process] = {}
         self._extension: asyncio.Server | None = None
 
@@ -115,7 +116,7 @@ class Browser:
         self._extension = await extension.listen(str(driver), self.heard.put_nowait, self.asks)
         cores = random.sample(sorted(os.sched_getaffinity(0)), desktop.processors)
         _, _, wide, high = desktop.window
-        debugging = folder / "home/debugger"
+        debugging = self._debugging
         self.jail = self.firefox()
         await self._spawn(
             f"{sys.executable} -I -S {Path(__file__).with_name('hold.py')}"
@@ -136,10 +137,20 @@ class Browser:
         if self.order.browse:  # (where a link is typed, for a phone's keyboard)
             found = await asyncio.wait_for(debugger.bar(str(debugging)), START)
             self.bar = protocol.within(found, desktop.window)
-        debugging.unlink(missing_ok=True)  # (nobody finds it any more)
         said = await asyncio.wait_for(self.heard.get(), START)  # (its first word)
         if "broken" in said:
             raise protocol.Wrong(protocol.words(said["broken"]) or "the plugin is invalid")
+
+    async def open(self) -> None:
+        """Its link, if there's one: typed into the address bar; or, if it's said to come from a
+        page, as one that was clicked there."""
+        assert self.screen
+        link, referer = self.order.link, self.order.referer
+        if link and referer:
+            await asyncio.wait_for(debugger.follow(str(self._debugging), link, referer), START)
+        self._debugging.unlink(missing_ok=True)  # (nobody finds it any more)
+        if link and not referer:
+            await self.screen.open(link)
 
     def firefox(self) -> jail.Jail:
         """Firefox's jail: it reaches its display, its sound, its voices, if it has some, the driver
