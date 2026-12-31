@@ -81,7 +81,11 @@ def test_purged_ones_are_fetched_again_only_as_theyre_shown(client, file_server,
     client.post("/api/queue/pause")
     job = queued(client, "https://a.b/c", file_server.url("/pics/red/{name}.png"), files="a,b")
     items = f"/api/jobs/{job['id']}/items"
-    wait_until(lambda: all(item["pictured"] for item in client.get(items).json()), timeout=60)
+    kept = client.app.state.services.manager.pictures.kept
+    # (each one's fingerprint is kept after it)
+    wait_until(
+        lambda: sum(name.endswith(".phash") for name in kept(job["id"], "thumbs")) == 2, timeout=60
+    )
     assert client.delete("/api/storage/thumbnails").status_code == 204
     first, second = client.get(items).json()
     assert not first["pictured"] and not second["pictured"]
