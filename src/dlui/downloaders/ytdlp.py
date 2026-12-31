@@ -322,6 +322,9 @@ class YtDlp(Downloader):
     sized_by = frozenset({"quality", "container"})  # (the format chosen: -S)
     clips_smaller = True  # (_PREVIEW)
 
+    def release_notes(self, version: str) -> str | None:
+        return f"https://github.com/yt-dlp/yt-dlp/releases/tag/{version}"
+
     # --- its config file --------------------------------------------------------------------------
 
     def configured(self, texts: Sequence[str]) -> dict[str, Any]:

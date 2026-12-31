@@ -201,6 +201,9 @@ class GalleryDl(Downloader):
     retired = {"range": (), "images_only": (), "archive": ()}
     lists_by = frozenset({"password", "referer"})  # (a protected folder's files: listed with it)
 
+    def release_notes(self, version: str) -> str | None:
+        return f"https://codeberg.org/mikf/gallery-dl/releases/tag/v{version}"
+
     # --- its config file --------------------------------------------------------------------------
 
     def configured(self, texts: Sequence[str]) -> dict[str, Any]:

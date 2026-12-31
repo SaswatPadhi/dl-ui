@@ -952,6 +952,10 @@ class Downloader:
     def parse_version(self, first_line: str) -> str:
         return first_line.strip()
 
+    def release_notes(self, version: str) -> str | None:
+        """A page with what's new in a version of it; None: none's known."""
+        return None
+
     def describe(self) -> dict[str, Any]:
         return {
             "id": self.id,

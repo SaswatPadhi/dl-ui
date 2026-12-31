@@ -14,7 +14,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qsl, quote, unquote, urlsplit
 
-from dlui import safefs
+from dlui import RELEASES, safefs
 from dlui.downloaders.base import (
     Details,
     Item,
@@ -110,6 +110,9 @@ class OpenDirectory(ListedFiles):
     )
     lists_by = lists_alone = frozenset(_LIMITS)  # (how far its listing goes)
     config = ConfigFile("open-dir", "config", "ini", _DEFAULTS)
+
+    def release_notes(self, version: str) -> str | None:
+        return RELEASES
 
     # --- its config file (its curl has curl's) ----------------------------------------------------
 

@@ -646,30 +646,30 @@ def test_settings_say_whats_wrong_with_a_tool(solving: Solving) -> None:
     def says(*lines: str, tool: str = "filehost") -> None:
         until(page, TOOL, [tool, "|".join(lines)])
 
-    good = f"{mine} · browser {mine}, Firefox 162.0.2"
+    good = f"Versions: {mine} · browser {mine}, Firefox 162.0.2"
     known = """() => { const said = document.querySelector('#tool-list').textContent;
       return said && !said.includes('checking…'); }"""
     until(page, known, timeout=30_000)  # (once each tool has said its version)
     says(good, plugins)
     solving.container.__exit__(None, None, None)
-    says(f"{mine} · X browser, X Firefox", "dl-ui's browser is not running")
+    says(f"Versions: {mine} · X browser, X Firefox", "dl-ui's browser is not running")
     old = "dl-ui's browser is too old for this dl-ui: update it"
     with StandIn(folder, big, version="1.1"):
-        says(f"{mine} · X browser 1.1, Firefox 162.0.2", old)
+        says(f"Versions: {mine} · X browser 1.1, Firefox 162.0.2", old)
     with StandIn(folder, big, version="9.0"):
         old = "dl-ui is too old for this dl-ui's browser: update it"
-        says(f"X {mine} · browser 9.0, Firefox 162.0.2", old)
+        says(f"Versions: X {mine} · browser 9.0, Firefox 162.0.2", old)
     with StandIn(folder, big, built="2020-01-01"):
         old = "Firefox is out of date: update dl-ui's browser"
-        says(f"{mine} · browser {mine}, X Firefox 162.0.2", old)
-    curl = page.locator(".tool-row", has=page.locator(".tool-curl")).locator(".tool-version")
-    says(f"{OpenDirectory.VERSION} · curl {curl.text_content()}", tool="opendir")
+        says(f"Versions: {mine} · browser {mine}, X Firefox 162.0.2", old)
+    curl = page.locator(".tool-row", has=page.locator(".tool-curl")).locator(".tool-version a")
+    says(f"Versions: {OpenDirectory.VERSION} · curl {curl.text_content()}", tool="opendir")
     gone = """async ([id, says]) => {
       const { emit, state } = await import('./js/state.js');
       state.tools.find((tool) => tool.id === id).version = null;
       emit('tools');
       return (%s)([id, says]); }"""  # (at once: Settings may be about to be told of it anew)
-    assert page.evaluate(gone % TOOL, ["gallerydl", "X not installed"])
+    assert page.evaluate(gone % TOOL, ["gallerydl", "Version: X not installed"])
 
 
 def test_settings_keep_the_news_over_an_older_answer(solving: Solving) -> None:

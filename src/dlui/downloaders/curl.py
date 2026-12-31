@@ -485,6 +485,9 @@ class Curl(OneFile):
     config = CONFIG
     retired = {"user_agent": ()}
 
+    def release_notes(self, version: str) -> str | None:
+        return f"https://curl.se/ch/{version}.html"
+
     # --- its config file --------------------------------------------------------------------------
 
     def configured(self, texts: Sequence[str]) -> dict[str, Any]:

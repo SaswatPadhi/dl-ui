@@ -232,3 +232,20 @@ def test_settings_says_whats_wrong_with_a_config_edited_on_disk(page, site):
     page.click("#tool-list [data-config=ytdlp]")
     until(page, f"() => ({MARKED})('wrong').join() === '2'")
     assert page.evaluate(SAID).startswith("yt-dlp: no such option")
+
+
+def test_each_version_links_to_its_release_notes(page):
+    """A tool's own, and those of what it runs on; the number alone is the link."""
+    page.click('[data-bs-target="#settings-modal"]')
+    page.click("#tab-btn-tools")
+    version = "document.querySelector('.tool-row:has([data-config={}]) .tool-version')"
+    links = f"() => [...{version}.querySelectorAll('a')].map((a) => [a.textContent, a.href])"
+    until(page, f"() => {version.format('opendir')}.querySelector('a')", timeout=20000)
+    own, curl = page.evaluate(links.format("opendir"))
+    assert own[1] == "https://github.com/SaswatPadhi/dl-ui/releases"
+    assert curl[1] == f"https://curl.se/ch/{curl[0]}.html"
+    said = page.evaluate(f"() => {version.format('opendir')}.innerText")
+    assert said == f"Versions: {own[0]} · curl {curl[0]}"
+    ((number, url),) = page.evaluate(links.format("ytdlp"))
+    assert url == f"https://github.com/yt-dlp/yt-dlp/releases/tag/{number}"
+    assert page.evaluate(f"() => {version.format('ytdlp')}.innerText") == f"Version: {number}"

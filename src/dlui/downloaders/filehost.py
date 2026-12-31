@@ -19,7 +19,7 @@ from collections.abc import Awaitable, Callable, Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
-from dlui import look, safefs
+from dlui import RELEASES, look, safefs
 from dlui.downloaders.base import (
     REFERER,
     Item,
@@ -116,6 +116,9 @@ class FileHost(OneFile):
 
     def __init__(self) -> None:
         self.browser: Browser | None = None  # dl-ui's, once it has started
+
+    def release_notes(self, version: str) -> str | None:
+        return RELEASES
 
     # --- its config file --------------------------------------------------------------------------
 

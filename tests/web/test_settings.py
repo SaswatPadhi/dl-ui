@@ -141,6 +141,8 @@ def test_autos_order_is_dragged_with_a_finger(browser, base):
     page.tap('[data-bs-target="#settings-modal"]')
     page.tap("#tab-btn-tools")
     until(page, IS.format(ORDER), ["gallerydl", "ytdlp", "cyberdl"])
+    # (the tools above it as they are once their versions are known)
+    until(page, "() => document.querySelectorAll('.tool-version a').length > 4", timeout=30_000)
     page.locator("#auto-exceptions").evaluate("(el) => el.parentElement.scrollIntoView()")
     scrolled = "() => document.querySelector('.settings-pane').scrollTop"
     was = page.evaluate(scrolled)

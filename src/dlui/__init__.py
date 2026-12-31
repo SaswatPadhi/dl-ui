@@ -3,3 +3,4 @@
 from importlib.metadata import version
 
 __version__ = version("dl-ui")  # from pyproject.toml
+RELEASES = "https://github.com/SaswatPadhi/dl-ui/releases"  # what's new in each

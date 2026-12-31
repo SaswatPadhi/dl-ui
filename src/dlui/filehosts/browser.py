@@ -28,6 +28,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import quote
 
+from dlui import RELEASES
 from dlui.filehosts.screen import Box, Screen, Watcher
 from dlui.machine import Usage
 
@@ -37,7 +38,6 @@ log = logging.getLogger(__name__)
 # raises the second number, once. The browser's image has its own (``dlui_browser.protocol``). They
 # work together if the first number is the same in both: it's raised where both have to be updated.
 VERSION = "2.0"
-HOME = "https://github.com/SaswatPadhi/dl-ui/tree/main/src/dlui_browser"
 CONTROL = "control.sock"
 LINE = 16 << 20  # bytes the container may say at once (a page given up on, with its picture)
 STALE = 35  # days after which its Firefox is behind (a new one comes every two weeks)
@@ -162,7 +162,7 @@ class Browser:
         hello, problem, ahead = self.hello or {}, self.problem, self._ahead > 0
         firefox, stale = hello.get("firefox"), _age(hello.get("built")) > STALE
         notes = f"{quote(firefox)}/releasenotes/" if firefox else "notes/"
-        browser = {"name": "browser", "version": hello.get("version"), "url": HOME}
+        browser = {"name": "browser", "version": hello.get("version"), "url": RELEASES}
         parts = [
             {**browser, "wrong": bool(problem) and not ahead},
             {"name": "Firefox", "version": firefox, "wrong": stale or not firefox}

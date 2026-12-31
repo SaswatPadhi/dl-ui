@@ -111,6 +111,9 @@ class Cyberdl(ListedFiles):
     def __init__(self) -> None:
         self.sites: dict[str, str] = {}  # those it knows: names, by a part of their hosts'
 
+    def release_notes(self, version: str) -> str | None:
+        return f"{self.homepage}/blob/main/CHANGELOG.md"
+
     # --- its config file --------------------------------------------------------------------------
 
     async def refuses_config(self, text: str, read: Sequence[Path] = ()) -> str | None:

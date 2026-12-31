@@ -131,18 +131,18 @@ function renderPickers(color, icon) {
 
 const CROSS = '<i class="bi bi-x-lg text-danger" aria-hidden="true"></i> ';
 
-/** A tool's version, or of something that it runs on (a link to a page about that), after a cross if it's wrong. */
+/** A tool's version, or that of something it runs on, after its name: a link to its release notes, after a cross if
+ * it's wrong. */
 function versionOf({ name, version, url, wrong }) {
-  const says = esc([name, version].filter(Boolean).join(" "));
-  const shown = url ? `<a class="text-reset" href="${esc(url)}" target="_blank" rel="noopener">${says}</a>` : says;
-  return `<span class="text-nowrap">${wrong ? CROSS : ""}${shown}</span>`;
+  const number = version && url ? `<a class="text-reset" href="${esc(url)}" target="_blank" rel="noopener">${esc(version)}</a>` : esc(version ?? "");
+  return `<span class="text-nowrap">${wrong ? CROSS : ""}${[name && esc(name), number].filter(Boolean).join(" ")}</span>`;
 }
 
 /** A tool: its chip, and a button for its config files (and plugins, if it takes some); its version, with those of what
  * it runs on; what it does; the plugins it loads; and what's wrong with it, or with a config file of its. */
 function toolRow(t) {
   const { parts = [], wrong = !t.version, problem = null } = t.status ?? {};
-  const all = [{ version: t.version ?? "not installed", wrong }, ...parts].map(versionOf);
+  const all = [{ version: t.version ?? "not installed", url: t.version_url, wrong }, ...parts].map(versionOf);
   const versions = t.checked ? [all[0], all.slice(1).join(", ")].filter(Boolean).join(" · ") : "checking…";
   const bad = wrong || parts.some((part) => part.wrong);
   const plugins = problem ? `<div class="${bad ? "text-danger" : "text-body-secondary"}">${esc(problem)}</div>`
@@ -153,7 +153,7 @@ function toolRow(t) {
   const edit = t.config ? `<button type="button" class="btn btn-sm btn-outline-secondary tool-config" data-config="${esc(t.id)}"><i
       class="bi bi-pencil-square" aria-hidden="true"></i> Config</button>` : "";
   return `<div class="list-group-item tool-row"><div class="tool-line">${toolBadge(t.id)}</div>${edit}
-      <div class="tool-about"><div class="tool-version text-body-secondary">${versions}</div>
+      <div class="tool-about"><div class="tool-version text-body-secondary">${all.length > 1 ? "Versions" : "Version"}: ${versions}</div>
         <div class="text-body-secondary">${esc(t.description)}</div>${plugins}${configs}</div>
     </div>`;
 }

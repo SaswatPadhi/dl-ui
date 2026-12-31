@@ -67,8 +67,10 @@ def _tools(
     for d in svc.registry.all():
         plugins = d.plugins(config)
         unloaded = {*skipped.get(d.id, ()), *d.plugin_problems(config)}
+        version = versions.get(d.id)
         tools.append(
-            {**d.describe(), "version": versions.get(d.id), "checked": d.id in versions}
+            {**d.describe(), "version": version, "checked": d.id in versions}
+            | {"version_url": version and d.release_notes(version)}
             | {"plugins": plugins, "loaded_plugins": [p for p in plugins if p not in unloaded]}
             | {"status": d.status(), "defaults": configs.defaults(d, profiles)}
             | {"config_problems": configs.problems.get(d.id, {})}

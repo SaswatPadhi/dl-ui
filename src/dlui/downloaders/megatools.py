@@ -142,6 +142,9 @@ class Megatools(Downloader):
 
     config = ConfigFile("megatools", "megarc", "ini", _DEFAULTS)
 
+    def release_notes(self, version: str) -> str | None:
+        return "https://xff.cz/megatools/builds/NEWS"
+
     # --- its config file --------------------------------------------------------------------------
 
     async def refuses_config(self, text: str, read: Sequence[Path] = ()) -> str | None:
