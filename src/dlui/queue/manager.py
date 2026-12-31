@@ -247,10 +247,9 @@ class JobManager:
             *self.pictures.under_way(),
         ]
         side += filter(None, [self._refresher, self._purger, self._orphans, self._telling])
+        side += [fetch.task for fetch in fetching().values()]  # (pictures, of any job)
         for task in side:
             task.cancel()
-        for fetch in fetching().values():  # pictures, of any job
-            fetch.task.cancel()
         await asyncio.gather(*side, return_exceptions=True)
         await self.configs.stop()
         await self.idle.stop()
