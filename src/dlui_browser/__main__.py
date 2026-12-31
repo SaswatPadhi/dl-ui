@@ -14,7 +14,7 @@ from collections.abc import Coroutine
 from pathlib import Path
 
 from dlui.machine import usage
-from dlui_browser import browser, jail, stun
+from dlui_browser import browser, health, jail, stun
 from dlui_browser.protocol import (
     CONTROL,
     CURL,
@@ -64,7 +64,8 @@ def line(message: dict) -> bytes | None:
 
 
 class Driver:
-    def __init__(self) -> None:
+    def __init__(self, problem: str | None = None) -> None:
+        self.problem = problem  # why no browser can be opened here
         self.runs: dict[str, Run] = {}
         self.writer: asyncio.StreamWriter | None = None
         self.room = room()
@@ -199,6 +200,12 @@ class Driver:
         self._tasks.add(task)
         task.add_done_callback(self._tasks.discard)
 
+    async def health(self, _: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        """Answer the image's HEALTHCHECK (``health.py``): that all's well, or what isn't."""
+        there = self.writer is not None and not self.writer.is_closing()
+        writer.write((self.problem or (health.OK if there else "Not connected to dl-ui")).encode())
+        writer.close()
+
     async def stop(self) -> None:
         """Every browser gone."""
         for run in self.runs.values():
@@ -220,8 +227,9 @@ async def main() -> None:
     if problem:
         log.error("%s", problem)
     browser.adopt()
-    driver = Driver()
+    driver = Driver(problem)
     driver.hears = await stun.serve(driver.seen)
+    asked = await asyncio.start_unix_server(driver.health, health.ASKED)
     hello = {"say": "hello", "version": VERSION, **browser.version()}
     hello |= {"protocol": int(VERSION.split(".")[0])}  # (what dl-ui up to 3.9 goes by)
     hello |= {"curl": CURL, "room": driver.room, "problem": problem}
@@ -231,6 +239,7 @@ async def main() -> None:
         asyncio.get_running_loop().add_signal_handler(told, serving.cancel)
     with contextlib.suppress(asyncio.CancelledError):
         await serving
+    asked.close()
 
 
 if __name__ == "__main__":

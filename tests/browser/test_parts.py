@@ -34,7 +34,7 @@ from PIL import Image
 from dlui.filehosts.browser import LINE, VERSION
 from dlui.filehosts.screen import Screen as Kept
 from dlui.machine import Usage
-from dlui_browser import desktops, extension, jail, picture, protocol, settings, stun
+from dlui_browser import desktops, extension, health, jail, picture, protocol, settings, stun
 from tests.browser.plugins import FORMS, SCRIPTED
 from tests.test_sandbox import ATTEMPT, Echo, jailed, listeners, run  # noqa: F401
 
@@ -934,6 +934,53 @@ def test_what_the_user_types_is_what_a_keyboard_has():
     for wrong in (None, 7, "é", "\t", "\b", "\x1b", "x" * 401):
         with pytest.raises(protocol.Wrong):
             _typed(wrong)
+
+
+@pytest.mark.parametrize(
+    ("problem", "there", "answer"),
+    [
+        (None, True, (0, "ok")),
+        (None, False, (1, "Not connected to dl-ui")),
+        ("No namespaces", True, (1, "No namespaces")),
+    ],
+)
+async def test_its_health_is_whether_dl_ui_can_use_it(
+    monkeypatch, tmp_path, capsys, problem, there, answer
+):
+    """As its image checks it; and with no driver there, that."""
+    monkeypatch.setattr(health, "ASKED", str(tmp_path / "health.sock"))
+    assert await asyncio.to_thread(health.main) == 1
+    assert "does not answer" in capsys.readouterr().out
+    driver = Driver(problem)
+    driver.writer = MagicMock(**{"is_closing.return_value": not there})
+    async with await asyncio.start_unix_server(driver.health, health.ASKED):
+        code = await asyncio.to_thread(health.main)
+    assert (code, capsys.readouterr().out.strip()) == answer
+
+
+async def test_the_users_hand_goes_to_a_run_only_while_its_theirs_or_a_captcha_waits(monkeypatch):
+    """Its keys and text too."""
+    did: list[str] = []
+    one = Run(protocol.order(ORDER), 1, lambda _: True)
+    screen_ = MagicMock(at=(0, 0), pressed=False)
+    for name in ("glide", "key", "write", "wheel"):
+        setattr(screen_, name, AsyncMock(side_effect=lambda *_, name=name: did.append(name)))
+    screen_.point.side_effect = lambda *_: did.append("point")
+    one.browser.screen = screen_
+
+    async def hand() -> list[str]:
+        did.clear()
+        await one.mouse(10, 20, True)
+        await one.wheel(10, 20, 1, 0)
+        await one.key("a", False, False)
+        await one.typed("x")
+        return did[:]
+
+    assert await hand() == []
+    one._asked({"x": 5, "y": 5, "width": 300, "height": 65})
+    assert await hand() == ["glide", "point", "glide", "wheel", "key", "write"]
+    one._asked(None)
+    assert await hand() == []
 
 
 def test_it_reports_its_containers_usage_when_dl_ui_asks(monkeypatch):

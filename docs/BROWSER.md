@@ -8,6 +8,7 @@ How to add it is in [dl-ui's README](../README.md#adding-the-browser); how to bu
 - **Jailed,** each in dl-ui's own jail (`src/dlui/jail`), so that browsers on different profiles can't get to each other. (Before Linux 6.12, one that a page has taken over could end another's, and no more than that.)
 - **Mozilla's own Firefox,** its folder as Mozilla ships it. What dl-ui sets is beside it: `policies.json`, and each run's profile.
 - **As any other.** Each is on a real Linux desktop, drawn by how common it is, but never one that fewer than 1 in 2^15 people have, all of it together (its screen, fonts, colors, panels, processors and voices: their shares multiplied). What a page can't see is switched off; what it can see is as Mozilla ships it, which the tests compare. What Firefox would ask over a page isn't shown, except in a profile's browser: whether the page may send notifications or know the location stays unanswered, and one that asks not to be left is left.
+- **Its health** (`docker ps`): *healthy* while it's connected to dl-ui, on a host that lets it isolate Firefox; `docker inspect` says what's wrong otherwise. Checked every 30 seconds, as dl-ui's own is.
 - **For Intel and AMD alone.** On ARM, a page can tell the processor by its arithmetic, and hardly anyone browses with Firefox there.
 
 ## Plugins

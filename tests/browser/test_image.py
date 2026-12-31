@@ -10,6 +10,7 @@ import io
 import json
 import queue
 import ssl
+import subprocess
 import threading
 import time
 from urllib.parse import parse_qsl
@@ -21,6 +22,7 @@ from dlui.filehosts.hosts import OURS
 from dlui.filehosts.learning import learn
 from dlui.filehosts.proposals import new
 from dlui.filehosts.recording import Recording
+from tests.browser.half import SEALED, Run, docker
 from tests.browser.hosts import AUTHORITY, FILE, Hosts
 from tests.browser.plugins import FORMS, SCRIPTED
 
@@ -709,6 +711,26 @@ def test_what_goes_wrong_is_said(half, hosts):
             "    if f.read_text() == 'Xvfb\\n': os.kill(int(f.parts[2]), 9)"
         )
         assert "exited unexpectedly" in run.next("ended", timeout=20)["why"]
+
+
+def test_its_health_says_whether_dl_ui_can_use_it(half):
+    """The image checks that by itself: well while it's connected to dl-ui, else why not."""
+
+    def health(container: str) -> tuple[int, str]:
+        check = ["docker", "exec", container, *how[1:]]
+        done = subprocess.run(check, capture_output=True, text=True)
+        return done.returncode, done.stdout.strip()
+
+    how = json.loads(docker("inspect", "-f", "{{json .Config.Healthcheck.Test}}", half.container))
+    assert how[0] == "CMD" and health(half.container) == (0, "ok")
+    alone = docker("run", "-d", *SEALED, half.image)  # (no dl-ui there)
+    try:
+        until = time.monotonic() + 30
+        while (said := health(alone)) != (1, "Not connected to dl-ui"):
+            assert time.monotonic() < until and said[0] == 1, said
+            time.sleep(0.5)
+    finally:
+        docker("rm", "-f", alone)
 
 
 def test_dl_ui_goes_away_and_comes_back(half, hosts):

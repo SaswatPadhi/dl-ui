@@ -103,5 +103,8 @@ LABEL org.opencontainers.image.title="dl-ui-browser" \
 
 USER 1000:1000
 
+# (as dl-ui's own is: healthy while it's connected to dl-ui, on a host that lets it isolate Firefox)
+HEALTHCHECK --start-period=20s --interval=30s --timeout=5s --retries=3 \
+        CMD [ "python3", "-m", "dlui_browser.health" ]
 ENTRYPOINT [ "tini", "--" ]
 CMD [ "python3", "-m", "dlui_browser" ]
