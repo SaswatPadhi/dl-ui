@@ -1,23 +1,29 @@
-// Plugin editor, opened from a tool's Plugins button in Settings (settings.js). Lists the tool's plugin files
-// (api/plugins.py) on the left, or in a menu on phones, and edits the selected one. The editor is a textarea with
-// transparent text under a syntax-highlighted copy of it (Prism, vendored, loaded when the editor first opens). The
-// copy wraps like the textarea, numbers its lines and marks two kinds of line: a "# dl-ui: until <issue>" line
-// (amber, with the issue linked) and the line an error message names (red, until the text changes). Plugins that the
-// tool doesn't load are grayed out in the list. The server validates a save (Python must compile, a file host's must be a
-// JSON object); the reason a save failed, or a plugin isn't loaded, is shown below the editor, and so is how a file
-// host's plugin does on the recordings saved of its host, as it's typed (tried.js). Also: creating a
-// plugin by name, deleting with Undo, a save prompt when closing with unsaved changes, and Tab inserting two spaces.
+// Config editor, opened from a tool's Config button in Settings (settings.js): the tool's config files (api/configs.py),
+// GLOBAL, which each download gets, and each proxy profile's, which its downloads get over it; and its plugins
+// (api/plugins.py), if it takes some. They're listed on the left, or in a menu on phones, a profile's in its color,
+// and the selected one is edited. The editor is a textarea with transparent text under a syntax-highlighted copy of it
+// (Prism, vendored, loaded when the editor first opens). The copy wraps like the textarea, numbers its lines and marks
+// some: in a plugin, a "# dl-ui: until <issue>" line (amber, with the issue linked); in a config, lines that may tell a
+// site who the user is, and those with a setting that the tool doesn't know (amber), and those that dl-ui's own options
+// go over (gray, struck out); in either, the line an error message names (red, until the text changes). Files that the
+// tool doesn't load, and profiles without a config, are grayed out in the list. The server validates a save (a tool is
+// run on its config; Python must compile, a file host's plugin must be a JSON object); why a save failed, or a file
+// isn't loaded, is shown below the editor, and so is how a file host's plugin does on the recordings saved of its host,
+// as it's typed (tried.js). Also: creating a plugin by name, deleting with Undo, GLOBAL's defaults, a save prompt when
+// closing with unsaved changes, and Tab inserting two spaces.
 
 import { choose } from "./ask.js";
 import { opened } from "./back.js";
+import { fadeAfterNames } from "./form.js";
 import { closes } from "./sheet.js";
-import { toolBadge } from "./state.js";
+import { proxyBadge, state, toolBadge } from "./state.js";
 import { Tried } from "./tried.js";
 import { $, api, debounce, esc, toast, undoable } from "./util.js";
 
 const sheet = $("#plugins-sheet");
 const list = $("#plugins-list");
 const menu = $("#plugins-menu");
+const chosen = $("#plugins-chosen");
 const typed = $("#plugins-text");
 const shown = sheet.querySelector(".code-shown");
 const code = sheet.querySelector(".code");
@@ -25,6 +31,8 @@ const said = $("#plugins-said");
 const tried = new Tried($("#plugins-tried"), () => tryIt());
 const saveBtn = $("#plugins-save");
 const deleteBtn = $("#plugins-delete");
+const defaultsBtn = $("#plugins-defaults");
+const useGlobal = $("#plugins-global");
 const shut = Object.getPrototypeOf(sheet).close; // The native close; sheet.close is overridden below.
 // Path of a new plugin file for each plugin kind, and the file's initial text
 const PATHS = {
@@ -38,12 +46,20 @@ const INDENT = "  "; // Inserted by Tab, in every language
 // the issue URL), and the line number at the end of an error message ("SyntaxError: invalid syntax (line 4)")
 const TICKET = /^[ \t]*#[ \t]*dl-ui:[ \t]*until[ \t]+(https:\/\/(?:github\.com|codeberg\.org)\/[\p{L}\p{N}_.-]+\/[\p{L}\p{N}_.-]+\/issues\/\p{Nd}+)(?![\p{L}\p{N}_/.-])/u;
 const NAMED_LINE = /\(line (\d+)\)$/;
+// A config's setting that may tell a site who the user is, or let another in as them: by words that all of the tools use
+// in such options' names (a hint, not a guarantee); not a comment, nor one that's set to nothing
+const SENSITIVE = new RegExp(String.raw`^(?![ \t]*"?[#;]).*(?<![a-z])(?:user(?:name)?|pass(?:word|wd|phrase)?|two-?factor|netrc|login|token`
+  + String.raw`|secret|bearer|(?:api|auth)[-_]?key|cookies?|session|sid|auth(?:entication|orization)?|headers?|referr?er|user-?agent`
+  + String.raw`|client[-_](?:certificate|id))(?![a-z])(?!["']?[ \t]*[:=][ \t]*(?:null|""|'')?,?[ \t]*$)`, "i");
 
-// Editor state: the tool; its plugin listing from the API (folder: files, each with path, editable, locked and why;
-// writable; language); the open file's path; its saved text (null for a new file not saved yet); and the error from
-// the last failed save
+// Editor state: the tool; its config files and its plugins from the API, as the files of one list (``files``: each with
+// its path, or its profile; whether it's editable, or the reason it's locked; why the tool doesn't load it; and its
+// text, if it's known); whether plugins can be written (``writable``); the open file's path; its saved text (null for a
+// new plugin not saved yet); and the error from the last failed save
 let tool = null;
-let folder = null;
+let files = [];
+let writable = false;
+let first = ""; // The text that dl-ui writes in GLOBAL first
 let path = null;
 let saved = null;
 let wrong = "";
@@ -51,27 +67,33 @@ let flagged = null; // The line an error names and the text it refers to; marked
 let digits = 3; // Width of the line-number gutter in digits (--digits), at least 3
 let given = null; // What the editor was opened with, to be changed and saved: its path, its text, and what's called then
 let prism = null; // Promise for Prism, once loading has started
+let under = null; // Promise for the save under way: a config's takes as long as its tool does to check it
 
-/** Open the editor for tool t (as in the state), with its first plugin selected; or with text for the plugin at path,
- * not saved yet (review.js): saved() is called once it is. */
-export async function openPlugins(t, unsaved = null) {
+/** Open the editor for tool t (as in the state), with GLOBAL selected. */
+export const openConfigs = (t) => open(t);
+
+/** Open it with text for the plugin at path, not saved yet (review.js): saved() is called once it is. */
+export const openPlugins = (t, unsaved) => open(t, unsaved);
+
+async function open(t, unsaved = null) {
   tool = t;
-  folder = null;
+  files = [];
   path = null;
   $("#plugins-tool").innerHTML = toolBadge(t.id);
   try {
-    folder = await api(`/tools/${t.id}/plugins`);
+    const [configs, plugins] = await Promise.all([
+      t.config ? api(`/tools/${t.id}/configs`) : null, t.plugin_kind ? api(`/tools/${t.id}/plugins`) : null]);
+    if (configs) took(configs);
+    if (plugins) took(plugins);
   } catch (e) {
     toast(e);
     return;
   }
-  if (unsaved && !folder.files.some((file) => file.path === unsaved.path)) {
-    folder.files.push({ path: unsaved.path, editable: true, why: null, fresh: true, text: unsaved.text });
-  }
+  if (unsaved && !files.some((file) => file.path === unsaved.path)) files.push(fresh(unsaved.path, unsaved.text));
   sheet.showModal();
   opened(sheet);
   loadPrism().then(paint, () => {}); // Without Prism, the text stays plain.
-  await show(unsaved?.path ?? folder.files[0]?.path ?? null);
+  await show(unsaved?.path ?? files[0]?.path ?? null);
   if (!unsaved) return;
   given = unsaved;
   typed.value = unsaved.text;
@@ -80,89 +102,187 @@ export async function openPlugins(t, unsaved = null) {
   tryIt();
 }
 
+/** A new plugin, not saved yet. */
+const fresh = (path, text) => ({ path, text, editable: true, why: null, fresh: true,
+  language: tool.plugin_kind === "hosts" ? "json" : "python" });
+
+/** Take a listing from the API, of the tool's config files or of its plugins, in place of the last one. */
+function took(listing) {
+  if (listing.configs) {
+    first = listing.first;
+    const configs = [["", null], ...state.proxies.profiles.map((p) => [p.id, p])].filter(([id]) => listing.configs[id]).map(([id, p]) => {
+      const it = listing.configs[id];
+      const editable = !it.locked && listing.writable;
+      const { language, writable } = listing;
+      return { path: `config ${id}`, config: true, profile: p, ...it, editable, writable, why: it.problem, language };
+    });
+    files = [...configs, ...files.filter((file) => !file.config)];
+  } else {
+    writable = listing.writable;
+    files = [...files.filter((file) => file.config), ...listing.files.map((file) => ({ ...file, language: listing.language }))];
+  }
+}
+
+// Config files as Prism colors them: an option or a setting's name, then its value. (Greedy: the start of a line is
+// looked for in the whole text, not in what the other patterns left.)
+const lines = (pattern) => ({ pattern, greedy: true });
+const GRAMMARS = {
+  flags: { comment: lines(/^[ \t]*#.*/m), property: lines(/^[ \t]*-{0,2}[\w-]+/m), operator: /^[ \t]*[:=](?=[ \t])/, string: /\S.*/ },
+  ini: { comment: lines(/^[ \t]*[#;].*/m), keyword: lines(/^[ \t]*\[.*\]/m), property: lines(/^[ \t]*[^\s=][^=\n]*?(?=[ \t]*=)/m), operator: /=/, string: /\S.*/ },
+  yaml: { comment: lines(/(?:^|[ \t])#.*/m), property: lines(/^(?: |- )*["']?[\w-]+["']?(?=[ \t]*:(?:[ \t]|$))/m), punctuation: /[:\-[\]{},](?=\s|$)/m,
+    boolean: /\b(?:true|false|null)\b/, number: /(?:^|(?<=[ \t]))[\d.]+(?=\s|$)/, string: /[^\s:].*/ },
+};
+
 export function loadPrism() {
   prism ??= new Promise((resolve, reject) => {
     window.Prism = { manual: true }; // Keep Prism from highlighting the page by itself.
     const script = Object.assign(document.createElement("script"), { src: "vendor/prism/prism.min.js" });
-    script.addEventListener("load", () => resolve(window.Prism));
+    script.addEventListener("load", () => {
+      Object.assign(window.Prism.languages, GRAMMARS);
+      window.Prism.languages.insertBefore("json", "property", { comment: lines(/^[ \t]*"#.*/m) }); // (gallery-dl's own way)
+      resolve(window.Prism);
+    });
     script.addEventListener("error", reject);
     document.head.append(script);
   });
   return prism;
 }
 
-const named = (file) => file.path.split("/").at(-1);
-/** API path of a plugin file, each path segment URL-encoded (a name may contain a space or a #). */
-const address = (t, file) => `/tools/${t.id}/plugins/${file.split("/").map(encodeURIComponent).join("/")}`;
-const current = () => folder?.files.find((file) => file.path === path) ?? null;
-/** Whether the text differs from the saved text (for a new file, from its initial text). */
-const changed = () => path !== null && typed.value !== (current()?.fresh ? current().text : saved);
-const editable = () => Boolean(current()?.editable && folder?.writable);
+/** A file's name, for the reader. */
+const named = (file) => (file.config ? `the ${file.profile?.name ?? "GLOBAL"} config` : file.path.split("/").at(-1));
+/** API path of a file, each part of a plugin's path URL-encoded (a name may contain a space or a #). */
+const address = (t, file) => (file.config ? `/tools/${t.id}/config${file.profile ? `?profile=${encodeURIComponent(file.profile.id)}` : ""}`
+  : `/tools/${t.id}/plugins/${file.path.split("/").map(encodeURIComponent).join("/")}`);
+const current = () => files.find((file) => file.path === path) ?? null;
+/** Whether the text differs from the saved text (for a new file, from its initial text), or a profile's config is to be
+ * used with GLOBAL now, or without. */
+const changed = () => path !== null && (typed.value !== (current()?.fresh ? current().text : saved)
+  || Boolean(current()?.profile && useGlobal.checked !== current().use_global));
+const editable = () => Boolean(current()?.editable && (current().config || writable));
 
-/** Enable Save if the file is editable and has changes, or is new and not saved yet. */
-const saving = () => { saveBtn.disabled = !editable() || !(changed() || current()?.fresh); };
+/** Enable Save if the file is editable and has changes, or is new and not saved yet (as it's saved: a spinner in it);
+ * and GLOBAL's Defaults, if it has others. */
+const saving = () => {
+  saveBtn.disabled = Boolean(under) || !editable() || !(changed() || current()?.fresh);
+  saveBtn.innerHTML = `${under ? '<span class="spinner-border spinner-border-sm" aria-hidden="true"></span> ' : ""}Save`;
+  defaultsBtn.disabled = !editable() || typed.value === first;
+};
 
-/** Render the file list (the open file selected, unloaded ones grayed out), the status line and the buttons'
- * enabled states. */
+/** A config as the list and the menu have it: GLOBAL, or its profile. */
+const whose = (file) => (file.profile ? proxyBadge(file.profile) : '<span class="badge proxy turns"><i class="bi bi-asterisk"></i> GLOBAL</span>');
+/** A plugin's name, as the menu has it. */
+const plain = (file) => esc(named(file).replace(/\.(py|json)$/, ""));
+/** Classes of its item: whether it's a config, and whether there's nothing of it, or the tool doesn't load it. */
+const itsClass = (file) => `${file.config ? " config" : ""}${(file.config ? !file.exists && file.profile : file.why) ? " unloaded" : ""}`;
+
+/** Render the file list (the open file selected), the menu, the status line and the buttons' enabled states. */
 function draw() {
   const at = current();
-  list.innerHTML = folder.files.map((file) => `<button type="button" class="plugin${file.why ? " unloaded" : ""}"
-      data-path="${esc(file.path)}" aria-current="${file.path === path}" title="${esc(file.why || file.path)}">${esc(file.path)}</button>`).join("")
-    + (folder.writable ? `<div class="plugins-new"><button type="button" class="btn btn-sm btn-outline-secondary" data-new><i
+  const groups = [["Config", files.filter((file) => file.config)], ["Plugins", files.filter((file) => !file.config)]]
+    .filter(([name, its]) => its.length || (name === "Plugins" && tool.plugin_kind));
+  list.innerHTML = groups.map(([name, its]) => `<div class="plugins-kind">${name}</div>${its.map((file) => `<button type="button"
+      class="plugin${itsClass(file)}" data-path="${esc(file.path)}" aria-current="${file.path === path}"
+      title="${esc(file.why || (file.config ? "" : file.path))}">${file.config ? whose(file) : esc(named(file))}</button>`).join("")}`).join("")
+    + (tool.plugin_kind && writable ? `<div class="plugins-new"><button type="button" class="btn btn-sm btn-outline-secondary" data-new><i
       class="bi bi-plus-lg" aria-hidden="true"></i> New plugin</button></div>` : "");
-  menu.innerHTML = folder.files.map((file) => `<option value="${esc(file.path)}"${file.path === path ? " selected" : ""}>${esc(named(file))}</option>`).join("");
-  menu.disabled = !folder.files.length;
-  sheet.querySelector(".plugins-pick [data-new]").disabled = !folder.writable;
+  menu.innerHTML = groups.map(([name, its]) => `<li><h6 class="dropdown-header">${name}</h6></li>${its.map((file) => `<li><button type="button"
+      class="dropdown-item${itsClass(file)}" data-path="${esc(file.path)}"
+      aria-current="${file.path === path}">${file.config ? whose(file) : plain(file)}</button></li>`).join("")}`).join("");
+  chosen.innerHTML = at ? `${at.config ? "Config" : "Plugin"} <span class="plugins-dot">·</span> ${
+    at.config ? whose(at) : `<span class="fw-semibold">${plain(at)}</span>`}` : "Plugins";
+  fade();
+  const adds = sheet.querySelector(".plugins-pick [data-new]");
+  adds.hidden = !tool.plugin_kind;
+  adds.disabled = !writable;
   typed.readOnly = !editable();
-  typed.setAttribute("aria-label", at ? named(at) : "Plugin source");
+  typed.setAttribute("aria-label", at ? named(at) : "Source");
+  const defaults = Boolean(at?.config && !at.profile);
+  defaultsBtn.hidden = !defaults;
+  deleteBtn.hidden = defaults;
+  useGlobal.closest("label").hidden = !at?.profile;
+  useGlobal.disabled = !editable();
   saving();
-  deleteBtn.disabled = !editable();
-  const words = wrong || (!folder.writable && "Read-only: plugin folder is not writable")
-    || (!at?.editable && at?.locked) || at?.why || "";
-  said.textContent = words;
-  said.hidden = !words;
-  said.classList.toggle("wrong", Boolean(wrong));
+  deleteBtn.disabled = !editable() || Boolean(at.config && !at.exists);
+  tell();
 }
 
-/** Show how the open plugin, as it's typed, does on its host's saved recordings. Text that isn't a plugin just now (it's
- * being typed) leaves what there was, grayed out. */
+/** Fade the profiles' colors out past their names, where those are laid out (the list, or on a phone the menu and its
+ * button). */
+function fade() {
+  for (const el of [list, menu]) if (el.offsetWidth) fadeAfterNames(el, el.querySelectorAll(".config"));
+  if (chosen.offsetWidth) fadeAfterNames(chosen, [chosen]);
+}
+
+/** "Line 6", "Lines 2 and 3"; past five, how many. */
+const linesOf = (at) => (at.length > 5 ? `${at.length} lines` : at.length === 1 ? `Line ${at[0]}`
+  : `Lines ${at.slice(0, -1).join(", ")} and ${at.at(-1)}`);
+
+/** The status line: why the last save failed; else what's to be said of the file, and of the lines marked in it. */
+function tell() {
+  const at = current();
+  const closed = at && !(at.config ? at.writable : writable) && `Read-only: ${at.config ? "config" : "plugin"} folder is not writable`;
+  const why = closed || (!at?.editable && at?.locked) || at?.why || "";
+  const lines = (what, kind) => {
+    const its = [...shown.children].flatMap((line, n) => (line.classList.contains(kind) ? [n + 1] : []));
+    return its.length ? `<div class="${kind}">${linesOf(its)} ${what(its)}</div>` : "";
+  };
+  said.innerHTML = wrong ? esc(wrong) : (why && `<div>${esc(why)}</div>`)
+    + lines(() => `may be unknown to ${esc(tool.name)}`, "unknown")
+    + lines(() => "may contain sensitive information", "sensitive")
+    + lines((its) => `${its.length === 1 ? "is" : "are"} overridden by dl-ui`, "beaten");
+  said.hidden = !said.innerHTML;
+  said.classList.toggle("wrong", Boolean(wrong || (at?.config && at.why)));
+}
+
+/** Show how the open file, as it's typed, does: a plugin on its host's saved recordings; of a config, the lines that do
+ * nothing. Text that isn't one just now (it's being typed) leaves what there was, a plugin's grayed out. */
 async function tryIt() {
-  const [at, text] = [path, typed.value];
-  if (tool?.plugin_kind !== "hosts" || !at) return tried.show([]);
-  const plugin = encodeURIComponent(at.replace(/\.json$/, ""));
-  let saved = null;
+  const [at, file, text] = [path, current(), typed.value];
+  if (!file || (!file.config && tool.plugin_kind !== "hosts")) return;
+  let answer = null;
   try {
-    saved = await api(`/plugins/${plugin}/check`, { method: "POST", body: { text } });
+    const of = file.config ? `/tools/${tool.id}/configs` : `/plugins/${encodeURIComponent(at.replace(/\.json$/, ""))}`;
+    answer = await api(`${of}/check`, { method: "POST", body: { text } });
   } catch {
     // (not a plugin)
   }
-  if (at !== path || text !== typed.value) return undefined; // (typed on meanwhile)
-  tried.el.classList.toggle("stale", !saved);
-  if (saved) tried.show(saved);
-  return undefined;
+  if (at !== path || text !== typed.value) return; // (typed on meanwhile)
+  if (file.config) {
+    const now = current();
+    for (const kind of ["beaten", "unknown"]) now[kind] = answer?.[kind] ?? file[kind];
+    paint();
+    return;
+  }
+  tried.el.classList.toggle("stale", !answer);
+  if (answer) tried.show(answer);
 }
 const tryLater = debounce(tryIt, 300);
 
 /** Render the highlighted copy of the text (plain until Prism loads), one element per line, numbered by CSS and
- * wrapped like the textarea. Marks ticket lines, linking their issue, and the line an error names, then aligns the
- * copy with the textarea's scroll position. */
+ * wrapped like the textarea. Marks a plugin's ticket lines, linking their issue, a config's sensitive, unknown and
+ * overridden lines, and the line an error names, then aligns the copy with the textarea's scroll position. */
 function paint() {
   const text = typed.value;
-  const language = folder?.language;
+  const at = current();
+  const language = at?.language;
+  const [beaten, unknown] = [at?.beaten, at?.unknown].map((its) => new Set(its));
   const grammar = window.Prism?.languages?.[language];
   const lines = text.split("\n");
   const rows = rowsOf(grammar ? window.Prism.highlight(text, grammar, language) : esc(text));
   const named = flagged && flagged.text === text ? flagged.line - 1 : -1;
   shown.innerHTML = rows.map((row, i) => {
-    const issue = language === "python" ? TICKET.exec(lines[i])?.[1] : null;
+    const issue = !at?.config && language === "python" ? TICKET.exec(lines[i])?.[1] : null;
+    const mark = i === named ? " wrong" : beaten.has(lines[i]) ? " beaten" : unknown.has(lines[i]) ? " unknown"
+      : at?.config && SENSITIVE.test(lines[i]) ? " sensitive" : "";
     const linked = issue ? row.replace(issue, () => `<a href="${issue}" target="_blank" rel="noopener noreferrer"
       tabindex="-1">${issue}</a>`) : row; // The URL has no characters that escaping changes, so it appears as is.
-    return `<div class="code-line${issue ? " ticket" : ""}${i === named ? " wrong" : ""}">${linked}</div>`;
+    return `<div class="code-line${issue ? " ticket" : ""}${mark}">${linked}</div>`;
   }).join("");
   for (const link of shown.querySelectorAll("a")) link.addEventListener("wheel", wheeled, { passive: false });
   const room = Math.max(3, String(lines.length).length);
   if (room !== digits) code.style.setProperty("--digits", digits = room);
   follow();
+  tell();
 }
 
 /** Split Prism's HTML into one string per line. A token that spans lines (a multi-line string, say) is closed at the
@@ -214,15 +334,17 @@ async function show(to) {
   saved = null;
   let text = "";
   const at = current();
-  if (at && !at.fresh && at.editable) {
+  if (at?.config) saved = text = at.text;
+  else if (at && !at.fresh && at.editable) {
     try {
-      text = (await api(address(tool, at.path))).text;
+      text = (await api(address(tool, at))).text;
     } catch (e) {
       Object.assign(at, { editable: false, locked: e.message }); // Never overwrite a file that failed to load.
       text = "";
     }
     saved = text;
   } else if (at?.fresh) text = at.text;
+  useGlobal.checked = at?.use_global ?? true;
   typed.value = text;
   typed.scrollTop = 0;
   flagged = flag(at?.why, text);
@@ -233,22 +355,33 @@ async function show(to) {
   return true;
 }
 
-/** Resolve unsaved changes in the open file by asking whether to save them. Returns false if the user cancels. */
+/** Resolve unsaved changes in the open file by asking whether to save them, once a save under way has ended. Returns
+ * false if the user cancels. */
 async function settled() {
+  await under;
   if (!changed()) return true;
-  const answer = await choose(`Save your changes to ${named(current())}?`, { ok: "Save", also: "Don't save" });
+  const answer = await choose(`Save changes to ${named(current())}?`, { ok: "Save", also: "Don't save" });
   if (answer === "ok") return save();
-  if (answer === "also" && current()?.fresh) folder.files = folder.files.filter((file) => file.path !== path);
+  if (answer === "also" && current()?.fresh) files = files.filter((file) => file.path !== path);
   return answer === "also";
 }
 
 /** Save the text. Returns true on success; otherwise shows the error, marks the line it names and returns false. */
-async function save() {
+function save() {
+  under ??= put().finally(() => {
+    under = null;
+    saving();
+  });
+  saving();
+  return under;
+}
+
+async function put() {
   const at = current();
   if (!at) return false;
   const text = typed.value;
   try {
-    folder = await api(address(tool, at.path), { method: "PUT", body: { text } });
+    took(await api(address(tool, at), { method: "PUT", body: { text, ...(at.profile && { use_global: useGlobal.checked }) } }));
   } catch (e) {
     wrong = e.message;
     flagged = flag(wrong, text);
@@ -268,33 +401,37 @@ async function save() {
   return true;
 }
 
-/** Delete the open file, with Undo, which writes back its saved text. A new file that isn't saved is discarded. */
+/** Delete the open file, with Undo, which writes back its saved text. A new file that isn't saved is discarded. A
+ * profile stays open without its config; without a plugin, the first of the others is. */
 async function remove() {
+  await under;
   const at = current();
   if (!at) return;
+  const others = () => (files.find((file) => !file.config) ?? files[0])?.path ?? null;
   if (at.fresh) {
-    folder.files = folder.files.filter((file) => file.path !== at.path);
+    files = files.filter((file) => file.path !== at.path);
     path = null;
     typed.value = ""; // Nothing left to save.
-    await show(folder.files[0]?.path ?? null);
+    await show(others());
     return;
   }
-  const [gone, text, t] = [at.path, saved ?? "", tool];
+  const [text, t] = [saved ?? "", tool];
   try {
-    folder = await api(address(t, gone), { method: "DELETE" });
+    took(await api(address(t, at), { method: "DELETE" }));
   } catch (e) {
     toast(e);
     return;
   }
   path = null;
   typed.value = "";
-  await show(folder.files[0]?.path ?? null);
-  undoable(`Deleted ${gone.split("/").at(-1)}`, async () => {
+  await show(at.config ? at.path : others());
+  undoable(`Deleted ${named(at)}`, async () => {
     try {
-      const now = await api(address(t, gone), { method: "PUT", body: { text } });
+      const now = await api(address(t, at), { method: "PUT", body: { text, ...(at.profile && { use_global: at.use_global }) } });
       if (sheet.open && tool === t && !changed()) {
-        folder = now;
-        await show(gone);
+        took(now);
+        path = null; // Nothing unsaved.
+        await show(at.path);
       }
     } catch (e) {
       toast(e);
@@ -323,9 +460,9 @@ function name(slot) {
     const given = made && input.value.trim().replace(/\.(py|json)$/, "");
     if (!given) return;
     const file = PATHS[tool.plugin_kind](given);
-    if (!folder.files.some((it) => it.path === file)) {
+    if (!files.some((it) => it.path === file)) {
       if (!await settled()) return draw();
-      folder.files.push({ path: file, editable: true, why: null, fresh: true, text: FIRST[tool.plugin_kind] });
+      files.push(fresh(file, FIRST[tool.plugin_kind]));
       path = null; // Unsaved changes were resolved above.
     }
     await show(file);
@@ -372,12 +509,22 @@ list.addEventListener("click", (ev) => {
   if (file && file.dataset.path !== path) show(file.dataset.path);
   else if (ev.target.closest("[data-new]")) name(ev.target.closest(".plugins-new"));
 });
-menu.addEventListener("change", async () => {
-  if (!await show(menu.value)) menu.value = path ?? "";
+menu.addEventListener("click", (ev) => {
+  const to = ev.target.closest("[data-path]")?.dataset.path;
+  if (to && to !== path) show(to);
 });
+chosen.addEventListener("shown.bs.dropdown", fade);
 sheet.querySelector(".plugins-pick [data-new]").addEventListener("click", () => name(sheet.querySelector(".plugins-pick")));
 saveBtn.addEventListener("click", () => save());
 deleteBtn.addEventListener("click", () => remove());
+useGlobal.addEventListener("change", saving);
+defaultsBtn.addEventListener("click", () => {
+  typed.select();
+  // (undoable, as typing is)
+  if (!document.execCommand("insertText", false, first)) typed.setRangeText(first, 0, typed.value.length, "end");
+  typed.dispatchEvent(new Event("input"));
+  typed.scrollTop = 0;
+});
 typed.addEventListener("input", () => {
   paint();
   saving();

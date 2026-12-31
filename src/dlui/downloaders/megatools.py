@@ -13,7 +13,7 @@ import os
 import re
 import shlex
 import sys
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Iterable, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -32,6 +32,7 @@ from dlui.downloaders.base import (
     shared_names,
     size_in,
 )
+from dlui.downloaders.configs import ConfigFile, at_line, line_with
 from dlui.downloaders.megatools_run import (
     AGAIN,
     OVER,
@@ -70,17 +71,34 @@ _MEANS = {
     "ETEMPUNAVAIL": "MEGA cannot send it right now",
     "EKEY": "the link's key is wrong",
 }
+_DEFAULTS = """\
+# Default settings from dl-ui
+
+# MEGA account (uncomment to sign in)
+#[Login]
+#Username = name@example.com
+#Password = password
+"""
+# The settings that a config file may have, by their groups (megarc(5)): of others, it says nothing
+_SETTINGS = {
+    "Login": "Username Password TwoFactorSecret".split(),
+    "Cache": ["Timeout"],
+    "Network": "SpeedLimit UploadSpeedLimit DownloadSpeedLimit ParallelTransfers Proxy".split(),
+    "Upload": ["CreatePreviews"],
+    "UI": ["Colors"],
+}
 # A line of a config file (GLib's key file) that starts a group: its name
 _GROUP = re.compile(r"[ \t\n\v\f\r]*\[([^\]]*)\][ \t]*\r?")
 _SPACE = " \t\n\v\f\r"  # (GLib's)
 
 
-def megarc(user: Path, proxy: str | None) -> str:
-    """megatools' config file for a job: the user's (if any), with the profile's proxy in
-    place of any it names (none for Direct: then the environment's, which has none). It
-    reads one alone, which ``--proxy`` beats, but a command line is anyone's to read."""
+def megarc(users: Iterable[Path], proxy: str | None) -> str:
+    """megatools' config file for a job: the user's (if any; one after another, as what a later
+    line says goes), with the profile's proxy in place of any they name (none for Direct: then
+    the environment's, which has none). It reads one alone, which ``--proxy`` beats, but a
+    command line is anyone's to read."""
     lines: list[str] = []
-    if user.is_file():
+    for user in users:
         group = None
         for line in user.read_bytes().decode("utf-8", "replace").split("\n"):  # (as GLib)
             if head := _GROUP.fullmatch(line):
@@ -122,6 +140,45 @@ class Megatools(Downloader):
         r"|wrong key in the link|Node not found|: Invalid key$"
     )
 
+    config = ConfigFile("megatools", "megarc", "ini", _DEFAULTS)
+
+    # --- its config file --------------------------------------------------------------------------
+
+    async def refuses_config(self, text: str, read: Sequence[Path] = ()) -> str | None:
+        argv = [self.binary, "dl", "--config", Secret("megarc", text)]
+        said = (await self.asked(argv, read))[1]
+        if bad := re.search(r"Invalid ([\w.]+) in the config file", said):
+            name = bad[1].rpartition(".")[2]
+            return at_line(f"invalid {name}", line_with(text, name))
+        if bad := re.search(r"([\w.]+) = \S+ in the config file is out of range \((.+)\)", said):
+            name, (least, most) = bad[1].rpartition(".")[2], bad[2].split(" - ")
+            return at_line(f"{name} must be {least} to {most}", line_with(text, name))
+        if bad := re.search(r"Failed to open config file: \S+: (.*)", said):
+            about = re.search("“(.*)”", bad[1])
+            return at_line(bad[1], line_with(text, about[1]) if about else None)
+        return None  # (then it asks for a link)
+
+    def beaten(self, text: str, limit: int | None = None) -> list[int]:
+        """Its proxy, which is the profile's, and its speeds."""
+        ours = {"Proxy", *(name for name in _SETTINGS["Network"] if limit and "Speed" in name)}
+        lines = enumerate(text.split("\n"), 1)
+        return [n for n, line in lines if line.split("=")[0].strip(_SPACE) in ours]
+
+    def unknown(self, text: str, config_dir: Path) -> list[int]:
+        found, group = [], ""
+        for n, line in enumerate(text.split("\n"), 1):
+            if head := _GROUP.fullmatch(line):
+                group = head[1]
+                known = group in _SETTINGS
+            else:
+                name, is_one, _ = line.partition("=")
+                known = not is_one or name.strip(_SPACE) in _SETTINGS.get(group, ())
+            if not (known or line.lstrip(_SPACE).startswith("#")):
+                found.append(n)
+        return found
+
+    # --- the links it's for -----------------------------------------------------------------------
+
     def score(self, url: str) -> int:
         # Every MEGA link, of those it can't take too (which it says, as they're added): yt-dlp,
         # which claims any site it has a name for, has no way to MEGA's files
@@ -144,8 +201,8 @@ class Megatools(Downloader):
     def _megatools(self, options: dict[str, Any], ctx: RunContext) -> list[str]:
         """megatools dl, with the options it always has."""
         argv = [find_binary(self.binary), "dl"]
-        user_config = ctx.config_dir / "megatools" / "megarc"
-        argv += ["--config", Secret("megarc", megarc(user_config, ctx.proxy and ctx.proxy.url))]
+        theirs = megarc(ctx.configs(self.config), ctx.proxy and ctx.proxy.url)
+        argv += ["--config", Secret("megarc", theirs)]
         # Its input is the files' numbers: it never asks for a password (a login in the
         # config file without one goes without).
         argv.append("--no-ask-password")

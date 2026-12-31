@@ -30,7 +30,7 @@ from starlette.types import ASGIApp, Receive, Scope, Send
 from dlui import __version__
 from dlui.api import dupes, router
 from dlui.api.auth import set_session_cookie
-from dlui.api.system import publish_tools
+from dlui.api.system import look_at_configs, publish_tools
 from dlui.auth import SESSION_COOKIE, Authenticator
 from dlui.config import ConfigError, Settings, get_settings
 from dlui.db import Database
@@ -274,6 +274,12 @@ def create_app(settings: Settings | None = None, registry: Registry | None = Non
             temporaries,
         )
         upstream.changed = functools.partial(publish_tools, svc)
+
+        async def configs_changed() -> None:
+            await manager.start_rejected()
+            await publish_tools(svc)
+
+        manager.configs.changed = configs_changed
         await manager.start()
         await trash.start()
         await upstream.start()
@@ -284,6 +290,7 @@ def create_app(settings: Settings | None = None, registry: Registry | None = Non
         async def versions() -> None:
             await registry.detect_versions()
             await publish_tools(svc)  # (some take seconds to say theirs)
+            await look_at_configs(svc)
 
         for coro in (versions(), asyncio.to_thread(warm_up)):
             task = asyncio.create_task(coro)

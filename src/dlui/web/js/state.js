@@ -30,6 +30,10 @@ export function emit(topic, detail) {
   for (const fn of listeners.get(topic) || []) fn(detail);
 }
 
+/** A tool's options as its config files have them, for a download through a profile; as GLOBAL has them, for one
+ * that isn't known yet (a round robin's). */
+export const configured = (tool, proxy) => tool.defaults[proxy] ?? tool.defaults[""];
+
 export const toolName = (id) => state.tools.find((t) => t.id === id)?.name || id;
 
 export const profile = (id) =>

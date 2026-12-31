@@ -1,13 +1,17 @@
 """Declarative per-tool options.
 
 A downloader lists its options as ``OptionSpec`` objects. The same specs drive
-the page's controls (Settings', a download's own; via ``GET /api/tools``) and
+the page's controls (a link's sheet, a download's; via ``GET /api/tools``) and
 server-side validation, so adding an option never needs frontend changes.
+
+A download has those set for it alone (its own); the rest are as its tool's config files say, as
+its tool starts (``Options``).
 """
 
 from __future__ import annotations
 
 import re
+from collections.abc import Collection, Mapping
 from dataclasses import asdict, dataclass, field
 from typing import Any, Literal
 
@@ -27,7 +31,7 @@ class OptionSpec:
     key: str
     label: str
     type: Literal["bool", "select", "text"]
-    default: Any = None
+    default: Any = None  # as its tool has it, by itself; None: nothing the option can be
     choices: tuple[tuple[str, str], ...] = ()  # (value, label)
     help: str = ""
     advanced: bool = False  # after the essential ones in the UI
@@ -37,22 +41,37 @@ class OptionSpec:
     # Shown (and applied) only while other options have these values,
     # e.g. {"quality": ("audio",)}.
     show_if: dict[str, tuple[Any, ...]] = field(default_factory=dict)
-    # A link's own (a file name): set for a download alone (its card's options), never for
-    # new downloads (Settings).
-    per_link: bool = False
     # Shown on a line of its own with the others of its group, after the group's name: toggles
     # one after another ("Embed: Subtitles, Metadata, Thumbnail")
     group: str = ""
     # A password: typed unseen (and never filled in by the browser); its tool takes it in a
     # file of its own, never on its command line (any process can read that) nor in its log
     secret: bool = False
-    # Of links of these schemes alone (FTP's TLS): shown for a link's own (its sheet's, a
-    # download's) only where it's one; in Settings always (new downloads')
+    # Of links of these schemes alone (FTP's TLS): shown only for those
     schemes: tuple[str, ...] = ()
 
     def to_dict(self) -> dict[str, Any]:
         choices = [{"value": value, "label": label} for value, label in self.choices]
         return {**asdict(self), "choices": choices}
+
+
+class Options(dict[str, Any]):
+    """A download's options, all of them: its ``own``, over what its tool's config files say,
+    over the tool's defaults. Its tool reads the config files itself: its command line has only
+    what's the download's own (``own``)."""
+
+    def __init__(self, own: Mapping[str, Any], rest: Mapping[str, Any]) -> None:
+        super().__init__({**rest, **own})
+        self.own = frozenset(own)
+
+    def set_for_it(self) -> dict[str, Any]:
+        """Its own alone, as they're saved."""
+        return {key: value for key, value in self.items() if key in self.own}
+
+
+def own(options: Mapping[str, Any]) -> Collection[str]:
+    """The names of those of ``options`` that are the download's own."""
+    return options.own if isinstance(options, Options) else options.keys()
 
 
 def _coerce(spec: OptionSpec, value: Any) -> Any:
@@ -94,7 +113,7 @@ def unmasked(
 def validate_options(
     specs: tuple[OptionSpec, ...], raw: dict[str, Any] | None, owner: str = ""
 ) -> dict[str, Any]:
-    """A complete, type-checked option dict (defaults filled in).
+    """The options given, type-checked.
 
     Error messages name the option, after ``owner`` (the tool's name) if given.
     """
@@ -103,9 +122,9 @@ def validate_options(
     if unknown := sorted(set(raw) - {spec.key for spec in specs}):
         raise OptionError(f"{prefix}unknown option(s): {', '.join(unknown)}")
     values = {}
-    for spec in specs:
+    for spec in (spec for spec in specs if spec.key in raw):
         try:
-            values[spec.key] = _coerce(spec, raw.get(spec.key, spec.default))
+            values[spec.key] = _coerce(spec, raw[spec.key])
         except OptionError as exc:
             raise OptionError(f"{prefix}{spec.label}: {exc}") from None
     return values

@@ -14,7 +14,6 @@ from fastapi.testclient import TestClient
 
 from dlui.app import create_app
 from dlui.downloaders import RunContext, default_registry
-from dlui.downloaders.options import validate_options
 from dlui.proxies import ProxyProfile
 from tests.conftest import wait_listed
 
@@ -55,35 +54,31 @@ def item(key: str, **kwargs) -> SimpleNamespace:
 
 def test_a_jobs_files_written_over_a_link_never_through_it(tmp_path, db):
     """What dl-ui writes in a job's folder (the files chosen, a lookup's links, a playlist cut
-    down, megatools' orders, curl's config) replaces a link there: never written through."""
+    down, megatools' orders) replaces a link there: never written through."""
     c = context(tmp_path)
     links = {}
     for name in (
-        "selection.json", "sizes-0.curlrc", "playlist.json", "megatools-get.json", "curlrc",
-        "done.txt",
-    ):  # fmt: skip
+        *("selection.json", "sizes-0.curlrc", "playlist.json"),
+        *("megatools-get.json", "done.txt"),
+    ):
         (c.job_dir / name).symlink_to(db)
         links[name] = c.job_dir / name
     c.selection = [item("dl/a")]
-    GDL.build_command("https://x.com/u", validate_options(GDL.options, {}), c)
-    GDL.details_command(validate_options(GDL.options, {}), c, [item("a")])
-    MEGA.build_command("https://mega.nz/folder/hhhhhhhz#k", validate_options(MEGA.options, {}), c)
-    (c.config_dir / "curl").mkdir(parents=True)
-    (c.config_dir / "curl" / "curlrc").write_text("--retry 2\n--preproxy socks5h://x:1\n")
-    c.proxy = PROXY
-    CURL.build_command("https://ex.com/a.zip", validate_options(CURL.options, {}), c)
+    GDL.build_command("https://x.com/u", GDL.validate({}), c)
+    GDL.details_command(GDL.validate({}), c, [item("a")])
+    MEGA.build_command("https://mega.nz/folder/hhhhhhhz#k", MEGA.validate({}), c)
     assert db.read_bytes() == DB
-    for name in ("selection.json", "sizes-0.curlrc", "megatools-get.json", "curlrc"):
+    for name in ("selection.json", "sizes-0.curlrc", "megatools-get.json"):
         assert not links[name].is_symlink() and links[name].stat().st_size, name
     # yt-dlp's playlist, cut down to the files chosen: its listing's (a link is no listing)
     (c.job_dir / "selection.json").unlink()
     (c.job_dir / "selection.json").symlink_to(db)
     c.selection = [SimpleNamespace(key="v1", data={"id": "v1", "url": "https://y.t/v1"})]
-    argv = YT.build_command("https://y.t/p", validate_options(YT.options, {}), c)
+    argv = YT.build_command("https://y.t/p", YT.validate({}), c)
     assert argv[-2:] == ["--", "https://y.t/v1"] and db.read_bytes() == DB
     (c.job_dir / "playlist.json").unlink()
     (c.job_dir / "playlist.json").write_text(json.dumps({"id": "p", "title": "P"}))
-    argv = YT.build_command("https://y.t/p", validate_options(YT.options, {}), c)
+    argv = YT.build_command("https://y.t/p", YT.validate({}), c)
     assert "--load-info-json" in argv and db.read_bytes() == DB
     assert json.loads((c.job_dir / "selection.json").read_text())["entries"] == [
         c.selection[0].data
@@ -139,8 +134,8 @@ def test_dl_uis_own_folder_a_link_and_nothing_deleted_through_it(settings, regis
     downloads: nothing there is taken for a job's, nor deleted."""
     settings.ensure_dirs()
     config = settings.config_dir
-    (config / "yt-dlp").mkdir()
-    (config / "yt-dlp" / "config").write_text("--no-mtime\n")
+    (config / "gallery-dl").mkdir()
+    (config / "gallery-dl" / "config.json").write_text("{}")
     (settings.download_dir / "youtube" / "Someone").mkdir(parents=True)
     (settings.download_dir / "youtube" / "Someone" / "video.mp4").write_bytes(b"mine")
     for target in (config, settings.download_dir):
@@ -148,8 +143,8 @@ def test_dl_uis_own_folder_a_link_and_nothing_deleted_through_it(settings, regis
         with TestClient(create_app(settings, registry)):
             pass
         (settings.download_dir / ".dl-ui").unlink()
-        assert (config / "yt-dlp" / "config").read_text() == "--no-mtime\n", target
-        assert {p.name for p in config.iterdir()} >= {"yt-dlp", "cookies", "jobs", "logs"}
+        assert (config / "gallery-dl" / "config.json").read_text() == "{}", target
+        assert {p.name for p in config.iterdir()} >= {"gallery-dl", "cookies", "jobs", "logs"}
         assert (settings.download_dir / "youtube" / "Someone" / "video.mp4").read_bytes() == b"mine"
 
 

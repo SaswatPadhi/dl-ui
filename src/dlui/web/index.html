@@ -65,7 +65,8 @@
       <div class="navbar-group">
         <button class="btn btn-sm btn-outline-secondary position-relative" type="button" data-bs-toggle="modal" data-bs-target="#tasks-modal" title="Tasks" aria-label="Tasks"><i class="bi bi-cpu"></i><span
           id="tasks-count" class="badge rounded-pill text-bg-primary number d-none"></span></button>
-        <button class="btn btn-sm btn-outline-secondary" type="button" data-bs-toggle="modal" data-bs-target="#settings-modal" title="Settings" aria-label="Settings"><i class="bi bi-sliders"></i></button>
+        <button class="btn btn-sm btn-outline-secondary position-relative" type="button" data-bs-toggle="modal" data-bs-target="#settings-modal" title="Settings" aria-label="Settings"><i class="bi bi-sliders"></i><span
+          id="settings-wrong" class="badge rounded-pill text-bg-danger d-none">!</span></button>
       </div>
     </div>
   </nav>
@@ -104,10 +105,10 @@
             <div id="tool-counts" class="tool-counts"></div>
 
             <!-- Queue: they start as their turn comes; Add paused: their files and options chosen first,
-                 from their cards (each tool's options, as new downloads get them, are Settings') -->
+                 from their cards (those that aren't are as each tool's config files have them) -->
             <div class="d-flex gap-2">
               <button id="queue-btn" class="btn btn-primary flex-grow-1" type="submit"
-                title="Add to the queue and start in turn, with each tool's options from Settings unless set per link">
+                title="Add to the queue and start in turn. Each tool's config applies unless options are set per link">
                 <i class="bi bi-download"></i> <span>Queue</span>
                 <span class="kbd-hint d-none d-md-inline small opacity-75 ms-1">Ctrl+Enter</span>
               </button>
@@ -505,25 +506,28 @@
       </div>
       <div class="sheet-foot">
         <button type="button" class="btn btn-sm btn-link px-0 me-auto" id="link-sheet-defaults"
-          title="Reset to Auto's pick and the default options from Settings">Defaults</button>
+          title="Reset to Auto's pick and the tool's config">Defaults</button>
         <button type="button" class="btn btn-sm btn-outline-secondary" data-close>Cancel</button>
         <button type="submit" class="btn btn-sm btn-primary" value="save" id="link-sheet-save" disabled>Save</button>
       </div>
     </form>
   </dialog>
 
-  <!-- Plugin editor (plugins.js), opened from a tool in Settings: the tool's plugin files on the left (a menu on
-       phones, where the sheet is full screen), the selected file in a syntax-highlighting editor, and a status line
-       below it: why the file is read-only or isn't loaded, or why it couldn't be saved. A file host's plugin has
-       another: how it does on its host's saved recordings (tried.js) -->
+  <!-- Config editor (plugins.js), opened from a tool in Settings: the tool's config files (GLOBAL, and each proxy
+       profile's) and its plugins on the left (a menu on phones, where the sheet is full screen), the selected file in a
+       syntax-highlighting editor, and a status line below it: why the file is read-only or isn't loaded, or why it
+       couldn't be saved, and what its marked lines are. A file host's plugin has another: how it does on its host's
+       saved recordings (tried.js) -->
   <dialog id="plugins-sheet" class="sheet plugins" aria-labelledby="plugins-title">
     <div class="sheet-head">
-      <h2 class="h6 m-0" id="plugins-title">Plugins</h2>
-      <span id="plugins-tool"></span>
+      <h2 class="h6 m-0" id="plugins-title">Config Editor <span id="plugins-tool"></span></h2>
       <button type="button" class="btn-close" data-close aria-label="Close"></button>
     </div>
     <div class="plugins-pick">
-      <select class="form-select form-select-sm font-monospace" id="plugins-menu" aria-label="Plugin"></select>
+      <div class="dropdown">
+        <button type="button" class="form-select form-select-sm text-start config" id="plugins-chosen" data-bs-toggle="dropdown" aria-expanded="false"></button>
+        <ul class="dropdown-menu w-100" id="plugins-menu" aria-labelledby="plugins-chosen"></ul>
+      </div>
       <button type="button" class="btn btn-sm btn-outline-secondary" data-new title="New plugin" aria-label="New plugin"><i
         class="bi bi-plus-lg" aria-hidden="true"></i></button>
     </div>
@@ -532,7 +536,7 @@
       <div class="plugins-edit">
         <div class="code">
           <textarea class="code-typed" id="plugins-text" spellcheck="false" autocomplete="off" autocapitalize="off"
-            autocorrect="off" aria-label="Plugin source"></textarea>
+            autocorrect="off" aria-label="Source"></textarea>
           <div class="code-shown" aria-hidden="true"></div>
         </div>
         <div class="plugins-said" id="plugins-said" hidden></div>
@@ -540,9 +544,12 @@
       </div>
     </div>
     <div class="sheet-foot">
-      <button type="button" class="btn btn-sm btn-outline-danger me-auto" id="plugins-delete"><i class="bi bi-trash"
+      <button type="button" class="btn btn-sm btn-outline-danger" id="plugins-delete"><i class="bi bi-trash"
         aria-hidden="true"></i> Delete</button>
-      <button type="button" class="btn btn-sm btn-primary" id="plugins-save" disabled>Save</button>
+      <button type="button" class="btn btn-sm btn-link px-0" id="plugins-defaults" hidden>Defaults</button>
+      <label class="form-check form-switch plugins-global small" hidden><input class="form-check-input" type="checkbox" role="switch"
+        id="plugins-global"> Inherit from GLOBAL</label>
+      <button type="button" class="btn btn-sm btn-primary ms-auto" id="plugins-save" disabled>Save</button>
     </div>
   </dialog>
 
@@ -636,7 +643,8 @@
               </button>
               <button id="tab-btn-tools" title="Tools" aria-label="Tools" class="nav-link" type="button" role="tab"
                 data-bs-toggle="pill" data-bs-target="#tab-tools" aria-controls="tab-tools" aria-selected="false">
-                <i class="bi bi-wrench-adjustable" aria-hidden="true"></i><span>Tools</span>
+                <i class="bi bi-wrench-adjustable" aria-hidden="true"></i><span>Tools</span><b
+                  id="tools-wrong" class="badge rounded-pill text-bg-danger d-none">!</b>
               </button>
               <button id="tab-btn-proxies" title="Proxies" aria-label="Proxies" class="nav-link" type="button" role="tab"
                 data-bs-toggle="pill" data-bs-target="#tab-proxies" aria-controls="tab-proxies" aria-selected="false">
@@ -972,7 +980,6 @@
                 <section>
                   <div class="set-head">
                     <h3 class="h6 mb-0">Tools</h3>
-                    <span class="set-summary">Click a tool for default options</span>
                   </div>
                   <div id="tool-list" class="list-group set-card small"></div>
                 </section>

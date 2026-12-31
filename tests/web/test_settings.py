@@ -228,7 +228,7 @@ def test_the_tools_are_in_the_order_of_their_names(page):
     page.click('[data-bs-target="#settings-modal"]')
     page.click("#tab-btn-tools")
     page.wait_for_selector("#tool-list .tool-row")
-    names = page.locator("#tool-list .tool-head .badge").all_inner_texts()
+    names = page.locator("#tool-list .tool-line .badge").all_inner_texts()
     assert len(names) >= 6 and names == sorted(names, key=str.lower)
 
 

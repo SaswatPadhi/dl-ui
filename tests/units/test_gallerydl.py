@@ -15,7 +15,6 @@ import pytest
 
 from dlui.downloaders import Item, RunContext, default_registry, gallerydl
 from dlui.downloaders.base import JobState, told
-from dlui.downloaders.options import validate_options
 from dlui.jail import sandbox
 from dlui.jail.sandbox import Secret
 from dlui.proxies import ProxyProfile, scrubbed_env
@@ -32,7 +31,7 @@ def test_gallerydl_command(tmp_path):
     # (a range, and Skip videos, as before 3.4: gone, as the file picker chooses files instead;
     # and a download archive: a file on disk is skipped, as gallery-dl does by itself)
     opts = GDL.validate({"range": "1-5", "images_only": True, "archive": True})
-    assert opts == validate_options(GDL.options, {})
+    assert opts == GDL.validate({})
     argv = GDL.build_command("https://x.com/u", opts, ctx(tmp_path))
     assert argv[1] == "--config-ignore"
     assert flag(argv, "-d") == str(tmp_path / "dl")
@@ -135,8 +134,8 @@ async def test_gallerydl_takes_a_password_in_a_file_of_its_own(tmp_path):
         assert isinstance(given, Secret) and json.loads(given.text) == {"password": "hunter2 x"}
     assert "<password.json>" not in GDL.build_command(url, GDL.validate({}), c)
     spec = next(o for o in GDL.options if o.key == "password")
-    assert (spec.secret, spec.per_link, spec.advanced) == (True, True, True)
-    assert (GDL.lists_by, GDL.lists_alone) == ({"password"}, frozenset())
+    assert (spec.secret, spec.advanced) == (True, True)
+    assert (GDL.lists_by, GDL.lists_alone) == ({"password", "referer"}, frozenset())
 
 
 def line_of(path: str) -> str:
@@ -691,7 +690,7 @@ def test_gallerydl_paths_found_by_listing(tmp_path):
 def test_gallerydl_pins_embedded_ytdl_proxy_and_cachedir(tmp_path):
     """gallery-dl pins embedded yt-dlp proxy (even in Direct) and profile cachedir."""
     gdl = default_registry().get("gallerydl")
-    opts = validate_options(gdl.options, {})
+    opts = gdl.validate({})
     cache = tmp_path / "cache" / "p1"
     for proxy, expected in (
         (ProxyProfile("p1", "P1", "socks5h://10.0.0.1:1080"), "socks5h://10.0.0.1:1080"),

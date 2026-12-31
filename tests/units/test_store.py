@@ -11,7 +11,6 @@ import pytest
 from dlui.db import Database
 from dlui.downloaders import Item
 from dlui.downloaders.base import mended
-from dlui.downloaders.options import validate_options
 from dlui.store import Job, Store
 from tests.units.common import GDL, YT, ctx
 
@@ -83,7 +82,7 @@ def test_quick_titles(tmp_path):
     assert yt("{}\n") is None
     assert yt("NA\n") is None
     line = '{"path": "flickr/someone/Albums/72157720123456789 My photos/1.jpg"}\n'
-    options = validate_options(GDL.options, {})
+    options = GDL.validate({})
     assert asyncio.run(GDL.find_title("https://f/a", options, c, replying(line))) == "My photos"
     assert argvs[-1][argvs[-1].index("--range") + 1] == "1"
 

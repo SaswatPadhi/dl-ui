@@ -12,7 +12,6 @@ import threading
 import time
 import zipfile
 
-from dlui.downloaders.filehost import FileHost
 from dlui.filehosts.browser import boxes
 from dlui.queue import solving
 from tests.support.browser import Over, StandIn, Visit
@@ -106,7 +105,7 @@ def test_a_stuck_browser_closes_once_it_has_waited_as_it_would_have_failed(
 ):
     """Each thing the user does in it starts its wait over; then it closes, its page kept, for its
     plugin to be mended by."""
-    monkeypatch.setattr(FileHost, "waits", staticmethod(lambda options: 2))
+    monkeypatch.setattr(solving.Solving, "_waits", lambda self, run: 2)
     with StandIn(settings.browser_dir, held):
         job = add(http, file_server)
         until(http, job, lambda now: phase(now) == "stuck")
@@ -134,7 +133,7 @@ def test_a_stuck_browser_never_closes_while_its_taken_over(
 ):
     """Though nothing's done in it for longer than it waits, as during a host's countdown. The wait
     starts as the last window that has it goes; one that only watches it isn't one."""
-    monkeypatch.setattr(FileHost, "waits", staticmethod(lambda options: 1))
+    monkeypatch.setattr(solving.Solving, "_waits", lambda self, run: 1)
 
     screens = []
 

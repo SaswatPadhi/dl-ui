@@ -280,7 +280,7 @@ def stand_in(root: Path, tool: Tool, name: str, over_quota: bool = False) -> que
     quotas = SimpleNamespace(until=lambda _: "soon" if over_quota else None, note=AsyncMock())
     store = SimpleNamespace(undone=AsyncMock(return_value=[Item("k", name)]))
     run = SimpleNamespace(
-        manager=SimpleNamespace(store=store, quotas=quotas),
+        manager=SimpleNamespace(store=store, quotas=quotas, options=lambda job: job.options),
         settings=SimpleNamespace(download_dir=root, previews_dir=root / ".dl-ui"),
         job=SimpleNamespace(id="j", proxy_id="direct", options={}),
         tool=tool,

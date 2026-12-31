@@ -210,7 +210,7 @@ def test_a_learned_plugin_is_looked_through_then_merged(solving):  # noqa: F811
     ("link", "plugin"), [("/page/9k2m7x4t1q", "127.json"), ("/one/a/a.rar", "one.json")]
 )
 def test_a_learned_plugin_is_edited_before_its_saved(solving, link, plugin):  # noqa: F811
-    """In the plugin editor, where it's saved: a new one, or one with what was added to it."""
+    """In the Config Editor, where it's saved: a new one, or one with what was added to it."""
     page, job = reviewed(solving, link)
     page.click("#review-edit")
     until(page, "() => document.querySelector('#plugins-text').value.includes('#free')")
@@ -285,14 +285,15 @@ def test_what_each_part_was_is_said_in_a_menu(solving, viewport):  # noqa: F811
 
 
 def test_a_plugin_is_tried_on_the_saved_recordings_as_its_edited(solving):  # noqa: F811
-    """In the plugin editor, where they're listed, and deleted. What isn't a plugin, as it's typed,
+    """In the Config Editor, where they're listed, and deleted. What isn't a plugin, as it's typed,
     leaves what there was."""
     page, _ = reviewed(solving, "/page/9k2m7x4t1q")
     page.click("#review-merge")
     until(page, f"() => !({SHOWN})()")
     page.click("[data-bs-target='#settings-modal']")
     page.click("#tab-btn-tools")
-    page.click("#tool-list [data-plugins=filehost]")
+    page.click("#tool-list [data-config=filehost]")
+    page.click("#plugins-list [data-path='127.json']")
     until(page, "() => document.querySelector('#plugins-text').value.includes('#free')")
     said = "(text) => document.querySelector('#plugins-tried .line').innerText.trim() === text"
     until(page, said, "Works on 1 of 1 saved recordings")

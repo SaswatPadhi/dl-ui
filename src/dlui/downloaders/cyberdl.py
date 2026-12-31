@@ -15,7 +15,7 @@ import json
 import os
 import re
 import shutil
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Sequence
 from pathlib import Path
 from typing import Any
 from urllib.parse import quote, unquote_plus
@@ -24,6 +24,7 @@ from dlui import safefs
 from dlui.downloaders import ids
 from dlui.downloaders.auto import best
 from dlui.downloaders.base import (
+    CONFIG_RUN,
     Details,
     Item,
     JobState,
@@ -40,7 +41,16 @@ from dlui.downloaders.base import (
     url_basename,
     without_credentials,
 )
-from dlui.downloaders.cyberdl_run import ENDLESS, JAR, PASSWORD, PATHS, UNKNOWN, unlocked
+from dlui.downloaders.configs import ConfigFile, yaml_keys
+from dlui.downloaders.cyberdl_run import (
+    ENDLESS,
+    JAR,
+    PASSWORD,
+    PATHS,
+    UNKNOWN,
+    Lister,
+    unlocked,
+)
 from dlui.downloaders.gallerydl import plugin_modules
 from dlui.downloaders.listed import DONE, PICTURES, ListedFiles, part
 from dlui.downloaders.matchers import host, on_site, same_key, site_shown
@@ -53,6 +63,12 @@ from dlui.proxies import scrubbed_env
 
 _START = Path(__file__).with_name("cyberdl_start.py")
 _CONFIG = "cyberdrop-dl"  # the user's settings and plugins, in /config
+_DEFAULTS = """\
+# Default settings from dl-ui
+
+# Requests per second (uncomment to change)
+#network: {rate_limit: 25}
+"""
 _LOCKED = "The files are password-protected"
 _WRONG = "Wrong password for these files"
 # Sites whose links it asks another service about, which is told them so (FxTwitter, TikWM, Arctic
@@ -81,10 +97,10 @@ class Cyberdl(ListedFiles):
             "",
             help="For password-protected files or folders",
             advanced=True,
-            per_link=True,
             secret=True,
         ),
     )
+    config = ConfigFile(_CONFIG, "config.yaml", "yaml", _DEFAULTS)
     lists_by = frozenset({"password"})
     # (what no retry changes: the link, its password, what's behind it, and what it can't do)
     permanent_errors = re.compile(
@@ -94,6 +110,29 @@ class Cyberdl(ListedFiles):
 
     def __init__(self) -> None:
         self.sites: dict[str, str] = {}  # those it knows: names, by a part of their hosts'
+
+    # --- its config file --------------------------------------------------------------------------
+
+    async def refuses_config(self, text: str, read: Sequence[Path] = ()) -> str | None:
+        if not (python := self._python()):
+            return None
+        file = sandbox.Secret("config.yaml", text)
+        code, said = await self.asked([str(python), "-I", str(CONFIG_RUN), self.id, file], read)
+        return said.splitlines()[-1] if code and said else None
+
+    def beaten(self, text: str, limit: int | None = None) -> list[int]:
+        """Those that name a setting of dl-ui's."""
+        ours: Any = Lister({"dir": "."}, None).settings()
+
+        def beats(names: tuple[str, ...]) -> bool:
+            at = ours
+            for name in names:
+                if not isinstance(at, dict) or name not in at:
+                    return False
+                at = at[name]
+            return not isinstance(at, dict)
+
+        return [line for line, names in yaml_keys(text) if beats(names)]
 
     # --- the links it's for -----------------------------------------------------------------------
 
@@ -189,7 +228,6 @@ class Cyberdl(ListedFiles):
         if password:  # (as it takes them: in the link)
             at, hash_, rest = url.partition("#")
             url = f"{at}{'&' if '?' in at else '?'}password={quote(password, safe='')}{hash_}{rest}"
-        config = ctx.config_dir / _CONFIG / "config.yaml"
         folder = ctx.config_dir / _CONFIG / "plugins"
         plugins = given_plugins(self.id, folder, plugin_modules, ctx.config_dir)
         spec["list"] = {
@@ -197,7 +235,7 @@ class Cyberdl(ListedFiles):
             "url": url,
             "dir": str(ctx.job_dir),
             "python": str(python),
-            "config": str(config) if config.is_file() else None,
+            "configs": [str(path) for path in ctx.configs(self.config)],
             "plugins": str(plugins),
             "cookies": str(ctx.cookies) if ctx.cookies else None,
         }

@@ -168,7 +168,7 @@ class Ends:
                     return None  # (else it was purged since)
             elif "file_end" in stats:  # (it failed)
                 return None
-            if not tool.resumable(job.url, job.options, stats):
+            if not tool.resumable(job.url, self.manager.options(job), stats):
                 return None
         on = self.on()
         items = await self.manager.store.undone(job.id, {key, *on})
@@ -206,7 +206,7 @@ class Ends:
             return None  # (as far as its size is known by now)
         media = await tool.file_source(
             item,
-            job.options,
+            self.manager.options(job),
             ctx,
             lambda argv: self.manager.commands.capture(
                 job.id, argv, ctx, "finding a file's end", quiet=True

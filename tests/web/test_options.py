@@ -1,9 +1,8 @@
-"""Options, in a browser: each tool's as new downloads get them (Settings), and a download's own
-(its card's sheet, from its tool's chip)."""
+"""Options, in a browser: a link's, as it's added, and a download's (its card's sheet, from its
+tool's chip), over what the tool's config files say."""
 
 from __future__ import annotations
 
-import json
 from typing import Any
 
 import pytest
@@ -11,87 +10,89 @@ import pytest
 from tests.web.conftest import NOWHERE, Hand, add
 
 
-def test_new_downloads_options_from_settings(page):
-    """A tool's defaults fold open under its line in Settings, as Auto's do, one tool's at a time, a
-    group's toggles on a line; changed, then folded, the line is as it was; new downloads get them
-    (Queue sends them), remembered."""
-    page.click('[data-bs-target="#settings-modal"]')
-    page.click("#tab-btn-tools")
-    ytdlp, gallerydl = (
-        '#tool-list [data-defaults="ytdlp"]',
-        '#tool-list [data-defaults="gallerydl"]',
-    )
-    page.wait_for_selector(ytdlp)
-    assert page.text_content(ytdlp).strip() == "yt-dlp"  # (its chip, nothing else)
-    assert page.get_attribute(ytdlp, "aria-expanded") == "false"
-    page.click(ytdlp)
-    page.wait_for_selector('#defaults-ytdlp [data-key="quality"]')
-    assert page.get_attribute(ytdlp, "aria-expanded") == "true"
-    assert page.locator('#defaults-ytdlp .opt-line[aria-label="Embed"]').count() == 1
-    assert page.locator("#defaults-ytdlp [data-key='filename']").count() == 0  # (a link's own)
-    page.select_option('#defaults-ytdlp [data-key="quality"]', "720")
-    page.click(gallerydl)  # (the other folds)
-    page.wait_for_selector("#defaults-gallerydl:not([hidden])")
-    assert page.is_hidden("#defaults-ytdlp")
-    assert page.get_attribute(ytdlp, "aria-expanded") == "false"
-    assert page.text_content(ytdlp).strip() == "yt-dlp"  # (no word of what's changed)
-    page.click(gallerydl)
-    assert page.is_hidden("#defaults-gallerydl")
-    stored = page.evaluate(
-        "() => JSON.parse(localStorage.getItem('dlui.form.v1')).options.ytdlp.quality"
-    )
-    assert stored == "720"
-    page.keyboard.press("Escape")
-    page.wait_for_selector("#settings-modal", state="hidden")
-    sent = []
+def config(page, tool: str, text: str, profile: str = "") -> None:
+    """A tool's config file, GLOBAL or a profile's, as the Config Editor saves it."""
+    path = f"api/tools/{tool}/config" + (f"?profile={profile}" if profile else "")
+    script = """async ([path, text]) => (await fetch(path, {method: 'PUT',
+      headers: {'content-type': 'application/json'}, body: JSON.stringify({text})})).status"""
+    assert page.evaluate(script, [path, text]) == 200
 
-    def added(route, request):
-        sent.append(json.loads(request.post_data))
-        route.fulfill(status=201, content_type="application/json", body='[{"id": "x"}]')
 
-    page.route(
-        "**/api/jobs",
-        lambda route, request: (
-            added(route, request) if request.method == "POST" else route.continue_()
-        ),
+OWN = "() => [...document.querySelectorAll('.opt.own [data-key]')].map((el) => el.dataset.key)"
+
+
+def test_a_links_options_start_from_its_tools_configs(page):
+    """GLOBAL's, or the chosen profile's over it. Those changed for the link are its own, marked so,
+    and sent with it alone: the rest are the configs', whatever they say once it runs."""
+    away = page.evaluate(
+        """async () => (await (await fetch('api/proxies', {method: 'POST',
+             headers: {'content-type': 'application/json'},
+             body: JSON.stringify({name: 'Away', url: 'socks5h://127.0.0.1:9'})})).json()).id"""
     )
+    config(page, "ytdlp", "--format-sort res:720\n--embed-metadata\n")
+    config(page, "ytdlp", "--format best\n--no-embed-metadata\n", away)
     page.fill("#urls", "https://www.youtube.com/watch?v=abc")
-    page.wait_for_selector(".link-opts.tool-ytdlp")
-    page.click("#queue-btn")
-    for _ in range(50):
-        if sent:
-            break
-        page.wait_for_timeout(50)
-    assert sent[0]["options"]["ytdlp"]["quality"] == "720"
+    quality, metadata = (
+        f'#link-sheet-options [data-key="{key}"]' for key in ("quality", "embed_metadata")
+    )
+
+    def opened() -> tuple[str, bool]:
+        page.click(".link-opts.tool-ytdlp")
+        page.wait_for_selector("#link-sheet[open]")
+        return page.input_value(quality), page.is_checked(metadata)
+
+    assert opened() == ("720", True)
+    assert page.evaluate(OWN) == []
+    page.keyboard.press("Escape")
+    page.wait_for_selector("#link-sheet", state="hidden")
+    page.click("#proxy-toggle")
+    page.click(f'#proxy-menu [data-proxy="{away}"]')
+    assert opened() == ("config", False)  # (a --format of its own: no choice of the sheet's)
+    assert page.evaluate(OWN) == []
+    page.click(metadata)
+    page.select_option(quality, "480")
+    assert sorted(page.evaluate(OWN)) == ["embed_metadata", "quality"]
+    page.select_option(quality, "config")  # (as it was)
+    assert page.evaluate(OWN) == ["embed_metadata"]
+    page.click("#link-sheet-save")
+    page.wait_for_selector("#link-sheet", state="hidden")
+    with page.expect_request(lambda r: r.method == "POST" and r.url.endswith("/api/jobs")) as sent:
+        page.click("#paused-btn")
+    body = sent.value.post_data_json
+    assert "options" not in body
+    assert [it["options"] for it in body["own"].values()] == [{"ytdlp": {"embed_metadata": True}}]
 
 
 def test_a_downloads_own_options(page):
-    """A download's options from its card (its tool's chip): its tool's, as it was added with them;
-    changed (which others show follows), Save sends them, as Enter in a field does (none changed:
-    it stays open); a tap beside the sheet closes it, nothing saved."""
+    """A download's options from its card (its tool's chip): its own, and the rest as its tool's
+    config has them; changed (which others show follows), Save sends its own, as Enter in a field
+    does (none changed: it stays open); a tap beside the sheet closes it, nothing saved."""
     options = f'#jobs .job[data-id="{add(page)}"] .job-tool'
     page.wait_for_selector(options)
     page.click(options)
     page.wait_for_selector("#job-sheet[open]")
     assert page.is_disabled("#job-sheet-save")
+    assert page.input_value('#job-sheet-options [data-key="quality"]') == "1080"
+    assert page.evaluate(OWN) == []
     shown = page.locator("#job-sheet-options [data-key]").count()
     page.focus('#job-sheet-options [data-key="quality"]')
     page.select_option('#job-sheet-options [data-key="quality"]', "audio")
     assert page.locator("#job-sheet-options [data-key]").count() != shown  # (as audio has them)
     assert page.evaluate("() => document.activeElement.dataset.key") == "quality"  # (focus kept)
-    page.select_option('#job-sheet-options [data-key="quality"]', "720")
-    page.check('#job-sheet-options [data-key="subtitles"]')
-    page.fill('#job-sheet-options [data-key="sub_langs"]', "de")
+    page.click('#job-sheet-options [data-key="referer"]')
+    page.keyboard.type("https://a.example/")
+    assert page.evaluate(OWN) == ["quality", "referer"]
     with page.expect_request(lambda r: r.method == "PATCH", timeout=3000) as patch:
         page.keyboard.press("Enter")
-    sent = patch.value.post_data_json["options"]
-    assert (sent["quality"], sent["sub_langs"]) == ("720", "de")
+    own = {"quality": "audio", "referer": "https://a.example/"}
+    assert patch.value.post_data_json["options"] == own
     page.wait_for_selector("#job-sheet", state="hidden")
     page.wait_for_timeout(700)  # (past the card's double-tap guard)
     page.click(options)
     page.wait_for_selector("#job-sheet[open]")
-    assert page.input_value('#job-sheet-options [data-key="quality"]') == "720"
-    page.press('#job-sheet-options [data-key="sub_langs"]', "Enter")
+    assert page.input_value('#job-sheet-options [data-key="quality"]') == "audio"
+    assert page.evaluate(OWN) == ["quality", "referer"]
+    page.press('#job-sheet-options [data-key="referer"]', "Enter")
     page.wait_for_timeout(100)
     assert page.is_visible("#job-sheet")
     page.mouse.click(5, 5)  # beside it
@@ -132,7 +133,7 @@ def test_a_downloads_password_is_never_in_the_page(page, how):
     assert page.input_value(field) == new
     with page.expect_request(lambda r: r.method == "PATCH") as patch:
         page.click("#job-sheet-save")
-    assert patch.value.post_data_json["options"]["password"] == new
+    assert patch.value.post_data_json["options"] == ({"password": new} if new else {})
 
 
 def test_ftp_tls_is_an_ftp_links_alone(page):

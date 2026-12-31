@@ -18,6 +18,7 @@ from typing import Any
 from dlui import safefs
 from dlui.alike import Rules
 from dlui.config import Settings
+from dlui.configs import Configs
 from dlui.disk import peeks, storage
 from dlui.disk.temporaries import Keep
 from dlui.downloaders import AUTO, Downloader, Item, Registry
@@ -25,7 +26,7 @@ from dlui.downloaders.auto import Preference
 from dlui.downloaders.base import forget_failed, forget_gone
 from dlui.downloaders.filehost import FileHost
 from dlui.downloaders.matchers import same_key, site_label, site_shown
-from dlui.downloaders.options import masked, unmasked
+from dlui.downloaders.options import Options, masked, unmasked
 from dlui.downloaders.rates import kept_rate
 from dlui.downloaders.registry import given_after
 from dlui.downloaders.ytdlp import FORMATS
@@ -57,7 +58,7 @@ from dlui.queue.sorting import Order
 from dlui.queue.tasks import Tasks
 from dlui.queue.titles import Titles
 from dlui.queue.turns import ProfileTurns
-from dlui.reasons import short
+from dlui.reasons import CONFIG_REJECTED, short
 from dlui.store import (
     CANCELLED,
     COMPLETED,
@@ -108,7 +109,8 @@ class JobManager:
         self.registry = registry
         self.bus = bus
         self.lookup_turns = ProfileTurns(store)
-        self.commands = Commands(settings, store, registry, self.lookup_turns.at_once)
+        self.configs = Configs(settings.config_dir, registry, store)
+        self.commands = Commands(settings, store, registry, self.configs, self.lookup_turns.at_once)
         self.quotas = Quotas(self)
         self.order = Order(self)
         self.hunches = Hunches(self)
@@ -149,6 +151,7 @@ class JobManager:
 
     async def start(self) -> None:
         await self.order.start()
+        await self.configs.start()
         await self._remove_orphans()
         await asyncio.to_thread(self._move_kept)
         await asyncio.to_thread(self.commands.tidy)
@@ -204,8 +207,8 @@ class JobManager:
                     await self.store.set_owner(job.tool, link, job.id)
 
     async def _upgrade(self, job: Job) -> None:
-        """A job's options (and its next tool's, Auto's) as its tool has them now: those it no
-        longer has, as those it has (``Downloader.upgrade``), and new ones as by default."""
+        """A job's own options (and its next tool's, Auto's) as its tool has them now: those it no
+        longer has, as those it has (``Downloader.upgrade``)."""
         if (options := self._upgraded(job, job.tool, job.options)) is not None:
             await self.store.set_options(job.id, options)
         if (
@@ -217,21 +220,20 @@ class JobManager:
 
     def _upgraded(self, job: Job, tool: str, options: dict[str, Any]) -> dict[str, Any] | None:
         """``options`` as ``tool`` has them now, unless they're so already; a value it doesn't
-        take now (a speed an older dl-ui took) as it was, its runs taking it as they did."""
+        take now as it was."""
         if tool not in self.registry:  # (a tool there's no more)
             return None
         downloader = self.registry.get(tool)
         try:
-            new = downloader.validate(options)
+            new = downloader.validate(options).set_for_it()
         except UserError as exc:
-            log.warning(
-                "Job %s: some %s options are no longer valid, so their defaults are used (%s)",
-                job.id,
-                tool,
-                exc,
-            )
-            new = downloader.validate({}) | downloader.upgrade(options)
+            log.warning("Job %s: some %s options are no longer valid (%s)", job.id, tool, exc)
+            new = downloader.upgrade(options)
         return new if new != options else None
+
+    def options(self, job: Job) -> Options:
+        """All of a job's options, by its own and its config files (``Configs.options``)."""
+        return self.configs.options(self.registry.get(job.tool), job.proxy_id, job.options)
 
     async def stop(self) -> None:
         """Start nothing more; running jobs are interrupted and stay queued."""
@@ -248,6 +250,7 @@ class JobManager:
         for fetch in fetching().values():  # pictures, of any job
             fetch.task.cancel()
         await asyncio.gather(*side, return_exceptions=True)
+        await self.configs.stop()
         await self.idle.stop()
         await self.live.stop()
         await self.insides.stop()
@@ -404,7 +407,7 @@ class JobManager:
         if job.tool in self.registry:  # whether pausing it starts it over
             tool = self.registry.get(job.tool)
             data["options"] = masked(tool.options, job.options)  # (its secrets: never shown)
-            data["resumable"] = tool.resumable(job.url, job.options, job.stats)
+            data["resumable"] = tool.resumable(job.url, self.options(job), job.stats)
             # Held by its profile's MEGA quota: tried when it lets it (but a paused one)
             until = self.quotas.holds(job)
             if until and until >= (job.retry_at or ""):
@@ -474,7 +477,7 @@ class JobManager:
         refresh_hours: float = 0,
         fallback: dict[str, Any] | None = None,
     ) -> Job:
-        url, options = downloader.taken(url, downloader.validate(raw_options))
+        url, options = downloader.taken(url, downloader.validate(raw_options).set_for_it())
         return Job(
             id=new_job_id(),
             url=url,
@@ -701,8 +704,8 @@ class JobManager:
         return job
 
     async def set_options(self, job_id: str, raw: dict[str, Any]) -> Job:
-        """A job's own options (its tool's, as its file picker has them), checked by its tool:
-        its runs' from now on. A running job's tool runs again with them, keeping what it has
+        """A job's own options (all of them: any other is as its config files say), checked by its
+        tool: its runs' from now on. A running job's tool runs again with them, keeping what it has
         (but for those of its listing alone). Its files are listed again if its listing goes by
         them (an open directory's limits), and their sizes looked up again if those do
         (yt-dlp's quality)."""
@@ -710,15 +713,49 @@ class JobManager:
             job = await self.get_job(job_id)
             if job.tool not in self.registry:
                 raise JobError("The download's tool is no longer available", 409)
-            downloader = self.registry.get(job.tool)
+            downloader, before = self.registry.get(job.tool), self.options(job)
             options = downloader.validate(unmasked(downloader.options, raw, job.options))
-            changed = {key for key, value in options.items() if job.options.get(key) != value}
+            job.options = options.set_for_it()  # (if it's running, the live copy too)
+            await self.store.set_options(job_id, job.options)
+            changed = {key for key, value in self.options(job).items() if before[key] != value}
             if not changed:
+                self.publish(job)
                 return job
-            job.options = options  # (if it's running, the live copy too)
-            await self.store.set_options(job_id, options)
             if run and changed - downloader.lists_alone:
                 run.restart()
+        return await self._as_options_changed(job, downloader, changed)
+
+    async def config_changed(self, tool: Downloader, before: dict[str, Options]) -> None:
+        """A config file of a tool's is another now: what's listed of the waiting jobs whose options
+        (``before``) that changes is listed again by them. Running ones go on as they began."""
+        for job_id, was in before.items():
+            with contextlib.suppress(JobError):  # (removed meanwhile)
+                job = await self.get_job(job_id)
+                changed = {key for key, value in self.options(job).items() if was.get(key) != value}
+                if job.tool == tool.id and changed and job_id not in self.active:
+                    await self._as_options_changed(job, tool, changed)
+        await self.start_rejected()
+
+    async def start_rejected(self) -> None:
+        """Jobs that couldn't start as a config file of theirs was rejected try again now, each in
+        its place in line."""
+        for waiting in await self.list_jobs():
+            if waiting.retry_at and short(waiting.error) == CONFIG_REJECTED:
+                async with self.as_it_is(waiting.id) as run:
+                    job = await self.get_job(waiting.id)
+                    if job.status == QUEUED and not run:
+                        job.retry_at = None
+                        await self.save(job)
+        self.dispatcher.wake()
+
+    async def waiting_options(self, tool: Downloader) -> dict[str, Options]:
+        """The options that a tool's unfinished jobs have, by their ids."""
+        jobs = [job for job in await self.list_jobs() if job.tool == tool.id]
+        return {job.id: self.options(job) for job in jobs if job.status in (QUEUED, PAUSED)}
+
+    async def _as_options_changed(self, job: Job, downloader: Downloader, changed: set[str]) -> Job:
+        """What a job's listing has of the options ``changed``, found again by them."""
+        job_id = job.id
         listing = job.listing and job.listing["state"]
         sized = listing in ("listing", "ready") and changed & downloader.sized_by
         if listing == "ready" and changed & downloader.lists_by:
@@ -793,7 +830,7 @@ class JobManager:
                 target = self.registry.get(other or job.tool)
                 if options is not None and not other:  # (as shown: its secrets, those it has)
                     options = unmasked(target.options, options, job.options)
-                chosen = target.validate(options)
+                chosen = target.validate(options).set_for_it()
             if job.status in FINISHED or other:
                 await self.check_unfinished(replace(job, tool=other or job.tool))
             # Nothing more for it through its old profile, or with its old tool; its pictures and

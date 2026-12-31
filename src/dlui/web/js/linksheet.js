@@ -1,12 +1,12 @@
 // A link's own tool and options, as it's added (form.js): a sheet, from its button in the links box's
 // margin (or Alt+Enter on its line), with every tool's chip, Auto's pick or the one chosen filled (the
-// others in outline), and the chosen one's options, as Settings has them or as changed for the link (each tool's kept as another
-// is tried). Defaults: Auto's pick and Settings' options again. Saved, the link's own (those of its line,
-// if it has several), until it's queued; closed otherwise (✕, Cancel, Esc, a tap beside it, back),
-// nothing changes.
+// others in outline), and the chosen one's options, as its config files have them or as changed for the link (each
+// tool's kept as another is tried). Defaults: Auto's pick and the config files' options again. Saved, the link's own
+// (those of its line, if it has several), until it's queued; closed otherwise (✕, Cancel, Esc, a tap beside it,
+// back), nothing changes.
 
 import { opened } from "./back.js";
-import { optionControls, valueOf, visible } from "./options.js";
+import { optionControls, take, visible } from "./options.js";
 import { closes, redraw } from "./sheet.js";
 import { state, toolBadge } from "./state.js";
 import { $, esc } from "./util.js";
@@ -24,8 +24,8 @@ export function settle() {
 }
 
 /** Open the sheet of ``links`` (a line's), for Auto's ``pick`` (the first one's), with ``mine`` (its own:
- * {tool, options by tool id}, or none) over each tool's options as Settings has them (``defaults``);
- * ``save(tool, options)`` as it's saved: the tool chosen, and its options that aren't as Settings'. */
+ * {tool, options by tool id}, or none) over each tool's options as its config files have them (``defaults``);
+ * ``save(tool, options)`` as it's saved: the tool chosen, and its options that aren't as those. */
 export function openLink(links, pick, mine, defaults, save) {
   settle();
   const vals = Object.fromEntries(state.tools.map((t) => [t.id, { ...defaults[t.id], ...mine?.options?.[t.id] }]));
@@ -40,7 +40,7 @@ export function openLink(links, pick, mine, defaults, save) {
   opened(sheet);
 }
 
-/** The chosen tool's options that aren't as Settings has them, of those shown (none: null). */
+/** The chosen tool's options that aren't as its config files have them, of those shown (none: null). */
 function changes() {
   const { chosen, vals, defaults } = link;
   const tool = state.tools.find((t) => t.id === chosen);
@@ -48,7 +48,7 @@ function changes() {
   return own.length ? Object.fromEntries(own.map((o) => [o.key, vals[chosen][o.key]])) : null;
 }
 
-/** What's set, as it would be saved: a tool other than Auto's pick, options other than Settings'. */
+/** What's set, as it would be saved: a tool other than Auto's pick, options other than the config files'. */
 const result = () => ({ tool: link.chosen === link.pick ? null : link.chosen, options: changes() });
 
 /** The tools, the one chosen filled (Auto's pick, said so on hover), its options; Save once anything's
@@ -63,7 +63,7 @@ function draw() {
 
 function options() {
   const tool = state.tools.find((t) => t.id === link.chosen);
-  redraw($("#link-sheet-options"), optionControls(tool, link.vals[link.chosen], "link", true, link.links));
+  redraw($("#link-sheet-options"), optionControls(tool, link.vals[link.chosen], "link", link.links, link.defaults[link.chosen]));
   buttons();
 }
 
@@ -80,7 +80,7 @@ $("#link-sheet-tools").addEventListener("change", (ev) => {
 $("#link-sheet-options").addEventListener("input", (ev) => {
   const { key, type } = ev.target.dataset;
   if (!link || !key) return;
-  link.vals[link.chosen][key] = valueOf(ev.target);
+  take(ev.target, link.vals[link.chosen], link.defaults[link.chosen]);
   if (type === "text") buttons();
   else options(); // (which of them show may change)
 });

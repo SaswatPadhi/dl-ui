@@ -56,7 +56,7 @@ packages = ["src/dlui"]
 include = ["src"]
 
 [tool.ty.analysis] # (these are in environments of their own)
-allowed-unresolved-imports = ["cyberdrop_dl.**", "Xlib.**"]
+allowed-unresolved-imports = ["cyberdrop_dl.**", "Xlib.**", "yaml"]
 
 [tool.ty.rules]
 all = "ignore"

@@ -375,8 +375,8 @@ def test_queue_order_survives_restarts_and_upgrades(settings, registry):
 
 def test_downloads_options_from_before_as_they_are_now(settings, registry):
     """Saved by an older dl-ui, a download's options (and its next tool's) are as its tool has
-    them now, once dl-ui starts: those it no longer has as those that took their place, new
-    ones as by default; a value it doesn't take now, as it was."""
+    them now, once dl-ui starts, and its own: those it no longer has as those that took their
+    place; a value it doesn't take now, as it was."""
     with TestClient(create_app(settings, registry)) as c:
         job = wait_job(c, add(c)["id"])
     older = {"quality": "720", "embed": False, "playlist": True, "archive": True}
@@ -397,20 +397,14 @@ def test_downloads_options_from_before_as_they_are_now(settings, registry):
     ).fetchone()
     db.close()
     assert json.loads(saved) == options
-    assert {k: options[k] for k in ("quality", "embed_metadata", "embed_thumbnail")} == {
+    assert options == {
         "quality": "720",
         "embed_metadata": False,
         "embed_thumbnail": False,
+        "cut_sponsor": True,
+        "container": "avi",  # (as it was)
     }
-    assert (options["cut_sponsor"], options["cut_selfpromo"], options["subtitles"]) == (
-        True,
-        False,
-        False,
-    )
-    assert options["container"] == "avi"  # (as it was)
-    assert not {"embed", "playlist", "archive", "sponsorblock", "rate_limit"} & set(options)
-    gallery = registry.get("gallerydl").validate({})
-    assert json.loads(next_tool) == {"tool": "gallerydl", "options": gallery}
+    assert json.loads(next_tool) == {"tool": "gallerydl", "options": {}}
 
 
 @pytest.mark.parametrize(

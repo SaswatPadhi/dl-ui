@@ -22,6 +22,7 @@ from dlui.api.proxies import proxies_payload
 from dlui.downloaders.auto import Preference
 from dlui.events import CLOSED
 from dlui.machine import FIRST
+from dlui.proxies import DIRECT_ID
 from dlui.serverlog import SIZE
 from dlui.services import Services
 
@@ -43,14 +44,23 @@ class TasksStop(BaseModel):
     task: str | None = None  # one of them
 
 
-def tools_payload(
+async def tools_now(
     svc: Services, found: dict[str, dict[str, list[str]]] | None = None
+) -> list[dict[str, Any]]:
+    profiles = [DIRECT_ID, *(profile.id for profile in await svc.store.list_proxies())]
+    return await asyncio.to_thread(_tools, svc, profiles, found)
+
+
+def _tools(
+    svc: Services, profiles: list[str], found: dict[str, dict[str, list[str]]] | None
 ) -> list[dict[str, Any]]:
     """The tools, each with its version, and the user's plugins, as they are now (a look in
     /config: in a thread): all of them, and those it loads (``loaded_plugins``): not those with
     the bugs upstream they work around fixed in the release installed, nor those it can't load
     (Python that doesn't compile, a file host's plugin that isn't one). ``found``: the issues
-    they name, if they're read already (``Upstream.plugins``)."""
+    they name, if they're read already (``Upstream.plugins``). And its options as its config files
+    have them (``defaults``: ``Configs.defaults``), with those that it doesn't take, and why."""
+    configs = svc.manager.configs
     versions, config = svc.registry.versions, svc.settings.config_dir
     skipped = svc.upstream.skipped(svc.upstream.plugins() if found is None else found)
     tools = []
@@ -60,13 +70,14 @@ def tools_payload(
         tools.append(
             {**d.describe(), "version": versions.get(d.id), "checked": d.id in versions}
             | {"plugins": plugins, "loaded_plugins": [p for p in plugins if p not in unloaded]}
-            | {"status": d.status()}
+            | {"status": d.status(), "defaults": configs.defaults(d, profiles)}
+            | {"config_problems": configs.problems.get(d.id, {})}
         )
     return tools
 
 
 async def publish_tools(svc: Services) -> None:
-    svc.bus.publish("tools", await asyncio.to_thread(tools_payload, svc))
+    svc.bus.publish("tools", await tools_now(svc))
 
 
 async def state_payload(svc: Services) -> dict[str, Any]:
@@ -76,7 +87,7 @@ async def state_payload(svc: Services) -> dict[str, Any]:
         "jobs": [svc.manager.job_api(j) for j in await svc.manager.list_jobs()],
         "queue": svc.manager.queue_state(),
         "proxies": await proxies_payload(svc),
-        "tools": await asyncio.to_thread(tools_payload, svc),
+        "tools": await tools_now(svc),
         "cookies": list_cookies(svc),
         "auto": svc.registry.preference.public(),
         "auto_defaults": Preference().public(),
@@ -98,15 +109,22 @@ async def get_state(svc: Svc) -> dict[str, Any]:
 
 @router.get("/tools")
 async def get_tools(svc: Svc) -> list[dict[str, Any]]:
-    """The tools (``tools_payload``). Plugins' bugs that weren't looked at yet are, now (as
-    Settings opens: a plugin just added, say), and the tools are sent again if that changes them
-    (an event)."""
+    """The tools (``_tools``). Plugins' bugs that weren't looked at yet are, now (as Settings
+    opens: a plugin just added, say), and so are config files edited on disk; the tools are sent
+    again if that changes them (an event)."""
     found = await asyncio.to_thread(svc.upstream.plugins)
-    tools = await asyncio.to_thread(tools_payload, svc, found)
+    tools = await tools_now(svc, found)
     named = {issue for plugins in found.values() for issues in plugins.values() for issue in issues}
     if named - svc.upstream.issues.keys():
         svc.upstream.look()
+    await look_at_configs(svc)
     return tools
+
+
+async def look_at_configs(svc: Services) -> None:
+    """Have the tools check their config files, those new to dl-ui (``Configs.look``)."""
+    profiles = [DIRECT_ID, *(profile.id for profile in await svc.store.list_proxies())]
+    svc.manager.configs.look(profiles)
 
 
 @router.get("/cookies")

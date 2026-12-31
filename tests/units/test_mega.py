@@ -32,7 +32,6 @@ from dlui.downloaders.megatools_run import (
     parse_tree,
     size_of,
 )
-from dlui.downloaders.options import validate_options
 from dlui.errors import OverQuota
 from dlui.jail import sandbox
 from dlui.media import previews
@@ -132,7 +131,7 @@ def test_megatools_command(tmp_path):
     chosen = replace(
         c, proxy=None, limit=None, selection=[Item("hhhhhhhn", "a.txt"), Item("hhhhhhhx", "b")]
     )
-    argv = MEGA.build_command(MEGA_FOLDER, validate_options(MEGA.options, {}), chosen)
+    argv = MEGA.build_command(MEGA_FOLDER, MEGA.validate({}), chosen)
     assert json.loads(Path(argv[3]).read_text())["keys"] == ["hhhhhhhn", "hhhhhhhx"]
     assert secret(argv, "--config") == "[Login]\nUsername = me\n[Network]\n\n"
     assert "--proxy" not in argv and "--limit-speed" not in argv
@@ -152,8 +151,8 @@ def test_megatools_config_file_gets_the_profiles_proxy(tmp_path):
     any it names in [Network] (as GLib reads it: other groups', comments and translations
     are no proxy of megatools'), and none for Direct."""
     rc = tmp_path / "megarc"
-    assert megatools.megarc(rc, None) == "\n"  # (none of the user's)
-    assert megatools.megarc(rc, "http://u:p@h:1") == "[Network]\nProxy=http://u:p@h:1\n"
+    assert megatools.megarc([], None) == "\n"  # (none of the user's)
+    assert megatools.megarc([], "http://u:p@h:1") == "[Network]\nProxy=http://u:p@h:1\n"
     rc.write_text(
         "# mine\n[Login]\nUsername = me\nProxy = kept\n"
         "  [Network]  \r\n  Proxy\t= a\r\nProxy[de]=kept\n#Proxy=kept\nSpeedLimit=5\n"
@@ -164,8 +163,8 @@ def test_megatools_config_file_gets_the_profiles_proxy(tmp_path):
         "  [Network]  \r\n{}Proxy[de]=kept\n#Proxy=kept\nSpeedLimit=5\n"
         "[network]\nProxy=kept\n[Network]\nProxyX=kept\n\n"
     )
-    assert megatools.megarc(rc, None) == kept.format("")
-    proxied = megatools.megarc(rc, "socks5h://u:p\\q@h:1")
+    assert megatools.megarc([rc], None) == kept.format("")
+    proxied = megatools.megarc([rc], "socks5h://u:p\\q@h:1")
     assert proxied == kept.format("Proxy=socks5h://u:p\\\\q@h:1\n")  # (GLib's escapes)
 
 
@@ -515,7 +514,7 @@ def test_megatools_lists_and_finds_its_files(tmp_path):
     (folder / "photos").mkdir(parents=True)
     (folder / "photos" / "2.jpg").write_bytes(b"x" * 60000)
     (folder / "dup.txt").write_bytes(b"one")
-    options = validate_options(MEGA.options, {})
+    options = MEGA.validate({})
     items = asyncio.run(MEGA.list_items(MEGA_FOLDER, options, c, run))
     assert [(i.key, i.name, i.size, i.done) for i in items] == [
         ("aaaaaaaa", "photos/1.jpg", 49971, False),

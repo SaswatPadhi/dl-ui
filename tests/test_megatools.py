@@ -20,7 +20,7 @@ from PIL import Image
 from dlui.downloaders import mega as mega_api
 from dlui.media import previews
 from dlui.queue import ends, runs
-from tests.conftest import refresh_listing, wait_job, wait_listed, wait_retry
+from tests.conftest import enabled, refresh_listing, wait_job, wait_listed, wait_retry
 from tests.support.mega import EBLOCKED, ENOENT, MegaServer
 from tests.support.servers import FAKE_HOST, HttpProxy, Socks5Proxy, picture, video
 
@@ -677,6 +677,23 @@ def test_direct_ignores_proxy_environment(client, mega, monkeypatch):
     share = mega.share_folder("Near", {"a.txt": b"near"})
     done = wait_job(client, queue(client, share.link)["id"])
     assert done["status"] == "completed", done
+
+
+def test_a_config_it_doesnt_take_isnt_saved(client, settings):
+    """It says so itself, and where."""
+    file = settings.config_dir / "megatools" / "megarc"
+    first = file.read_text()
+    for text, why in (
+        ("[Network]\nSpeedLimit = fast\n", "megatools: invalid SpeedLimit (line 2)"),
+        ("[Network]\nParallelTransfers = 99\n", "ParallelTransfers must be 1 to 16 (line 2)"),
+        ("[Network\n", " (line 1)"),
+    ):
+        answer = client.put("/api/tools/megatools/config", json={"text": text})
+        assert answer.status_code == 422, answer.text
+        assert answer.json()["detail"].endswith(why), answer.json()
+    assert file.read_text() == first
+    answer = client.put("/api/tools/megatools/config", json={"text": enabled(first)})
+    assert answer.status_code == 200, answer.text
 
 
 def test_a_config_files_proxy_is_not_used(client, settings, mega, monkeypatch):

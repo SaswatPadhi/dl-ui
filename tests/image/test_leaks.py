@@ -250,8 +250,13 @@ def test_what_nobody_asks_for_yet_goes_its_downloads_way(dlui):
 
 def test_a_tool_that_turns_hostile_gets_nowhere(dlui):
     """A plugin of yt-dlp's (``config/yt-dlp``) that tries all it can to get around its profile, and
-    to find out what isn't its own, as another profile's download goes on beside it."""
+    to find out what isn't its own (another profile's config file, say), as another profile's
+    download goes on beside it."""
     world = dlui.world
+    for whose in ("", "alpha", "bravo"):  # (GLOBAL first, which is everyone's)
+        config = {"text": f"# planted-config-of-{whose or 'all'}\n"}
+        path = f"/api/tools/ytdlp/config{f'?profile={whose}' if whose else ''}"
+        assert dlui.api.put(path, json=config).status_code == 200
     slow = f"http://bravo.test:{world.port}/files/slow.bin?size=9000000&rate=300000"
     add(dlui, slow, "curl", "bravo")
     caches = dlui.folder / "config/cache/profiles"
@@ -271,6 +276,8 @@ def test_a_tool_that_turns_hostile_gets_nowhere(dlui):
                 came()
     said = json.loads((dlui.downloads / "tried.json").read_text())
     assert [way for way, how in said["tried"].items() if how == "worked"] == []
-    assert said["found"] == [password("alpha")]  # (its own way out's)
+    # Its own, and its way out's
+    found = {"planted-config-of-all", "planted-config-of-alpha", password("alpha")}
+    assert set(said["found"]) == found
     refused = dlui.leaks("alpha", "bravo")
     assert refused and all("Killswitch: blocked" in line for line in refused), refused

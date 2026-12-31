@@ -92,7 +92,7 @@ Downloading from the web to a home server, from a phone as easily as from a desk
 - **One speed limit**, each download's, kept by its tool.
 - **A finished job's files come from disk**, its tool's record of them: nothing fetched.
 - **Titles, not links.** A job is named for its playlist, gallery, folder or file; its site for its domain.
-- **The links' own options** (a file name, a password, a Referer) are only ever their download's, set as its link is added (its sheet in the form) or from its card; never new downloads' (Settings).
+- **A download's options** are its own only where they're set for it, as its link is added (its sheet in the form) or from its card; the rest are its tool's config files' as it runs: GLOBAL's, and its proxy profile's over that.
 - **Clear done** removes completed and cancelled jobs; failed ones stay.
 
 **The tools**
@@ -143,7 +143,7 @@ Downloading from the web to a home server, from a phone as easily as from a desk
 - **A frame for a video without a picture**, grabbed through the relay.
 
 **The page**
-- **Essentials visible.** Labels inside controls; options where they belong: new downloads' in Settings, each download's on its card.
+- **Essentials visible.** Labels inside controls; options where they belong: all downloads' in their tool's config files, each download's on its card.
 - **One window for files.** A download's files, the download folder and the trash: a folder at a time, listed again every second.
 - **Playing, the browser's own**: its players and PDF viewer; what it can't show says so.
 - **Questions of the page's own** (a `<dialog>`), never `confirm()`.

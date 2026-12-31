@@ -4,8 +4,7 @@
 // of its own, until it's queued. Queue starts them as their turn comes; Add paused waits, for their files
 // and options to be chosen from their cards first. Choices are remembered in localStorage, and so is the
 // box as it's left (its links' own too, but their secrets), till its links are queued or this device signs
-// out. Each tool's options, as new downloads get them, are set in Settings (toolDefaults, setOption); a
-// download's own are its own.
+// out. A link has only the options set for it; the rest are as its tool's config files have them.
 // Links are found in what's pasted: one or more on a line, or amid words ("Watch this:
 // https://…!"), several pasted on a line each put on a line of its own; lines without one stay in the
 // box as the links are queued. A link needn't have its scheme ("example.com/page": links.js).
@@ -14,20 +13,18 @@ import { linkBox } from "./linkbox.js";
 import { hasLink, LINK, SCHEMES, withScheme } from "./links.js";
 import { dot } from "./live.js";
 import { openLink, settle } from "./linksheet.js";
-import { inSettings, optionControls } from "./options.js";
-import { ACTIVE, emit, on, profile, proxyBadge, state, toolBadge, toolName } from "./state.js";
+import { ACTIVE, configured, emit, on, profile, proxyBadge, state, toolBadge, toolName } from "./state.js";
 import { $, api, byName, debounce, esc, storage, toast } from "./util.js";
 
 const KEY = "dlui.form.v1";
 const BOX = "dlui.links.v1"; // the box as it was left: {lines, own: its links' (but their secrets)}
 const saved = storage.get(KEY, {});
-const values = {}; // tool id -> { option key -> value }: new downloads' (Settings')
 const picks = new Map(); // link -> the tool Auto picks for it, as the server says (those in the box)
 const known = new Map(); // and what else it says of it: its key (of every link to the same thing), and the
 // downloads that have it already (jobs: their ids)
 const twice = new WeakMap(); // a row of the box -> why a link in it is left out: "queued", or "repeated"
 // link -> {tool, options}: its own, from its sheet; tool: null for Auto's pick; options: by tool id, those
-// that aren't as Settings has them (one tool's), or null
+// that aren't as its config files have them (one tool's), or null
 const own = new Map();
 let stale = false; // Auto's choices, or the queue, changed since the server was asked: about all of them again
 let epoch = 0; // how many times Auto's choices have: picks asked for before then are dropped
@@ -113,13 +110,7 @@ const queued = (url) => (known.get(url)?.jobs || []).some((id) => {
 });
 
 function remember() {
-  const options = Object.fromEntries(state.tools.map((tool) => [tool.id, Object.fromEntries(
-    tool.options.filter(inSettings).map((spec) => [spec.key, values[tool.id]?.[spec.key]]))]));
-  storage.set(KEY, {
-    proxy: proxyChosen,
-    cookies: cookiesChosen || null,
-    options: state.tools.length ? options : saved.options,
-  });
+  storage.set(KEY, { proxy: proxyChosen, cookies: cookiesChosen || null });
 }
 
 /** A link's own, as kept for the next visit: but its secrets (a folder's password), never kept; none
@@ -167,18 +158,6 @@ function restore() {
   }
 }
 
-function initValues() {
-  for (const tool of state.tools) {
-    const current = values[tool.id]; // as shown (the tools again, as the page reconnects)
-    const stored = saved.options?.[tool.id] || {}; // or as left before (the links' own: not)
-    values[tool.id] = Object.fromEntries(tool.options.map((spec) => {
-      const v = current ? current[spec.key] : spec.per_link ? undefined : stored[spec.key];
-      const valid = v !== undefined && (spec.type !== "select" || spec.choices.some((c) => c.value === v));
-      return [spec.key, valid ? v : spec.default];
-    }));
-  }
-}
-
 // --- rendering ------------------------------------------------------------------
 
 /** A choice, as it's shown: a profile as it's shown everywhere; a way of taking turns in no color
@@ -212,17 +191,20 @@ const FADE_GAP = 12; // px from the end of a profile's name to where its color s
 /** How far from `box`'s left edge `name` ends, in px. */
 const nameEnd = (box, name) => name.getBoundingClientRect().right - box.getBoundingClientRect().left;
 
-/** Set where the profiles' color starts to fade in the link box's menu: past the longest profile name (round
- * robins have no color). Only a shown menu is laid out, so this runs as the menu opens, and when it is drawn
- * while open. */
-function fadeMenu() {
-  const menu = $("#proxy-menu");
-  if (!menu.classList.contains("show")) return;
-  const ends = [...menu.querySelectorAll(".dropdown-item")].flatMap((item) => {
+/** Set where profiles' colors start to fade in `items` of `list`: past the longest of their names. */
+export function fadeAfterNames(list, items) {
+  const ends = [...items].flatMap((item) => {
     const name = item.querySelector(".proxy:not(.turns)");
     return name ? [nameEnd(item, name)] : [];
   });
-  if (ends.length) menu.style.setProperty("--fade-at", `${Math.max(...ends) + FADE_GAP}px`);
+  if (ends.length) list.style.setProperty("--fade-at", `${Math.max(...ends) + FADE_GAP}px`);
+}
+
+/** Set where the profiles' color starts to fade in the link box's menu (round robins have no color). Only a shown
+ * menu is laid out, so this runs as the menu opens, and when it is drawn while open. */
+function fadeMenu() {
+  const menu = $("#proxy-menu");
+  if (menu.classList.contains("show")) fadeAfterNames(menu, menu.querySelectorAll(".dropdown-item"));
 }
 
 /** Set where the chosen profile's color starts to fade in the link box's button: past its name. Also run as the
@@ -286,21 +268,6 @@ function renderCounts() {
     out.repeated && plural(out.repeated, "repeated link"),
     other.length && `${plural(other.length, "line")} without a link ${other.length === 1 ? "was" : "were"} left in the box`].filter(Boolean);
   $("#detected").innerHTML = notes.length ? `<i class="bi bi-exclamation-triangle"></i> ${notes.join(" · ")}` : "";
-}
-
-// --- Settings: each tool's options as new downloads get them (as remembered) --------------------
-
-/** A tool's options that are remembered (not the links' own), essentials first: each one's control,
- * its id under ``prefix``. */
-export function toolDefaults(tool, prefix) {
-  if (!values[tool.id]) initValues(); // (a tool new to the form)
-  return optionControls(tool, values[tool.id], prefix, false);
-}
-
-/** One of a tool's options, set in Settings: new downloads', remembered. */
-export function setOption(tool, key, value) {
-  values[tool][key] = value;
-  remember();
 }
 
 // --- the links' tools ------------------------------------------------------------------
@@ -372,7 +339,7 @@ function button(text, row) {
 
 /** A line's sheet: its links' tool and options (Auto's pick for the first, asked for first if it
  * isn't known yet). Saved, each of them has them as its own, but where they're as its own already
- * are: Auto's pick, Settings' options. */
+ * are: Auto's pick, its config's options. */
 async function openLine(i) {
   settle(); // (what it saved as it last closed: the links' own, now)
   const found = linesNow()[i];
@@ -388,7 +355,8 @@ async function openLine(i) {
     }
     show();
   }
-  openLink(found, picks.get(first), own.get(first), values, (tool, options) => {
+  const defaults = Object.fromEntries(state.tools.map((t) => [t.id, configured(t, proxyShown)]));
+  openLink(found, picks.get(first), own.get(first), defaults, (tool, options) => {
     for (const url of found) {
       const mine = { tool: tool === picks.get(url) ? null : tool, options: options && { [tool]: options } };
       if (mine.tool || mine.options) own.set(url, mine);
@@ -426,7 +394,6 @@ async function submit(ev, paused = false) {
             urls: urls.slice(i, i + AT_ONCE),
             proxy: proxyShown,
             cookies: $("#cookies-select").value || null,
-            options: values, // (each tool's, as Settings has them)
             own: Object.fromEntries(urls.slice(i, i + AT_ONCE).filter((url) => own.has(url)).map((url) => {
               const { tool, options } = own.get(url);
               return [url, { ...(tool && { tool }), ...(options && { options }) }];
@@ -500,7 +467,6 @@ document.addEventListener("visibilitychange", () => document.visibilityState ===
 $("#cookies-select").addEventListener("focus", lookForCookies);
 
 on("tools", () => {
-  initValues();
   renderCookies();
   show();
 });

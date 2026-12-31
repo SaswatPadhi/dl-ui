@@ -4,13 +4,15 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import functools
 import json
+import optparse
 import os
 import re
 import shlex
 import sys
 import zipfile
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -18,7 +20,9 @@ from urllib.parse import unquote, urlparse, urlsplit
 
 from dlui import safefs
 from dlui.downloaders.base import (
+    CONFIG_RUN,
     NO_ANSWER,
+    REFERER,
     SERVER_BUSY,
     Details,
     Downloader,
@@ -41,13 +45,17 @@ from dlui.downloaders.base import (
     size_in,
     without_credentials,
 )
+from dlui.downloaders.configs import ConfigFile, Refused
 from dlui.downloaders.curl import credentials_on
 from dlui.downloaders.matchers import site_name, ytdlp_returns_playlist, ytdlp_works
-from dlui.downloaders.options import OptionSpec
+from dlui.downloaders.options import OptionSpec, own
 from dlui.errors import NoSourceNow, UserError
 from dlui.jail.sandbox import Secret
 
 _VIDEO_QUALITIES = ("best", "2160", "1440", "1080", "720", "480")
+# An option whose choices don't have what a config file says of it: shown so, and never a job's own
+IN_CONFIG = "config"
+_VIDEO = (*_VIDEO_QUALITIES, IN_CONFIG)
 # SponsorBlock's categories a video's segments can be cut out of it for: each its toggle's name,
 # and what it cuts
 _CUTS = (
@@ -56,6 +64,29 @@ _CUTS = (
     ("interaction", "Reminder", "reminders to like, subscribe or follow"),
 )
 _PLUGINS = "yt_dlp_plugins"  # (the namespace a plugin package holds)
+
+_SIZE_OR_FORMAT = re.compile(r"\+?(?:res|height|ext|vext|aext)\b")  # (a part of a -S)
+_DEFAULTS = """\
+# Default settings from dl-ui
+
+# Preferred quality and format
+--format-sort res:1080,ext:mp4:m4a
+--merge-output-format mp4
+--audio-format m4a
+
+# Embed in each file
+--embed-metadata
+--embed-thumbnail
+
+# Subtitles (uncomment to enable)
+#--write-subs
+#--write-auto-subs
+#--sub-langs en.*
+#--embed-subs
+
+# SponsorBlock (uncomment to enable)
+#--sponsorblock-remove sponsor
+"""
 
 # Its progress (after its mark: _mark), its postprocessing's, and the size each video is expected
 # to be, before it downloads (that of all of its formats: a video's and its audio's)
@@ -199,7 +230,7 @@ class YtDlp(Downloader):
             "quality",
             "Quality",
             "select",
-            "1080",
+            "best",
             choices=(
                 ("best", "Best"),
                 *((q, f"{q}p") for q in _VIDEO_QUALITIES[1:]),
@@ -210,15 +241,13 @@ class YtDlp(Downloader):
             "container",
             "Format",
             "select",
-            "mp4",
             choices=(("mp4", "mp4"), ("mkv", "mkv"), ("webm", "webm")),
-            show_if={"quality": _VIDEO_QUALITIES},
+            show_if={"quality": _VIDEO},
         ),
         OptionSpec(
             "audio_format",
             "Format",
             "select",
-            "m4a",
             choices=(("m4a", "m4a"), ("mp3", "mp3"), ("opus", "opus"), ("flac", "flac")),
             show_if={"quality": ("audio",)},
         ),
@@ -228,14 +257,14 @@ class YtDlp(Downloader):
             "bool",
             False,
             help="Download and embed subtitles",
-            show_if={"quality": _VIDEO_QUALITIES},
+            show_if={"quality": _VIDEO},
             group="Embed",
         ),
         OptionSpec(
             "embed_metadata",
             "Metadata",
             "bool",
-            True,
+            False,
             help="Title, artist, date and chapters, in the file",
             group="Embed",
         ),
@@ -243,7 +272,7 @@ class YtDlp(Downloader):
             "embed_thumbnail",
             "Thumbnail",
             "bool",
-            True,
+            False,
             help="The thumbnail, in the file (not supported in webm)",
             group="Embed",
         ),
@@ -278,7 +307,9 @@ class YtDlp(Downloader):
             )
             for category, label, what in _CUTS
         ),
+        REFERER,
     )
+    config = ConfigFile("yt-dlp", "config", "flags", _DEFAULTS, above=True)
     # A playlist's link gets the playlist, a video's the video (one inside a playlist too); a
     # video already on disk isn't downloaded again (the tools' own way), however it was before.
     retired = {
@@ -287,8 +318,67 @@ class YtDlp(Downloader):
         "embed": ("embed_metadata", "embed_thumbnail"),
         "sponsorblock": ("cut_sponsor",),
     }
+    lists_by = frozenset({"referer"})
     sized_by = frozenset({"quality", "container"})  # (the format chosen: -S)
     clips_smaller = True  # (_PREVIEW)
+
+    # --- its config file --------------------------------------------------------------------------
+
+    def configured(self, texts: Sequence[str]) -> dict[str, Any]:
+        """And for its command: the formats' order (``sort``), a ``format`` picked, whether only
+        the sound is saved (``extract``), and the subtitles' languages (``langs``)."""
+        said = _parsed([arg for text in texts for arg in _args(text)])
+        sort, extract = list(said["format_sort"]), bool(said["extractaudio"])
+        size = next((part for part in sort if re.match(r"\+?(?:res|height)\b", part)), "res")
+        quality = _choice(size.partition(":")[2] or "best", *_VIDEO_QUALITIES)
+        subs = said["embedsubtitles"]
+        languages = ",".join(said["subtitleslangs"] or ())
+        cuts = set(said["sponsorblock_remove"] or ())
+        headers = {name.lower(): value for name, value in (said["headers"] or {}).items()}
+        audio = None if said["audioformat"] == "best" else said["audioformat"]
+        found = {
+            "quality": "audio" if extract else IN_CONFIG if said["format"] else quality,
+            "container": _choice(said["merge_output_format"], "mp4", "mkv", "webm"),
+            "audio_format": _choice(audio, "m4a", "mp3", "opus", "flac"),
+            "subtitles": bool(subs),
+            "sub_langs": languages if subs else languages or "en.*",
+            "auto_subs": bool(said["writeautomaticsub"]) if subs else True,
+            "embed_metadata": bool(said["addmetadata"]),
+            "embed_thumbnail": bool(said["embedthumbnail"]),
+            "referer": headers.get("referer") or said["referer"] or "",
+        }
+        found |= {f"cut_{category}": category in cuts for category, *_ in _CUTS}
+        found |= {"sort": sort, "format": said["format"], "extract": extract}
+        return found | {"langs": languages}
+
+    async def refuses_config(self, text: str, read: Sequence[Path] = ()) -> str | None:
+        python, file = sys.executable or "python3", Secret("config", text)
+        code, said = await self.asked([python, "-I", str(CONFIG_RUN), self.id, file], read)
+        return said.splitlines()[-1] if code and said else None
+
+    def beaten(self, text: str, limit: int | None = None) -> list[int]:
+        """Those that make a difference by themselves, and none with dl-ui's options."""
+        nowhere = Path("/nonexistent")
+        ctx = RunContext("https://a.example/", nowhere, nowhere, nowhere, None, limit=limit)
+        ctx.cache_dir = ctx.ffmpeg = nowhere
+        argv = self.build_command(ctx.url, self.over({}), ctx)[2:]  # (without --ignore-config)
+        proxy = next(arg for arg in argv if isinstance(arg, Secret))  # (its --config-locations)
+        at = argv.index(proxy)
+        ours = [*_args(proxy.text), *argv[: at - 1], *argv[at + 1 : argv.index("--")]]
+        lines = text.split("\n")
+        for number, line in enumerate(lines):
+            try:
+                _parsed(_args(line))
+            except ValueError:  # (half typed, say: what the others do is known all the same)
+                lines[number] = ""
+
+        def differs(number: int, *more: str) -> bool:
+            without = "\n".join([*lines[:number], *lines[number + 1 :]])
+            whole = "\n".join(lines)
+            return _parsed([*_args(without), *more]) != _parsed([*_args(whole), *more])
+
+        its = [number for number, line in enumerate(lines) if _args(line)]
+        return [n + 1 for n in its if differs(n) and not differs(n, *ours)]
 
     def score(self, url: str) -> int:
         if not is_web_url(url):
@@ -332,25 +422,16 @@ class YtDlp(Downloader):
         # the command line's: listed first, it beats the user's config file. Some sites
         # check where a download comes from with their own proxy: the same one.
         proxy = ctx.proxy.url if ctx.proxy else ""
-        settings = shlex.join(["--proxy", proxy, "--geo-verification-proxy", proxy])
-        argv += ["--config-locations", Secret("proxy.conf", f"{settings}\n")]
-        user_config = ctx.config_dir / "yt-dlp" / "config"
-        if user_config.is_file():
-            argv += ["--config-locations", str(user_config)]
+        settings = ["--proxy", proxy, "--geo-verification-proxy", proxy]
+        if "referer" in own(options):
+            settings += ["--add-headers", f"Referer:{options['referer']}"]
+        argv += ["--config-locations", Secret("proxy.conf", f"{shlex.join(settings)}\n")]
+        for path in reversed(ctx.configs(self.config)):
+            given = _with_video(path) if self._undoes_audio(options) else str(path)
+            argv += ["--config-locations", given]
         argv.append("--no-playlist")  # (a video's link inside a playlist: the video)
-        if quality and options["quality"] == "audio":
-            argv += ["-f", "ba/b"]
-        elif quality:
-            # The size first: Best is the biggest there is (as 2160p is up to it), the format
-            # only between those alike. Format first, Best in mp4 took a 1080p H.264 over a
-            # video's 2160p VP9, which 2160p takes (and mp4 holds).
-            best = options["quality"] == "best"
-            sort = ["res" if best else f"res:{options['quality']}"]
-            sort += {"mp4": ["ext:mp4:m4a"], "webm": ["ext:webm:webm"]}.get(
-                options["container"], []
-            )
-            if sort != ["res"]:  # (Best in mkv: yt-dlp's own order, which is by size)
-                argv += ["-S", ",".join(sort)]
+        # (a clip's is a small one, whatever order the config files have them in)
+        argv += _picked(options) if quality else ["--format-sort-reset"]
         if ctx.cookies:
             argv += ["--cookies", str(ctx.cookies)]
         if ctx.cache_dir:
@@ -361,6 +442,14 @@ class YtDlp(Downloader):
             # Keep HLS and DASH on yt-dlp's own downloader (live HLS is FFmpeg's regardless)
             argv += ["--downloader", "dash,m3u8:native"]
         return argv
+
+    @staticmethod
+    def _undoes_audio(options: dict[str, Any]) -> bool:
+        """Whether a download is to be a video by its own word, where a config file has only the
+        sound saved."""
+        return bool(options.get("extract") and "quality" in own(options)) and (
+            options["quality"] != "audio"
+        )
 
     def _flat(self, options: dict[str, Any], ctx: RunContext, url: str) -> list[str]:
         """yt-dlp for what ``url`` has: a playlist's videos by their links alone. Of one with a
@@ -379,25 +468,11 @@ class YtDlp(Downloader):
         files = str(ctx.job_dir / _FILES)
         argv += ["--print-to-file", "after_move:%(id)s\t%(webpage_url)s\t%(filepath)s", files]
 
-        audio = options["quality"] == "audio"
-        if audio:
-            argv += ["-x", "--audio-format", options["audio_format"]]
-        else:
-            argv += ["--merge-output-format", options["container"]]
-            if options["subtitles"]:
-                langs = options["sub_langs"] or "en.*"
-                argv += ["--write-subs", "--sub-langs", langs, "--embed-subs"]
-                if options.get("auto_subs", True):  # (jobs from before it: as its default)
-                    argv.append("--write-auto-subs")
-        if options["embed_metadata"]:
-            argv.append("--embed-metadata")
+        argv += _added(options)
         argv += ["--parse-metadata", _EXT_FIXED]
         argv += _formats_apart(ctx.download_dir)
-        if options["embed_thumbnail"] and (audio or options["container"] != "webm"):
-            argv.append("--embed-thumbnail")  # (webm can't hold one)
+        if options["embed_thumbnail"]:
             argv += ["--parse-metadata", _THUMB_LEFT]
-        if cuts := [category for category, *_ in _CUTS if options[f"cut_{category}"]]:
-            argv += ["--sponsorblock-remove", ",".join(cuts)]
         argv += limit_rate(ctx)
 
         site = self.save_root(url)
@@ -896,6 +971,109 @@ class YtDlp(Downloader):
         """As every tool's; but not one that's for now, in words that others are for good in
         (YouTube's rate limit: "Video unavailable. … try again later")."""
         return not _LATER.search(error) and super().is_permanent(error)
+
+
+def _picked(options: dict[str, Any]) -> list[str]:
+    """The format that a download is to have by its own word, over what the config files say."""
+    its, quality = own(options), options["quality"]
+    if not {"quality", "container"} & set(its):
+        return []
+    theirs = options.get("sort") or []  # (the config files' order)
+    if quality == "audio":
+        sound = ["-f", "ba/b", *(["--format-sort-reset"] if theirs else [])]
+        return sound if "quality" in its else []
+    # The size first: Best is the biggest there is (as 2160p is up to it), the format only between
+    # those alike. Format first, Best in mp4 took a 1080p H.264 over a video's 2160p VP9, which
+    # 2160p takes (and mp4 holds).
+    sort = [] if quality == IN_CONFIG else ["res" if quality == "best" else f"res:{quality}"]
+    sort += {"mp4": ["ext:mp4:m4a"], "webm": ["ext:webm:webm"]}.get(options["container"], [])
+    argv = []
+    if "quality" in its and options.get("format"):
+        argv += ["-f", "bv*+ba/b"]  # (yt-dlp's own: over a config file's)
+    if theirs:
+        argv.append("--format-sort-reset")
+        sort += [part for part in theirs if not _SIZE_OR_FORMAT.match(part)]
+    if sort and sort != ["res"]:  # (Best in mkv: yt-dlp's own order, which is by size)
+        argv += ["-S", ",".join(sort)]
+    return argv
+
+
+def _added(options: dict[str, Any]) -> list[str]:
+    """What becomes of a download's files by its own word, over what the config files say."""
+    its, argv = own(options), []
+
+    def switch(name: str, *flags: str) -> None:
+        if name in its:
+            argv.extend(flags if options[name] else [f"--no-{flag[2:]}" for flag in flags])
+
+    audio = options["quality"] == "audio"
+    if audio:
+        argv += ["-x"] if "quality" in its else []
+        if "audio_format" in its:
+            argv += ["--audio-format", options["audio_format"]]
+    else:
+        if "container" in its:
+            argv += ["--merge-output-format", options["container"]]
+        switch("subtitles", "--embed-subs", "--write-subs")
+        if options["subtitles"]:
+            theirs = options.get("langs")  # (the config files': others are added to them)
+            if "sub_langs" in its or ("subtitles" in its and not theirs):
+                langs = options["sub_langs"] or "en.*"
+                argv += ["--sub-langs", f"-all,{langs}" if theirs else langs]
+            if "subtitles" in its or "auto_subs" in its:
+                argv.append("--write-auto-subs" if options["auto_subs"] else "--no-write-auto-subs")
+        elif "subtitles" in its:
+            argv.append("--no-write-auto-subs")
+    switch("embed_metadata", "--embed-metadata")
+    if options["embed_thumbnail"] and options["container"] == "webm" and not audio:
+        argv.append("--no-embed-thumbnail")  # (webm can't hold one)
+    else:
+        switch("embed_thumbnail", "--embed-thumbnail")
+    cuts = [f"cut_{category}" for category, *_ in _CUTS if f"cut_{category}" in its]
+    if cuts := [f"{'' if options[cut] else '-'}{cut[4:]}" for cut in cuts]:
+        argv += ["--sponsorblock-remove", ",".join(cuts)]
+    return argv
+
+
+# --- its config file ------------------------------------------------------------------------------
+
+
+@functools.cache
+def _parser() -> Any:
+    from yt_dlp.options import create_parser
+
+    return create_parser()
+
+
+def _parsed(args: list[str]) -> dict[str, Any]:
+    """What yt-dlp makes of options, by its own parser."""
+    # (one that's told of an alias has it from then on)
+    parser = _parser.__wrapped__() if "--alias" in args else _parser()
+    try:
+        return vars(parser.parse_args(args)[0])
+    except (optparse.OptParseError, SystemExit) as exc:  # (SystemExit: --version, say)
+        raise Refused(str(exc)) from None
+
+
+def _args(text: str) -> list[str]:
+    """A config file's options, as yt-dlp reads them."""
+    return shlex.split(text, comments=True)
+
+
+def _with_video(path: Path) -> Secret:
+    """A config file without what has only the sound saved, which no other option undoes."""
+    kept: list[str] = []
+    args = iter(_args(path.read_text("utf-8", "replace")))
+    for arg in args:
+        if arg in ("-t", "--preset-alias") and (preset := next(args, "")):
+            kept += [] if preset in ("mp3", "aac") else [arg, preset]
+        elif arg not in ("-x", "--extract-audio"):
+            kept.append(arg)
+    return Secret(path.name, f"{shlex.join(kept)}\n")
+
+
+def _choice(value: str | None, *choices: str) -> str | None:
+    return value if value is None or value in choices else IN_CONFIG
 
 
 def _mark(ctx: RunContext, of: str = "") -> str:

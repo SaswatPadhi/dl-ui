@@ -11,25 +11,30 @@ import pytest
 from dlui.db import Database
 from dlui.downloaders import Item, ytdlp
 from dlui.downloaders.base import JobState, told
-from dlui.downloaders.options import OptionError, validate_options
+from dlui.downloaders.options import OptionError
 from dlui.jail.sandbox import Secret
 from dlui.reasons import FOR_NOW
 from dlui.store import Job, Store
 from tests.units.common import HTTP, SOCKS, YT, ctx, flag, marked, runner, values, ytdlp_proxy
 
 
-def test_ytdlp_command_defaults(tmp_path):
+def test_ytdlp_command_has_only_the_downloads_own_options(tmp_path):
+    """The rest are its config files' to say (``test_configs``)."""
     url = "https://www.youtube.com/watch?v=abc"
-    argv = YT.build_command(url, validate_options(YT.options, {}), ctx(tmp_path))
+
+    def command(**options) -> list[str]:
+        return YT.build_command(url, YT.validate(options), ctx(tmp_path))
+
+    argv = command()
     assert argv[1] == "--ignore-config"
     assert "--no-playlist" in argv
-    assert flag(argv, "-S") == "res:1080,ext:mp4:m4a"
-    assert flag(argv, "--merge-output-format") == "mp4"
+    assert not {"-S", "-f", "-x", "--merge-output-format", "--audio-format"} & set(argv)
+    assert not [arg for arg in argv if re.match(r"--(no-)?(embed|write|sub|sponsor)", arg)]
+    assert flag(command(quality="1080", container="mp4"), "-S") == "res:1080,ext:mp4:m4a"
+    assert flag(command(container="mp4"), "--merge-output-format") == "mp4"
     # Best: the biggest video there is, its format only between those alike
-    best = YT.build_command(url, validate_options(YT.options, {"quality": "best"}), ctx(tmp_path))
-    assert flag(best, "-S") == "res,ext:mp4:m4a"
-    mkv = validate_options(YT.options, {"quality": "best", "container": "mkv"})
-    assert "-S" not in YT.build_command(url, mkv, ctx(tmp_path))  # (yt-dlp's own: by size)
+    assert flag(command(quality="best", container="mp4"), "-S") == "res,ext:mp4:m4a"
+    assert "-S" not in command(quality="best", container="mkv")  # (yt-dlp's own: by size)
     assert ytdlp_proxy(argv) == ["--proxy", "", "--geo-verification-proxy", ""]  # Direct
     assert flag(argv, "-o").startswith("youtube/")
     assert argv[-2:] == ["--", url]
@@ -44,16 +49,18 @@ def test_ytdlp_embeds_and_cuts_as_chosen(tmp_path):
     def command(**options) -> list[str]:
         return YT.build_command(url, YT.validate(options), ctx(tmp_path))
 
-    argv = command()
-    assert "--embed-metadata" in argv and "--embed-thumbnail" in argv and "--write-subs" not in argv
-    assert "--sponsorblock-remove" not in argv and "--download-archive" not in argv
+    argv = command(embed_metadata=True, embed_thumbnail=True)
+    assert "--embed-metadata" in argv and "--embed-thumbnail" in argv
+    assert "--download-archive" not in argv
     assert "--no-playlist" in argv and "--yes-playlist" not in argv
-    assert "--embed-metadata" not in command(embed_metadata=False)
-    assert "--embed-thumbnail" not in command(embed_thumbnail=False)
-    assert "--embed-thumbnail" not in command(container="webm")  # (it can't hold one)
-    assert "--embed-thumbnail" in command(container="webm", quality="audio")
-    cut = command(cut_sponsor=True, cut_interaction=True)
-    assert flag(cut, "--sponsorblock-remove") == "sponsor,interaction"
+    assert "--no-embed-metadata" in command(embed_metadata=False)
+    assert "--no-embed-thumbnail" in command(embed_thumbnail=False)
+    webm = command(container="webm", embed_thumbnail=True)  # (it can't hold one)
+    assert "--no-embed-thumbnail" in webm and "--embed-thumbnail" not in webm
+    sound = command(container="webm", quality="audio", embed_thumbnail=True)
+    assert "--embed-thumbnail" in sound
+    cut = command(cut_sponsor=True, cut_selfpromo=False, cut_interaction=True)
+    assert flag(cut, "--sponsorblock-remove") == "sponsor,-selfpromo,interaction"
     groups = {(o.group, o.label) for o in YT.options if o.group}
     assert groups == {("Embed", "Subtitles"), ("Embed", "Metadata"), ("Embed", "Thumbnail")} | {
         ("SponsorBlock", "Sponsor"),
@@ -75,21 +82,18 @@ def test_ytdlp_embeds_and_cuts_as_chosen(tmp_path):
 
 def test_ytdlp_subtitles_take_automatic_ones_too(tmp_path):
     """A video with none in the languages asked for gets its site's automatic ones, unless
-    they're turned off; a job from before that choice gets them too."""
+    they're turned off."""
     url = "https://www.youtube.com/watch?v=abc"
 
     def command(**options) -> list[str]:
-        opts = validate_options(YT.options, {"subtitles": True, **options})
+        opts = YT.validate({"subtitles": True, **options})
         return YT.build_command(url, opts, ctx(tmp_path))
 
     assert flag(command(), "--sub-langs") == "en.*"
     assert "--write-subs" in command() and "--write-auto-subs" in command()
     assert "--write-auto-subs" not in command(auto_subs=False)
-    older = validate_options(YT.options, {"subtitles": True})
-    del older["auto_subs"]
-    assert "--write-auto-subs" in YT.build_command(url, older, ctx(tmp_path))
-    no_subs = YT.build_command(url, validate_options(YT.options, {}), ctx(tmp_path))
-    assert "--write-subs" not in no_subs and "--write-auto-subs" not in no_subs
+    off = command(subtitles=False)
+    assert {"--no-embed-subs", "--no-write-subs", "--no-write-auto-subs"} <= set(off)
 
 
 def test_ytdlp_saves_no_video_of_a_versions_extension(tmp_path):
@@ -111,7 +115,7 @@ def test_ytdlp_saves_no_video_of_a_versions_extension(tmp_path):
         assert found  # (always: else yt-dlp says it couldn't)
         return {key: value for key, value in found.groupdict().items() if value is not None}
 
-    ext, thumbnails = parsing()
+    ext, thumbnails = parsing(embed_thumbnail=True)
     assert parsing(embed_thumbnail=False) == [ext]  # (no picture to embed)
     for odd in ("v1694136009", "1694136009", "v2"):
         assert parse(f"{odd} mp4", ext) == {"ext": "mp4"}
@@ -131,7 +135,7 @@ def test_ytdlp_saves_no_video_of_a_versions_extension(tmp_path):
 
 
 def test_ytdlp_command_audio_and_socks(tmp_path):
-    opts = validate_options(YT.options, {"quality": "audio", "audio_format": "mp3"})
+    opts = YT.validate({"quality": "audio", "audio_format": "mp3"})
     argv = YT.build_command("https://vimeo.com/1", opts, ctx(tmp_path, SOCKS))
     assert flag(argv, "--audio-format") == "mp3"
     assert "-x" in argv
@@ -140,9 +144,7 @@ def test_ytdlp_command_audio_and_socks(tmp_path):
 
 
 def test_ytdlp_http_proxy_keeps_ffmpeg(tmp_path):
-    argv = YT.build_command(
-        "https://vimeo.com/1", validate_options(YT.options, {}), ctx(tmp_path, HTTP)
-    )
+    argv = YT.build_command("https://vimeo.com/1", YT.validate({}), ctx(tmp_path, HTTP))
     assert ytdlp_proxy(argv)[:2] == ["--proxy", HTTP.url]
     assert "--downloader" not in argv
 
@@ -151,7 +153,7 @@ def test_ytdlp_user_config(tmp_path):
     c = ctx(tmp_path)
     (c.config_dir / "yt-dlp").mkdir(parents=True)
     (c.config_dir / "yt-dlp" / "config").write_text("--no-mtime\n")
-    argv = YT.build_command("https://x.y/v", validate_options(YT.options, {}), c)
+    argv = YT.build_command("https://x.y/v", YT.validate({}), c)
     # After the profile's: yt-dlp takes it first, then the profile's, which wins.
     locations = values(argv, "--config-locations")
     assert isinstance(locations[0], Secret)
@@ -264,7 +266,7 @@ def test_ytdlp_lists_what_it_downloaded_from_disk(tmp_path):
     assert items[0].data == {"_type": "url", "url": page("aaa"), "id": "aaa", "title": "First"}
     assert YT.paths(c, items[:2]) == {"aaa": str(again), "ccc": str(odd)}
     c.selection = items[:1]
-    argv = YT.build_command(page("list"), validate_options(YT.options, {}), c)
+    argv = YT.build_command(page("list"), YT.validate({}), c)
     assert argv[-2:] == ["--", page("aaa")]  # (no playlist listed: by its link)
 
 

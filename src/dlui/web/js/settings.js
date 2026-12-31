@@ -1,16 +1,14 @@
-// Settings modal: installed tool versions and their options' defaults, proxy profiles (add, edit,
+// Settings modal: installed tool versions, their config files and plugins (plugins.js), proxy profiles (add, edit,
 // delete, default, downloads at once, a browser through one; whether each works: live.js), where dl-ui is
 // signed in (and signing out here) and API tokens. (The speed limit and downloads at once, at its top: limits.js. Auto's pick: auto.js. The
 // theme, in its title bar: main.js. The running tasks are the navbar's, and the server log theirs:
 // tasks.js, serverlog.js.)
 
 import { ask } from "./ask.js";
-import { setOption, toolDefaults } from "./form.js";
 import { openBrowser } from "./inspect.js";
 import { dot, found, line, why } from "./live.js";
-import { inSettings, valueOf } from "./options.js";
-import { openPlugins } from "./plugins.js";
-import { atOnce, on, proxyBadge, state, toolBadge } from "./state.js";
+import { openConfigs } from "./plugins.js";
+import { atOnce, on, profile, proxyBadge, state, toolBadge } from "./state.js";
 import { $, api, byName, clock, copyText, esc, toast } from "./util.js";
 
 const settingsEl = $("#settings-modal");
@@ -133,75 +131,53 @@ function renderPickers(color, icon) {
 
 const CROSS = '<i class="bi bi-x-lg text-danger" aria-hidden="true"></i> ';
 
-/** A tool's version, or of something that it runs on (a link to a page about that): a cross before it, if it's wrong. */
+/** A tool's version, or of something that it runs on (a link to a page about that), after a cross if it's wrong. */
 function versionOf({ name, version, url, wrong }) {
   const says = esc([name, version].filter(Boolean).join(" "));
   const shown = url ? `<a class="text-reset" href="${esc(url)}" target="_blank" rel="noopener">${says}</a>` : says;
   return `<span class="text-nowrap">${wrong ? CROSS : ""}${shown}</span>`;
 }
 
-let defaultsOpen = null; // the tool whose options' defaults are open: one at a time
-
-/** A tool: its chip (and its plugins' button, if it takes some: how many it has, loaded or not); its version, with
- * those of what it runs on; what it does; and the plugins it loads, or what's wrong with it. Under them, folded as Auto
- * is, its options' defaults (new downloads', as this device remembers them), its first line the fold's. */
+/** A tool: its chip, and a button for its config files (and plugins, if it takes some); its version, with those of what
+ * it runs on; what it does; the plugins it loads; and what's wrong with it, or with a config file of its. */
 function toolRow(t) {
   const { parts = [], wrong = !t.version, problem = null } = t.status ?? {};
   const all = [{ version: t.version ?? "not installed", wrong }, ...parts].map(versionOf);
-  const version = t.checked ? [all[0], all.slice(1).join(", ")].filter(Boolean).join(" · ") : "checking…";
+  const versions = t.checked ? [all[0], all.slice(1).join(", ")].filter(Boolean).join(" · ") : "checking…";
   const bad = wrong || parts.some((part) => part.wrong);
   const plugins = problem ? `<div class="${bad ? "text-danger" : "text-body-secondary"}">${esc(problem)}</div>`
     : t.version && t.loaded_plugins?.length
       ? `<div class="text-body-secondary">Loaded plugins: ${t.loaded_plugins.map(esc).join(", ")}</div>` : "";
-  const defaults = t.options.some(inSettings) ? toolDefaults(t, "def") : null;
-  const open = defaults !== null && defaultsOpen === t.id;
-  const line = `<span class="tool-marker" aria-hidden="true"></span><span class="tool-line">${toolBadge(t.id)}</span>`;
-  const head = defaults === null ? `<div class="tool-head">${line}</div>`
-    : `<button type="button" class="tool-head" data-defaults="${esc(t.id)}" aria-expanded="${open}"
-        aria-controls="defaults-${esc(t.id)}" title="Default options">${line}</button>`;
-  const many = t.plugins?.length ?? 0;
-  const edit = t.plugin_kind ? `<button type="button" class="btn btn-sm btn-outline-secondary tool-plugins" data-plugins="${esc(t.id)}"><i
-      class="bi bi-plugin" aria-hidden="true"></i> ${many} ${many === 1 ? "Plugin" : "Plugins"}</button>` : "";
-  return `<div class="list-group-item tool-row">${head}${edit}
-      <div class="tool-about"><div class="tool-version text-body-secondary">${version}</div>
-        <div class="text-body-secondary">${esc(t.description)}</div>${plugins}</div>
-      ${defaults === null ? "" : `<div id="defaults-${esc(t.id)}" class="tool-options"${open ? "" : " hidden"}>${defaults}</div>`}
+  const configs = Object.entries(t.config_problems).map(([id, why]) =>
+    `<div class="text-danger">${esc(id ? profile(id).name : "GLOBAL")} config: ${esc(why.replace(`${t.name}: `, ""))}</div>`).join("");
+  const edit = t.config ? `<button type="button" class="btn btn-sm btn-outline-secondary tool-config" data-config="${esc(t.id)}"><i
+      class="bi bi-pencil-square" aria-hidden="true"></i> Config</button>` : "";
+  return `<div class="list-group-item tool-row"><div class="tool-line">${toolBadge(t.id)}</div>${edit}
+      <div class="tool-about"><div class="tool-version text-body-secondary">${versions}</div>
+        <div class="text-body-secondary">${esc(t.description)}</div>${plugins}${configs}</div>
     </div>`;
 }
 
-/** The tools, by their names, drawn again: the focus, if it was in there, where it was (a field's caret
- * too). */
+/** The tools, by their names, drawn again: the focus, if it was in there, where it was. A config file that one of them
+ * rejected is said on the navbar's button and on the tab too. */
 function renderTools() {
   const list = $("#tool-list");
-  const at = list.contains(document.activeElement) ? document.activeElement : null;
-  const again = at?.id ? `#${CSS.escape(at.id)}` : at?.dataset.defaults ? `[data-defaults="${CSS.escape(at.dataset.defaults)}"]`
-    : at?.dataset.plugins ? `[data-plugins="${CSS.escape(at.dataset.plugins)}"]` : null;
-  const caret = at?.type === "text" ? [at.selectionStart, at.selectionEnd] : null;
+  const at = list.contains(document.activeElement) ? document.activeElement.dataset.config : undefined;
   list.innerHTML = [...state.tools].sort((a, b) => byName(a.name, b.name)).map(toolRow).join("");
-  const el = again && list.querySelector(again);
-  if (el) {
-    el.focus({ preventScroll: true });
-    if (caret) el.setSelectionRange(...caret);
-  } else if (at) refocus();
+  if (at) list.querySelector(`[data-config="${CSS.escape(at)}"]`)?.focus({ preventScroll: true });
   $("#app-version").textContent = state.version;
+  const wrong = state.tools.filter((t) => Object.keys(t.config_problems).length).map((t) => t.name).join(", ");
+  for (const mark of ["#settings-wrong", "#tools-wrong"]) {
+    const button = $(mark).closest("button");
+    $(mark).classList.toggle("d-none", !wrong);
+    button.title = `${button.title.split(" (")[0]}${wrong && ` (config rejected by ${wrong})`}`;
+    button.setAttribute("aria-label", button.title);
+  }
 }
 
 $("#tool-list").addEventListener("click", (ev) => {
-  const plugins = ev.target.closest("[data-plugins]")?.dataset.plugins;
-  if (plugins) {
-    openPlugins(state.tools.find((t) => t.id === plugins));
-    return;
-  }
-  const tool = ev.target.closest("[data-defaults]")?.dataset.defaults;
-  if (!tool) return;
-  defaultsOpen = defaultsOpen === tool ? null : tool; // (the others' fold)
-  renderTools();
-});
-$("#tool-list").addEventListener("input", (ev) => {
-  const { tool, key, type } = ev.target.dataset;
-  if (!key) return;
-  setOption(tool, key, valueOf(ev.target));
-  if (type !== "text") renderTools(); // may change which options show
+  const id = ev.target.closest("[data-config]")?.dataset.config;
+  if (id) openConfigs(state.tools.find((t) => t.id === id));
 });
 
 /** No profile in the form: none edited or added, and what was typed or picked gone. */

@@ -14,7 +14,6 @@ from dlui.disk import storage
 from dlui.disk.storage import anonymous_volume
 from dlui.downloaders import Item, gallerydl
 from dlui.downloaders.base import JobState, fit_name
-from dlui.downloaders.options import validate_options
 from dlui.queue import partials
 from dlui.queue.files import _name
 from dlui.store import Job, Store
@@ -198,7 +197,7 @@ def test_names_fit_file_systems(tmp_path):
     fitted = fit_name(f"{long}.mp4")
     assert fitted.endswith(".mp4") and len(fitted.encode()) <= 200 and long.startswith(fitted[:-4])
     assert len(fit_name(long).encode()) <= 200  # no extension
-    opts = validate_options(CURL.options, {})
+    opts = CURL.validate({})
     argv = CURL.build_command(f"https://ex.com/{long}.iso", opts, ctx(tmp_path))
     assert flag(argv, "-o") == fit_name(f"{long}.iso")
     argv = YT.build_command("https://y/v", YT.validate({}), ctx(tmp_path))

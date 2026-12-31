@@ -127,8 +127,17 @@ On a port other than 443 (`https://example.com:8443`), the `Host` header must ke
 - `/downloads`: yt-dlp's files by site and uploader, gallery-dl's by site, curl's by host, megatools' under `mega/`, shared folders' as `<host>/<folder> [<ID>]/<path>`, open directories' as `<host>/<path>`. Thumbnails and previews go in a hidden `.dl-ui` folder.
 - `/config`: the database, logs and caches. These can be added by hand:
   - **Cookies**, picked per download: `cookies/*.txt`
-  - **The tools' own options:** `yt-dlp/config`, `gallery-dl/config.json`, `cyberdrop-dl/config.yaml`, `megatools/megarc`, and `curl/curlrc` (cyberdrop-dl's and open-dir's downloads too)
+  - **The tools' [config files](#config-files):** `yt-dlp/config`, `gallery-dl/config.json`, `cyberdrop-dl/config.yaml`, `megatools/megarc`, `curl/curlrc` (cyberdrop-dl's and open-dir's downloads too), `file-host/config` and `open-dir/config`
   - **Plugins:** `yt-dlp/plugins`, `gallery-dl/plugins` and `cyberdrop-dl/plugins` ([more](docs/DEVELOPMENT.md#plugins)), and `file-host/plugins` ([file hosts](#file-hosts))
+
+## Config files
+
+A download goes by its tool's config file (*GLOBAL*), then by its proxy profile's own, then by its own options, each over the last. Settings edits both files (*Config*, on each tool):
+
+- **A file is saved once its tool takes it:** the tool is run on it, without a network, and says what's wrong and where. One that's edited on disk, or that an update of the tool no longer takes, is marked on Settings' button: downloads that go by it wait, and go on once it's right.
+- **A profile's** is for its downloads alone, and can do without *GLOBAL*. On disk, it's `profiles/<its ID>/yt-dlp/config`, say; it's deleted with the profile.
+- **Lines are marked** that may tell a site who you are (a login, cookies, a Referer), by their options' names, and those that do nothing: where dl-ui sets that itself (the proxy, where files go), and where gallery-dl or megatools doesn't seem to have such a setting, as those two don't say so.
+- **dl-ui writes each tool's *GLOBAL*** where there's none, again once it's deleted: with its own defaults (1080p, MP4, say), or a setting to uncomment.
 
 ## Shared files
 
@@ -151,10 +160,10 @@ cyberdrop-dl lists what's behind a link to a shared file or folder, subfolders i
 
 A host's free download takes a countdown, a captcha, then a link that works once. The browser goes through those pages, and you solve the captcha where dl-ui is open, on a phone too; then the file downloads by itself. No account and no solving service.
 
-- **Each host is a plugin** of your own; dl-ui comes with none. It's a small JSON file, `/config/file-host/plugins/<host>.json`, that says which links are the host's and what to press on its pages ([how to write one](docs/BROWSER.md#plugins)). That folder can be one of yours, mounted there, read-only too. Settings lists those loaded, and edits them all (*Plugins*, on the *file-host* tool); one that's changed is taken as it is at once.
+- **Each host is a plugin** of your own; dl-ui comes with none. It's a small JSON file, `/config/file-host/plugins/<host>.json`, that says which links are the host's and what to press on its pages ([how to write one](docs/BROWSER.md#plugins)). That folder can be one of yours, mounted there, read-only too. Settings lists those loaded, and edits them all (*Config*, on the *file-host* tool); one that's changed is taken as it is at once.
 - **Solve** (its puzzle piece) is on a download's card once it's its turn: hosts let an address have one free download at a time, and most want a wait between two. Each proxy profile has its own turns and waits. Where a host mostly asks for nothing, its plugin can say so (`alone`): its downloads start by themselves, and have Solve only if a captcha comes all the same.
 - **Inspect**, a chip beside the download's tool while its browser is open, shows the page in that browser, live: to see what it's at, sharper or taking less data, as you choose. You can only watch; nothing's done in it from there.
-- **Take over** (✋): where a host's page isn't as its plugin says, its browser waits for you, 5 minutes at first (*Wait if stuck*, a *file-host* option), and for as long as you have it open. What you did can be added to the plugin after (*Review plugin*). Its window is Inspect's, and your clicks, scrolling and typing go to the browser; on a phone, a tap clicks, a drag scrolls (a flick keeps it scrolling), a pinch zooms, and a tap on a text field brings up the keyboard. Once it has the file's link, the file downloads as ever.
+- **Take over** (✋): where a host's page isn't as its plugin says, its browser waits for you, 5 minutes at first (`wait-if-stuck`, in *file-host*'s config), and for as long as you have it open. What you did can be added to the plugin after (*Review plugin*). Its window is Inspect's, and your clicks, scrolling and typing go to the browser; on a phone, a tap clicks, a drag scrolls (a flick keeps it scrolling), a pinch zooms, and a tap on a text field brings up the keyboard. Once it has the file's link, the file downloads as ever.
 - **A host with no plugin** says *No plugin*: take over (✋), and download its file by hand, once. dl-ui learns the steps from what you did, without the ads. It outlines the page's countdown, and asks about what may be a download limit or a removed file. **Review plugin**, on the download's card, shows them, and merging makes them that host's plugin. If it took a click for something else than it was, say so there: it's tried at once on what was recorded, without asking the host ([more](docs/BROWSER.md#by-hand)). Any link that no tool can download gets this, as dl-ui can't tell a file host from another page.
 - **When a host changes its pages,** a download that nobody takes over fails, and the card has the page to download: what its plugin is mended by.
 

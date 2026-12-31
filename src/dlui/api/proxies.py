@@ -146,6 +146,7 @@ async def delete_proxy(proxy_id: str, svc: Svc) -> None:
     await svc.manager.solving.forget_profile(proxy_id)
     await svc.manager.browsing.close(proxy_id)
     svc.manager.forget_cache(profile)
+    await svc.manager.configs.forget(proxy_id)
     await publish_proxies(svc)
 
 

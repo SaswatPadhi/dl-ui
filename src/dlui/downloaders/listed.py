@@ -65,6 +65,7 @@ class ListedFiles(Downloader):
 
     can_list = True
     folders = True  # (by their paths in the folder)
+    also = ("curl",)
     runner: Path  # runs the listing and the downloads for dl-ui
     # Whether its files are on its link's server (an open directory's), whose credentials
     # (``user:password@``) are theirs too; else no other server gets them

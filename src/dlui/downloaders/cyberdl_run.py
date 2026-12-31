@@ -154,9 +154,10 @@ class Lister:
         self.folder = tempfile.mkdtemp(prefix=f".{_LAST}-", dir=self.job)
         self.out = os.path.join(self.folder, "out")
         config = Path(self.folder, "config.yaml")
-        theirs = Path(self.spec["config"]).read_bytes() if self.spec["config"] else b""
-        config.write_bytes(theirs)
-        self.named = bool(re.search(rb"(?m)^\s*[\"']?user_agent[\"']?\s*:", theirs))
+        theirs = [Path(path).read_bytes() for path in self.spec["configs"]]
+        config.write_bytes(theirs[0] if theirs else b"")
+        named = re.compile(rb"(?m)^\s*[\"']?user_agent[\"']?\s*:")
+        self.named = any(map(named.search, theirs))
         # (it lays this one over that; JSON is YAML)
         config.with_suffix(".override.yaml").write_text(json.dumps(self.settings()), "utf-8")
         # (else it asks PeerTube's list of servers at each start; yt-dlp has them)
@@ -164,6 +165,7 @@ class Lister:
         args += ["--crawlers.disabled", "+", "peertube"]
         spec = Path(self.folder, "start.json")
         started = {"plugins": self.spec["plugins"], "args": args, "jar": self.jar}
+        started["config"], started["over"] = str(config), self.spec["configs"][1:]
         spec.write_text(json.dumps(started | {"given": self.spec["cookies"]}), "utf-8")
         return [self.spec["python"], "-I", str(_START), str(spec)]
 

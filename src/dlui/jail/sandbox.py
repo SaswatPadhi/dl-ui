@@ -254,8 +254,8 @@ async def _local_host(link: str | None) -> frozenset[str]:
 
 def tools_jail(ctx: RunContext, what: str, **kwargs) -> Jail:
     """The jail of a job's tools: they write the downloads, the job's own folder and its
-    profile's cache (Deno's too: ``Commands.env``); read their own config files; and connect
-    where the job's profile lets them (``pinned``)."""
+    profile's cache (Deno's too: ``Commands.env``); read their own config files (that profile's
+    and GLOBAL's: not another's); and connect where the job's profile lets them (``pinned``)."""
     config = {
         "ytdlp": ("yt-dlp",),
         "gallerydl": ("gallery-dl", "yt-dlp"),  # (it can hand videos to yt-dlp)
@@ -264,7 +264,7 @@ def tools_jail(ctx: RunContext, what: str, **kwargs) -> Jail:
         "opendir": ("curl",),  # (curl's, which it runs)
         "cyberdl": ("cyberdrop-dl", "curl"),
     }
-    read = [ctx.config_dir / name for name in config.get(ctx.tool, ())]
+    read = [folder for name in config.get(ctx.tool, ()) for folder in ctx.config_dirs(name)]
     # Their plugins, which may be links to folders elsewhere (see the tools' _shared), and dl-ui's
     # folders of links to those it gives them, while some aren't loaded (given_plugins)
     pluggable = ("yt-dlp", "gallery-dl", "cyberdrop-dl")

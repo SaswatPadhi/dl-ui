@@ -15,6 +15,7 @@ from pathlib import Path
 
 from dlui import safefs
 from dlui.config import Settings
+from dlui.configs import Configs
 from dlui.downloaders import Downloader, Registry, RunContext
 from dlui.errors import JobError, UserError
 from dlui.jail import sandbox
@@ -66,11 +67,13 @@ class Commands:
         settings: Settings,
         store: Store,
         registry: Registry,
+        configs: Configs,
         lookups_of: Callable[[str], int],
     ) -> None:
         self.settings = settings
         self.store = store
         self.registry = registry
+        self.configs = configs
         self.lookups_of = lookups_of
 
     async def profile(
@@ -176,6 +179,8 @@ class Commands:
             files=list(job.files),
             reach=reach,
             tool=job.tool,
+            profile=job.proxy_id,
+            apart=frozenset(self.configs.apart.get(job.proxy_id, ())),
             installed=tool.installed_in(),
             lookups=self.lookups_of(job.proxy_id),
             ids=job.ids,

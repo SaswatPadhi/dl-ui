@@ -131,6 +131,10 @@ main *:not(.urls *, .urls-layer *) { scroll-margin-top: calc(var(--banner-height
   column-gap: .9rem; }
 .opt-line-items { display: flex; flex-wrap: wrap; align-items: center; gap: .25rem .9rem; }
 .opt-line-name { font-size: .875rem; color: var(--bs-secondary-color); }
+/* One that's the download's own, not as the tool's config files have it: a dot after its name, as a link's own have */
+.opt.own > :is(.form-check-label, .input-group-text)::after { content: ""; align-self: flex-start; display: inline-block; width: 6px;
+  height: 6px; margin: .3rem 0 0 .35rem; vertical-align: top; border-radius: 50%; background: var(--bs-primary); }
+@media (forced-colors: active) { .opt.own > :is(.form-check-label, .input-group-text)::after { background: Highlight; } }
 /* iOS zooms into a field with text under 16px when it's tapped. Fields get 16px there, all but the
    links box and the proxy's and browser's lists, for which the page doesn't zoom on iOS (index.html);
    pinching still does. */
@@ -184,8 +188,8 @@ main *:not(.urls *, .urls-layer *) { scroll-margin-top: calc(var(--banner-height
 
 /* Proxy profiles are shown as color, not as chips. Inline, a profile is its icon in its color and its name in
    the text's color. A queue tab, a Settings row and a Tasks heading have the profile's color along their top
-   edge, fading down; the link box's menu and button have it along their left edge, fading out to the right after
-   the names (form.js measures where). --pc is the color and --pc-ink its icon's (darker in the light theme,
+   edge, fading down; the link box's menu and button, and the config editor's list and menu, have it along their left
+   edge, fading out to the right after the names (form.js measures where). --pc is the color and --pc-ink its icon's (darker in the light theme,
    lighter in the dark one). Each of those containers takes --pc from the profile in it. Direct and a profile
    that no longer exists are gray, and so is the server in Tasks; round robins have no color. */
 .badge.proxy { --chip-hyphen: var(--hyphen-shift-600, 0em); padding-inline: 0; background: none; color: var(--bs-body-color);
@@ -193,23 +197,23 @@ main *:not(.urls *, .urls-layer *) { scroll-margin-top: calc(var(--banner-height
 .badge.proxy .bi { margin-right: .1em; color: var(--pc-ink, var(--bs-secondary-color)); }
 /* In a card's Retry menu, a profile reads as the tools listed above it do: in the menu's own words */
 .job .dropdown-item > .badge.proxy { --chip-hyphen: var(--hyphen-shift-400, 0em); font-size: inherit; font-weight: inherit; }
-.proxy-cyan, :is(.queue-tab, .proxy-row, .task-profile > details > summary, #proxy-menu .dropdown-item, #proxy-toggle):has(.proxy-cyan),
+.proxy-cyan, :is(.queue-tab, .proxy-row, .task-profile > details > summary, #proxy-menu .dropdown-item, #proxy-toggle, .config):has(.proxy-cyan),
 #proxy-form:has(#color-cyan:checked) { --pc: #06b6d4; --pc-ink: #155e75; }
-.proxy-brown, :is(.queue-tab, .proxy-row, .task-profile > details > summary, #proxy-menu .dropdown-item, #proxy-toggle):has(.proxy-brown),
+.proxy-brown, :is(.queue-tab, .proxy-row, .task-profile > details > summary, #proxy-menu .dropdown-item, #proxy-toggle, .config):has(.proxy-brown),
 #proxy-form:has(#color-brown:checked) { --pc: #a47148; --pc-ink: #5c3d22; }
-.proxy-fuchsia, :is(.queue-tab, .proxy-row, .task-profile > details > summary, #proxy-menu .dropdown-item, #proxy-toggle):has(.proxy-fuchsia),
+.proxy-fuchsia, :is(.queue-tab, .proxy-row, .task-profile > details > summary, #proxy-menu .dropdown-item, #proxy-toggle, .config):has(.proxy-fuchsia),
 #proxy-form:has(#color-fuchsia:checked) { --pc: #d946ef; --pc-ink: #86198f; }
-.proxy-pink, :is(.queue-tab, .proxy-row, .task-profile > details > summary, #proxy-menu .dropdown-item, #proxy-toggle):has(.proxy-pink),
+.proxy-pink, :is(.queue-tab, .proxy-row, .task-profile > details > summary, #proxy-menu .dropdown-item, #proxy-toggle, .config):has(.proxy-pink),
 #proxy-form:has(#color-pink:checked) { --pc: #ec4899; --pc-ink: #9d174d; }
-.proxy-orange, :is(.queue-tab, .proxy-row, .task-profile > details > summary, #proxy-menu .dropdown-item, #proxy-toggle):has(.proxy-orange),
+.proxy-orange, :is(.queue-tab, .proxy-row, .task-profile > details > summary, #proxy-menu .dropdown-item, #proxy-toggle, .config):has(.proxy-orange),
 #proxy-form:has(#color-orange:checked) { --pc: #f97316; --pc-ink: #9a3412; }
-.proxy-olive, :is(.queue-tab, .proxy-row, .task-profile > details > summary, #proxy-menu .dropdown-item, #proxy-toggle):has(.proxy-olive),
+.proxy-olive, :is(.queue-tab, .proxy-row, .task-profile > details > summary, #proxy-menu .dropdown-item, #proxy-toggle, .config):has(.proxy-olive),
 #proxy-form:has(#color-olive:checked) { --pc: #84cc16; --pc-ink: #3f6212; }
-.proxy-teal, :is(.queue-tab, .proxy-row, .task-profile > details > summary, #proxy-menu .dropdown-item, #proxy-toggle):has(.proxy-teal),
+.proxy-teal, :is(.queue-tab, .proxy-row, .task-profile > details > summary, #proxy-menu .dropdown-item, #proxy-toggle, .config):has(.proxy-teal),
 #proxy-form:has(#color-teal:checked) { --pc: #14b8a6; --pc-ink: #115e59; }
-.proxy-slate, :is(.queue-tab, .proxy-row, .task-profile > details > summary, #proxy-menu .dropdown-item, #proxy-toggle):has(.proxy-slate),
+.proxy-slate, :is(.queue-tab, .proxy-row, .task-profile > details > summary, #proxy-menu .dropdown-item, #proxy-toggle, .config):has(.proxy-slate),
 #proxy-form:has(#color-slate:checked) { --pc: #64748b; --pc-ink: #334155; }
-.proxy-gray, :is(.queue-tab, .proxy-row, .task-profile > details > summary, #proxy-menu .dropdown-item, #proxy-toggle):has(.proxy-gray)
+.proxy-gray, :is(.queue-tab, .proxy-row, .task-profile > details > summary, #proxy-menu .dropdown-item, #proxy-toggle, .config):has(.proxy-gray)
   { --pc: #adb5bd; --pc-ink: #495057; }
 .proxy.server, .task-profile > details > summary:has(.proxy.server) { --pc: #adb5bd; --pc-ink: var(--bs-secondary-color); }
 [data-bs-theme="dark"] .proxy-cyan { --pc-ink: #67e8f9; }
@@ -221,19 +225,19 @@ main *:not(.urls *, .urls-layer *) { scroll-margin-top: calc(var(--banner-height
 [data-bs-theme="dark"] .proxy-teal { --pc-ink: #5eead4; }
 [data-bs-theme="dark"] .proxy-slate { --pc-ink: #cbd5e1; }
 [data-bs-theme="dark"] .proxy-gray { --pc-ink: #ced4da; }
-/* The link box's menu: a profile's color behind its name, fading out after the longest profile name (the chosen
-   profile's stronger, still while it's pressed); and its button, after the chosen profile's own name, faded out
-   before the arrow. */
-#proxy-menu .dropdown-item:has(.proxy:not(.turns)) { box-shadow: inset 3px 0 0 var(--pc, transparent);
+/* The link box's menu (and the config editor's): a profile's color behind its name, fading out after the longest
+   profile name (the chosen profile's stronger, still while it's pressed); and its button, after the chosen profile's
+   own name, faded out before the arrow. */
+:is(#proxy-menu .dropdown-item, .config):has(.proxy:not(.turns)) { box-shadow: inset 3px 0 0 var(--pc, transparent);
   background-image: linear-gradient(to right, color-mix(in srgb, var(--pc, transparent) 24%, transparent) var(--fade-at, 50%), transparent); }
-#proxy-menu .dropdown-item[aria-checked="true"]:has(.proxy:not(.turns)) {
+:is(#proxy-menu [aria-checked="true"], .config[aria-current="true"]):has(.proxy:not(.turns)) {
   background-image: linear-gradient(to right, color-mix(in srgb, var(--pc, transparent) 44%, transparent) var(--fade-at, 50%), transparent); }
-#proxy-menu .dropdown-item[aria-checked="true"]:not(:active):has(.proxy:not(.turns)) { background-color: transparent; }
-#proxy-toggle:has(.proxy:not(.turns)) { box-shadow: inset 3px 0 0 var(--pc, transparent);
+:is(#proxy-menu [aria-checked="true"], .config[aria-current="true"]):not(:active):has(.proxy:not(.turns)) { background-color: transparent; }
+:is(#proxy-toggle, #plugins-chosen.config):has(.proxy:not(.turns)) { box-shadow: inset 3px 0 0 var(--pc, transparent);
   background-image: var(--bs-form-select-bg-img), linear-gradient(to right, color-mix(in srgb, var(--pc, transparent) 30%, transparent)
     var(--fade-at, 40%), transparent calc(100% - 2.25rem));
   background-position: right .45em center, 0 0; background-size: 10px 8px, 100% 100%; }
-#proxy-toggle:focus:has(.proxy:not(.turns)) { box-shadow: inset 3px 0 0 var(--pc, transparent), 0 0 0 .25rem rgba(var(--bs-primary-rgb), .25); }
+:is(#proxy-toggle, #plugins-chosen.config):focus:has(.proxy:not(.turns)) { box-shadow: inset 3px 0 0 var(--pc, transparent), 0 0 0 .25rem rgba(var(--bs-primary-rgb), .25); }
 .swatch { width: 1.5rem; height: 1.5rem; border-radius: 50%; background: var(--pc); cursor: pointer; }
 .btn-check:checked + .swatch { outline: 2px solid var(--bs-body-color); outline-offset: 2px; }
 .btn-check:focus-visible + .swatch { box-shadow: 0 0 0 .25rem rgba(var(--bs-primary-rgb), .5); }
@@ -258,6 +262,7 @@ main *:not(.urls *, .urls-layer *) { scroll-margin-top: calc(var(--banner-height
   padding: .35rem .65rem; font-size: .875rem; font-weight: 500;
   color: var(--bs-secondary-color); border-radius: .375rem;
 }
+#tools-wrong { font-size: .625rem; }
 .settings-nav .nav-link:hover { color: var(--bs-body-color); background: var(--bs-secondary-bg); }
 .settings-nav .nav-link.active { color: #fff; background: var(--bs-primary); }
 .settings-pane { flex: 1 1 auto; min-width: 0; padding: .875rem; overflow-y: auto; }
@@ -276,6 +281,7 @@ main *:not(.urls *, .urls-layer *) { scroll-margin-top: calc(var(--banner-height
     border-bottom: 0; border-right: 1px solid var(--bs-border-color); overflow-y: auto;
   }
   .settings-nav .nav-link { width: 100%; padding: .425rem .7rem; }
+  #tools-wrong { margin-left: auto; }
   .settings-nav .nav-link.active { color: var(--bs-body-color); background: var(--bs-secondary-bg); font-weight: 600; }
   .settings-pane { padding: 1rem 1.25rem; }
 }
@@ -358,26 +364,14 @@ main *:not(.urls *, .urls-layer *) { scroll-margin-top: calc(var(--banner-height
   white-space: nowrap; pointer-events: none; opacity: 0; transition: opacity .12s;
 }
 .clip-handle.dragging .clip-at, .clip-handle:focus-visible .clip-at { opacity: 1; }
-/* Tools list: one grid row per tool. The first line has the tool's chip and, for a tool that supports plugins, a
-   Plugins button at the right end. Its version (small), the description and loaded plugins follow, then the option
-   defaults, collapsible (one tool expanded at a time) by clicking the first line. The disclosure marker sits before
-   the chip; a tool with nothing to expand keeps the marker's space, so everything stays aligned with the chip. */
-.tool-row { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; }
-.tool-head { grid-column: 1 / 3; display: grid; grid-template-columns: subgrid; align-items: center; width: 100%;
-  margin-bottom: .15rem; padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: start; }
-.tool-marker { display: list-item; list-style: disclosure-closed inside; font-size: .8125rem; font-weight: 600;
-  color: var(--bs-secondary-color); }
-div.tool-head > .tool-marker { visibility: hidden; }
-.tool-head[aria-expanded="true"] > .tool-marker { list-style-type: disclosure-open; }
+/* Tools list: one grid row per tool. The first line has the tool's chip and, at the right end, its Config button. Its
+   versions (small), the description, loaded plugins and what's wrong follow. */
+.tool-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; row-gap: .15rem; }
 .tool-line .tool { font-size: .8rem; }
 .tool-version { font-size: .75rem; }
-.tool-about, .tool-options { grid-column: 2 / -1; }
-/* Plugins button: small, at the right end of the tool's first line, with the plugin count */
-.tool-plugins { grid-column: 3; grid-row: 1; align-self: center; display: inline-flex; align-items: center; gap: .25rem;
-  height: 1.375rem; margin: 0 0 .15rem .5rem; white-space: nowrap;
+.tool-about { grid-column: 1 / -1; }
+.tool-config { display: inline-flex; align-items: center; gap: .25rem; height: 1.375rem; margin-left: .5rem; white-space: nowrap;
   --bs-btn-padding-y: 0; --bs-btn-padding-x: .375rem; --bs-btn-font-size: .75rem; }
-.tool-options { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; margin-top: .5rem; }
-.tool-options[hidden] { display: none; }
 /* Auto's order: its tools' chips, each a handle to move it by (dragged, or with the arrow keys), a
    chevron between them. */
 .auto-order { flex-wrap: wrap; gap: .3rem; max-width: 100%; }
@@ -1257,8 +1251,8 @@ summary { cursor: pointer; }
   }
 }
 /* How many tasks are under way or wait, sets of copies there are or downloads hidden, on the corner of the
-   navbar's button for them */
-#tasks-count, #dupes-badge, #hidden-count { position: absolute; top: 0; right: 0; transform: translate(40%, -35%); font-size: .625rem; }
+   navbar's button for them; and that a tool rejected a config file, on Settings' (and in there, on Tools' tab) */
+#tasks-count, #dupes-badge, #hidden-count, #settings-wrong { position: absolute; top: 0; right: 0; transform: translate(40%, -35%); font-size: .625rem; }
 /* Adding a profile: folded under its heading (opened to edit one) */
 
 /* The server log: a line's time, level, source and message, in columns (on a phone, the message
@@ -1448,13 +1442,15 @@ dialog.sheet > form { display: flex; flex-direction: column; min-height: 0; }
   dialog.sheet { width: 100%; max-width: 100%; max-height: 85dvh; margin: auto 0 0; border-radius: var(--bs-border-radius-lg) var(--bs-border-radius-lg) 0 0; }
 }
 [data-bs-theme="dark"] dialog.sheet { background: var(--bs-tertiary-bg); }
-/* Plugin editor (plugins.js): the file list on the left, the editor on the right and a status line below it.
+/* Config editor (plugins.js): the config files and plugins on the left, the editor on the right and a status line below it.
    The editor is a textarea with transparent text (.code-typed) under a syntax-highlighted copy (.code-shown). Both
    use the same font, padding and wrapping, so their lines stay aligned; the copy passes pointer events through to
    the textarea, except on ticket links. Each line of the copy is a .code-line, numbered in the gutter by a CSS
-   counter (a wrapped line on its first row only) and marked when needed: amber for a ticket line, red for the line
-   an error names. The marks are translucent so the caret and selection stay visible. Plugins that aren't loaded are
-   grayed out in the list. On phones the sheet is full screen, the list becomes a menu and the text is smaller. */
+   counter (a wrapped line on its first row only) and marked when needed: amber for a ticket line, one that may be
+   sensitive, or one that the tool doesn't know; gray, struck out, for one that dl-ui goes over; red for the line an
+   error names. The marks are translucent so the caret and selection stay visible. Plugins that aren't loaded, and
+   profiles without a config, are grayed out in the list; profiles have their colors there, as in the link box's menu. On
+   phones the sheet is full screen, the list becomes a menu and the text is smaller. */
 dialog.sheet.plugins { width: min(60rem, calc(100vw - 2rem));
   height: min(42rem, calc(100dvh - 2rem - var(--banner-height, 0px))); max-height: none; }
 .plugins-body { display: flex; flex: 1; min-height: 0; }
@@ -1467,6 +1463,21 @@ dialog.sheet.plugins { width: min(60rem, calc(100vw - 2rem));
 .plugins-list .plugin[aria-current="true"] { background: var(--bs-secondary-bg); }
 .plugins-list .plugin.unloaded { color: var(--bs-tertiary-color); }
 .plugins-list .plugins-new { margin-top: .375rem; }
+.plugins-list .plugin.config { font-family: inherit; font-size: .875rem; }
+.plugins-kind { padding: .35rem .5rem .2rem; font-size: .75rem; font-weight: 600; color: var(--bs-secondary-color); }
+.plugin + .plugins-kind { margin-top: .6rem; }
+.config .badge.proxy { font-size: inherit; }
+.config.unloaded .badge.proxy { color: var(--bs-tertiary-color); }
+.config.unloaded .badge.proxy .bi { opacity: .6; }
+#plugins-chosen.config:has(.proxy:not(.turns)) { background-position: right .75rem center, 0 0; background-size: 16px 12px, 100% 100%; }
+#plugins-menu [aria-current="true"]:not(:has(.proxy:not(.turns))) { background: var(--bs-secondary-bg); color: var(--bs-body-color); }
+.plugins-pick .dropdown { flex: 1; min-width: 0; }
+#plugins-chosen { height: calc(1.5em + .5rem + 2 * var(--bs-border-width)); } /* (whatever's chosen: an icon would make it taller) */
+#plugins-chosen .badge.proxy { padding-block: 0; vertical-align: baseline; } /* (as the words before it) */
+.plugins-dot { margin-inline: .1rem; color: var(--bs-secondary-color); }
+.plugins-global { display: inline-flex; align-items: center; gap: .5rem; min-height: 0; margin: 0 0 0 .5rem; padding: 0; }
+.plugins-global .form-check-input { float: none; margin: 0; }
+.plugins-global[hidden] { display: none; }
 .plugins-name { font-family: var(--bs-font-monospace); font-size: .8125rem; }
 .plugins-pick { display: none; }
 .plugins-edit { display: flex; flex-direction: column; flex: 1; min-width: 0; }
@@ -1489,13 +1500,17 @@ dialog.sheet.plugins { width: min(60rem, calc(100vw - 2rem));
 .code-line { position: relative; min-height: 1.5em; padding: 0 1rem 0 var(--text); counter-increment: line; }
 .code-line::before { content: counter(line); position: absolute; left: 0; width: var(--gutter); padding-right: .5rem;
   color: var(--bs-tertiary-color); text-align: right; }
-.code-line.ticket { background: rgba(var(--bs-warning-rgb), .2); box-shadow: inset 3px 0 var(--bs-warning); }
+.code-line:is(.ticket, .sensitive, .unknown) { background: rgba(var(--bs-warning-rgb), .2); box-shadow: inset 3px 0 var(--bs-warning); }
+.code-line.beaten { background: rgba(var(--bs-secondary-rgb), .15); box-shadow: inset 3px 0 var(--bs-secondary-color); text-decoration: line-through; }
+.code .code-line.beaten .token { color: var(--bs-secondary-color); }
 .code-line.wrong { background: rgba(var(--bs-danger-rgb), .15); box-shadow: inset 3px 0 var(--bs-danger); }
 .code-shown a { color: var(--bs-link-color); pointer-events: auto; }
 .code-shown a:hover { color: var(--bs-link-hover-color); }
 .plugins-said { padding: .375rem 1rem; font-size: .8rem; color: var(--bs-secondary-color);
   border-top: var(--bs-border-width) solid var(--bs-border-color); }
 .plugins-said.wrong { color: var(--bs-danger-text-emphasis); }
+.plugins-said > :is(.sensitive, .unknown) { color: var(--bs-warning-text-emphasis); }
+.plugins-said > .beaten { color: var(--bs-secondary-color); }
 .plugins-said[hidden] { display: none; }
 /* Syntax colors for Prism's tokens, from the theme's palette (light and dark) */
 .code .token.comment { color: var(--bs-secondary-color); font-style: italic; }

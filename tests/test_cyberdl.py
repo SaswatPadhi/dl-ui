@@ -20,7 +20,7 @@ from dlui.downloaders.cyberdl_run import ENDLESS, Fetch, Lister
 from dlui.downloaders.listed import tag
 from dlui.downloaders.opendir_run import Curl
 from dlui.queue import pictures
-from tests.conftest import refresh_listing, wait_job, wait_listed
+from tests.conftest import enabled, refresh_listing, wait_job, wait_listed
 from tests.support.servers import Socks5Proxy, make_payload, picture, video
 from tests.support.shares import CRAWLER, HOST, Shares, id_of
 
@@ -175,7 +175,7 @@ def lister(tmp_path) -> Lister:
     """Its runner's, by itself: cyberdrop-dl finds nothing."""
     link = f"http://{HOST}/s/a"
     spec = {"dir": str(tmp_path), "link": link, "url": link, "itself": False, "cookies": None}
-    spec |= {"python": shutil.which("false"), "config": None, "plugins": ""}
+    spec |= {"python": shutil.which("false"), "configs": [], "plugins": ""}
     return Lister(spec, None)
 
 
@@ -404,6 +404,40 @@ def test_direct_with_the_users_own_settings(client, settings, shares):
     assert wait_job(client, job["id"])["status"] == "completed", log(client, job)
     assert saved(settings.download_dir / "localhost" / "Near").keys() == {"a.txt"}
     assert {agent for how, _, agent in shares.requests if how == "GET"} == {"Mine/1.0"}
+    # Its profile's config goes over that, setting by setting; or without it
+    shares.shares["Far"] = {"b.txt": 10}
+    near, plain = "network:\n  user_agent: Near/2.0\n", "downloads:\n  delay: 0\n"
+    for n, (text, too, agent) in enumerate(
+        ((near, True, "Near/2.0"), (plain, True, "Mine/1.0"), (plain, False, None))
+    ):
+        body = {"text": text, "use_global": too}
+        assert client.put(f"{CONFIG}?profile=direct", json=body).status_code == 200
+        shares.requests.clear()
+        job = queue(client, f"http://localhost:{shares.port}/s/Far?{n}", "direct")
+        assert wait_job(client, job["id"])["status"] == "completed", log(client, job)
+        agents = {agent for how, _, agent in shares.requests if how == "GET"}
+        assert agents == {agent} if agent else not {"Near/2.0", "Mine/1.0"} & agents
+
+
+CONFIG = "/api/tools/cyberdl/config"
+
+
+def test_a_config_it_doesnt_take_isnt_saved(client, settings):
+    """By its own settings, and where: names, values, and YAML that isn't."""
+    file = settings.config_dir / "cyberdrop-dl" / "config.yaml"
+    first = file.read_text()
+    for text, why in (
+        ("downloads:\n  delay: 1\n  nope: 1\n", r"downloads\.nope: unknown setting \(line 3\)"),
+        ("downloads:\n  delay: soon\n", r"downloads\.delay: .* valid number.* \(line 2\)"),
+        ("downloads:\n  delay: [1\n", r"expected .* \(line \d\)"),
+        ("- 1\n", "top level must be a mapping"),
+    ):
+        answer = client.put(CONFIG, json={"text": text})
+        assert answer.status_code == 422, answer.text
+        assert re.fullmatch(f"cyberdrop-dl: {why}", answer.json()["detail"]), answer.json()
+    assert file.read_text() == first
+    answer = client.put(CONFIG, json={"text": enabled(first)})
+    assert answer.status_code == 200, answer.text
 
 
 def test_a_password_is_asked_for_and_given(client, settings, shares, through):

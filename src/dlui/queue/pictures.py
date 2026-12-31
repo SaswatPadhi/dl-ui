@@ -399,7 +399,8 @@ class Pictures:
         by what picks that one, till it's downloaded (3.9 kept those clips' size, as ``about:``)."""
         what, tool = "about", self.registry.find(job.tool)
         if tool and tool.clips_smaller:
-            by = [] if item.done else [job.options.get(key) for key in sorted(tool.sized_by)]
+            options = self.manager.options(job)
+            by = [] if item.done else [options[key] for key in sorted(tool.sized_by)]
             what = f"video:{json.dumps(by)}"
         return self.folder(job.id) / "about" / f"{thumb_id(f'{what}:{item.key}')}.json"
 
@@ -530,7 +531,7 @@ class Pictures:
             return None  # (over MEGA's transfer quota: its download waits too)
         media = await tool.file_source(
             item,
-            job.options,
+            self.manager.options(job),
             ctx,
             lambda argv: self.commands.capture(
                 job.id, argv, ctx, "finding a file", quiet=True, idle=True
@@ -570,7 +571,7 @@ class Pictures:
         if tool.clips_smaller:
             video = await tool.as_downloaded(
                 item,
-                job.options,
+                self.manager.options(job),
                 ctx,
                 lambda argv: self.commands.capture(
                     job.id, argv, ctx, "finding a video's resolution", quiet=True, idle=not first
@@ -765,7 +766,7 @@ class Pictures:
         try:
             video = await tool.preview_source(
                 item,
-                job.options,
+                self.manager.options(job),
                 ctx,
                 lambda argv: self.commands.capture(
                     job.id, argv, ctx, "finding a preview", quiet=True, idle=idle

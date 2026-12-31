@@ -4,20 +4,19 @@ from __future__ import annotations
 
 import json
 from dataclasses import replace
-from pathlib import Path
 
 import pytest
 
 from dlui.downloaders import Item, opendir
 from dlui.downloaders.base import JobState, Probed, Unsuited, url_basename
-from dlui.downloaders.options import OptionError, validate_options
+from dlui.downloaders.options import OptionError
 from dlui.jail.sandbox import Secret
 from dlui.media import previews
 from tests.units.common import CURL, SOCKS, YT, ctx, flag, left, secret, sent, values
 
 
 def test_curl_command_names_and_resume(tmp_path):
-    opts = validate_options(CURL.options, {})
+    opts = CURL.validate({})
     argv = CURL.build_command("https://ex.com/a/file.zip", opts, ctx(tmp_path))
     assert argv[1] == "-q"
     assert flag(argv, "-o") == "file.zip"
@@ -67,7 +66,7 @@ async def test_curl_lists_its_one_file_as_its_written_and_once_saved(tmp_path):
     name then, to play as far as it's there (the file its run is on, as far as it is); then as it
     was saved, found there, and a video's clips cut from it."""
     url, context = "https://ex.com/a/clip.mp4", ctx(tmp_path, url="https://ex.com/a/clip.mp4")
-    options = validate_options(CURL.options, {})
+    options = CURL.validate({})
     assert CURL.can_list and CURL.one_file
     assert await CURL.list_items(url, options, context, run=None) is None  # nothing there yet
     assert CURL.done_keys(context) == set()
@@ -103,7 +102,7 @@ async def test_curl_lists_its_one_file_as_its_written_and_once_saved(tmp_path):
 def test_curl_writes_only_its_own_file(tmp_path):
     """A job's file is one no other file had when it first ran: another job's, or one
     already there, is never resumed as if it were its own."""
-    opts = validate_options(CURL.options, {})
+    opts = CURL.validate({})
     folder = tmp_path / "dl" / "ex.com"
     first = ctx(tmp_path)
     argv = CURL.build_command("https://ex.com/v1/setup.exe", opts, first)
@@ -136,13 +135,13 @@ def test_curl_writes_only_its_own_file(tmp_path):
     ]:
         (folder / name).write_bytes(b"there")
         argv = CURL.build_command(
-            "https://ex.com/f", validate_options(CURL.options, {"filename": name}), ctx(tmp_path)
+            "https://ex.com/f", CURL.validate({"filename": name}), ctx(tmp_path)
         )
         assert flag(argv, "-o") == numbered
     # Retried with another name: that one, claimed; the old one goes if none of it came
     (folder / "setup (2).exe").write_bytes(b"")
     renamed = replace(ctx(tmp_path), last={"output": "setup (2).exe", "ranges": True})
-    opts = validate_options(CURL.options, {"filename": "tool.exe"})
+    opts = CURL.validate({"filename": "tool.exe"})
     assert flag(CURL.build_command("https://ex.com/v3/setup.exe", opts, renamed), "-o") == (
         "tool.exe"
     )
@@ -155,7 +154,7 @@ def test_curl_writes_only_its_own_file(tmp_path):
 def test_curl_gives_up_an_empty_file_it_claimed(tmp_path):
     """A download that fails for good before any of the file came, or a job removed before
     it did, leaves no empty file behind; one with some of the file keeps it."""
-    opts = validate_options(CURL.options, {})
+    opts = CURL.validate({})
     c, state = ctx(tmp_path, url="https://ex.com/gone.zip"), JobState()
     CURL.build_command(c.url, opts, c)
     state.update(**c.last)  # as the queue keeps it
@@ -196,11 +195,11 @@ def test_curl_names_never_leave_the_folder(tmp_path, url, name):
     """A name a link decodes to is a name, not a path: a download never lands outside its
     folder."""
     assert url_basename(url) == name
-    argv = CURL.build_command(url, validate_options(CURL.options, {}), ctx(tmp_path, url=url))
+    argv = CURL.build_command(url, CURL.validate({}), ctx(tmp_path, url=url))
     out = flag(argv, "-o")
     assert out is None or ("/" not in out and "\\" not in out and out not in (".", ".."))
     with pytest.raises(OptionError):
-        validate_options(CURL.options, {"filename": "-"})  # curl's standard output
+        CURL.validate({"filename": "-"})  # curl's standard output
 
 
 def test_curl_shows_no_error_page_as_the_file(tmp_path):
@@ -258,13 +257,13 @@ def test_curls_meter_is_read_as_a_newer_libcurl_draws_it(tmp_path):
 
 def test_curl_leaves_out_a_config_files_pre_proxy(tmp_path):
     """A pre-proxy would lead to the profile's proxy through another, and curl can't
-    clear it on the command line: it reads a copy of its config file without it."""
+    clear it on the command line: it reads its config file without it."""
     rc = tmp_path / "cfg" / "curl" / "curlrc"
     rc.parent.mkdir(parents=True)
     rc.write_text("retry = 5\npreproxy = socks5h://elsewhere:1080\n  --preproxy x:1\n")
-    opts = validate_options(CURL.options, {})
+    opts = CURL.validate({})
     argv = CURL.build_command("https://ex.com/a.zip", opts, ctx(tmp_path, SOCKS))
-    assert Path(values(argv, "-K")[1]).read_text() == "retry = 5\n"  # (then the profile's)
+    assert values(argv, "-K")[1].text == "retry = 5\n"  # (then the profile's)
     argv = CURL.build_command("https://ex.com/a.zip", opts, ctx(tmp_path))  # no proxy at all
     assert values(argv, "-K") == ["<headers.curlrc>", str(rc), "<proxy.curlrc>"]
 
@@ -275,7 +274,7 @@ def test_curl_carries_on_its_own_file_put_back():
     has no name up front (the server's: it can't resume), nor a file set aside."""
     url, opts, folder = (
         "https://ex.com/files/a.zip",
-        validate_options(CURL.options, {}),
+        CURL.validate({}),
         "/d/ex.com",
     )
     own = {"output": "a.zip", "partial": f"{folder}/a.zip"}

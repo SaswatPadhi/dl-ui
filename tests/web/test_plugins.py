@@ -1,4 +1,4 @@
-"""Plugin editor in Settings: creating and saving a plugin, a rejected save with its line marked,
+"""Plugins in Settings' Config Editor: creating and saving one, one it rejects with its line marked,
 the save prompt on close, delete and Undo, line numbers and linked ticket lines, line wrapping,
 unloaded plugins grayed out with the reason shown, syntax highlighting, read-only files, and file
 names that need URL encoding."""
@@ -13,6 +13,7 @@ SAID = """() => { const said = document.querySelector('#plugins-said');
   return said.hidden ? '' : said.textContent; }"""
 OPEN = "() => document.querySelector('#plugins-sheet').open"
 TYPED = "() => document.querySelector('#plugins-text').value"
+SAVED = "() => document.querySelector('#plugins-save:disabled:not(:has(.spinner-border))')"
 # Numbers of the lines marked as kind
 MARKED = """(kind) => [...document.querySelectorAll('.code-line')]
   .flatMap((line, i) => (line.classList.contains(kind) ? [i + 1] : []))"""
@@ -27,16 +28,19 @@ def folder(site, tool: str = "gallery-dl"):
 def loaded(tool: str = "gallerydl") -> str:
     """JS expression for the text where Settings lists the plugins that ``tool`` loads."""
     return (
-        f"document.querySelector('[data-plugins={tool}]').closest('.tool-row')"
+        f"document.querySelector('[data-config={tool}]').closest('.tool-row')"
         ".querySelector('.tool-about').textContent"
     )
 
 
-def plugins_of(page, tool: str = "gallerydl") -> None:
+def plugins_of(page, path: str | None = None) -> None:
+    """The editor, opened for gallery-dl; with a plugin in it, if one's named."""
     page.click('[data-bs-target="#settings-modal"]')
     page.click("#tab-btn-tools")
-    page.click(f"#tool-list [data-plugins={tool}]")
+    page.click("#tool-list [data-config=gallerydl]")
     until(page, OPEN)
+    if path:
+        page.click(f"#plugins-list [data-path='{path}']")
 
 
 def test_a_new_plugin_is_written_and_saved(page, site):
@@ -53,7 +57,7 @@ def test_a_new_plugin_is_written_and_saved(page, site):
     page.keyboard.press("Tab")
     page.keyboard.type("return 1\n")
     page.click("#plugins-save")
-    until(page, "() => document.querySelector('#plugins-save').disabled")
+    until(page, SAVED)
     assert (plugins / "attic.py").read_text() == "def f():\n  return 1\n"
     until(page, f"() => {loaded()}.includes('attic')")
 
@@ -63,7 +67,7 @@ def test_one_that_doesnt_compile_isnt_saved(page, site):
     until the text changes, and the file is unchanged."""
     plugins = folder(site)
     (plugins / "attic.py").write_text(MODULE)
-    plugins_of(page)
+    plugins_of(page, "attic.py")
     until(page, f'() => ({TYPED})().startsWith(\'"""attic\')')
     page.click("#plugins-text")
     page.keyboard.press("Control+End")
@@ -82,8 +86,8 @@ def test_closing_with_changes_asks_to_save_them(page, site):
     open as it was, Don't save closes it without saving, and Save saves and closes."""
     plugins = folder(site)
     (plugins / "attic.py").write_text(MODULE)
-    plugins_of(page)
-    until(page, f"() => ({TYPED})() !== ''")
+    plugins_of(page, "attic.py")
+    until(page, f'() => ({TYPED})().startsWith(\'"""attic\')')
     page.click("#plugins-text")
     page.keyboard.press("Control+End")
     page.keyboard.type("MORE = 2\n")
@@ -96,8 +100,9 @@ def test_closing_with_changes_asks_to_save_them(page, site):
         page.wait_for_timeout(100)  # Time for the sheet to close, if it's going to
         assert page.evaluate(OPEN) is (answer == "Cancel"), answer
     assert (plugins / "attic.py").read_text() == MODULE
-    page.click("#tool-list [data-plugins=gallerydl]")
-    until(page, f"() => ({OPEN})() && ({TYPED})() !== ''")
+    page.click("#tool-list [data-config=gallerydl]")
+    page.click("#plugins-list [data-path='attic.py']")
+    until(page, f'() => ({TYPED})().startsWith(\'"""attic\')')
     page.click("#plugins-text")
     page.keyboard.press("Control+End")
     page.keyboard.type("MORE = 3\n")
@@ -112,7 +117,7 @@ def test_one_deleted_comes_back_with_undo(page, site):
     plugins = folder(site)
     (plugins / "attic.py").write_text(MODULE)
     (plugins / "crate.py").write_text("VALUE = 2\n")
-    plugins_of(page)
+    plugins_of(page, "attic.py")
     until(page, f'() => ({TYPED})().startsWith(\'"""attic\')')
     page.click("#plugins-delete")
     until(page, f"() => ({TYPED})() === 'VALUE = 2\\n'")
@@ -132,7 +137,7 @@ def test_lines_numbered_and_a_tickets_issue_linked(page, site):
     lines += [f"VALUE_{i} = {i}" for i in range(60)]
     (folder(site) / "attic.py").write_text("\n".join(lines) + "\n")
     page.context.route(ISSUE, lambda route: route.fulfill(content_type="text/plain", body="#12"))
-    plugins_of(page)
+    plugins_of(page, "attic.py")
     until(page, "() => document.querySelector('.code-shown a')")
     numbered = "() => document.querySelectorAll('.code-shown .code-line').length"
     assert page.evaluate(numbered) == len(lines) + 1  # Plus the empty line after the last newline
@@ -182,19 +187,20 @@ def test_lines_numbered_and_a_tickets_issue_linked(page, site):
 
 def test_those_not_loaded_are_grayed_out(page, site):
     """A plugin that doesn't compile (written outside the editor) is missing from Settings' list of
-    loaded plugins but counted on the Plugins button, grayed out in the editor's list, and, when
-    opened, shows why with its line marked. Syntax is highlighted, including a multi-line string."""
+    loaded plugins, grayed out in the editor's list, and, when opened, shows why with its line
+    marked. Syntax is highlighted, including a multi-line string."""
     plugins = folder(site)
     (plugins / "attic.py").write_text(MODULE)
     (plugins / "draft.py").write_text("VALUE = 1\ndef broken(:\n")
     (plugins / "notes.py").write_text('"""attic.example:\nits albums.\n"""\n')
     page.click('[data-bs-target="#settings-modal"]')
     page.click("#tab-btn-tools")
-    count = "document.querySelector('[data-plugins=gallerydl]').textContent"
-    until(page, f"() => /\\b3\\b/.test({count}) && {loaded()}.includes('attic')")
+    until(page, f"() => {loaded()}.includes('attic')")
     assert "draft" not in page.evaluate(f"() => {loaded()}")
-    page.click("#tool-list [data-plugins=gallerydl]")
-    grayed = "[...document.querySelectorAll('#plugins-list .unloaded')].map((b) => b.dataset.path)"
+    page.click("#tool-list [data-config=gallerydl]")
+    page.click("#plugins-list [data-path='attic.py']")
+    unloaded = "'#plugins-list .plugin:not(.config).unloaded'"
+    grayed = f"[...document.querySelectorAll({unloaded})].map((b) => b.dataset.path)"
     until(page, f"() => {grayed}.length")
     assert page.evaluate(f"() => {grayed}") == ["draft.py"]
     until(page, "() => document.querySelector('.code-shown .token.string')")
@@ -240,7 +246,7 @@ def test_long_lines_wrap_as_whats_typed_does(page, site):
     long = "VALUE = '" + "word " * 80 + "'"
     lines = [long] * 3 + [f"V{i} = {i}" for i in range(80)]
     (folder(site) / "attic.py").write_text("\n".join(lines) + "\n")
-    plugins_of(page)
+    plugins_of(page, "attic.py")
     until(page, "() => document.querySelectorAll('.code-line').length > 80")
     got = """() => {
       const typed = document.querySelector('#plugins-text');
@@ -267,5 +273,5 @@ def test_one_named_oddly_opens_and_saves(page, site):
     page.keyboard.press("Control+End")
     page.keyboard.type("MORE = 3\n")
     page.click("#plugins-save")
-    until(page, "() => document.querySelector('#plugins-save').disabled")
+    until(page, SAVED)
     assert (plugins / "crate #2.py").read_text() == "VALUE = 2\nMORE = 3\n"

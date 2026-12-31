@@ -6,6 +6,7 @@ from fastapi import APIRouter
 from dlui.api import (
     auth,
     captchas,
+    configs,
     dupes,
     files,
     items,
@@ -22,6 +23,6 @@ from dlui.api import (
 router = APIRouter(prefix="/api")
 for part in (
     *(system, captchas, learned, jobs, items, dupes, files, trash, storage, proxies, settings),
-    *(plugins, auth),
+    *(plugins, configs, auth),
 ):
     router.include_router(part.router)

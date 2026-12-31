@@ -668,10 +668,7 @@ def test_a_links_own_tool_and_options(client):
         ("dummy", "dummy"),
         ("curl", "curl"),
     ]
-    assert [(j["options"]["steps"], j["options"]["delay"]) for j in jobs[:2]] == [
-        ("2", "0.5"),
-        ("2", "0.01"),
-    ]
+    assert [j["options"] for j in jobs[:2]] == [{"steps": "2", "delay": "0.5"}, {"steps": "2"}]
     assert jobs[2]["options"]["filename"] == "c.bin"
     # Flat, for its own tool; Auto's pick for one, the request's tool given; one not added: none.
     d, e = "https://a.b/4", "https://www.youtube.com/watch?v=dQw4w9WgXcQ"

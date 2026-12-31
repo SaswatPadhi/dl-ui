@@ -788,10 +788,11 @@ class Solving:
         order = {
             "relay": relay.name,
             "link": run.job.url,
+            "referer": self.manager.options(run.job)["referer"] or None,
             "plugin": going.host.plugin,
             "exit": {k: exit_.get(v) for k, v in (("address", "ip"), ("timezone", "timezone"))}
             | {"trip": exit_.get("trip")},
-            "hold": FileHost.waits(run.job.options) > 0,  # (stuck, it waits: Take over)
+            "hold": self._waits(run) > 0,  # (stuck, it waits: Take over)
         }
         async with (
             way_out(relay, ctx.proxy, ctx.reach, heard, what) as way,
@@ -879,10 +880,14 @@ class Solving:
         elif what == "marks" and going.session:
             going.session.mark_at(said.get("marks"))
 
+    def _waits(self, run: Run) -> int:
+        """The seconds that a run's browser waits for the user, once it's stuck (0: it fails)."""
+        return int(self.manager.options(run.job)["take_over"])
+
     def _hand_over(self, run: Run, going: Going, said: dict[str, Any], why: str) -> None:
         """A browser is the user's from now on, to be taken over for a while: its plugin is stuck
         (``said``: how), or there's none."""
-        going.stuck, going.holds = said, FileHost.waits(run.job.options)
+        going.stuck, going.holds = said, self._waits(run)
         if not going.host.plugin:
             going.holds = going.holds or BY_HAND
         elif going.recording:
@@ -932,7 +937,8 @@ class Solving:
             return None, f"the link leads to {re.sub(r'[?#].*', '…', found['url'])}{asked}"
         text = words(ended.get("text"))
         if how == "limit":
-            seconds = number(ended.get("seconds")) or FileHost.limited(run.job.options)
+            seconds = number(ended.get("seconds"))
+            seconds = seconds or int(self.manager.options(run.job)["limit_wait"])
             until = await self._note_wait(host, profile, seconds)
             return AGAIN, f"not available now: “{text}” (until {until})"
         if how in ("gone", "refused"):

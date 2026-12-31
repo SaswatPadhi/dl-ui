@@ -25,14 +25,14 @@ from dlui.proxies import (
 from tests.units.common import CURL, REG
 
 
-def test_options_fill_defaults_and_coerce():
+def test_the_options_given_are_checked_and_coerced():
     specs = (
         OptionSpec("a", "A", "bool", default=False),
         OptionSpec("b", "B", "select", default="x", choices=(("x", "X"), ("y", "Y"))),
         OptionSpec("d", "D", "text", default="", pattern=r"\d+"),
     )
-    assert validate_options(specs, None) == {"a": False, "b": "x", "d": ""}
-    assert validate_options(specs, {"a": "true", "d": " 42 "}) == {"a": True, "b": "x", "d": "42"}
+    assert validate_options(specs, None) == {}
+    assert validate_options(specs, {"a": "true", "d": " 42 "}) == {"a": True, "d": "42"}
     for bad in ({"zzz": 1}, {"b": "q"}, {"d": "abc"}, {"d": "1\n2"}, {"a": "maybe"}):
         with pytest.raises(OptionError):
             validate_options(specs, bad)
@@ -42,7 +42,7 @@ def test_options_fill_defaults_and_coerce():
 
 def test_every_plugin_default_validates():
     for downloader in REG.all():
-        validate_options(downloader.options, {})
+        downloader.validate({})
     # Options that a tool no longer has are dropped (curl's, before 3.4; every tool's, before 4.0)
     assert CURL.validate({"user_agent": "Mine/1.0", "rate_limit": "5M"}) == CURL.validate({})
 
@@ -151,7 +151,7 @@ def test_speed_limits_read_as_the_tools_do():
 def test_option_validation_blocks_path_tricks():
     for bad in ("../x", "a/b", "..", "."):
         with pytest.raises(OptionError):
-            validate_options(CURL.options, {"filename": bad})
+            CURL.validate({"filename": bad})
 
 
 def test_previews_choices():

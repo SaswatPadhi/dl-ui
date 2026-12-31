@@ -7,7 +7,9 @@
 #   build.sh [DESTDIR]    installs DESTDIR/usr/bin/megatools (DESTDIR: / by default)
 #
 # Needs curl, gpg, sha256sum, patch, a C compiler, meson, ninja, pkg-config, and GLib's, libcurl's
-# and OpenSSL's headers. To update it: the new tarball's hash, from its signed release.
+# and OpenSSL's headers. To update it: the new tarball's hash, from its signed release; and the
+# settings that its config file may have, if there are others (docs/megarc.txt in there), in
+# dl-ui's list of them (_SETTINGS in downloaders/megatools.py).
 set -eu
 
 VERSION=1.12.3.20261204

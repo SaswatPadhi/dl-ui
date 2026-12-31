@@ -703,12 +703,6 @@ dialog.addEventListener("cancel", (ev) => { // (Esc)
   ev.preventDefault();
   guide.select(false);
 });
-// Esc on the menu's button, its menu closed, closes the window, as anywhere in it: Bootstrap's menus, which take keys
-// as they come through the document (captured), would keep it
-addEventListener("keydown", (ev) => {
-  const closed = ev.target === quality && !qualities.classList.contains("show");
-  if (ev.key === "Escape" && closed) ev.stopPropagation();
-}, true);
 fit.addEventListener("click", () => {
   big = !big;
   [followed, zoom, offset, lift, centered] = [null, 1, 0, 0, false];

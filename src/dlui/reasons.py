@@ -6,6 +6,7 @@ from __future__ import annotations
 import re
 
 MOST = 80  # characters: what no row below has words for is cut there
+CONFIG_REJECTED = "Config rejected"
 
 # What an error means, by the words in it: the first row any of whose it has. (As curl, gallery-dl,
 # megatools and yt-dlp word them, and dl-ui its own.)
@@ -21,6 +22,7 @@ _ROWS = (
     ),
     ("Browser out of date", r"^dl-ui's browser is too old"),
     ("dl-ui out of date", r"^dl-ui is too old"),
+    (CONFIG_REJECTED, r"\bconfig rejected by\b"),
     ("Another download has this link", r"^another download in the queue has this link"),
     ("Another download has this file", r"^another download in the queue has this file"),
     ("Web page, not a file", r"^a web page\b"),

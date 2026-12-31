@@ -9,7 +9,7 @@ from __future__ import annotations
 import json
 import os
 import re
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Sequence
 from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qsl, quote, unquote, urlsplit
@@ -27,6 +27,7 @@ from dlui.downloaders.base import (
     host_folder,
     is_direct_file_url,
 )
+from dlui.downloaders.configs import ConfigFile, Refused, values_of
 from dlui.downloaders.curl import FTP_TLS, Curl, credentials, ftp, protocols
 from dlui.downloaders.listed import DONE, PICTURES, ListedFiles, part, short
 from dlui.downloaders.opendir_run import below, canonical, folder_of, local, origin, safe_path
@@ -35,6 +36,25 @@ from dlui.errors import UserError
 from dlui.look import bare_url
 
 _LIMITS = ("depth", "files", "folders")  # (its options': a listing stops at them)
+_DEFAULTS = """\
+# Default settings from dl-ui
+
+# Maximum folder depth below the link:
+# 5, 10, 20 or 50
+depth = 20
+
+# Maximum number of files to list:
+# 10000, 100000, 250000 or 500000
+files = 100000
+
+# Maximum number of folders to list:
+# 1000, 5000, 20000 or 50000
+folders = 5000
+
+# TLS for FTP links: offered, required, or
+# any (required, with any certificate)
+ftp-tls = offered
+"""
 
 
 def _choices(*values: int) -> tuple[tuple[str, str], ...]:
@@ -89,6 +109,25 @@ class OpenDirectory(ListedFiles):
         FTP_TLS,
     )
     lists_by = lists_alone = frozenset(_LIMITS)  # (how far its listing goes)
+    config = ConfigFile("open-dir", "config", "ini", _DEFAULTS)
+
+    # --- its config file (its curl has curl's) ----------------------------------------------------
+
+    def configured(self, texts: Sequence[str]) -> dict[str, Any]:
+        names = {
+            spec.key.replace("_", "-"): (spec.key, {value: value for value, _ in spec.choices})
+            for spec in self.options
+        }
+        return {key: value for text in texts for key, value in values_of(text, names).items()}
+
+    async def refuses_config(self, text: str, read: Sequence[Path] = ()) -> str | None:
+        try:
+            self.configured([text])
+        except Refused as exc:
+            return str(exc)
+        return None
+
+    # --- the links it's for -----------------------------------------------------------------------
 
     def score(self, url: str) -> int:
         """A link to a folder (its path ends with "/", or it has none) that no site's tool

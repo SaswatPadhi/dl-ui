@@ -10,6 +10,8 @@ SPEC is a JSON file (a command line is anyone's to read, and a link may have a p
 - ``given``: the user's cookies file, if there's one (its settings say so too)
 - ``jar``: a file for the other cookies it has by the end, as curl reads them: sites may ask for
   theirs with the links it found
+- ``config``: the user's config file for this run, to have what other ones (``over``: a proxy
+  profile's) say in place of what it does
 
 Without SPEC, it says which cyberdrop-dl it is, and the sites it knows.
 
@@ -199,6 +201,24 @@ def about() -> dict[str, Any]:
     return {"version": __version__, "sites": sites}
 
 
+def merge(config: Path, over: list[str]) -> None:
+    """Config files, each laid over the one before, as one."""
+    if not over:
+        return
+
+    import yaml
+
+    def laid(under: Any, top: Any) -> Any:
+        if not (isinstance(under, dict) and isinstance(top, dict)):
+            return top
+        return under | {key: laid(under.get(key), value) for key, value in top.items()}
+
+    said: Any = {}
+    for path in [str(config), *over]:
+        said = laid(said, yaml.safe_load(Path(path).read_text("utf-8")) or {})
+    config.write_text(yaml.safe_dump(said), "utf-8")
+
+
 def main(argv: list[str]) -> None:
     if len(argv) < 2:
         return print(json.dumps(about()), flush=True)
@@ -214,6 +234,7 @@ def main(argv: list[str]) -> None:
             if change is apart and spec["given"]:
                 sys.exit("no cookies file given: it might send all cookies to any site")
     load(spec["plugins"])
+    merge(Path(spec["config"]), spec["over"])
 
     from cyberdrop_dl.__main__ import main as cyberdrop_dl
 

@@ -97,6 +97,7 @@ Subclass `dlui.downloaders.Downloader`. It needs:
 - `build_command(url, options, ctx)`: the command that downloads it, run in the tools' jail, through the job's profile
 - `parse_line(…)`: its progress, files and errors, from what it prints
 - `can_list` and `list_items(…)`, if its files can be chosen from
+- `config`, if it has a config file (`ConfigFile`), with `configured(…)` (what one says of its options), `refuses_config(…)` (what's wrong with one, by the tool itself), `beaten(…)` (the lines that dl-ui goes over) and `unknown(…)` (those of settings that the tool doesn't know, if it doesn't say so itself)
 
 It also needs a link in the leak check (`LINKS`, in `tests/image/test_leaks.py`): an image with a tool that isn't looked at fails it.
 
@@ -109,7 +110,7 @@ mytool = "my_package:MyTool"
 
 ## Plugins
 
-yt-dlp's, gallery-dl's and cyberdrop-dl's plugins go in `/config`. They run in the tool's jail, never in dl-ui. Settings lists those loaded, and each tool's *Plugins* button opens them all in an editor, which saves one only once it compiles.
+yt-dlp's, gallery-dl's and cyberdrop-dl's plugins go in `/config`. They run in the tool's jail, never in dl-ui. Settings lists those loaded, and each tool's *Config* button opens them all in an editor, beside its [config files](../README.md#config-files); one is saved only once it compiles.
 
 - **yt-dlp:** `yt-dlp/plugins/<package>/yt_dlp_plugins/extractor/*.py`, or `yt-dlp/plugins/<package>.zip`
 - **gallery-dl:** `gallery-dl/plugins/*.py`

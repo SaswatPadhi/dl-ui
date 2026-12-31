@@ -137,8 +137,8 @@ def _checked(language: str, text: str) -> None:
         raise _Invalid("Invalid JSON: top level must be an object")
 
 
-def _bytes(folder: Path, path: str) -> bytes:
-    """Return a plugin file's bytes, never following a symlink.
+def read_whole(folder: Path, path: str) -> bytes:
+    """Return a plugin or config file's bytes, never following a symlink.
 
     Raises 404 if the file does not exist, 409 for a symlink, 403 if it can't be read and 422 if
     it is too large to edit."""
@@ -157,8 +157,8 @@ def _bytes(folder: Path, path: str) -> bytes:
     return data
 
 
-def _text(data: bytes) -> str:
-    """Decode a plugin file as UTF-8, dropping a byte order mark (it carries no meaning in UTF-8,
+def decoded(data: bytes) -> str:
+    """Decode such a file as UTF-8, dropping a byte order mark (it carries no meaning in UTF-8,
     so the file is saved without it). Raises 422 if the file is not UTF-8."""
     try:
         return data.decode("utf-8-sig")
@@ -192,8 +192,8 @@ def write(folder: Path, path: str, text: str) -> None:
         raise HTTPException(403, f"Cannot write to plugin folder: {exc.strerror}") from None
 
 
-def _writable(folder: Path) -> bool:
-    """Return whether a plugin can be written in ``folder``, or in the nearest existing parent
+def writable(folder: Path) -> bool:
+    """Return whether a file can be written in ``folder``, or in the nearest existing parent
     that the folder would be created in."""
     at = folder
     while not at.exists() and at.parent != at:
@@ -215,8 +215,8 @@ def _listed(svc: Services, tool: Downloader) -> dict[str, Any]:
         data = unread = why = None
         if locked is None:
             try:
-                data = _bytes(folder, path)
-                _text(data)
+                data = read_whole(folder, path)
+                decoded(data)
             except HTTPException as exc:  # Bytes that aren't UTF-8 are still compiled below.
                 locked = exc.detail
                 unread = exc.detail if exc.status_code == 403 else None
@@ -237,7 +237,7 @@ def _listed(svc: Services, tool: Downloader) -> dict[str, Any]:
         )
     return {
         "folder": "/".join(tool.plugin_folder),
-        "writable": _writable(folder),
+        "writable": writable(folder),
         "language": LANGUAGES[kind],
         "files": files,
     }
@@ -266,8 +266,8 @@ async def read_plugin(tool_id: str, path: str, svc: Svc) -> dict[str, str]:
         raise HTTPException(404, "Plugin not found")
     if locked:
         raise HTTPException(422, locked)
-    data = await asyncio.to_thread(_bytes, _folder(svc, tool), path)
-    return {"text": _text(data)}
+    data = await asyncio.to_thread(read_whole, _folder(svc, tool), path)
+    return {"text": decoded(data)}
 
 
 @router.put("/tools/{tool_id}/plugins/{path:path}")

@@ -20,7 +20,7 @@ import shutil
 import stat
 import sys
 import time
-from collections.abc import Awaitable, Callable, Iterable, Mapping
+from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -29,7 +29,8 @@ from urllib.parse import unquote, urlsplit, urlunsplit
 
 from dlui import look, safefs
 from dlui.downloaders import ids
-from dlui.downloaders.options import OptionSpec, validate_options
+from dlui.downloaders.configs import PROFILES, ConfigFile
+from dlui.downloaders.options import Options, OptionSpec, validate_options
 from dlui.errors import UserError
 from dlui.jail import sandbox
 from dlui.proxies import ProxyProfile, curl_proxy_args, curl_quoted, redact, scrubbed_env
@@ -38,6 +39,7 @@ from dlui.reasons import known
 _T = TypeVar("_T")
 
 MAX_FILES_KEPT = 500  # paths stored per job; the count is always exact
+CHECKED = 5  # seconds a tool has to say whether it takes a config
 # HTTP statuses that a retry won't change. 403 is retried: sites also use it for
 # rate limiting and expired links.
 PERMANENT_STATUS = frozenset({400, 401, 404, 405, 410, 451})
@@ -155,6 +157,8 @@ class RunContext:
     # Where its tools may connect (sandbox.Jail): its proxy's address; Direct, where it says.
     reach: frozenset[tuple[str, int]] | sandbox.Direct = frozenset()
     tool: str = ""  # its tool's id, whose config files its jail can read
+    profile: str = ""  # its proxy profile's id, whose config files it has over GLOBAL's
+    apart: frozenset[str] = frozenset()  # tools' folders whose GLOBAL that profile goes without
     installed: tuple[Path, ...] = ()  # where that is, if the jails don't know (installed_in)
     lookups: int = 4  # its lookups that run at once (its profile's): a listing's own too
     limit: int | None = None  # bytes per second, at most (Settings' Speed limit), as it starts
@@ -180,6 +184,19 @@ class RunContext:
         said += tuple(e for line in lines if (e := entry(line)) is not None)
         self._records[name] = (file, end), said
         return said
+
+    def config_dirs(self, folder: str) -> list[Path]:
+        """Where a tool's config files for the run may be, the later ones over the earlier: GLOBAL's
+        (unless its profile goes without), and its profile's."""
+        found = [] if folder in self.apart else [self.config_dir / folder]
+        if self.profile:
+            found.append(self.config_dir / PROFILES / self.profile / folder)
+        return found
+
+    def configs(self, file: ConfigFile) -> list[Path]:
+        """Those there are."""
+        paths = [folder / file.name for folder in self.config_dirs(file.folder)]
+        return [path for path in paths if path.is_file()]
 
     @property
     def its_id(self) -> str | None:
@@ -299,6 +316,7 @@ class Outcome:
     # It runs again at once, as it is now, and that isn't a try: another tool took its link over
     # (Auto's next pick, its link not its tool's kind after all).
     again: bool = False
+    until: str | None = None  # when it runs again, and that isn't one either: it couldn't start
     # Files that failed by something that's over by now, by their keys: its tool runs again for
     # them at once, once
     once_more: frozenset[str] = frozenset()
@@ -316,6 +334,8 @@ class Downloader:
     homepage: str = ""
     description: str = ""
     options: tuple[OptionSpec, ...] = ()
+    config: ConfigFile | None = None  # its config file, which its runs have and Settings edits
+    also: tuple[str, ...] = ()  # other tools that its runs use, by those tools' config files
     # Options it no longer has, each with those it has now that take its value (none: it's
     # dropped): a request's, or a download's saved before, are as they would be now (upgrade).
     retired: dict[str, tuple[str, ...]] = {}
@@ -389,10 +409,57 @@ class Downloader:
                     options.setdefault(new, raw[key])
         return options
 
-    def validate(self, raw: dict[str, Any] | None) -> dict[str, Any]:
-        """Complete, checked options for this tool (see ``validate_options``), those it no
-        longer has as it has them now (``upgrade``)."""
-        return validate_options(self.options, self.upgrade(raw or {}), self.name)
+    def validate(self, raw: dict[str, Any] | None) -> Options:
+        """The options given for a download, checked (see ``validate_options``), those it no
+        longer has as it has them now (``upgrade``); and the tool's defaults."""
+        return self.over(validate_options(self.options, self.upgrade(raw or {}), self.name))
+
+    def over(self, own: dict[str, Any], said: Mapping[str, Any] | None = None) -> Options:
+        """A download's ``own`` options, over what its config files say (``configured``)."""
+        return Options(own, {spec.key: spec.default for spec in self.options} | dict(said or {}))
+
+    # --- its config file --------------------------------------------------------------------------
+
+    def configured(self, texts: Sequence[str]) -> dict[str, Any]:
+        """What the texts of its config files, the later over the earlier, say of its options, and
+        what else its command needs to know of them. Raises ValueError if they can't be read."""
+        return {}
+
+    async def refuses_config(self, text: str, read: Sequence[Path] = ()) -> str | None:
+        """Why it doesn't take a config file of this text, in its own words, as it's run on it, in a
+        jail with no network that reads its folders in /config (``read``: the text may name another
+        file there); None if it does (or isn't installed)."""
+        return None
+
+    def beaten(self, text: str, limit: int | None = None) -> list[int]:
+        """The lines of a config file's text that do nothing, as dl-ui's own options for its runs go
+        over them (with a speed limit, if there's one)."""
+        return []
+
+    def unknown(self, text: str, config_dir: Path) -> list[int] | None:
+        """And those that do nothing as it doesn't know their settings, where it says nothing of
+        that itself (``refuses_config``). None if that can't be told (it's being typed, say)."""
+        return []
+
+    async def asked(self, argv: list[str], read: Sequence[Path]) -> tuple[int, str]:
+        """How a command of it that needs no network ends, and what it says."""
+        what = f"{self.name}, asked about a config"
+        jail = sandbox.Jail(to=frozenset(), read=(*self.installed_in(), *read), what=what)
+        proc = await sandbox.spawn(
+            argv,
+            jail,
+            env=scrubbed_env(dict(os.environ)) | {"COLUMNS": "1000"},
+            stdin=asyncio.subprocess.DEVNULL,
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.STDOUT,
+        )
+        try:
+            out, _ = await asyncio.wait_for(proc.communicate(), CHECKED)
+        finally:
+            if proc.returncode is None:
+                proc.kill()
+                await proc.wait()
+        return proc.returncode or 0, out.decode("utf-8", "replace").strip()
 
     def score(self, url: str) -> int:
         """How well this tool fits ``url``: 0 = can't, higher = better (Auto)."""
@@ -891,6 +958,7 @@ class Downloader:
             "name": self.name,
             "homepage": self.homepage,
             "description": self.description,
+            "config": self.config is not None,
             "can_list": self.can_list,
             "one_file": self.one_file,
             "folders": self.folders,
@@ -968,6 +1036,22 @@ def find_binary(name: str) -> str:
     if os.path.isfile(local) and os.access(local, os.X_OK):
         return local
     return shutil.which(name) or name
+
+
+# Has a tool's own code read a config file (yt-dlp's, cyberdrop-dl's), in its own Python
+CONFIG_RUN = Path(__file__).with_name("config_run.py")
+# The page that a download is to say it comes from: some sites have files for none but their own
+REFERER = OptionSpec(
+    "referer",
+    "Referer",
+    "text",
+    "",
+    advanced=True,
+    placeholder="https://…",
+    pattern=r"https?://\S+",
+    max_length=2000,
+    help="Page to send as the referrer (some sites require their own)",
+)
 
 
 def limit_rate(ctx: RunContext) -> list[str]:

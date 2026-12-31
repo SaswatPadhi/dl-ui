@@ -13,6 +13,13 @@ export function closes(sheet) {
   });
 }
 
+// Esc on a menu's button, its menu closed, closes the window, as anywhere in it: Bootstrap's menus, which take keys
+// as they come through the document (captured), would keep it
+addEventListener("keydown", (ev) => {
+  const button = ev.key === "Escape" && ev.target.closest?.("dialog [data-bs-toggle=dropdown]");
+  if (button && !button.nextElementSibling.classList.contains("show")) ev.stopPropagation();
+}, true);
+
 /** Controls drawn again in ``el`` (which of them show may change with them), the focus where it was if
  * it was in there (a field's caret too). */
 export function redraw(el, html) {

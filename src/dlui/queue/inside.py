@@ -278,7 +278,7 @@ class Insides:
             raise Cant("MEGA is excluded in Settings (File ends: Include MEGA)", lasting=False)
         if tool.quota and self.manager.quotas.until(job.proxy_id):
             raise Cant("MEGA transfer quota is used up", lasting=False)
-        reader = _Reader(self.manager, job.id, job.options, tool, ctx, found.parts)
+        reader = _Reader(self.manager, job.id, self.manager.options(job), tool, ctx, found.parts)
         try:
             async with asyncio.timeout(_TAKES):
                 if found.how == "rar":

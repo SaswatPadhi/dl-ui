@@ -1,5 +1,5 @@
 // A download's own options, and its log, from its card (its tool's chip): a sheet with its tool's
-// options (as it was added with them, or saved since; none if dl-ui no longer has its tool), and how
+// options (its own, and the rest as the tool's config files have them; none if dl-ui no longer has its tool), and how
 // often its files are listed again by themselves, for new ones (never, at first: so many hours apart,
 // after everything else), saved together; when they last were, and a button that lists them again now;
 // Job log, its log (the sheet closed, nothing saved). Closed otherwise (✕, Cancel, Esc, a tap beside
@@ -7,14 +7,14 @@
 
 import { opened } from "./back.js";
 import { openLog } from "./log.js";
-import { MASK, optionControls, valueOf } from "./options.js";
+import { MASK, optionControls, take } from "./options.js";
 import { closes, redraw } from "./sheet.js";
-import { jobTitle, on, state, toolBadge, UNTITLED } from "./state.js";
+import { configured, jobTitle, on, state, toolBadge, UNTITLED } from "./state.js";
 import { $, api, stamp, toast } from "./util.js";
 
 const EVERY = [0, 6, 12, 24, 168]; // hours: never, every 6 or 12 hours, every day, every week
 const sheet = $("#job-sheet");
-let own = null; // {id, url, tool, vals, was, hours, files}: the job's options as they're being changed (tool: null, gone)
+let own = null; // {id, url, tool, vals, defaults, was, hours, files}: the job's options as they're being changed (tool: null, gone)
 const asking = new Set(); // jobs whose new files are being looked for, until the server answers: then as each says
 
 /** Closed as it is (signed out, say): nothing saved. */
@@ -26,9 +26,10 @@ export function openOptions(id) {
   if (!job) return;
   if (own) closed(); // (closed just now, but its close event not in yet: done with first)
   const tool = state.tools.find((t) => t.id === job.tool) || null;
-  const vals = Object.fromEntries((tool?.options || []).map((o) => [o.key, job.options?.[o.key] ?? o.default]));
+  const defaults = tool ? configured(tool, job.proxy_id) : {};
+  const vals = { ...defaults, ...(tool && job.options) };
   const hours = job.refresh_hours || 0;
-  own = { id, url: job.url, tool, vals, was: JSON.stringify(vals), hours, files: Boolean(tool?.can_list && !tool.one_file) };
+  own = { id, url: job.url, tool, vals, defaults, was: JSON.stringify(vals), hours, files: Boolean(tool?.can_list && !tool.one_file) };
   $("#job-sheet-title").textContent = job.title || UNTITLED;
   $("#job-sheet-title").title = jobTitle(job);
   $("#job-sheet-tool").innerHTML = toolBadge(job.tool);
@@ -43,7 +44,7 @@ export function openOptions(id) {
 }
 
 /** The options as they're being changed (which of them show may change with them); none, its tool gone. */
-const draw = () => redraw($("#job-sheet-options"), own.tool ? optionControls(own.tool, own.vals, "own", true, [own.url])
+const draw = () => redraw($("#job-sheet-options"), own.tool ? optionControls(own.tool, own.vals, "own", [own.url], own.defaults)
   : '<span class="small text-body-secondary">No options: this tool is no longer available</span>');
 
 /** Saving: once anything's changed. */
@@ -77,7 +78,7 @@ $("#job-sheet-options").addEventListener("input", (ev) => {
   const { key, type } = ev.target.dataset;
   if (!own || !key) return;
   if (masked(ev.target)) ev.target.value = ev.target.value.replaceAll(MASK[0], "");
-  own.vals[key] = valueOf(ev.target);
+  take(ev.target, own.vals, own.defaults);
   if (type !== "text") draw();
   $("#job-sheet-save").disabled = !changed();
 });
@@ -105,13 +106,14 @@ closes(sheet);
 /** As it's closed: saved, if Save closed it and anything's changed. */
 async function closed() {
   const saving = own && sheet.returnValue === "save" && changed();
-  const { id, vals } = own || {};
+  const { id, vals = {}, defaults } = own || {};
   const hours = Number($("#job-every").value);
   own = null;
   sheet.returnValue = "";
   if (!saving) return;
   try {
-    await api(`/jobs/${id}`, { method: "PATCH", body: { options: vals, refresh_hours: hours } });
+    const options = Object.fromEntries(Object.entries(vals).filter(([key, value]) => value !== defaults[key]));
+    await api(`/jobs/${id}`, { method: "PATCH", body: { options, refresh_hours: hours } });
   } catch (e) {
     toast(e);
   }

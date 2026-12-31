@@ -499,14 +499,34 @@ def test_a_hosts_wait(client, settings, file_server, add):
         assert (waits["status"], waits["attempts"], waits["error"]) == ("queued", 0, None)
 
 
-@pytest.mark.parametrize(("given", "seconds"), [({}, 3600), ({"limit_wait": "900"}, 900)])
-def test_a_limit_that_gives_no_time(client, settings, add, given, seconds):
-    """It's waited for as long as the download's option says, an hour at first."""
+@pytest.mark.parametrize(
+    ("config", "own", "seconds"),
+    [
+        (None, {}, 3600),
+        ("wait-if-limited = 2h\n", {}, 7200),
+        ("wait-if-limited = 2h\n", {"limit_wait": "900"}, 900),
+    ],
+)
+def test_a_limit_that_gives_no_time(client, settings, add, config, own, seconds):
+    """It's waited for as long as file-host's config says, an hour at first; or as the download's
+    own option does."""
+    if config:
+        saved = client.put("/api/tools/filehost/config", json={"text": config})
+        assert saved.status_code == 200, saved.text
     with StandIn(settings.browser_dir, ends("limit", text="Come back later")):
-        solve(client, job := add("a", options={"filehost": given}))
+        solve(client, job := add("a", options={"filehost": own}))
         waits = state(client, job, "wait")
         left = datetime.fromisoformat(waits["solve"]["until"]) - datetime.now(UTC)
         assert seconds - 100 < left.total_seconds() <= seconds
+
+
+def test_a_link_is_said_to_come_from_the_page_its_download_has(client, settings, add):
+    page = "https://forum.example/topic/12?page=3"
+    with StandIn(settings.browser_dir, ends("gone", text="File not found")) as container:
+        for name, own in (("a", {}), ("b", {"referer": page})):
+            solve(client, job := add(name, options={"filehost": own}))
+            wait_job(client, job["id"])
+        assert [visit.order["referer"] for visit in container.seen] == [None, page]
 
 
 # --- a host that mostly asks for nothing ----------------------------------------------------------

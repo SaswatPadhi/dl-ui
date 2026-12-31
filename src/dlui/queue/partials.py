@@ -197,7 +197,9 @@ class Partials:
         path, own = other.stats.get("partial"), other.stats.get("output")
         if own and not path:  # (cancelled before its first progress line)
             path = str(self.settings.download_dir / host_folder(other.url) / own)
-        known = path and downloader.adopt(job.url, job.options, [path], dict(state.stats))
+        known = path and downloader.adopt(
+            job.url, self.manager.options(job), [path], dict(state.stats)
+        )
         if known:
             state.update(**known)
             other.stats = {key: value for key, value in other.stats.items() if key not in known}
@@ -227,7 +229,7 @@ class Partials:
             await self.store.unhold(path for path, put in went if put is True)  # (gone)
         if back:
             paths = [path for path, *_ in back]
-            known = downloader.adopt(job.url, job.options, paths, dict(state.stats))
+            known = downloader.adopt(job.url, self.manager.options(job), paths, dict(state.stats))
             if known:
                 state.update(**known)
             log.info(

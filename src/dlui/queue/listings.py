@@ -505,7 +505,7 @@ class Listings:
                 return self.commands.capture(job_id, argv, ctx, lines=lines, held=held)
 
             items = await downloader.list_items(
-                job.url, job.options, ctx, run, None if refresh else found
+                job.url, self.manager.options(job), ctx, run, None if refresh else found
             )
             if items is None:
                 return None, None  # the tool can't list this one

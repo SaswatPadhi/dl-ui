@@ -62,7 +62,7 @@ class Hunches:
         try:
             found = await downloader.probe(
                 job.url,
-                job.options,
+                self.manager.options(job),
                 ctx,
                 lambda argv: self.commands.capture(
                     job.id, argv, ctx, "asking its site what it is", held=held
@@ -168,9 +168,10 @@ class Hunches:
             return self.commands.capture(job.id, argv, ctx, what, lines=lines, held=held)
 
         try:
-            options = tool.validate(options)
-            _, ctx = await self.commands.context(replace(job, tool=tool.id, options=options))
-            return bool(await tool.list_items(job.url, options, ctx, run, found))
+            other = replace(job, tool=tool.id, options=tool.validate(options).set_for_it())
+            _, ctx = await self.commands.context(other)
+            given = self.manager.options(other)
+            return bool(await tool.list_items(job.url, given, ctx, run, found))
         except _Found:
             return True
         except (UserError, Unsuited):
@@ -208,9 +209,9 @@ class Hunches:
         except JobError:
             return None
         try:
-            options = other.validate(target.get("options"))
-        except UserError:  # (a tool's options changed meanwhile: as by default)
-            options = other.validate(None)
+            options = other.validate(target.get("options")).set_for_it()
+        except UserError:  # (a tool's options changed meanwhile: none, then)
+            options = {}
         rest = target.get("next")
         if target is not fallback and other.on_a_hunch(job.url):  # (open-dir's: a page's, still)
             rest = {"tool": fallback.get("tool"), "options": fallback.get("options")}

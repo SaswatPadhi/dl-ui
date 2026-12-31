@@ -8,15 +8,16 @@ import os
 import re
 import stat
 import time
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Sequence
 from pathlib import Path
 from typing import Any
 from urllib.parse import unquote, urlsplit
 
-from dlui import safefs
+from dlui import look, safefs
 from dlui.downloaders.base import (
     DIRECT_EXTENSIONS,
     NO_ANSWER,
+    REFERER,
     SERVER_BUSY,
     Downloader,
     Item,
@@ -37,8 +38,9 @@ from dlui.downloaders.base import (
     size_in,
     url_basename,
 )
+from dlui.downloaders.configs import ConfigFile, at_line
 from dlui.downloaders.opendir_run import A_PAGE, PAGE_HEAD, page_instead, starts_page
-from dlui.downloaders.options import OptionSpec
+from dlui.downloaders.options import OptionSpec, own
 from dlui.jail.sandbox import Secret
 from dlui.look import bare_url, is_packed
 from dlui.proxies import curl_proxy_args, curl_quoted
@@ -98,6 +100,20 @@ _NAMES_ONE = re.compile(rf"\.(?:{'|'.join(DIRECT_EXTENSIONS)})/|/download/?$", r
 # In the job's folder, once its site gave Firefox a page in the file's place, or the file as Firefox
 # alone can take it: it's asked as curl itself from then on (``Curl._once_more``)
 _ITSELF = "as-itself"
+_DEFAULTS = """\
+# Default settings from dl-ui
+
+# TLS for FTP links (uncomment to require)
+#ssl-reqd
+"""
+CONFIG = ConfigFile("curl", "curlrc", "flags", _DEFAULTS)
+# In there: the page it's to say it comes from (its Referer), and whether FTP is to have TLS
+_PAGE = re.compile(
+    r'^[ \t]*(?:(?:--)?referer\b[ \t]*[=:]?|-e)[ \t]*(?:"((?:[^"\\\n]|\\.)*)"|(\S*))', re.M
+)
+_SSL_REQD = re.compile(r"^[ \t]*(?:--)?(no-)?ssl-reqd\b", re.M)
+# A line of it that curl can't take, as it says (its older versions only warn of it)
+_TURNED_DOWN = re.compile(r":(\d+):? (?:warning: |config file )?(.+)")
 # A pre-proxy in curl's config file, which a profile's proxy would be reached through.
 _PREPROXY = re.compile(r"^[ \t]*(?:--)?preproxy\b.*\n?", re.M)
 # Whom it's to say it is, in there ("user-agent = ...", "-A ...")
@@ -248,7 +264,8 @@ def protocols(url: str, options: dict[str, Any]) -> list[str]:
     argv = ["--proto", "=ftp,ftps", "--proto-redir", "=ftp,ftps", "--ftp-pasv"]
     argv += ["--ftp-skip-pasv-ip", "--proxytunnel"]
     if urlsplit(url.strip()).scheme.lower() == "ftp":
-        argv += ["--ssl", "--insecure"] if tls == "offered" else ["--ssl-reqd"]
+        offered = ["--no-ssl-reqd", "--ssl", "--insecure"]  # (whatever a config file requires)
+        argv += offered if tls == "offered" else ["--ssl-reqd"]
     return argv + (["--insecure"] if tls == "any" else [])
 
 
@@ -296,11 +313,7 @@ def as_itself(ctx: RunContext) -> bool:
     (``_ITSELF``)."""
     if ftp(ctx.url) or safefs.is_file(ctx.job_dir / _ITSELF, ctx.job_dir):
         return True
-    try:
-        text = (ctx.config_dir / "curl" / "curlrc").read_text("utf-8", "replace")
-    except OSError:
-        return False
-    return bool(_AGENT.search(text))
+    return any(_AGENT.search(text) for _, text in _configs(ctx))
 
 
 def _start(
@@ -310,13 +323,14 @@ def _start(
     user's config file: as Firefox asks for a link typed in, or followed from the page that the
     server is to be told (its Referer); else as curl itself (``as_itself``). ``part``: for the rest
     of a file; ``name``: it's saved by."""
-    page = options.get("referer")
-    if not as_itself(ctx):
-        own = {"Referer": page} if page else None
-        argv = firefox("page", ctx.url, own=own, part=part, name=name)
-        return [*argv, *user_config(ctx)]
-    argv = [find_binary("curl"), "-q", *user_config(ctx)]  # (-q first: no ~/.curlrc)
-    return [*argv, *(["--referer", page] if page else [])]
+    page, told = options.get("referer"), "referer" in own(options)
+    if as_itself(ctx):
+        argv = [find_binary("curl"), "-q", *user_config(ctx)]  # (-q first: no ~/.curlrc)
+    else:
+        said = {"Referer": page} if page else None  # (its header goes over a config file's)
+        argv = [*firefox("page", ctx.url, own=said, part=part, name=name), *user_config(ctx)]
+        told = told and not page
+    return [*argv, *(["--referer", page or ""] if told else [])]
 
 
 def _asked_as(ctx: RunContext) -> list[str]:
@@ -355,17 +369,24 @@ def _status(answer: tuple[dict[str, Any], str] | None) -> int:
         return 0
 
 
+def _configs(ctx: RunContext) -> list[tuple[Path, str]]:
+    """The user's config files for the run, each with its text."""
+    found = []
+    for path in ctx.configs(CONFIG):
+        with contextlib.suppress(OSError):
+            found.append((path, path.read_text("utf-8", "replace")))
+    return found
+
+
 def user_config(ctx: RunContext) -> list[str]:
-    """curl's options for the user's config file (``curl/curlrc``), if there's one; a copy of it
-    without a pre-proxy where the job has a proxy, which it would be reached through."""
-    path = ctx.config_dir / "curl" / "curlrc"
-    if not path.is_file():
-        return []
-    text = path.read_text("utf-8", "replace")
-    if ctx.proxy and _PREPROXY.search(text):  # (curl turns down an empty --preproxy)
-        path = ctx.job_dir / "curlrc"
-        safefs.write(path, ctx.job_dir, _PREPROXY.sub("", text))
-    return ["-K", str(path)]
+    """curl's options for the user's config files (``curl/curlrc``); a copy of one without a
+    pre-proxy where the job has a proxy, which it would be reached through."""
+    argv: list[str] = []
+    for path, text in _configs(ctx):
+        if ctx.proxy and _PREPROXY.search(text):  # (curl turns down an empty --preproxy)
+            path = Secret("curlrc", _PREPROXY.sub("", text))
+        argv += ["-K", str(path)] if isinstance(path, Path) else ["-K", path]
+    return argv
 
 
 class OneFile(Downloader):
@@ -457,22 +478,46 @@ class Curl(OneFile):
             pattern=r"(?!\.{1,2}$|-$)[^/\\]+",
             help="Save under this name (lets interrupted downloads resume)",
             max_length=255,
-            per_link=True,
         ),
-        OptionSpec(
-            "referer",
-            "Referer",
-            "text",
-            "",
-            advanced=True,
-            placeholder="https://…",
-            pattern=r"https?://\S+",
-            max_length=2000,
-            per_link=True,
-        ),
+        REFERER,
         FTP_TLS,
     )
+    config = CONFIG
     retired = {"user_agent": ()}
+
+    # --- its config file --------------------------------------------------------------------------
+
+    def configured(self, texts: Sequence[str]) -> dict[str, Any]:
+        found: dict[str, Any] = {}
+        for text in texts:
+            for page in _PAGE.finditer(text):
+                quoted = page[1] is not None
+                found["referer"] = re.sub(r"\\(.)", r"\1", page[1]) if quoted else page[2]
+            for required in _SSL_REQD.finditer(text):
+                found["ftp_tls"] = "offered" if required[1] else "required"
+        return found
+
+    async def refuses_config(self, text: str, read: Sequence[Path] = ()) -> str | None:
+        # (dl-ui's curl, which goes as Firefox, and the system's: either may read it)
+        for curl in filter(None, (look.CURL, find_binary(self.binary))):
+            file = Secret("curlrc", text)
+            code, said = await self.asked([curl, "-q", "-K", file, "--version"], read)
+            if line := _TURNED_DOWN.search(said):
+                return at_line(line[2], int(line[1]))
+            if code:
+                return said.splitlines()[0].removeprefix("curl: ")
+        return None
+
+    def beaten(self, text: str, limit: int | None = None) -> list[int]:
+        """Those that name an option which comes again after it."""
+        nowhere = Path("/nonexistent")
+        ctx = RunContext("https://a.example/d?1", nowhere, nowhere, nowhere, None, limit=limit)
+        argv, options = self.build_command(ctx.url, self.over({}), ctx), self.over({})
+        ours = {arg[2:] for arg in argv[len(_start(options, ctx)) :] if arg.startswith("--")}
+        names = [re.match(r"[ \t]*(?:--)?([\w-]+)", line) for line in text.split("\n")]
+        return [n for n, name in enumerate(names, 1) if name and name[1] in {*ours, "proxy"}]
+
+    # --- the links it's for -----------------------------------------------------------------------
 
     def score(self, url: str) -> int:
         """A link to a file (by its name): 100. Another web link no site's tool claims, or an FTP

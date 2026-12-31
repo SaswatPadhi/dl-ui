@@ -13,13 +13,15 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 import sys
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
 from dlui import look, safefs
 from dlui.downloaders.base import (
+    REFERER,
     Item,
     JobState,
     Media,
@@ -29,6 +31,7 @@ from dlui.downloaders.base import (
     host_folder,
     is_web_url,
 )
+from dlui.downloaders.configs import ConfigFile, Refused, values_of
 from dlui.downloaders.curl import Curl, OneFile
 from dlui.downloaders.matchers import same_key
 from dlui.downloaders.options import OptionSpec
@@ -40,7 +43,9 @@ from dlui.jail.sandbox import Secret
 _RUN = Path(__file__).with_name("filehost_run.py")
 _NOTE = "[dlui-filehost] "  # (the runner's)
 _LINK = "link.json"  # in the job's folder
-# Seconds to wait after a limit that gives no time (an hour, at first)
+# Seconds: how long a stuck browser waits for the user (0: not at all), and how long it is till a
+# download is tried again after a limit that gives no time
+_STUCK = {"0": "Off", "120": "2 min", "300": "5 min", "600": "10 min"}
 _LIMITED = {
     "900": "15 min",
     "1800": "30 min",
@@ -48,6 +53,30 @@ _LIMITED = {
     "7200": "2 h",
     "10800": "3 h",
     "21600": "6 h",
+}
+_DEFAULTS = """\
+# Default settings from dl-ui
+
+# How long a stuck browser waits to be
+# taken over: 0, 2m, 5m or 10m
+wait-if-stuck = 5m
+
+# How long to wait after a download limit
+# with no stated time: 15m, 30m, 1h, 2h, 3h
+# or 6h
+wait-if-limited = 1h
+"""
+
+
+def _times(choices: Mapping[str, str]) -> dict[str, str]:
+    """Those times as a config file has them ("5m"), each with the option's value."""
+    said = {re.sub(r" (m|h).*", r"\1", label): value for value, label in choices.items()}
+    return {"0" if text == "Off" else text: value for text, value in said.items()}
+
+
+_NAMES = {
+    "wait-if-stuck": ("take_over", _times(_STUCK)),
+    "wait-if-limited": ("limit_wait", _times(_LIMITED)),
 }
 
 
@@ -60,12 +89,13 @@ class FileHost(OneFile):
     plugin_kind = "hosts"
     options = (
         next(option for option in Curl.options if option.key == "filename"),
+        REFERER,
         OptionSpec(
             "take_over",
             "Wait if stuck",
             "select",
             "300",
-            choices=(("0", "Off"), ("120", "2 min"), ("300", "5 min"), ("600", "10 min")),
+            choices=tuple(_STUCK.items()),
             help="How long a stuck browser waits for you to take it over",
         ),
         OptionSpec(
@@ -79,24 +109,25 @@ class FileHost(OneFile):
     )
     # Its runs go on as these change, and get them the next time: a link may work but once (a
     # stuck browser's wait, the next time it's stuck; a limit's, the next time there's one)
-    lists_alone = frozenset({"filename", "take_over", "limit_wait"})
+    lists_alone = frozenset({"filename", "referer", "take_over", "limit_wait"})
+    config = ConfigFile("file-host", "config", "ini", _DEFAULTS)
     needs_solving = True
     one_connection = True
 
     def __init__(self) -> None:
         self.browser: Browser | None = None  # dl-ui's, once it has started
 
-    @staticmethod
-    def waits(options: dict[str, Any]) -> int:
-        """The seconds a stuck browser waits for the user (``take_over``; 0: none, it fails)."""
-        given = str(options.get("take_over", "300"))
-        return int(given) if given in ("0", "120", "300", "600") else 300
+    # --- its config file --------------------------------------------------------------------------
 
-    @staticmethod
-    def limited(options: dict[str, Any]) -> int:
-        """The seconds to wait where a host's limit gives no time (``limit_wait``)."""
-        given = str(options.get("limit_wait"))
-        return int(given) if given in _LIMITED else 3600
+    def configured(self, texts: Sequence[str]) -> dict[str, Any]:
+        return {key: value for text in texts for key, value in values_of(text, _NAMES).items()}
+
+    async def refuses_config(self, text: str, read: Sequence[Path] = ()) -> str | None:
+        try:
+            self.configured([text])
+        except Refused as exc:
+            return str(exc)
+        return None
 
     # --- the links it's for -----------------------------------------------------------------------
 

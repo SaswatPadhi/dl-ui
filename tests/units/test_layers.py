@@ -8,7 +8,7 @@ import dlui
 
 SRC = Path(dlui.__file__).parent
 # Each imports only what's after it; and what isn't here, which imports none of these
-ORDER = """__main__ app api services auth queue disk store media downloaders filehosts
+ORDER = """__main__ app api services auth queue disk configs store media downloaders filehosts
 config proxies jail""".split()
 
 

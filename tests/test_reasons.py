@@ -38,6 +38,7 @@ from dlui.reasons import ITS_OWN, MOST, short
             "No answer",
         ),
         ("Unsupported URL: https://example.com/page", "Unsupported link"),
+        ("GLOBAL config rejected by yt-dlp: no such option: --cookies-frm", "Config rejected"),
         # gallery-dl's, curl's
         ("HttpError: '429 Too Many Requests' for 'https://x.com/i/api'", "Too many requests"),
         ("AuthorizationError: Insufficient privileges to access this resource", "Sign in required"),

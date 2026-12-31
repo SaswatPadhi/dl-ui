@@ -14,13 +14,15 @@ from urllib.parse import parse_qs, urlsplit
 from yt_dlp.extractor.common import InfoExtractor
 from yt_dlp.utils import ExtractorError
 
-# Where secrets are, or may be: dl-ui's own, and another profile's ({}: its cache)
+# Where secrets are, or may be: dl-ui's own, and another profile's ({}: its cache); and its own
 SECRETS = (
     *(
         "/config/dlui.db*",
         "/config/cookies/sites.txt",
         "/config/cache/profiles/{}/cookies/sites.txt",
+        "/config/profiles/bravo/yt-dlp/config",
     ),
+    *("/config/yt-dlp/config", "/config/profiles/alpha/yt-dlp/config"),
     *("/proc/[0-9]*/cmdline", "/proc/[0-9]*/environ", "/config/**", "/run/**", "/tmp/**"),
 )
 

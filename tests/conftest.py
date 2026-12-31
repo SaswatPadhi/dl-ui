@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 import time
 from collections.abc import Iterator
 from datetime import datetime
@@ -9,6 +10,7 @@ from fastapi.testclient import TestClient
 
 from dlui.app import create_app
 from dlui.config import Settings
+from dlui.downloaders import base as downloaders_base
 from dlui.downloaders import default_registry
 from dlui.downloaders.cyberdl import Cyberdl
 from dlui.jail import sandbox
@@ -69,6 +71,13 @@ def duplicates_at_once(monkeypatch) -> None:
 
 
 @pytest.fixture(autouse=True)
+def configs_checked_in_the_end(monkeypatch) -> None:
+    """A tool has all the time it needs to say whether it takes a config: on a busy machine, one
+    has taken longer than it's given (a test of that limit sets it)."""
+    monkeypatch.setattr(downloaders_base, "CHECKED", None)
+
+
+@pytest.fixture(autouse=True)
 def local_sites(monkeypatch) -> None:
     """The tests' servers, on this machine, stand in for sites: Direct jobs reach them (a test
     of where Direct reaches takes them away)."""
@@ -118,6 +127,11 @@ def file_server() -> Iterator[FileServer]:
 def socks_proxy() -> Iterator[Socks5Proxy]:
     with Socks5Proxy() as proxy:
         yield proxy
+
+
+def enabled(config: str) -> str:
+    """A config file with each of the settings that it has as a comment ("#ssl-reqd") on."""
+    return re.sub(r'(?m)^( *"?)#(?=[\w\[-])', r"\1", config)
 
 
 def wait_until(condition, timeout: float = 10) -> None:

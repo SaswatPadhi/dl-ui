@@ -4,13 +4,14 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import functools
 import json
 import os
 import re
 import secrets
 import shutil
 import time
-from collections.abc import Awaitable, Callable, Iterable
+from collections.abc import Awaitable, Callable, Iterable, Iterator, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -19,6 +20,7 @@ from dlui import safefs
 from dlui.downloaders import ids
 from dlui.downloaders.base import (
     NO_ANSWER,
+    REFERER,
     SERVER_BUSY,
     Details,
     Downloader,
@@ -41,9 +43,10 @@ from dlui.downloaders.base import (
     size_in,
     without_credentials,
 )
+from dlui.downloaders.configs import ConfigFile, at_line, json_keys
 from dlui.downloaders.curl import credentials, credentials_on
 from dlui.downloaders.matchers import gallerydl_category, gallerydl_extractor
-from dlui.downloaders.options import OptionSpec
+from dlui.downloaders.options import OptionSpec, own
 from dlui.downloaders.ytdlp import plugin_entries as ytdlp_plugins
 from dlui.jail.sandbox import Secret
 
@@ -102,6 +105,22 @@ _DOES_WITHOUT = re.compile(
 _OF_SOME = re.compile(
     r"\b(?:posts|deviations|page|premium|required)\b|\busers can|^\w+(?:Error|Exc|Req)|^\"", re.I
 )
+_DEFAULTS = """\
+{
+  "#": "Default settings from dl-ui",
+
+  "extractor": {
+    "#": "Seconds between requests",
+    "#": "(remove # to enable)",
+    "#sleep-request": "0.5-1.5"
+  }
+}
+"""
+# In its code: strings, the names of its settings among them (or their halves: "file" + "-unique"),
+# and those that its sites, their parts and its downloaders are called by
+_STRING = re.compile(r"""["']([^"'\\\s]+)["']""")
+_SITE = re.compile(r"""\b(?:(?:base|sub)?category|scheme) = ["']([^"']+)["']""")
+_GROUPS = {"extractor", "downloader", "output", "cache"}  # its settings', at its config's top
 # Its log's lines that aren't its sites' extractors', by who says them
 _ITS_OWN = re.compile(
     r"(?:archive|cache|config|cookies|formatter|gallery-dl|nuxt|unsupported)$|download|postprocessor"
@@ -172,14 +191,81 @@ class GalleryDl(Downloader):
             help="For password-protected folders or albums (Gofile, Koofr, Filester, Chevereto "
             "sites)",
             advanced=True,
-            per_link=True,
             secret=True,
         ),
+        REFERER,
     )
+    config = ConfigFile("gallery-dl", "config.json", "json", _DEFAULTS)
     # Which of its files: those chosen in its file picker (all, videos too, unless chosen
     # otherwise); a file already on disk isn't downloaded again (gallery-dl's own way).
     retired = {"range": (), "images_only": (), "archive": ()}
-    lists_by = frozenset({"password"})  # (a protected folder's files: listed with it)
+    lists_by = frozenset({"password", "referer"})  # (a protected folder's files: listed with it)
+
+    # --- its config file --------------------------------------------------------------------------
+
+    def configured(self, texts: Sequence[str]) -> dict[str, Any]:
+        found = {}
+        for text in texts:
+            page = (json.loads(text).get("extractor") or {}).get("referer")
+            if isinstance(page, str):  # (every site's; true, false: gallery-dl's own way)
+                found["referer"] = page
+        return found
+
+    async def refuses_config(self, text: str, read: Sequence[Path] = ()) -> str | None:
+        file = Secret("config.json", text)
+        argv = [self.binary, "--config-ignore", "-c", file, "--config-status"]
+        code, said = await self.asked(argv, read)
+        if not code:
+            return None
+        if where := re.search(r"when loading '/proc/[^']*': (.*?): line (\d+)", said):
+            return at_line(where[1], int(where[2]))
+        if other := re.match(r"\[config\]\[error\] (?:\[Errno \d+\] )?(.+)", said):
+            return other[1]  # (of a file that this one names)
+        return "top level must be an object"  # (it fails otherwise, with a trace of its own)
+
+    def beaten(self, text: str, limit: int | None = None) -> list[int]:
+        """Those that name a setting of dl-ui's: at the top level, over any site's."""
+        nowhere = Path("/nonexistent")
+        ctx = RunContext("https://a.example/", nowhere, nowhere, nowhere, None, limit=limit)
+        argv = self._shared(self.over({}), ctx)
+        ours = {"base-directory", *(["rate"] if limit else [])}  # (-d, --limit-rate)
+        ours |= {arg.split("=")[0] for at, arg in enumerate(argv) if argv[at - 1] == "-o"}
+        for arg in argv:
+            if isinstance(arg, Secret):
+                ours |= {key for key, it in json.loads(arg.text).items() if type(it) is not dict}
+        return sorted({line for line, key in json_keys(text) if key in ours})
+
+    def unknown(self, text: str, config_dir: Path) -> list[int] | None:
+        """Those with a name that's nowhere in its code, nor in the user's plugins': no setting's,
+        nor a site's. (Not in what a setting is given, a header's name, say; nor what the user calls
+        an instance of a site.)"""
+        try:
+            said = json.loads(text or "{}")
+        except ValueError:
+            return None
+        names, sites = map(
+            set.union, _its_names(), _names_in(self.plugin_entries(config_dir).values())
+        )
+
+        def known(name: str) -> bool:
+            start, _, end = name.rpartition("-")
+            return name in names or (start in names and f"-{end}" in names)
+
+        def look(group: Any, of_a_site: bool) -> Iterator[str]:
+            for name, value in group.items() if isinstance(group, dict) else ():
+                inner = isinstance(value, dict)
+                if name.startswith("#") or (of_a_site and inner and name not in sites):
+                    continue
+                parts = name.split(">")  # ("one>other": the links to one that another has)
+                if not all(map(known, parts)):
+                    yield name
+                elif inner and (name in _GROUPS or sites.issuperset(parts)):
+                    yield from look(value, name not in _GROUPS)
+
+        bad = set(look(said, False))
+        return sorted({line for line, key in json_keys(text) if key in bad})
+
+    # --- the links it's for -----------------------------------------------------------------------
 
     def score(self, url: str) -> int:
         return 80 if gallerydl_category(url) else 0
@@ -228,9 +314,8 @@ class GalleryDl(Downloader):
         if ctx.ids and (its := _its_id(ctx.url)):
             names = {"extractor": {"filename": _named(its)}}
             argv += ["-c", Secret("filename.json", json.dumps(names))]
-        user_config = ctx.config_dir / "gallery-dl" / "config.json"
-        if user_config.is_file():
-            argv += ["-c", str(user_config)]
+        for path in ctx.configs(self.config):
+            argv += ["-c", str(path)]
         # The user's extractors (each *.py there), tried before gallery-dl's own, but those fixed
         # upstream
         plugins = ctx.config_dir / "gallery-dl" / "plugins"
@@ -256,8 +341,14 @@ class GalleryDl(Downloader):
         settings: dict[str, Any] = {"proxy": proxy, "downloader": {"ytdl": {"raw-options": raw}}}
         # A link's credentials, for its server alone: a direct link's request has them, and
         # requests drops them as it's sent to another (the link goes without them: ``_link``)
+        direct: dict[str, Any] = {}
         if auth := basic_auth(ctx.url):
-            settings["extractor"] = {"directlink": {"headers": {"Authorization": auth}}}
+            direct["headers"] = {"Authorization": auth}
+        if "referer" in own(options):  # (a direct link's file is asked for with one of its own)
+            settings["referer"] = page = options["referer"] or True
+            direct["http"] = {"headers": {"Referer": page}} if options["referer"] else {}
+        if direct:
+            settings["extractor"] = {"directlink": direct}
         argv += ["-c", Secret("proxy.json", json.dumps(settings))]
         # A protected folder's password, as --password gives it (top-level: it beats any
         # extractor's), in a file of its own too
@@ -710,6 +801,23 @@ def _left_out(said: re.Match[str] | None) -> LeftOut | None:
     if not (one or said["level"] == "error") or _DOES_WITHOUT.search(message):
         return None
     return LeftOut("post", message, some=not one or bool(_OF_SOME.search(message)))
+
+
+def _names_in(files: Iterable[Path]) -> tuple[set[str], set[str]]:
+    """The strings in its code, or a plugin's, and the sites' names among them."""
+    code = []
+    for file in files:
+        with contextlib.suppress(OSError):
+            code.append(file.read_text("utf-8", "replace"))
+    text = "\n".join(code)
+    return set(_STRING.findall(text)), set(_SITE.findall(text))
+
+
+@functools.cache
+def _its_names() -> tuple[set[str], set[str]]:
+    import gallery_dl
+
+    return _names_in(Path(gallery_dl.__file__).parent.rglob("*.py"))
 
 
 def plugin_modules(folder: Path) -> dict[str, Path]:

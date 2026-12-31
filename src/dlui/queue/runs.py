@@ -251,7 +251,7 @@ class Run:
         return (
             self.manager.speed_limit != self.limit
             and not tool.needs_solving  # (its link may work but once)
-            and tool.resumable(job.url, job.options, self.state.stats)
+            and tool.resumable(job.url, self.manager.options(job), self.state.stats)
         )
 
     def show(self, stage: str | None, title: str | None = None) -> None:
@@ -306,6 +306,10 @@ class Run:
                 return outcome, None
             if await self.manager.taken(self.job):
                 return Outcome(ok=False, error=LINK_TAKEN, permanent=True), None
+            via = self.ctx.proxy.name if self.ctx.proxy else "Direct"
+            if why := await self.manager.configs.refusal(self.tool, self.job.proxy_id, via):
+                every = (self.manager.retries or RETRIES)[1]
+                return Outcome(ok=False, error=why, until=now(every)), None
             await partials.take_over(self.job, self.tool, self.state)
             back = await partials.put_back(self.job, self.tool, self.state)
             try:
@@ -349,7 +353,7 @@ class Run:
             self.listings.start(job)
         elif outcome.ok or (self.retrying and self.ctx and await self._failed_again(outcome.error)):
             await self._complete()
-        elif not outcome.permanent and (until := _waiting(job)):  # (its site said when)
+        elif not outcome.permanent and (until := outcome.until or _waiting(job)):  # (its site's)
             self._back_in_line()
             job.error, job.retry_at = outcome.error, until
         elif (
@@ -406,7 +410,7 @@ class Run:
         job, tool = self.job, self.tool
         ctx = self.commands.on_disk(job)
         ctx.last = dict(job.stats)  # (the file it's writing)
-        if items := await tool.list_items(job.url, job.options, ctx, run=None):
+        if items := await tool.list_items(job.url, self.manager.options(job), ctx, run=None):
             await self.store.save_items(job.id, items)
             counts = await self.store.item_counts(job.id)
             job.listing = {"state": "ready", "listed_at": now(), "looked_up": True, **counts}
@@ -731,7 +735,7 @@ class Run:
         self.pace.tool_starts()
         self.recorded = tool.done_keys(ctx)  # (what this run saves: new to them)
         self.limit = ctx.limit = self.manager.speed_limit  # (the tool keeps to it, as it starts)
-        argv = tool.build_command(job.url, job.options, ctx)
+        argv = tool.build_command(job.url, self.manager.options(job), ctx)
         # What the plugin noted for the job's next runs (curl's own file): saved before the
         # tool starts, so that a restart can't lose it.
         if noted := {k: v for k, v in kept_stats(ctx.last).items() if state.stats.get(k) != v}:

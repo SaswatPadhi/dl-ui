@@ -238,7 +238,7 @@ class Lookup:
         again: list[Item] = []
         answered: set[int] = set()
         streak, stop = 0, asyncio.Event()  # (cancelling the task stops it too)
-        command = self.downloader.details_command(job.options, ctx, files)
+        command = self.downloader.details_command(self.manager.options(job), ctx, files)
         if not command:
             return again
         argv, read = command

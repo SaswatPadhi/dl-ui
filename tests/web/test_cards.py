@@ -420,32 +420,20 @@ def test_a_download_of_one_file_opens_its_file_picker_once_its_file_comes(browse
 
 
 def test_quiet_buttons_stay_bare(page):
-    """A card's eye, a bare icon, and a tool's line in Settings, whose defaults it folds: no border
-    nor fill, at rest, hovered, pressed, or open."""
+    """A card's eye, a bare icon: no border nor fill, at rest, hovered or pressed."""
     style = """(el) => { const s = getComputedStyle(el);  // (a border seen, and the fill)
       return [s.borderTopStyle !== 'none' && parseFloat(s.borderTopWidth) > 0
               && s.borderTopColor !== 'rgba(0, 0, 0, 0)', s.backgroundColor]; }"""
     bare = [False, "rgba(0, 0, 0, 0)"]
-
-    def each_way(selector):
-        button = page.locator(selector).first
-        assert button.evaluate(style) == bare
-        box = button.bounding_box()
-        page.mouse.move(box["x"] + box["width"] / 2, box["y"] + box["height"] / 2)
-        assert button.evaluate(style) == bare
-        page.mouse.down()
-        assert button.evaluate(style) == bare
-        page.mouse.move(1, 1)
-        page.mouse.up()
-
-    each_way("#jobs .job .job-eye")
-    page.click('[data-bs-target="#settings-modal"]')
-    page.click("#tab-btn-tools")
-    page.wait_for_selector('#tool-list [data-defaults="ytdlp"]')
-    each_way('#tool-list [data-defaults="ytdlp"]')
-    page.click('#tool-list [data-defaults="ytdlp"]')
-    assert page.get_attribute('#tool-list [data-defaults="ytdlp"]', "aria-expanded") == "true"
-    assert page.locator('#tool-list [data-defaults="ytdlp"]').evaluate(style) == bare
+    button = page.locator("#jobs .job .job-eye").first
+    assert button.evaluate(style) == bare
+    box = button.bounding_box()
+    page.mouse.move(box["x"] + box["width"] / 2, box["y"] + box["height"] / 2)
+    assert button.evaluate(style) == bare
+    page.mouse.down()
+    assert button.evaluate(style) == bare
+    page.mouse.move(1, 1)
+    page.mouse.up()
 
 
 def test_a_cards_chip_opens_its_sheet_and_its_log(page):

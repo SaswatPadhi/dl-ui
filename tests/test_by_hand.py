@@ -27,6 +27,7 @@ from dlui.downloaders.auto import Preference
 from dlui.downloaders.filehost import FileHost
 from dlui.filehosts.hosts import BIGGEST, PLUGINS
 from dlui.queue import learned
+from dlui.queue.solving import Solving
 from tests.conftest import wait_job
 from tests.support.browser import StandIn, Visit
 from tests.support.recorded import Told
@@ -324,7 +325,7 @@ def test_a_closed_pop_up_is_opened_after_all(http, settings, file_server):
 
 def test_left_alone_it_can_be_taken_over_again(http, settings, file_server, monkeypatch):
     """Its browser closes, once it has waited: that's no failed try."""
-    monkeypatch.setattr(FileHost, "waits", staticmethod(lambda options: 1))
+    monkeypatch.setattr(Solving, "_waits", lambda self, run: 1)
     closed = threading.Event()
 
     def script(visit: Visit) -> None:

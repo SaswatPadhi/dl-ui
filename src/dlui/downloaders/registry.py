@@ -100,7 +100,7 @@ class Registry:
     ) -> dict[str, Any] | None:
         """Where Auto picked ``tool``: the one to take the link over if it isn't ``tool``'s after
         all, or ``tool`` finds nothing there, with its options as ``given`` (by tool, as the link
-        was added with them; its defaults where they aren't valid), and what comes after that one
+        was added with them; none where they aren't valid), and what comes after that one
         (``"next"``). It's the next that knows the link's site; or, where ``tool`` only guessed
         what the link is (``Downloader.on_a_hunch``), the next that doesn't guess, and beside it
         the one that lists folders, for a page at a folder's link (``"folder"``: open-dir, but for
@@ -130,13 +130,12 @@ class Registry:
 
     def for_page(self, url: str, tool: Downloader) -> dict[str, Any] | None:
         """The tool for a link of ``tool``'s that's named as a file is, but led to a web page: the
-        next with an extractor of its own for it, or that the user gives its site, with its
-        options as by default. None if there's none (yt-dlp's generic one finds no file on a
-        page)."""
+        next with an extractor of its own for it, or that the user gives its site. None if there's
+        none (yt-dlp's generic one finds no file on a page)."""
         given = self.preference.exception(url)
         others = (t for t in self._after(url, tool) if t.id == given or t.extracts(url))
         other = next(others, None)
-        return {"tool": other.id, "options": _options(other, None)} if other else None
+        return {"tool": other.id, "options": {}} if other else None
 
     async def detect_versions(self) -> None:
         for downloader in self._tools.values():
@@ -154,12 +153,12 @@ def given_after(fallback: dict[str, Any] | None) -> dict[str, Any]:
 
 
 def _options(tool: Downloader, given: dict[str, Any] | None) -> dict[str, Any]:
-    """``tool``'s options as ``given`` (by tool); its defaults where they aren't valid."""
+    """``tool``'s options as ``given`` (by tool); none where they aren't valid."""
     raw = (given or {}).get(tool.id)
     try:
-        return tool.validate(raw if isinstance(raw, dict) else None)
-    except UserError:  # (as they'd be by default instead)
-        return tool.validate(None)
+        return tool.validate(raw if isinstance(raw, dict) else None).set_for_it()
+    except UserError:
+        return {}
 
 
 def default_registry() -> Registry:

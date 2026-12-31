@@ -251,7 +251,6 @@ def test_ftp_data_comes_passive_whatever_curls_config_says(client, settings, ser
     though the user's config file asks for active mode (the server would connect to this one:
     around a proxy), or for that address."""
     rc = settings.config_dir / "curl" / "curlrc"
-    rc.parent.mkdir(parents=True)
     rc.write_text("ftp-port = -\nno-ftp-skip-pasv-ip\n")
     with FtpServer(served, epsv=False, pasv_ip="10.255.255.1") as ftp:
         jobs = [add(client, ftp.url(path)) for path in ("/pub/sub/", "/pub/README")]

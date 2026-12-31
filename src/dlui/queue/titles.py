@@ -91,7 +91,7 @@ class Titles:
                     try:
                         title = await downloader.find_title(
                             job.url,
-                            job.options,
+                            self.manager.options(job),
                             ctx,
                             lambda argv: self.commands.capture(
                                 job_id, argv, ctx, "finding the title", shown=True, held=held
