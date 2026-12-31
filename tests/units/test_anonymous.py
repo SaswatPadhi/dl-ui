@@ -3,8 +3,10 @@ whose; and a plugin does on them as it did."""
 
 from __future__ import annotations
 
+import functools
 import json
 import re
+from urllib.parse import quote, unquote
 
 import pytest
 
@@ -17,6 +19,9 @@ from tests.support.recorded import Told
 ID, NAME = "9k2m7x4t1q", "Night.Sky.Timelapse.mkv"
 LINK = f"https://vault.example/f/{ID}/{NAME}.html"
 FILE = f"https://fs12.vault.example/get/1fA9bC27/{NAME}?token=6b86b273ff34&op=download2"
+# As a page's script writes an address in another: encodeURIComponent, encodeURI
+encoded = functools.partial(quote, safe="!'()*")
+encode_uri = functools.partial(quote, safe="!'()*;,/?:@&=+$#")
 
 
 @pytest.fixture
@@ -121,6 +126,28 @@ def test_what_the_user_typed_isnt_in_it_nor_a_name_written_as_a_form_sends_it():
     text = json.dumps(saved)
     assert "Free download" in text and "Hello, " in text and "Get My" not in text
     assert "swordfish" not in text.lower() and "holiday" not in text and not saved["typed"]
+
+
+WAYS = {"a server": functools.partial(quote, safe=""), "a script": encoded, "whole": encode_uri}
+
+
+@pytest.mark.parametrize("write", WAYS.values(), ids=WAYS)
+@pytest.mark.parametrize("deep", [0, 1, 2, 4])
+@pytest.mark.parametrize("signed_in", ["me:p", "a", "me:p%40ss", "me:it's!", "someone:Swordfish"])
+def test_who_signs_in_at_an_address_in_another(write, deep, signed_in):
+    """However it's written there, short or not; and what else is in there, with signs that are
+    written otherwise at each."""
+    link = f"https://{signed_in}@vault.example/get/Kd8/Rt%2BPqW%3D%3D"
+    for _ in range(deep):
+        link = f"https://go.example/?to={write(link)}&op=download2"
+    told = Told("https://vault.example/a1b2c")
+    told.page(told.recording.link, free="Free download")
+    told.page(link, free="Free download")
+    text = json.dumps(anonymous({**told.recording.kept(), "file": FILE}, ["a1b2c"]))
+    for _ in range(deep):
+        text = unquote(text)
+    assert f"//{signed_in}@" not in text and "Rt%2BPqW" not in text, text
+    assert text.count("@vault.example/get/Kd8/") == text.count("%2B") > 0, text
 
 
 def test_addresses_in_one_another():

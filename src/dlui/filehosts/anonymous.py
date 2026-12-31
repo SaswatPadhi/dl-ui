@@ -5,6 +5,7 @@ ones of the same shape are in their place, so that a plugin does on it as it did
 from __future__ import annotations
 
 import contextlib
+import functools
 import random
 import re
 from collections.abc import Callable, Collection, Iterable, Iterator
@@ -28,7 +29,14 @@ _ENDING = re.compile(r"(?<=.)(\.\w{2,5})?(\.(html?|php|aspx?))?$", re.I)  # a fi
 # A name given by a person ("download2", "free-user"), as record.js has it: words, each with a
 # number of one or two digits after it, if any
 _GIVEN = re.compile(r"(?:[a-z]*\d{0,2}(?:[_.-]|$))+", re.I)
-_ONE = re.compile(r"%[0-9a-f]{2}|(?P<digit>\d)|(?P<letter>[^\W_])", re.I)  # (escapes stay)
+_ONE = re.compile(r"%(?:25)*[0-9a-f]{2}|(?P<digit>\d)|(?P<letter>[^\W_])", re.I)  # (escapes stay)
+# How a text is written in an address: by servers, and by pages' scripts (encodeURIComponent, and
+# encodeURI, of an address whole)
+_WAYS: tuple[Callable[[str], str], ...] = (
+    quote,
+    quote_plus,
+    *(functools.partial(quote, safe=safe) for safe in ("", "!'()*", "!'()*;,/?:@&=+$#")),
+)
 
 
 def anonymous(kept: dict[str, Any], names: Iterable[str]) -> dict[str, Any]:
@@ -67,7 +75,7 @@ def _any_of(known: Collection[str]) -> re.Pattern[str]:
     those: dict[str, list[str]] = {}
     for name in sorted(filter(None, known), key=len, reverse=True):
         pattern = re.escape(name)
-        if len(name) < SHORTEST and not name.endswith("@"):
+        if len(name) < SHORTEST and not name.endswith(("@", "%40")):
             pattern = rf"(?<![\w-]){pattern}(?![\w-])"
         those.setdefault(name[0].lower(), []).append(pattern)
     parts = (f"(?={re.escape(start)})(?:{'|'.join(all_)})" for start, all_ in those.items())
@@ -81,9 +89,15 @@ def _forms(name: str) -> Iterator[str]:
             yield from (*_written(one), re.sub(r"[._]+", " ", one))
 
 
-def _written(text: str) -> set[str]:
-    """A text as an address may have it."""
-    return {text, quote(text), quote(text, safe=""), quote_plus(text)}
+def _written(text: str, times: int = 1) -> set[str]:
+    """A text as an address may have it, or one that's so many deep in others: written once more at
+    each."""
+    found = {text}
+    for write in _WAYS:
+        its = text
+        for _ in range(times):
+            found.add(its := write(its))
+    return found
 
 
 def _peoples(text: str) -> Iterator[str]:
@@ -101,14 +115,14 @@ def _address(text: str) -> SplitResult | None:
     return None
 
 
-def _codes(text: str, typed: Collection[str | None] = (), deep: int = DEEP) -> Iterator[str]:
+def _codes(text: str, typed: Collection[str | None] = (), deep: int = 0) -> Iterator[str]:
     """The parts of an address that nobody named: a file's code, a key; what the user typed, in the
     fields that they ``typed`` in; and its credentials, whatever they are. Each as it's written
-    there, and as it may be elsewhere."""
+    there (in others, if it's ``deep`` in those), and as it may be elsewhere."""
     if not (url := _address(text)):
         return
     credentials, at, _ = url.netloc.rpartition("@")
-    yield credentials + at
+    yield from _written(credentials + at, deep + 1)
     parts = [*url.path.split("/"), url.username or "", url.password or ""]
     parts += re.split(r"[/&=?!]", url.fragment)
     values = []
@@ -116,17 +130,17 @@ def _codes(text: str, typed: Collection[str | None] = (), deep: int = DEEP) -> I
         name, has_value, value = pair.partition("=")
         values.append(value if has_value else name)
         if unquote_plus(name) in typed and len(value) >= KNOWN:
-            yield from (value, *_written(unquote_plus(value)))
+            yield from (*_written(value, deep), *_written(unquote_plus(value), deep + 1))
     for part, read in [*((part, unquote) for part in parts), *((v, unquote_plus) for v in values)]:
-        if deep and _address(said := unquote_plus(part)):  # (an address in one)
-            yield from _codes(said, typed, deep - 1)
+        if deep < DEEP and _address(said := unquote_plus(part)):  # (an address in one)
+            yield from _codes(said, typed, deep + 1)
             continue
         for piece in re.split(r"/|%2f", part, flags=re.I):
             said = read(piece)
             words = re.findall(r"[A-Z]?[a-z]+|[A-Z]+", said)
             given = _GIVEN.fullmatch(said) and any(len(word) > 2 for word in words)
             if len(said) >= SHORTEST and not (given and all(map(_said, words))):
-                yield from (piece, *_written(said))
+                yield from (*_written(piece, deep), *_written(said, deep + 1))
 
 
 def _said(word: str) -> bool:

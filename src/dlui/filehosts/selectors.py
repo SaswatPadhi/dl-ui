@@ -17,11 +17,13 @@ Test = Callable[[Node], bool]
 Way = list[tuple[list[Test], str]]  # an element's tests, then those of what it's in, each with how
 # it's in the next: anywhere (" ") or right (">")
 
+_SPACE = " \t\n\r\f"  # CSS's: any other is a letter of a name
+_S = rf"[{_SPACE}]*"
 _NAME = r"(?:\\.|[A-Za-z0-9_-]|[^\x00-\x7f])+"  # (each letter in one way: no backtracking)
 _SIMPLE = re.compile(
     rf"""(?P<tag>\*|{_NAME}) | \#(?P<id>{_NAME}) | \.(?P<cls>{_NAME})
-    | \[\s*(?P<attr>[\w-]+)\s*(?:(?P<how>[~|^$*]?=)\s*
-        (?:"(?P<double>[^"]*)"|'(?P<single>[^']*)'|(?P<bare>{_NAME}))\s*(?:(?P<case>[isIS])\s*)?)?\]
+    | \[{_S}(?P<attr>[\w-]+){_S}(?:(?P<how>[~|^$*]?=){_S}
+        (?:"(?P<double>[^"]*)"|'(?P<single>[^']*)'|(?P<bare>{_NAME})){_S}(?:(?P<case>[isIS]){_S})?)?\]
     | :(?P<of>not|is|where)\(""",
     re.X,
 )
@@ -41,9 +43,12 @@ class Unknown(ValueError):
 
 def matches(selector: str, n: int, nodes: Nodes) -> bool:
     """Whether a selector names the element with that number."""
-    ways, all_ = _parsed(selector)
-    if any(_fits(way, n, nodes) for way in ways):
-        return True
+    try:
+        ways, all_ = _parsed(selector)
+        if any(_fits(way, n, nodes) for way in ways):
+            return True
+    except RecursionError:  # (hundreds in one another)
+        all_ = False
     if not all_:
         raise Unknown(selector)
     return False
@@ -170,6 +175,6 @@ def _bare(name: str) -> str:
 
 def _after(text: str, at: int) -> int:
     """Where what's after white space starts."""
-    while at < len(text) and text[at].isspace():
+    while at < len(text) and text[at] in _SPACE:
         at += 1
     return at

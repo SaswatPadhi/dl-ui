@@ -54,14 +54,16 @@ def test_what_a_selector_names(selector, named):
 
 
 def test_its_told_at_once_whatever_is_asked():
-    """Names that aren't in English, and not closed, or much space; elements that are in one
-    another, as only a browser gone wrong says; and many words, for elements that are deep in
-    others."""
-    for endless in ("[title=" + "\u00e9" * 200, "[title=a" + " " * 200_000 + "!"):
+    """Names that aren't in English, and not closed, or much space (which other alphabets' isn't:
+    it's a letter of a name); elements that are in one another, as only a browser gone wrong says;
+    and many words, for elements that are deep in others."""
+    for many in ("\u00e9" * 200, "a" + " " * 200_000 + "!", "\u00a0" * 20_000):
+        endless = f"[title={many}"
         with pytest.raises(Unknown):
             matches(endless, 6, NODES)
     assert matches("[lang = en-us i ]", 6, NODES)
     assert matches("#\u00e9t\u00e9-1", 1, {1: (0, "a", {"id": "\u00e9t\u00e9-1"})})
+    assert matches("a [title=\u00a0x]", 2, {1: (0, "a", {}), 2: (1, "b", {"title": "\u00a0x"})})
     around = {1: (2, "a", {}), 2: (3, "div", {}), 3: (2, "div", {})}
     assert matches("div div a", 1, around) and not matches("p a", 1, around)
     deep = {n: (n + 1, "div", {}) for n in range(1, 400)}
@@ -73,6 +75,7 @@ def test_its_told_at_once_whatever_is_asked():
     [
         *("", "a:nth-child(2)", ".box + a", "a ~ button", "a:hover", "div >", "> a", "a,"),
         *("a::before", ":not(form a)", "[href", ":is(a", "a)", "div:has(a)", "button, a:hover"),
+        pytest.param(":not(" * 5000 + "a" + ")" * 5000, id="many in one another"),
     ],
 )
 def test_what_cant_be_told(selector):
