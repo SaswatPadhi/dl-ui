@@ -20,7 +20,7 @@ from dlui.config import Settings
 from dlui.db import Database
 from dlui.disk import sums
 from dlui.downloaders import Item, JobState, Media, RunContext, default_registry
-from dlui.errors import NoSourceNow, UserError
+from dlui.errors import NoSourceNow, Unstreamable, UserError
 from dlui.jail import sandbox
 from dlui.media import previews, thumbs
 from dlui.proxies import ProxyProfile
@@ -28,7 +28,7 @@ from dlui.queue import JobManager, tasks
 from dlui.queue.dupes import copies, fingerprints
 from tests.support.servers import scene, video
 from tests.test_alike import prints
-from tests.units.common import GDL, YT, ctx, flag, marked, runner
+from tests.units.common import CURL, GDL, YT, ctx, flag, marked, runner
 
 
 def test_names_with_other_digits_sort_by_their_decimal_ones():
@@ -91,6 +91,42 @@ async def test_where_videos_are_for_previews(tmp_path):
     for link in ("url", "url_transparent"):
         listed = Item("a", "A", data={"_type": link, "url": "https://v/a"})
         assert not YT.listed_source(listed) and YT.listed_link(listed)
+
+
+async def test_where_videos_are_streamed_from(tmp_path):
+    """A video that is not downloaded is streamed from the file itself, as its tool finds it: the
+    file's link and extension. yt-dlp extracts the best single-file format with video and audio.
+    A video that its site serves only in segments, or with video and audio apart, cannot be
+    streamed, and the reason is given; one with no video track has nothing to stream."""
+    c = ctx(tmp_path, url="https://videos.test/watch?v=a")
+    video = Item("g/1", "clip.MP4", url="https://x/1.mp4")
+    assert GDL.streams(video) and CURL.streams(Item("c", "c.mkv"))
+    assert not GDL.streams(Item("g/1", "clip.mp4", url="https://x/1.mp4", done=True))
+    assert not CURL.streams(Item("c", "c.mkv", done=True)) and not CURL.streams(Item("c", "c.zip"))
+    found = await GDL.stream_source(video, GDL.validate({}), c, runner({})[0])
+    assert found == (Media("https://x/1.mp4"), "mp4")
+    one = 'https://v/a.mp4\thttps\tavc1\tmp4\t{"Referer": "https://v/"}'
+    run, calls = runner({c.url: one})
+    found = await YT.stream_source(Item("a", "A"), YT.validate({}), c, run)
+    assert found == (Media("https://v/a.mp4", {"Referer": "https://v/"}), "mp4")
+    assert flag(calls[0], "-f") == "b[protocol^=http][protocol!*=dash]/b/bv*+ba/bv*"
+    assert "-S" not in calls[0]  # (not the job's quality)
+    for said, why in (
+        ("NA\thttps+https\tavc1\tmp4\tNA", "the site serves video and audio separately"),
+        ("https://v/a.m3u8\tm3u8_native\tavc1\tmp4\t{}", "the site serves this video in segments"),
+        ("https://v/a.mpd\thttp_dash_segments\tavc1\tmp4\t{}", "in segments"),
+    ):
+        run, _ = runner({c.url: said})
+        with pytest.raises(Unstreamable, match=why):
+            await YT.stream_source(Item("a", "A"), YT.validate({}), c, run)
+    for none in ("https://v/a.mp3\thttps\tnone\tmp3\t{}", "NA\thttps\tNA\tmp4\tNA"):
+        run, _ = runner({c.url: none})  # audio only; no link
+        assert await YT.stream_source(Item("a", "A"), YT.validate({}), c, run) is None
+
+    async def nothing(argv: list[str]) -> str:  # no video format
+        raise UserError("[x] a: Requested format is not available. Use --list-formats")
+
+    assert await YT.stream_source(Item("a", "A"), YT.validate({}), c, nothing) is None
 
 
 async def test_a_file_is_fetched_from_where_its_run_has_it(tmp_path):

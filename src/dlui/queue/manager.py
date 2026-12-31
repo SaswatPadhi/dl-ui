@@ -55,6 +55,7 @@ from dlui.queue.quotas import Quotas
 from dlui.queue.runs import Run, kept_stats
 from dlui.queue.solving import Solving
 from dlui.queue.sorting import Order
+from dlui.queue.streams import Streams
 from dlui.queue.tasks import Tasks
 from dlui.queue.titles import Titles
 from dlui.queue.turns import ProfileTurns
@@ -118,6 +119,7 @@ class JobManager:
         self.tasks = Tasks(self)
         self.pictures = Pictures(self)
         self.insides = Insides(self)  # what's in archives not downloaded
+        self.streams = Streams(self)  # streaming of videos that are not downloaded
         self.listings = Listings(self)
         self.solving = Solving(self)
         self.learned = LearnedPlugins(self)
@@ -879,7 +881,7 @@ class JobManager:
                 run.restart()
         await self.quotas.clear(old.id)  # (MEGA's goes by the exit's address)
         doing = {*self.listings.under_way, *self.titles.under_way}
-        for job_id in doing | self.pictures.jobs() | self.insides.jobs():
+        for job_id in doing | self.pictures.jobs() | self.insides.jobs() | self.streams.jobs():
             job = await self.store.get_job(job_id)
             if job and job.proxy_id == old.id:
                 listing, naming = job_id in self.listings.under_way, job_id in self.titles.under_way

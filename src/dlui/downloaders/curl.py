@@ -450,6 +450,10 @@ class OneFile(Downloader):
         nowhere else to cut them from (and none, taken for good, would stay after)."""
         return item.done and os.path.splitext(item.name)[1][1:].lower() in _VIDEOS
 
+    def streams(self, item: Item) -> bool:
+        """A video that is not downloaded, streamed from the job's link (``file_source``)."""
+        return not item.done and os.path.splitext(item.name)[1][1:].lower() in _VIDEOS
+
     def saved_stats(self, path: str) -> dict[str, Any]:
         return {"output": os.path.basename(path), "partial": None}
 

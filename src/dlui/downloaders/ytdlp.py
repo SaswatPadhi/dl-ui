@@ -49,7 +49,7 @@ from dlui.downloaders.configs import ConfigFile, Refused
 from dlui.downloaders.curl import credentials_on
 from dlui.downloaders.matchers import site_name, ytdlp_returns_playlist, ytdlp_works
 from dlui.downloaders.options import OptionSpec, own
-from dlui.errors import NoSourceNow, UserError
+from dlui.errors import NoSourceNow, Unstreamable, UserError
 from dlui.jail.sandbox import Secret
 
 _VIDEO_QUALITIES = ("best", "2160", "1440", "1080", "720", "480")
@@ -130,6 +130,12 @@ _ITS_OWN = re.compile(
     re.I,
 )
 _SOURCE = "%(url)s\t%(duration)s\t%(protocol)s\t%(vcodec)s\t%(http_headers)j"
+# Format selection for streaming: the best single file with both video and audio, served over
+# plain HTTP. The fallbacks only report why a video cannot be streamed: a segmented format (HLS),
+# separate video and audio formats (merged on download, so their protocols are joined by "+"), or
+# video alone (no audio track).
+_STREAM = f"b{_PLAIN}/b/bv*+ba/bv*"
+_STREAMED = "%(url)s\t%(protocol)s\t%(vcodec)s\t%(ext)s\t%(http_headers)j"
 
 # What its postprocessors do, as the job's step (what it says of it, its log has)
 _PP_STEPS = {
@@ -802,6 +808,40 @@ class YtDlp(Downloader):
             return _media(url, json.loads(headers), ctx, length)
         except ValueError:
             return _media(url, None, ctx, length)
+
+    async def stream_source(
+        self,
+        item: Item,
+        options: dict[str, Any],
+        ctx: RunContext,
+        run: Callable[[list[str]], Awaitable[str]],
+    ) -> tuple[Media, str] | None:
+        """The video's best single-file format with video and audio, as extracted by yt-dlp.
+        Returns None if it has no video. Raises Unstreamable if its site serves it only in
+        segments (HLS), or video and audio separately."""
+        argv = [*self._shared(options, ctx, quality=False), "-f", _STREAM, "--print", _STREAMED]
+        argv += _video(item, ctx, "stream")
+        try:
+            out = await run(argv)
+        except UserError as exc:
+            if "Requested format is not available" in str(exc):
+                return None  # no video format
+            raise
+        last = out.strip().split("\n")[-1]
+        url, protocol, vcodec, ext, headers = [*last.split("\t", 4), "", "", "", ""][:5]
+        if "+" in protocol:
+            raise Unstreamable("the site serves video and audio separately")
+        if vcodec == "none":  # audio only
+            return None
+        if not (protocol.startswith("http") and "dash" not in protocol):  # the test of _PLAIN
+            raise Unstreamable("the site serves this video in segments")
+        if not url.startswith(("http://", "https://")):
+            return None
+        try:
+            said = json.loads(headers)
+        except ValueError:
+            said = None
+        return _media(url, said, ctx), ext.lower() if ext.isalnum() else ""
 
     async def as_downloaded(
         self,

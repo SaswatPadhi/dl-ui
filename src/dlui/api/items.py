@@ -10,11 +10,11 @@ from typing import Annotated, Any
 
 from fastapi import APIRouter, HTTPException, Request
 from fastapi import Path as PathParam
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, Response
 from pydantic import BaseModel, Field
 
 from dlui import safefs
-from dlui.api.common import MOST_AT_ONCE, Route, Size, Svc, kept, shown
+from dlui.api.common import MOST_AT_ONCE, Route, Size, Svc, Unpacked, kept, shown, wanted
 from dlui.downloaders import Downloader, Item
 from dlui.errors import JobError
 from dlui.media import previews, unpack
@@ -22,6 +22,7 @@ from dlui.media.previews import MOST_CLIPS, preview_id
 from dlui.media.thumbs import thumb_id
 from dlui.queue.dupes.prints import key_of
 from dlui.queue.pictures import pictured
+from dlui.queue.streams import streamed
 from dlui.services import Services
 
 router = APIRouter(route_class=Route)
@@ -130,6 +131,8 @@ def shown_item(job_id: str, item: Item, seen: Seen, svc: Services) -> dict[str, 
         preview = None
     cut = [n for n in range(seen.count) if f"{preview}-{n}.mp4" in clips] if preview else []
     listed = tool.listed_as(item, seen.options) if tool else None  # (a title, not a file's name)
+    # Not for a video whose clips found no video track, or no support for partial requests
+    stream = tool and streamed(tool, item) and f"{preview_id(item)}{previews.NO_CLIPS}" not in clips
     return (
         {k: v for k, v in asdict(item).items() if k not in _UNSAID}
         | {"thumb": thumb, "pictured": bool(thumb) and f"{thumb}.webp" in pictures}
@@ -138,6 +141,7 @@ def shown_item(job_id: str, item: Item, seen: Seen, svc: Services) -> dict[str, 
         | ({"archive": True} if unpack.is_archive(item.name) and not video else {})
         | ({"width": item.width, "height": item.height} if item.width and not item.done else {})
         | ({"kind": listed[0], "ext": listed[1]} if listed else {})
+        | ({"stream": True} if stream else {})
     )
 
 
@@ -238,6 +242,39 @@ async def get_preview(
     if n >= (count := len(previews.chosen.clip_places)):
         raise HTTPException(422, f"Clip number out of range: a video has {count} clips")
     return await kept(await svc.manager.pictures.preview(job_id, idx, n), svc, "video/mp4")
+
+
+@router.post("/jobs/{job_id}/items/{idx}/stream")
+async def find_stream(job_id: str, idx: IndexParam, svc: Svc) -> dict[str, str]:
+    """Look up a listed video that is not downloaded, to stream it from its site (``GET``,
+    below). The video is found through the job's proxy (yt-dlp extracts it) and its server is
+    asked for its size; the result is cached. Returns its file extension (``ext``, "" if
+    unknown) and the Content-Type it is sent with (``type``). 409 with the reason if it cannot
+    be streamed ("Cannot stream: the site serves video and audio separately"); 404 if the file
+    is not a video that can be streamed (downloaded, or a file host's)."""
+    stream = (await svc.manager.streams.found(job_id, idx)).stream
+    return {"ext": stream.ext, "type": stream.type}
+
+
+@router.get("/jobs/{job_id}/items/{idx}/stream")
+async def get_stream(job_id: str, idx: IndexParam, request: Request, svc: Svc) -> Response:
+    """Stream a listed video that is not downloaded from its site, in the byte ranges a player
+    requests (``Range``, to seek), through the job's proxy, as for clips (MEGA files are
+    decrypted). The video is looked up first if needed, as by ``POST`` (409 and 404 as there).
+    502 with the reason if its server does not send it."""
+    streams = svc.manager.streams
+    asked = await streams.found(job_id, idx)
+    size = asked.stream.media.size or 0
+    part = wanted(request, size, "")
+    begin, stop = part or (0, size)
+    headers = {
+        "Content-Type": asked.stream.type,
+        "Content-Length": str(stop - begin),
+        "Accept-Ranges": "bytes",
+        "Cache-Control": "no-store",
+        **({"Content-Range": f"bytes {begin}-{stop - 1}/{size}"} if part else {}),
+    }
+    return Unpacked(await streams.sent(asked, begin, stop), 206 if part else 200, headers)
 
 
 @router.head("/jobs/{job_id}/items/{idx}/file", include_in_schema=False)  # (its type alone)

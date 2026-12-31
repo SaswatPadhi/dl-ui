@@ -203,6 +203,25 @@ class _FileHandler(http.server.BaseHTTPRequestHandler):
             )
             self._send_bytes(page.encode(), "text/html", head)
             return
+        if parts.path == "/apart.html":  # a video with video and audio as separate files (DASH)
+            page = '<title>Apart</title><video src="/apart.mpd"></video>'
+            self._send_bytes(page.encode(), "text/html", head)
+            return
+        if parts.path == "/apart.mpd":  # its manifest: one video file and one audio file
+            manifest = (
+                '<?xml version="1.0"?><MPD xmlns="urn:mpeg:dash:schema:mpd:2011" type="static"'
+                ' mediaPresentationDuration="PT2S" minBufferTime="PT1S"'
+                ' profiles="urn:mpeg:dash:profile:isoff-on-demand:2011"><Period>'
+                '<AdaptationSet mimeType="video/mp4" contentType="video"><Representation id="v"'
+                ' bandwidth="500000" codecs="avc1.42E01E" width="320" height="240">'
+                "<BaseURL>/videos/picture.mp4?seconds=2</BaseURL></Representation></AdaptationSet>"
+                '<AdaptationSet mimeType="audio/mp4" contentType="audio"><Representation id="a"'
+                ' bandwidth="64000" codecs="mp4a.40.2" audioSamplingRate="44100">'
+                "<BaseURL>/files/sound.m4a</BaseURL></Representation></AdaptationSet>"
+                "</Period></MPD>"
+            )
+            self._send_bytes(manifest.encode(), "application/dash+xml", head)
+            return
         if parts.path == "/streamed.m3u8":  # its parts' playlist (one part)
             playlist = "#EXTM3U\n#EXT-X-TARGETDURATION:2\n#EXTINF:2.0,\n/videos/part.ts\n"
             playlist += "#EXT-X-ENDLIST\n"

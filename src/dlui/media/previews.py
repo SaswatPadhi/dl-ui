@@ -484,11 +484,15 @@ class Unsent(Exception):
         self.why = why
 
 
-async def pieces(media: Media, ctx: RunContext, start: int, end: int) -> AsyncGenerator[bytes]:
+async def pieces(
+    media: Media, ctx: RunContext, start: int, end: int, patient: bool = False
+) -> AsyncGenerator[bytes]:
     """Yield bytes ``start`` to ``end`` (inclusive) of a remote video as they arrive. They are
     fetched with curl through the job's proxy profile (``_curl``); MEGA files in pieces, which
-    are decrypted. Raises Unsent if the server stops sending. Closing the generator stops
-    curl."""
+    are decrypted. Each fetch may take at most 30 s; with ``patient``, it continues for as long
+    as data keeps arriving. Raises Unsent if the server stops sending. Closing the generator
+    stops curl."""
+    wait = _PATIENT if patient else ()
     proc = None
     plain = _Decrypted(media.ctr, start) if media.ctr else None
     at, piece = (plain.first if plain else start), _PIECE
@@ -496,10 +500,11 @@ async def pieces(media: Media, ctx: RunContext, start: int, end: int) -> AsyncGe
         while at <= end:
             if plain:  # MEGA's: a piece at a time, by its place in the URL, decrypted
                 last, piece = min(at + piece - 1, end), min(2 * piece, _PIECES)
-                proc = await _curl(media, ctx, *_SAYS_TIME_LEFT, url=f"{media.url}/{at}-{last}")
+                url = f"{media.url}/{at}-{last}"
+                proc = await _curl(media, ctx, *wait, *_SAYS_TIME_LEFT, url=url)
             else:  # as a page's video is played from there: on and on, till that's enough
                 last = end
-                proc = await _curl(media, ctx, "-r", f"{at}-", kind="video")
+                proc = await _curl(media, ctx, *wait, "-r", f"{at}-", kind="video")
             assert proc.stdout and proc.stderr
             came, wants = 0, last - at + 1
             while came < wants and (chunk := await proc.stdout.read(1 << 16)):

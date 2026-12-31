@@ -230,12 +230,15 @@ class Commands:
         shown: bool = False,
         held: list[Logged] | None = None,
         idle: bool = False,
+        failed: str = "Could not list the files",
     ) -> str:
         """Run a listing command; return its output (errors go to the job log), giving each
         line of it to ``lines`` as it comes, if given. ``quiet``: it goes to the log only if it
         fails (finding previews, often). ``shown``: its output goes to the log too (a title's
         lookup: the whole title, as a card cuts it short), its first few lines. ``idle``: at the
-        lowest priorities there are (finding a video ahead of time)."""
+        lowest priorities there are (finding a video ahead of time). If it fails without output,
+        raises UserError with the last line of its error output, after ``failed`` and a colon
+        (the line alone if ``failed`` is empty)."""
         began = now()
         with contextlib.ExitStack() as stack:
             logged = (
@@ -272,7 +275,8 @@ class Commands:
                 logged.append(f"=== Exit code {proc.returncode} · {now()}")
         if proc.returncode and out.strip() in (b"", b"null"):  # yt-dlp's -J: null, when it fails
             last = errors.splitlines()[-1] if errors else f"exit code {proc.returncode}"
-            raise UserError(f"Could not list the files: {last.removeprefix('ERROR: ')}")
+            last = last.removeprefix("ERROR: ")
+            raise UserError(f"{failed}: {last}" if failed else last)
         return out.decode("utf-8", "replace")
 
     @contextlib.contextmanager

@@ -237,6 +237,7 @@ class Listings:
         self._asked.discard(job_id)
         if clips:
             self.pictures.stop(job_id)
+            self.manager.streams.stop(job_id)
 
     def stop_ahead(self, job_id: str) -> None:
         """Stop fetching pictures and clips ahead of time (those under way finish); a listing or

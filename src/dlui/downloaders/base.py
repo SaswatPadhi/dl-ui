@@ -696,6 +696,25 @@ class Downloader:
         ``run`` is as for ``list_items``; raising means: maybe next time."""
         return None
 
+    def streams(self, item: Item) -> bool:
+        """Whether a listed file can be streamed from its site (``stream_source``). By default, a
+        video that is not downloaded and whose clips are cut from the remote file
+        (``previews``)."""
+        return not item.done and self.previews(item)
+
+    async def stream_source(
+        self,
+        item: Item,
+        options: dict[str, Any],
+        ctx: RunContext,
+        run: Callable[[list[str]], Awaitable[str]],
+    ) -> tuple[Media, str] | None:
+        """Where a listed video can be streamed from, and its file extension. Returns None if it
+        has no video, or no source to fetch it from. Raises Unstreamable if it cannot be streamed
+        as a single file. ``run`` is as for ``list_items``."""
+        media = await self.file_source(item, options, ctx, run)
+        return (media, os.path.splitext(item.name)[1][1:].lower()) if media else None
+
     async def as_downloaded(
         self,
         item: Item,

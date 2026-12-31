@@ -26,6 +26,13 @@ class NoSourceNow(UserError):
     or its site's answer for now): not "no video", but none of its clips for a while."""
 
 
+class Unstreamable(UserError):
+    """A video that cannot be streamed as a single file, for example because its site serves it
+    only in segments (HLS), or video and audio separately. The message gives the reason."""
+
+    status = 409
+
+
 class OverQuota(OSError):
     """MEGA's transfer quota is used up (where its requests come from: their proxy profile's):
     nothing of a file comes for ``wait`` seconds, as MEGA says (None: it didn't say)."""

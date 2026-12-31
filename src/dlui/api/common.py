@@ -307,7 +307,8 @@ class Cut(Exception):
 
 
 class Unpacked(StreamingResponse):
-    """A file in an archive, sent as it's read; what reads it is told as it's no longer wanted."""
+    """A file sent as it is read (a file in an archive, or a video streamed from its site). The
+    body is closed when the response ends, so that whatever produces it stops."""
 
     async def __call__(self, scope: Any, receive: Any, send: Any) -> None:
         async with contextlib.aclosing(self.body_iterator):
