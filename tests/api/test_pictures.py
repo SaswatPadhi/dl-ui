@@ -679,6 +679,60 @@ def test_a_file_being_downloaded_has_its_sites_picture_meanwhile(
     assert got.status_code == 200 and got.headers["content-type"] == "image/webp"
 
 
+def test_a_picture_that_waits_as_its_profile_moves_goes_the_new_way(
+    client, file_server, settings, monkeypatch
+):
+    """One of a file being downloaded, which waits for what windows ask for: as its folder's listed
+    the next time. And as dl-ui stops, one that's about to be fetched isn't."""
+    client.post("/api/queue/pause")
+    monkeypatch.setattr(previews, "chosen", previews.Choice(prefetch=0, pictures_at_once=1))
+    with Socks5Proxy() as first, Socks5Proxy(ports={80: file_server.port}) as second:
+        far = client.post("/api/proxies", json={"name": "Far", "url": first.url()}).json()["id"]
+        body = {"url": "https://a.b/c", "tool": "dummy", "proxy": far, "paused": True}
+        body["options"] = {"files": "a,b", "thumb": f"http://{FAKE_HOST}/pics/red/{{name}}.png"}
+        job = client.post("/api/jobs", json=body).json()[0]["id"]
+        wait_listed(client, job)
+        (settings.download_dir / "a.mp4").write_bytes(b"x")
+        manager = client.app.state.services.manager
+        writing = {"a.mp4": (job, 0)}
+
+        async def writing_now():
+            return writing
+
+        async def turn() -> contextlib.AbstractAsyncContextManager:
+            held = manager.pictures._turns_of(job, pictures.PICTURES)(lambda: 0)
+            await held.__aenter__()  # (a window's)
+            return held
+
+        async def over(held) -> None:
+            await held.__aexit__(None, None, None)
+
+        def thumb(name: str) -> str | None:
+            entries = client.get("/api/files").json()["entries"]
+            return next(entry["thumb"] for entry in entries if entry["name"] == name)
+
+        monkeypatch.setattr(manager.files, "writing_now", writing_now)
+        held = client.portal.call(turn)
+        assert thumb("a.mp4") is None
+        wait_until(lambda: thumbs.fetching())  # (in line for its turn)
+        moved = {"name": "Far", "url": second.url()}
+        assert client.put(f"/api/proxies/{far}", json=moved).status_code == 200
+        client.portal.call(over, held)
+        wait_until(lambda: thumb("a.mp4"))
+        assert second.connections and not first.connections
+
+        writing = {"b.mp4": (job, 1)}
+        (settings.download_dir / "b.mp4").write_bytes(b"x")
+
+        async def slowly(job):
+            await asyncio.Event().wait()
+
+        monkeypatch.setattr(manager.commands, "context", slowly)
+        assert thumb("b.mp4") is None and manager.pictures.jobs() == {job}
+        client.portal.call(manager.stop)
+        assert not manager.pictures.jobs()
+
+
 def test_pictures_asked_for_come_first(client, file_server):
     """Pictures fetched ahead of time never hold up one the file picker asks for: it's the next
     to be fetched, as many at once as Settings has it (for each download, theirs and its)."""

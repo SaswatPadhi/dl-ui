@@ -244,7 +244,7 @@ class JobManager:
         side = [
             *self.listings.under_way.values(),
             *self.titles.under_way.values(),
-            *self.pictures.cutting(),
+            *self.pictures.under_way(),
         ]
         side += filter(None, [self._refresher, self._purger, self._orphans, self._telling])
         for task in side:
@@ -888,6 +888,7 @@ class JobManager:
                 self.listings.stop(job_id)
                 self.titles.stop(job_id)
                 self.insides.anew(job_id)
+                self.pictures.anew(job_id)
                 if listing:
                     self.listings.start(job)
                 if naming:

@@ -828,10 +828,9 @@ class Pictures:
         """Stop fetching a job's pictures and cutting its clips, and forget where its videos
         are (found its old way): its route changed, say, or it's gone."""
         stop_fetching(self.folder(job_id) / "thumbs")
-        for key in [key for key in self._clips if key[0] == job_id]:
-            self._clips[key].cancel()
-        for key in [key for key in self._learning if key[0] == job_id]:
-            self._learning[key].cancel()
+        for tasks in (self._clips, self._learning, self._meanwhile):
+            for key in [key for key in tasks if key[0] == job_id]:
+                tasks[key].cancel()
         for key in [key for key in self._sources if key[0] == job_id]:
             del self._sources[key]
         self.relay.forget()
@@ -1035,16 +1034,24 @@ class Pictures:
                 return job, ctx
             job = await self.manager.get_job(job.id)
 
+    def anew(self, job_id: str) -> None:
+        """A job's profile goes to another proxy now: the pictures that were on their way for the
+        download folder (``meanwhile``) are fetched that way, as it's listed next."""
+        for key in [key for key, task in self._meanwhile.items() if not task.done()]:
+            if key[0] == job_id:
+                self._meanwhile.pop(key).cancel()
+
     def jobs(self) -> set[str]:
         """The jobs with pictures or clips on their way (or looked at), or videos found."""
+        meanwhile = (key for key, task in self._meanwhile.items() if not task.done())
         return {
             *(path.parent.parent.name for path in fetching()),
-            *(key[0] for key in (*self._clips, *self._learning, *self._sources)),
+            *(key[0] for key in (*self._clips, *self._learning, *self._sources, *meanwhile)),
         }
 
-    def cutting(self) -> list[asyncio.Task]:
-        """The clips being cut."""
-        return [*self._clips.values()]
+    def under_way(self) -> list[asyncio.Task]:
+        """Clips being cut, pictures looked at, and those fetched for the download folder."""
+        return [*self._clips.values(), *self._learning.values(), *self._meanwhile.values()]
 
     def forget(self, job_id: str) -> None:
         """A job is gone (what it had under way stopped)."""
