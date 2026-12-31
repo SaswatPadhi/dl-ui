@@ -569,7 +569,9 @@ class Solving:
             self._told = [job_id for job_id in self._told if job_id not in ids]
             for job_id in ids:
                 if going := self._going.get(job_id):
-                    if going.stuck is None and not going.takers:
+                    if not going.session and not going.solved:
+                        going.stop.set()
+                    elif going.stuck is None and not going.takers:
                         going.leave()
                         self._told_wait(job_id, going)
                 else:  # (its run has only just started)

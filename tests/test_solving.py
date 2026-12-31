@@ -435,9 +435,12 @@ def test_told_as_long_as_its_its_turn(client, settings, add, other):
         assert state(client, first, "line") and len(browser.seen) == 2
 
 
-def test_closed_before_its_begun_or_once_its_answered(client, settings, file_server, add):
+def test_closed_before_its_begun_or_once_its_answered(
+    client, settings, file_server, add, monkeypatch
+):
     """Closed at once, there's no browser; answered, or with nothing to answer, it goes on by
     itself."""
+    monkeypatch.setattr("dlui.queue.solving.ALONE", 0.5)
     answered = threading.Event()
 
     def script(visit: Visit) -> None:
