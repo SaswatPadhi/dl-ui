@@ -175,7 +175,6 @@ def test_its_screen_is_sent_as_it_changes_while_dl_ui_watches(half, hosts):
     """Firefox's window, bars and all, where its desktop put it: all of it first, with its mouse;
     then what changes, as the plugin presses its button; nothing more once dl-ui lets go of it, and
     the run goes on to its end."""
-    assert half.hello["watch"] is True
     steps = [
         {"name": "slow", "press": "button", "says": r"^slow\s+for free$"},
         {"wait": r"starts in (?<hours>\d+):(?<minutes>\d+):(?<seconds>\d+)", "alone": True},
@@ -203,7 +202,6 @@ def test_its_screen_is_sent_as_it_changes_while_dl_ui_watches(half, hosts):
 def test_it_reports_its_containers_usage(half):
     """As dl-ui asks, for the Tasks window: the CPU time and memory of its own container (its
     cgroup's), the CPU time growing as it runs."""
-    assert half.hello["usage"] is True
     half.say(do="usage")
     first = half.usages.get(timeout=10)
     time.sleep(1)

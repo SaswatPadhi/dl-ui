@@ -30,7 +30,7 @@ import pick
 import pytest
 from PIL import Image
 
-from dlui.filehosts.browser import LINE
+from dlui.filehosts.browser import LINE, VERSION
 from dlui.filehosts.screen import Screen as Kept
 from dlui.machine import Usage
 from dlui_browser import desktops, extension, jail, picture, protocol, settings, stun
@@ -1121,8 +1121,9 @@ def test_where_its_screen_goes_is_a_socket_in_the_shared_folder():
 
 
 def test_what_dl_ui_is_told_fits_its_line():
-    """However much a page has to it: a line too long ends what's said, for every browser."""
-    assert protocol.MOST == LINE
+    """However much a page has to it: a line too long ends what's said, for every browser. And the
+    two halves are for each other."""
+    assert protocol.MOST == LINE and protocol.VERSION.split(".")[0] == VERSION.split(".")[0]
     said = {"say": "ended", "run": "a1", "how": "failed", "why": "nothing to press"}
     html, picture_ = "\u6f22" * (1 << 20), "A" * (14 << 20)
     whole = {**said, "html": html, "picture": "A" * (5 << 20)}

@@ -22,6 +22,7 @@ import pytest
 from dlui.app import create_app
 from dlui.config import Settings
 from dlui.downloaders import default_registry
+from dlui.downloaders.opendir import OpenDirectory
 from dlui.filehosts import browser as the_browser
 from dlui.filehosts.hosts import KNOWN, PLUGINS
 from dlui.jail import sandbox
@@ -624,8 +625,44 @@ def test_a_page_that_isnt_known_and_a_hosts_wait(solving: Solving) -> None:
     page.wait_for_selector(f'.job[data-id="{waits}"] .solve')
 
 
-def test_settings_have_its_firefox(solving: Solving) -> None:
+TOOL = """([id, says]) => {
+  const row = document.querySelector(`#tool-list .tool-${id}`)?.closest('.tool-row');
+  const version = row?.querySelector('.tool-version').cloneNode(true);
+  for (const cross of version?.querySelectorAll('.bi-x-lg') ?? []) cross.replaceWith('X');
+  const lines = [...row?.querySelectorAll('.tool-about > *') ?? []].slice(2); // (but what it's for)
+  return [version, ...lines].map((e) => e?.textContent.trim()).join('|') === says;
+}"""
+
+
+def test_settings_say_whats_wrong_with_a_tool(solving: Solving) -> None:
+    """All that it runs on is there with its version, whatever's wrong, and a cross before that; and
+    why, where its plugins are otherwise. As the browser comes and goes, only its own tool
+    changes."""
     page = solving.page(DESKTOP)
     page.click('[data-bs-target="#settings-modal"]')
-    row = page.locator(".tool-row", has=page.locator(".tool-filehost"))
-    assert row.locator(".tool-version").inner_text() == "Firefox 162.0.2"
+    folder, mine = solving.container.folder, the_browser.VERSION
+    plugins = "Loaded plugins: one, three, two"
+
+    def says(*lines: str, tool: str = "filehost", timeout: float = 5000) -> None:
+        until(page, TOOL, [tool, "|".join(lines)], timeout)
+
+    good = f"{mine} · browser {mine}, Firefox 162.0.2"
+    says(good, plugins, timeout=30_000)  # (once each tool has said its version)
+    solving.container.__exit__(None, None, None)
+    says(f"{mine} · X browser, X Firefox", "dl-ui's browser is not running")
+    old = "dl-ui's browser is too old for this dl-ui: update it"
+    with StandIn(folder, big, version="1.1"):
+        says(f"{mine} · X browser 1.1, Firefox 162.0.2", old)
+    with StandIn(folder, big, version="9.0"):
+        old = "dl-ui is too old for this dl-ui's browser: update it"
+        says(f"X {mine} · browser 9.0, Firefox 162.0.2", old)
+    with StandIn(folder, big, built="2020-01-01"):
+        old = "Firefox is out of date: update dl-ui's browser"
+        says(f"{mine} · browser {mine}, X Firefox 162.0.2", old)
+    curl = page.locator(".tool-row", has=page.locator(".tool-curl")).locator(".tool-version")
+    says(f"{OpenDirectory.VERSION} · curl {curl.text_content()}", tool="opendir")
+    page.evaluate("""async () => {
+      const { emit, state } = await import('./js/state.js');
+      state.tools.find((tool) => tool.id === 'gallerydl').version = null;
+      emit('tools'); }""")
+    says("X not installed", tool="gallerydl")

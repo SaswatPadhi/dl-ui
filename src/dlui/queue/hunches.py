@@ -113,7 +113,7 @@ class Hunches:
         doesn't answer, say, or no longer has it)."""
         if job.requested_tool != AUTO or downloader.id == FileHost.id or known(why) not in BY_HAND:
             return None
-        if not self.manager.solving.browser.takes or job.files or (job.listing or {}).get("total"):
+        if self.manager.solving.browser.problem or job.files or (job.listing or {}).get("total"):
             return None
 
         def strange() -> bool:

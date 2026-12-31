@@ -883,8 +883,9 @@ class Downloader:
         return ()
 
     def status(self) -> dict[str, Any] | None:
-        """How it is now, where that changes as dl-ui runs (a file host's: its browser's there, or
-        not), for Settings; None: its version says it all."""
+        """How it is now, for Settings, where its version doesn't say it all: the ``parts`` that it
+        runs on, each with its ``name``, its ``version`` (None: it isn't there), a page about that
+        (``url``), and whether it's what's ``wrong``; whether its own is; and the ``problem``."""
         return None
 
     def parse_version(self, first_line: str) -> str:

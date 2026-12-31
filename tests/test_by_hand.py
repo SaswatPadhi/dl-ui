@@ -114,13 +114,13 @@ def test_a_link_thats_not_to_be_done_by_hand_fails_as_ever(
         monkeypatch.setattr(registry.get("ytdlp"), "knows_site", lambda url: True)
     if why == "the user's word":
         monkeypatch.setattr(registry, "preference", Preference(exceptions={"127.0.0.1": "ytdlp"}))
-    take = why != "an old browser"
-    with StandIn(settings.browser_dir, lambda visit: None, take=take) as stand:
+    old = {"version": "1.1"} if why == "an old browser" else {}
+    with StandIn(settings.browser_dir, lambda visit: None, **old) as stand:
         url = file_server.url("/nothing" if why == "no such page" else "/page")
         done = wait_job(http, add(http, url, "auto")["id"], timeout=60)
         assert done["status"] == "failed" and done["tool"] != "filehost"
         res = http.post("/api/jobs", json={"url": url, "tool": "filehost"})
-        assert res.status_code == (201 if take else 422), res.text
+        assert res.status_code == (422 if old else 201), res.text
     assert stand.seen == []
 
 

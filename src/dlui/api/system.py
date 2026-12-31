@@ -212,7 +212,7 @@ async def get_machine(svc: Svc) -> dict[str, Any]:
     the downloads (``used``, null until they're measured), and how many are ``free`` where the
     downloads are, and how ``full`` that disk is, in percent (null if it isn't there)."""
     browser = svc.manager.solving.browser
-    pair, counts = browser.usage_pair(), browser.reports_usage
+    pair, counts = browser.usage_pair(), not browser.problem
     browser.ask_usage()  # (for the next look)
     if counts and pair is None:  # (and another a moment later, so that the next look has two)
         asyncio.get_running_loop().call_later(FIRST, browser.ask_usage)

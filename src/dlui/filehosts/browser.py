@@ -26,13 +26,18 @@ from dataclasses import dataclass, field
 from datetime import date
 from pathlib import Path
 from typing import Any
+from urllib.parse import quote
 
 from dlui.filehosts.screen import Box, Screen, Watcher
 from dlui.machine import Usage
 
 log = logging.getLogger(__name__)
 
-PROTOCOLS = (2,)  # that dl-ui speaks
+# File hosts' own version, as open-dir has one: a release that changes what dl-ui does for them
+# raises the second number, once. The browser's image has its own (``dlui_browser.protocol``). They
+# work together if the first number is the same in both: it's raised where both have to be updated.
+VERSION = "2.0"
+HOME = "https://github.com/SaswatPadhi/dl-ui/tree/main/src/dlui_browser"
 CONTROL = "control.sock"
 LINE = 16 << 20  # bytes the container may say at once (a page given up on, with its picture)
 STALE = 35  # days after which its Firefox is behind (a new one comes every two weeks)
@@ -109,31 +114,27 @@ class Browser:
             return self.off
         if self.hello is None:
             return "dl-ui's browser is not running"
-        if self.hello["protocol"] not in PROTOCOLS:
+        if self._ahead:
             old, new = "dl-ui's browser", "dl-ui"
-            if self.hello["protocol"] > PROTOCOLS[-1]:
+            if self._ahead > 0:
                 old, new = new, old
             return f"{old} is too old for this {new}: update it"
         return self.hello["problem"]
+
+    @property
+    def _ahead(self) -> int:
+        """How far its version's first number is ahead of dl-ui's (under 0: behind)."""
+        its, mine = (self.hello or {}).get("version", VERSION), VERSION
+        return int(its.split(".")[0]) - int(mine.split(".")[0])
 
     @property
     def room(self) -> int:
         """How many browsers at once it has memory for."""
         return 0 if self.problem or not self.hello else self.hello["room"]
 
-    @property
-    def takes(self) -> bool:
-        """Whether it can open a link of a host without a plugin, for the user to do it by hand."""
-        return self.problem is None and bool(self.hello and self.hello["take"])
-
-    @property
-    def reports_usage(self) -> bool:
-        """Whether its container is connected and reports its CPU time and memory."""
-        return bool(self.hello and self.hello["usage"])
-
     def ask_usage(self) -> None:
-        """Ask its container for a usage report, if it gives them (``usage`` keeps the answer)."""
-        if self.reports_usage:
+        """Ask its container for a usage report (``usage`` keeps the answer)."""
+        if not self.problem:
             self.say(do="usage")
 
     def usage_pair(self) -> tuple[Usage, Usage] | None:
@@ -157,14 +158,19 @@ class Browser:
         self._usage_heard = now
 
     def public(self) -> dict[str, Any]:
-        """What Settings says of it."""
-        hello = self.hello or {}
-        return {
-            "set_up": self.off is None,
-            "problem": self.problem,
-            "firefox": hello.get("firefox"),
-            "stale": _age(hello.get("built")) > STALE,
-        }
+        """What Settings says of it (``Downloader.status``)."""
+        hello, problem, ahead = self.hello or {}, self.problem, self._ahead > 0
+        firefox, stale = hello.get("firefox"), _age(hello.get("built")) > STALE
+        notes = f"{quote(firefox)}/releasenotes/" if firefox else "notes/"
+        browser = {"name": "browser", "version": hello.get("version"), "url": HOME}
+        parts = [
+            {**browser, "wrong": bool(problem) and not ahead},
+            {"name": "Firefox", "version": firefox, "wrong": stale or not firefox}
+            | {"url": f"https://www.firefox.com/firefox/{notes}"},
+        ]
+        if stale and not problem:
+            problem = "Firefox is out of date: update dl-ui's browser"
+        return {"parts": [] if self.off else parts, "wrong": ahead, "problem": problem}
 
     # --- the line ---------------------------------------------------------------------------------
 
@@ -264,11 +270,6 @@ class Session:
     screen: Screen | None = None  # its screen, while a page watches it
     typed: list[Box] = field(default_factory=list)  # where its page's text fields are, if stuck
     asking: asyncio.Future[str | None] | None = None  # what its page says at a place (``read``)
-
-    @property
-    def watchable(self) -> bool:
-        """Whether a page may watch its screen: it's open, and its container can send it."""
-        return bool((self.browser.hello or {}).get("watch")) and not self.ended.is_set()
 
     @contextlib.asynccontextmanager
     async def watched(self, quality: int, fields: bool = False) -> AsyncIterator[Watcher]:
@@ -374,18 +375,16 @@ def _hello(said: Any) -> dict[str, Any]:
     if not isinstance(said, dict) or said.get("say") != "hello":
         raise ValueError("the browser did not send a hello message")
     curl = said.get("curl") if isinstance(said.get("curl"), dict) else {}
-    room = said.get("room")
+    room, version = said.get("room"), words(said.get("version"), 20) or ""
     return {
-        "protocol": said["protocol"] if isinstance(said.get("protocol"), int) else 0,
+        "version": version
+        if re.fullmatch(r"\d+\.\d+", version)
+        else "1.x",  # (up to 3.9's say none)
         "firefox": words(said.get("firefox"), 40) or "?",
         "built": words(said.get("built"), 10),
         "curl": {key: words(curl.get(key), 200) or "" for key in ("impersonate", "curves")},
         "room": min(max(room, 0), 32) if isinstance(room, int) else 1,
         "problem": words(said.get("problem"), 500),
-        "watch": said.get("watch") is True,  # it can send a run's screen (Inspect)
-        "browse": said.get("browse") is True,  # it can open a profile's own browser
-        "take": said.get("take") is True,  # it can open a link without a plugin
-        "usage": said.get("usage") is True,  # it reports its container's CPU time and memory
     }
 
 

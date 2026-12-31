@@ -74,7 +74,7 @@ def test_dl_uis_share_counts_its_browser_container(client, proc, settings):
         n = next(reports)
         return {"at": float(n), "cpu": 200_000 * n, "memory": 512 << 20}  # (0.2 s of CPU a second)
 
-    with StandIn(settings.browser_dir, stays, usage=True) as container:
+    with StandIn(settings.browser_dir, stays) as container:
         container.usage = report
         browser = client.app.state.services.manager.solving.browser
         wait_until(lambda: browser.hello is not None)
@@ -109,12 +109,12 @@ def test_usage_reports_that_dont_follow_on_are_not_compared(tmp_path):
     assert browser.usage_pair() is None and list(browser.usage) == [Usage(0.5, 10, 7)]
 
 
-def test_a_browser_container_that_cant_report_leaves_dl_uis_share_its_own(client, proc, settings):
-    """An older browser image, which says nothing of its usage, isn't asked for it."""
-    asked = []
-    with StandIn(settings.browser_dir, stays) as container:
+def test_a_browser_container_thats_too_old_leaves_dl_uis_share_its_own(client, proc, settings):
+    """It isn't asked for its usage: it may not know how to say it."""
+    asked, browser = [], client.app.state.services.manager.solving.browser
+    with StandIn(settings.browser_dir, stays, version="1.0") as container:
         container.usage = lambda: asked.append(1) or {"at": 1.0, "cpu": 0, "memory": 0}
-        wait_until(lambda: client.get("/api/machine").json()["browsers"]["room"] == 2)
+        wait_until(lambda: browser.hello is not None)
         figures = client.get("/api/machine").json()
         assert figures["cpu"]["dlui"] == 0.0 and figures["memory"]["dlui"] == GB
     assert not asked

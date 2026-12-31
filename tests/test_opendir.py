@@ -20,6 +20,7 @@ from fastapi.testclient import TestClient
 from dlui import look
 from dlui.downloaders import JobState, RunContext
 from dlui.downloaders import opendir_run as run
+from dlui.downloaders.curl import Curl
 from dlui.downloaders.listed import tag
 from dlui.downloaders.opendir import OpenDirectory
 from tests.conftest import refresh_listing, wait_job, wait_listed, wait_retry, wait_tasks
@@ -141,11 +142,15 @@ def test_lighttpd_1_4_74s_files_are_files():
 
 
 def test_its_version_is_its_own():
-    """Its own version, not curl's (which downloads its files) nor dl-ui's: while curl's there."""
-    tool = OpenDirectory()
-    assert asyncio.run(tool.version()) == OpenDirectory.VERSION
+    """Not dl-ui's; and that of the curl which downloads its files is there too, if it is."""
+    tool, curl = OpenDirectory(), asyncio.run(Curl().version())
+    assert curl and asyncio.run(tool.version()) == OpenDirectory.VERSION
+    part = {"name": "curl", "version": curl, "url": f"https://curl.se/ch/{curl}.html"}
+    assert tool.status() == {"parts": [part | {"wrong": False}], "wrong": False, "problem": None}
     tool.binary = "no-such-curl"
-    assert asyncio.run(tool.version()) is None  # (not installed)
+    asyncio.run(tool.version())
+    part |= {"version": None, "url": "https://curl.se", "wrong": True}
+    assert tool.status() == {"parts": [part], "wrong": False, "problem": "curl is not installed"}
 
 
 def test_sizes_as_listed():

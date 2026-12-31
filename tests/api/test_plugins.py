@@ -245,7 +245,6 @@ def test_why_one_isnt_loaded(client, settings, monkeypatch):
         (["mine"], []),
     ]
     assert tools["filehost"]["loaded_plugins"] == ["crate.example"]
-    assert "wrong" not in (tools["filehost"]["status"] or {})
 
 
 def test_one_that_isnt_text_to_edit(client, settings, monkeypatch):

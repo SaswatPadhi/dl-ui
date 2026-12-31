@@ -107,9 +107,10 @@ def test_one_at_a_time(http, settings):  # noqa: F811
     with StandIn(settings.browser_dir, held, room=0):
         answer = http.post("/api/proxies/direct/browser")
         assert answer.status_code == 409 and "in use" in answer.json()["detail"]
-    with StandIn(settings.browser_dir, held, browse=False):  # (an image from before)
+    with StandIn(settings.browser_dir, held, version="1.1"):  # (an image from before)
         answer = http.post("/api/proxies/direct/browser")
-        assert answer.status_code == 409 and "update its image" in answer.json()["detail"]
+        why = "dl-ui's browser is too old for this dl-ui: update it"
+        assert (answer.status_code, answer.json()["detail"]) == (503, why)
 
 
 class Clock:

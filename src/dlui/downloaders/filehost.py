@@ -36,7 +36,7 @@ from dlui.downloaders.matchers import same_key
 from dlui.downloaders.options import OptionSpec
 from dlui.downloaders.rates import kept_rate
 from dlui.errors import UserError
-from dlui.filehosts.browser import Browser
+from dlui.filehosts.browser import VERSION, Browser
 from dlui.filehosts.hosts import KNOWN, PLUGINS, Host
 from dlui.jail.sandbox import Secret
 
@@ -111,7 +111,8 @@ class FileHost(OneFile):
         return 120 if KNOWN.of(url) else 0
 
     def refuses(self, url: str) -> str | None:
-        if not KNOWN.of(url) and not (self.browser and self.browser.takes and is_web_url(url)):
+        by_hand = self.browser and not self.browser.problem and is_web_url(url)
+        if not KNOWN.of(url) and not by_hand:
             return "No plugin for this host"
         off = self.browser and self.browser.off
         return f"{off} (README: File hosts)" if off else None
@@ -139,8 +140,8 @@ class FileHost(OneFile):
         return dict(KNOWN.wrong)
 
     async def version(self) -> str | None:
-        """The browser's Firefox, while it's there (``status``)."""
-        return None
+        """Its own (its browser's image has another: ``status``)."""
+        return VERSION
 
     def status(self) -> dict[str, Any] | None:
         """What there is of the browser, as it is now."""

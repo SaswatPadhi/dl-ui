@@ -50,8 +50,6 @@ class Browsing:
             browser = self.manager.solving.browser
             if browser.problem:
                 raise JobError(browser.problem, 503)
-            if not (browser.hello or {}).get("browse"):
-                raise JobError("dl-ui's browser cannot open a browser window: update its image")
             direct = profile_id == DIRECT_ID
             proxy = None if direct else await self.manager.store.get_proxy(profile_id)
             if not direct and proxy is None:

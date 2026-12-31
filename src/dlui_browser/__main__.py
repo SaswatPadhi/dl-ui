@@ -19,8 +19,8 @@ from dlui_browser.protocol import (
     CONTROL,
     CURL,
     MOST,
-    PROTOCOL,
     SHARED,
+    VERSION,
     Wrong,
     clicks,
     key,
@@ -220,11 +220,9 @@ async def main() -> None:
     browser.adopt()
     driver = Driver()
     driver.hears = await stun.serve(driver.seen)
-    hello = {"say": "hello", "protocol": PROTOCOL, **browser.version()}
-    hello |= {"curl": CURL, "room": driver.room, "problem": problem, "watch": True}
-    hello |= {"browse": True}  # (a profile's browser)
-    hello |= {"take": True}  # (a link without a plugin, and what the user does recorded)
-    hello |= {"usage": True}  # (its container's CPU time and memory, as dl-ui asks)
+    hello = {"say": "hello", "version": VERSION, **browser.version()}
+    hello |= {"protocol": int(VERSION.split(".")[0])}  # (what dl-ui up to 3.9 goes by)
+    hello |= {"curl": CURL, "room": driver.room, "problem": problem}
     log.info("Firefox %s, capacity %d", hello["firefox"], driver.room)
     serving = asyncio.create_task(driver.serve(hello))
     for told in (signal.SIGTERM, signal.SIGINT):

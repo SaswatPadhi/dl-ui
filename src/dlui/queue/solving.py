@@ -140,7 +140,7 @@ class Going:
         left = None if self.until is None else round(max(0, self.until - time.time()), 1)
         said = {"state": "going", "phase": self.phase, "left": left, "of": self.lasts}
         said |= {"solved": self.solved, "alone": self.alone}
-        said["watch"] = bool(self.session and self.session.watchable)  # (Inspect)
+        said["watch"] = bool(self.session and not self.session.ended.is_set())  # (Inspect)
         if self.host.plugin is None:
             said["by_hand"] = True
         if self.stuck is not None:
@@ -385,7 +385,7 @@ class Solving:
         over (``take``), but for how long its host is to be left alone, as they said it says."""
         host = Host.unknown(job.url)
         said = {"state": "take", "host": host.name, "by_hand": True}
-        if not self.browser.takes:
+        if self.browser.problem:
             return said | {"state": "off", "why": NO_PLUGIN}
         if until := self._until.get((host.id, job.proxy_id)):
             return said | {"state": "wait", "until": until}
@@ -514,12 +514,10 @@ class Solving:
         self._due.set()
 
     def screen(self, job_id: str) -> Session:
-        """A job's browser, for a page to watch its screen: while it's open, if it can be."""
+        """A job's browser, for a page to watch its screen: while it's open."""
         going = self._going.get(job_id)
         if not going or not going.session or going.session.ended.is_set():
             raise JobError("The browser is not open")
-        if not going.session.watchable:
-            raise JobError("dl-ui's browser cannot show its screen: update its image")
         return going.session
 
     def picture(self, job_id: str) -> Captcha:
@@ -636,7 +634,7 @@ class Solving:
                 return AGAIN
             self._begun.add(job.id)
         if host is None:
-            if not self.browser.takes:
+            if self.browser.problem:
                 return Outcome(ok=False, error=NO_PLUGIN, permanent=True)
             host = Host.unknown(job.url)
         try:

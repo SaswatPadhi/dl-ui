@@ -12,9 +12,9 @@ from tests.web.conftest import NOWHERE, Hand, add
 
 
 def test_new_downloads_options_from_settings(page):
-    """A tool's defaults fold open under its line in Settings, as Auto's do (anywhere on the line,
-    its version too), one tool's at a time, a group's toggles on a line; changed, then folded, the
-    line is as it was; new downloads get them (Queue sends them), remembered."""
+    """A tool's defaults fold open under its line in Settings, as Auto's do, one tool's at a time, a
+    group's toggles on a line; changed, then folded, the line is as it was; new downloads get them
+    (Queue sends them), remembered."""
     page.click('[data-bs-target="#settings-modal"]')
     page.click("#tab-btn-tools")
     ytdlp, gallerydl = (
@@ -22,11 +22,7 @@ def test_new_downloads_options_from_settings(page):
         '#tool-list [data-defaults="gallerydl"]',
     )
     page.wait_for_selector(ytdlp)
-    # The line but its version (which may come as it's drawn): the tool's chip, nothing else
-    line = """(sel) => { const el = document.querySelector(sel).cloneNode(true);
-                         el.querySelector('.tool-version').remove();
-                         return el.textContent.trim(); }"""
-    assert page.evaluate(line, ytdlp) == "yt-dlp"
+    assert page.text_content(ytdlp).strip() == "yt-dlp"  # (its chip, nothing else)
     assert page.get_attribute(ytdlp, "aria-expanded") == "false"
     page.click(ytdlp)
     page.wait_for_selector('#defaults-ytdlp [data-key="quality"]')
@@ -34,11 +30,11 @@ def test_new_downloads_options_from_settings(page):
     assert page.locator('#defaults-ytdlp .opt-line[aria-label="Embed"]').count() == 1
     assert page.locator("#defaults-ytdlp [data-key='filename']").count() == 0  # (a link's own)
     page.select_option('#defaults-ytdlp [data-key="quality"]', "720")
-    page.click(f"{gallerydl} .tool-version")  # (the other folds)
+    page.click(gallerydl)  # (the other folds)
     page.wait_for_selector("#defaults-gallerydl:not([hidden])")
     assert page.is_hidden("#defaults-ytdlp")
     assert page.get_attribute(ytdlp, "aria-expanded") == "false"
-    assert page.evaluate(line, ytdlp) == "yt-dlp"  # (no word of what's changed)
+    assert page.text_content(ytdlp).strip() == "yt-dlp"  # (no word of what's changed)
     page.click(gallerydl)
     assert page.is_hidden("#defaults-gallerydl")
     stored = page.evaluate(

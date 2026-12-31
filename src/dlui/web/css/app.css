@@ -349,8 +349,8 @@ main *:not(.urls *, .urls-layer *) { scroll-margin-top: calc(var(--banner-height
   white-space: nowrap; pointer-events: none; opacity: 0; transition: opacity .12s;
 }
 .clip-handle.dragging .clip-at, .clip-handle:focus-visible .clip-at { opacity: 1; }
-/* Tools list: one grid row per tool. The first line has the tool's chip, its version (small) and, for a tool that
-   supports plugins, a Plugins button at the right end. The description and loaded plugins follow, then the option
+/* Tools list: one grid row per tool. The first line has the tool's chip and, for a tool that supports plugins, a
+   Plugins button at the right end. Its version (small), the description and loaded plugins follow, then the option
    defaults, collapsible (one tool expanded at a time) by clicking the first line. The disclosure marker sits before
    the chip; a tool with nothing to expand keeps the marker's space, so everything stays aligned with the chip. */
 .tool-row { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; }
@@ -360,10 +360,8 @@ main *:not(.urls *, .urls-layer *) { scroll-margin-top: calc(var(--banner-height
   color: var(--bs-secondary-color); }
 div.tool-head > .tool-marker { visibility: hidden; }
 .tool-head[aria-expanded="true"] > .tool-marker { list-style-type: disclosure-open; }
-.tool-line { display: flex; align-items: center; gap: .5rem; min-width: 0; }
 .tool-line .tool { font-size: .8rem; }
-.tool-version { font-size: .75rem; line-height: 1.25;
-  text-box: trim-both cap alphabetic; translate: 0 var(--figure-shift-400, 0em); } /* (a 3's middle on its chip's middle line) */
+.tool-version { font-size: .75rem; }
 .tool-about, .tool-options { grid-column: 2 / -1; }
 /* Plugins button: small, at the right end of the tool's first line, with the plugin count */
 .tool-plugins { grid-column: 3; grid-row: 1; align-self: center; display: inline-flex; align-items: center; gap: .25rem;

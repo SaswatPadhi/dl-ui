@@ -455,20 +455,18 @@ def test_closed_before_its_begun_or_once_its_answered(client, settings, file_ser
         assert len(browser.seen) == seen + 2
 
 
-@pytest.mark.parametrize("take", [True, False])
-def test_a_plugin_that_goes_and_comes_back(client, settings, monkeypatch, add, take):
-    """Without it, its downloads can be done by hand, or say so if the browser is too old for that;
-    with it, they go on."""
+def test_a_plugin_that_goes_and_comes_back(client, settings, monkeypatch, add):
+    """Without it, its downloads can be done by hand; with it, they go on."""
     monkeypatch.setattr("dlui.queue.solving.LOOK", 0.1)
-    with StandIn(settings.browser_dir, ends("late"), take=take):
+    with StandIn(settings.browser_dir, ends("late")):
         state(client, job := add("a"), "ready")
         plugin = settings.config_dir / PLUGINS / "stand.json"
         text = plugin.read_text()
         plugin.write_text("{")
         client.post(f"/api/jobs/{job['id']}/pause")
         client.post(f"/api/jobs/{job['id']}/resume")
-        said = state(client, job, "take" if take else "off")["solve"]
-        assert said["by_hand"] and said.get("why") == (None if take else "No plugin for this host")
+        said = state(client, job, "take")["solve"]
+        assert said["by_hand"] and "why" not in said
         filehost = {tool["id"]: tool for tool in client.get("/api/tools").json()}["filehost"]
         assert (filehost["plugins"], filehost["loaded_plugins"]) == (["stand"], [])
         plugin.write_text(text)
@@ -786,8 +784,9 @@ def test_the_browser_comes_and_goes(client, settings, add):
         until(client, job, lambda now: now["solve"].get("picture"))
     off = state(client, job, "off")  # (it went away as it was solved: no failed try)
     assert (off["status"], off["attempts"]) == ("queued", 0)
-    with StandIn(settings.browser_dir, ends("late"), protocol=3):
-        until(client, job, lambda now: now["solve"]["why"] == "dl-ui out of date")
+    for its, why in (("3.0", "dl-ui out of date"), (None, "Browser out of date")):  # (None: 3.9's)
+        with StandIn(settings.browser_dir, ends("late"), version=its):
+            until(client, job, lambda now, why=why: now["solve"]["why"] == why)
     with StandIn(settings.browser_dir, ends("late"), problem="it has no memory"):
         until(client, job, lambda now: now["solve"]["why"] == "It has no memory")
     with StandIn(settings.browser_dir, lambda visit: visit.captcha() or visit.tapped()):
@@ -834,22 +833,30 @@ def test_the_browser_goes_as_ones_to_begin(client, settings, add, monkeypatch):
 
 
 def test_settings_say_how_the_browser_is(client, settings):
-    def said() -> dict:
-        tools = {tool["id"]: tool for tool in client.get("/api/tools").json()}
-        assert "status" not in tools["curl"] or tools["curl"]["status"] is None
-        return tools["filehost"]["status"]
+    """Each part with its version, and which of them is what's wrong: its image isn't of dl-ui's
+    version (one of dl-ui 3.9's doesn't say of which it is), or its Firefox is old."""
+    tool = client.app.state.services.registry.get("filehost")
 
-    assert said() == {
-        "set_up": True,
-        "problem": "dl-ui's browser is not running",
-        "firefox": None,
-        "stale": False,
-    }
-    with StandIn(settings.browser_dir, ends("late"), built="2020-01-01"):
-        deadline = time.monotonic() + 10
-        while (now := said())["problem"]:
-            assert time.monotonic() < deadline
-        assert (now["firefox"], now["stale"]) == ("162.0.2", True)
+    def said() -> tuple:
+        now = tool.status()
+        parts = [(part["name"], part["version"], part["wrong"]) for part in now["parts"]]
+        return parts, now["wrong"], now["problem"] is None
+
+    assert said() == ([("browser", None, True), ("Firefox", None, True)], False, False)
+    mine, new, firefox = the_browser.VERSION, "3.0", ("Firefox", "162.0.2", False)
+    for hello, *expected in (
+        ({}, [("browser", mine, False), firefox], False, True),
+        ({"version": None}, [("browser", "1.x", True), firefox], False, False),
+        ({"version": new}, [("browser", new, False), firefox], True, False),
+        ({"problem": "it has no memory"}, [("browser", mine, True), firefox], False, False),
+        ({"built": "2020-01-01"}, [("browser", mine, False), ("Firefox", *firefox[1:2], True)],
+         False, False),
+    ):  # fmt: skip
+        with StandIn(settings.browser_dir, ends("late"), **hello):
+            deadline = time.monotonic() + 10
+            while (now := said()) != tuple(expected):
+                assert time.monotonic() < deadline, (hello, now)
+                time.sleep(0.01)
 
 
 # --- its link -------------------------------------------------------------------------------------
@@ -1373,7 +1380,8 @@ def test_with_no_browser_set_up_its_links_are_turned_down(settings):
             res = client.post("/api/jobs", json=body)
             assert res.status_code == 422 and "browser is not set up" in res.text, res.text
         tools = {tool["id"]: tool for tool in client.get("/api/tools").json()}
-        assert tools["filehost"]["status"]["set_up"] is False
+        status = tools["filehost"]["status"]
+        assert (status["parts"], status["problem"]) == ([], "dl-ui's browser is not set up")
 
 
 def test_on_a_processor_its_not_for(settings, monkeypatch):
@@ -1383,7 +1391,7 @@ def test_on_a_processor_its_not_for(settings, monkeypatch):
         res = client.post("/api/jobs", json={"url": "https://media.test/stand/0a1b2c/a.rar.html"})
         assert res.status_code == 422 and "needs an Intel or AMD processor" in res.text, res.text
         status = {t["id"]: t["status"] for t in client.get("/api/tools").json()}["filehost"]
-        assert status["set_up"] is False and not list(settings.browser_dir.iterdir())
+        assert not status["parts"] and not list(settings.browser_dir.iterdir())
 
 
 def test_a_folder_it_cant_share(settings):
@@ -1392,4 +1400,4 @@ def test_a_folder_it_cant_share(settings):
     with TestClient(create_app(settings)) as client:
         why = {t["id"]: t["status"] for t in client.get("/api/tools").json()}["filehost"]
     if os.geteuid():  # (root writes anywhere)
-        assert why["set_up"] is False and "cannot write" in why["problem"]
+        assert not why["parts"] and "cannot write" in why["problem"]

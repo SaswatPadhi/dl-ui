@@ -67,7 +67,7 @@ dl-ui listens on `control.sock` in the folder they share, and the browser's cont
 
 | | |
 |---|---|
-| `hello` | First of all: `protocol` (2), `firefox` (162.0.2) and the day it was `built`; `curl`, how `curl_cffi` says hello as that Firefox does; `room`, how many browsers at once there's memory for; `problem`, why nothing works here (`null`: it does); `watch` (`true`), that it sends a run's screen as dl-ui asks (below: an image from before says nothing of it); `browse` (`true`), that it opens a profile's browser (`run`, below); `take` (`true`), that it opens a link without a plugin, and records what the user does (`seen`, below); `usage` (`true`), that it reports its container's usage (`usage`, below) |
+| `hello` | First of all: `version` (2.0), this image's own: it works with a dl-ui whose file-host has the same first number (`protocol`: that number by itself, which dl-ui 3.9 and before go by); `firefox` (162.0.2) and the day it was `built`; `curl`, how `curl_cffi` says hello as that Firefox does; `room`, how many browsers at once there's memory for; `problem`, why nothing works here (`null`: it does) |
 | `usage` | Not about a run: the CPU time and memory its container has used, as dl-ui asks (`usage`, below). `at`, when it was read (seconds on the container's monotonic clock); `cpu`, microseconds of CPU time since the container started; `memory`, bytes in use, counted as `docker stats` does. `null` where its cgroup can't be read. dl-ui adds them to its own share in the Tasks window |
 | `opened` | The link is being opened, on this `desktop` |
 | `title` | What the page calls the file: `text` |

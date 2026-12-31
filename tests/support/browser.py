@@ -15,18 +15,16 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
+from dlui.filehosts.browser import VERSION
 from tests.support.servers import _recv_exact, picture
 
 HELLO = {
-    "protocol": 2,
+    "version": VERSION,
     "firefox": "162.0.2",
     "built": None,
     "curl": {"impersonate": "firefox147", "curves": "X25519MLKEM768:X25519:P-256:P-384:P-521"},
     "room": 2,
     "problem": None,
-    "watch": True,
-    "browse": True,
-    "take": True,
 }
 # The headers that Firefox has ready for a file, but the host's
 HEADERS = [

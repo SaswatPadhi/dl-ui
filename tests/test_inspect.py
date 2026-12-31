@@ -400,27 +400,14 @@ def test_a_jpeg_left_unread_leaves_the_next_part_its_own():
     assert shown.size == (64, 32) and near(shown.getpixel((32, 16)), BLUE)
 
 
-def test_only_an_open_browser_that_can_send_it_is_watched(http, settings, file_server):
-    asked = threading.Event()
-
-    def script(visit: Visit) -> None:
-        assert asked.wait(20)
-        visit.ends("gone", text="No such file")
-
+def test_only_an_open_browser_is_watched(http, settings, file_server):
     assert http.get("/api/jobs/nope/screen").status_code == 404
-    with StandIn(settings.browser_dir, script, watch=False):  # (an image from before Inspect)
+    with StandIn(settings.browser_dir, lambda visit: None):
         waiting = add(http, file_server, "b", host="asks")  # (its captcha waits for the user)
         until(http, waiting, lambda now: (now["solve"] or {}).get("state") == "ready")
         res = http.get(f"/api/jobs/{waiting['id']}/screen")
         assert res.status_code == 409 and "is not open" in res.text
-        job = until(http, add(http, file_server), lambda now: (now["solve"] or {}).get("state"))
-        deadline = time.monotonic() + 20
-        while "update" not in (res := http.get(f"/api/jobs/{job['id']}/screen")).text:
-            assert time.monotonic() < deadline, res.text  # (till its browser's open)
-            time.sleep(0.02)
-        assert res.status_code == 409
-        assert not watchable(http.get(f"/api/jobs/{job['id']}").json())
-        asked.set()
+        assert not watchable(http.get(f"/api/jobs/{waiting['id']}").json())
 
 
 # --- what's kept of it, and sent on ---------------------------------------------------------

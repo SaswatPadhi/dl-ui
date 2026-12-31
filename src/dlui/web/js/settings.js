@@ -131,26 +131,31 @@ function renderPickers(color, icon) {
     <label class="btn btn-outline-secondary" for="icon-${i}" title="${i}"><i class="bi bi-${i}"></i></label>`).join("");
 }
 
-/** dl-ui's own browser, which file hosts' downloads begin in: its Firefox, or why it can't be used. */
-function browserIs({ set_up: setUp, problem, firefox, stale }) {
-  if (problem) return setUp ? `<span class="text-danger">${esc(problem)}</span>` : esc(problem);
-  const old = "Firefox is out of date: update dl-ui's browser image";
-  return `Firefox ${esc(firefox)}${stale ? ` <i class="bi bi-exclamation-triangle-fill text-warning" role="img" title="${old}" aria-label="${old}"></i>` : ""}`;
+const CROSS = '<i class="bi bi-x-lg text-danger" aria-hidden="true"></i> ';
+
+/** A tool's version, or of something that it runs on (a link to a page about that): a cross before it, if it's wrong. */
+function versionOf({ name, version, url, wrong }) {
+  const says = esc([name, version].filter(Boolean).join(" "));
+  const shown = url ? `<a class="text-reset" href="${esc(url)}" target="_blank" rel="noopener">${says}</a>` : says;
+  return `<span class="text-nowrap">${wrong ? CROSS : ""}${shown}</span>`;
 }
 
 let defaultsOpen = null; // the tool whose options' defaults are open: one at a time
 
-/** A tool: its chip and version (and its plugins' button, if it takes some: how many it has, loaded or not), what it
- * does and the plugins it loads; under them, folded as Auto is, its options' defaults (new downloads', as this device
- * remembers them), its line the fold's. */
+/** A tool: its chip (and its plugins' button, if it takes some: how many it has, loaded or not); its version, with
+ * those of what it runs on; what it does; and the plugins it loads, or what's wrong with it. Under them, folded as Auto
+ * is, its options' defaults (new downloads', as this device remembers them), its first line the fold's. */
 function toolRow(t) {
-  const version = t.status ? browserIs(t.status) : t.version ? esc(t.version) : t.checked ? '<span class="text-danger">not installed</span>' : "checking…";
-  const plugins = t.loaded_plugins?.length
-    ? `<div class="text-body-secondary">Loaded plugins: ${t.loaded_plugins.map(esc).join(", ")}</div>` : "";
+  const { parts = [], wrong = !t.version, problem = null } = t.status ?? {};
+  const all = [{ version: t.version ?? "not installed", wrong }, ...parts].map(versionOf);
+  const version = t.checked ? [all[0], all.slice(1).join(", ")].filter(Boolean).join(" · ") : "checking…";
+  const bad = wrong || parts.some((part) => part.wrong);
+  const plugins = problem ? `<div class="${bad ? "text-danger" : "text-body-secondary"}">${esc(problem)}</div>`
+    : t.version && t.loaded_plugins?.length
+      ? `<div class="text-body-secondary">Loaded plugins: ${t.loaded_plugins.map(esc).join(", ")}</div>` : "";
   const defaults = t.options.some(inSettings) ? toolDefaults(t, "def") : null;
   const open = defaults !== null && defaultsOpen === t.id;
-  const line = `<span class="tool-marker" aria-hidden="true"></span><span class="tool-line">${toolBadge(t.id)}
-    <span class="tool-version text-body-secondary">${version}</span></span>`;
+  const line = `<span class="tool-marker" aria-hidden="true"></span><span class="tool-line">${toolBadge(t.id)}</span>`;
   const head = defaults === null ? `<div class="tool-head">${line}</div>`
     : `<button type="button" class="tool-head" data-defaults="${esc(t.id)}" aria-expanded="${open}"
         aria-controls="defaults-${esc(t.id)}" title="Default options">${line}</button>`;
@@ -158,7 +163,8 @@ function toolRow(t) {
   const edit = t.plugin_kind ? `<button type="button" class="btn btn-sm btn-outline-secondary tool-plugins" data-plugins="${esc(t.id)}"><i
       class="bi bi-plugin" aria-hidden="true"></i> ${many} ${many === 1 ? "Plugin" : "Plugins"}</button>` : "";
   return `<div class="list-group-item tool-row">${head}${edit}
-      <div class="tool-about"><div class="text-body-secondary">${esc(t.description)}</div>${plugins}</div>
+      <div class="tool-about"><div class="tool-version text-body-secondary">${version}</div>
+        <div class="text-body-secondary">${esc(t.description)}</div>${plugins}</div>
       ${defaults === null ? "" : `<div id="defaults-${esc(t.id)}" class="tool-options"${open ? "" : " hidden"}>${defaults}</div>`}
     </div>`;
 }

@@ -197,7 +197,7 @@ volumes:
   browser:
 ```
 
-After `docker compose up -d`, Settings has its Firefox beside the *file-host* tool. At rest, it's one small Python process. Where Docker goes by SELinux (Fedora's can be told to), the two only talk if both services have the same label: `security_opt: ["label=level:s0:c100,c200"]`. That hasn't been tried.
+After `docker compose up -d`, Settings has *file-host*'s version, with its browser's and its Firefox's. Update both images together: Settings says so if one is too old for the other. At rest, the browser's container is one small Python process. Where Docker goes by SELinux (Fedora's can be told to), the two only talk if both services have the same label: `security_opt: ["label=level:s0:c100,c200"]`. That hasn't been tried.
 
 ## Proxy profiles, security and privacy
 

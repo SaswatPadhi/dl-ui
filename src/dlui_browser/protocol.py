@@ -11,7 +11,10 @@ from dataclasses import dataclass
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
-PROTOCOL = 2  # a number more when dl-ui's half has to change with this one
+# This image's own version: a release that changes what's in it raises the second number, once (not
+# Firefox's, which has its own). The first is the same as in dl-ui's half of file hosts, or the two
+# don't work together (``dlui.filehosts.browser``).
+VERSION = "2.0"
 MOST = 16 << 20  # bytes of a line, as dl-ui takes them
 SHARED = Path("/run/dl-ui-browser")
 CONTROL = "control.sock"

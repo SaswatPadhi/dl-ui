@@ -51,6 +51,7 @@ class OpenDirectory(ListedFiles):
     # raises the second number, once; the first is for what people rely on, such as where files
     # are saved.
     VERSION = "1.3"  # (its pictures come from behind its link's password)
+    curl: str | None = None  # its curl's (``version``)
     homepage = "https://github.com/SaswatPadhi/dl-ui#open-directories"
     description = "Open directories (Index of /…), S3 buckets and FTP servers."
     # Runs the listing and the downloads (see there), with the standard library only: -I.
@@ -117,8 +118,17 @@ class OpenDirectory(ListedFiles):
         return None if canonical(url) else "Open directories need an http(s) or ftp(s) link"
 
     async def version(self) -> str | None:
-        """Its own, while curl is there to download its files (else it isn't installed)."""
-        return self.VERSION if await super().version() else None
+        """Its own; and meanwhile that of the curl which downloads its files."""
+        self.curl = await super().version()
+        return self.VERSION
+
+    parse_version = Curl.parse_version
+
+    def status(self) -> dict[str, Any] | None:
+        curl, problem = self.curl, None if self.curl else "curl is not installed"
+        url = f"https://curl.se/ch/{curl}.html" if curl else Curl.homepage
+        part = {"name": "curl", "version": curl, "url": url, "wrong": not curl}
+        return {"parts": [part], "wrong": False, "problem": problem}
 
     def initial_title(self, url: str, options: dict[str, Any]) -> str | None:
         """The folder's name ("movies" of ".../pub/movies/"), or its host's at the top."""

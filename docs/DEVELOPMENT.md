@@ -149,7 +149,7 @@ CI builds and tests it whenever something of it changes, publishes it on GHCR an
 ## Releasing
 
 1. **Set the version** in `pyproject.toml`, and run `uv lock`. It's also in `docs/API.md` (the answer of `/api/health`) and in the table of `docs/GOALS.md`.
-2. **open-dir has a version of its own**, `VERSION` in `downloaders/opendir.py`. A release that changes what it does raises the second number, once; the first is for what people rely on, such as where files are saved.
+2. **open-dir, file-host and the browser have versions of their own**, `VERSION` in `downloaders/opendir.py`, `filehosts/browser.py` and `dlui_browser/protocol.py`. A release that changes what one does raises its second number, once. The first is for what people rely on, such as where files are saved. file-host's and the browser's first numbers are always the same: both go up when the two images have to be updated together.
 3. **Retake Settings' screenshots** (`settings proxies`), which show the version (`uv sync` first, or it's the old one).
 4. **Commit, push**, and wait for CI and Docker to pass.
 5. **Push an annotated tag** on that commit, with the release's notes as its message:
