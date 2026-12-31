@@ -38,6 +38,7 @@
     input[type="url"], textarea, [contenteditable]:not([contenteditable="false"])`;
   const MANY = 32; // text fields told, at most
 
+  // Tells the driver. The answer to what's to be done is `false` while that has to wait (background.js)
   const say = (what) => browser.runtime.sendMessage(what).catch(() => {});
   const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -251,7 +252,8 @@
       const within = (size) => size * (0.35 + 0.3 * Math.random());
       const wait = countdown(step);
       const reached = clicked(element, 2000);
-      say({ press: spot(x + within(width), y + within(height)), step: step.name });
+      const at = spot(x + within(width), y + within(height));
+      if ((await say({ press: at, step: step.name })) === false) return;
       if (await reached) {
         step.pressed = { at: Date.now(), times: (step.pressed?.times ?? 0) + 1 };
         busy = Date.now();
@@ -260,7 +262,7 @@
         return;
       }
     } // (else something was over it: an ad, gone with that click)
-    stuck(`${step.name}: another element covers it`);
+    await stuck(`${step.name}: another element covers it`);
   }
 
   const mayPress = ({ pressed }) =>
@@ -273,9 +275,8 @@
     if (end) {
       const found = says(step, end);
       if (!found) return false;
-      over = true;
       const more = end === "limit" ? { seconds: found.seconds ?? step.seconds ?? null } : {};
-      say({ ended: end, step: step.name, text: found.text.slice(0, 500), ...more });
+      over = (await say({ ended: end, step: step.name, text: found.text.slice(0, 500), ...more })) !== false;
       return true;
     }
     if (!step.press && !step.close) {
@@ -307,13 +308,13 @@
     if (parts) busy = last = Date.now();
     const waiting = parts || Date.now() < last + CALM || coming();
     for (const step of steps) if (await apply(step, waiting)) return;
-    if (Date.now() > Math.max(busy, until) + PATIENCE) stuck("no plugin step matched this page");
+    if (Date.now() > Math.max(busy, until) + PATIENCE) await stuck("no plugin step matched this page");
   }
 
   /** Given up on, with the page as it is: a plugin is mended by it. The user's from then on. */
-  function stuck(why) {
-    yours = true;
-    say({ stuck: why, html: excerpt() });
+  async function stuck(why) {
+    busy = Date.now();
+    yours = (await say({ stuck: why, html: excerpt() })) !== false;
   }
 
   /** The user's: the steps that end it, looked for, and where the page's text fields are, and what's to be
@@ -355,15 +356,17 @@
       try {
         await look();
       } catch (error) {
-        stuck(`${error}`);
+        await stuck(`${error}`);
       }
       await sleep(TICK);
     }
     if (yours) await takenOver();
   }
 
-  // (its tab's come into view again: they're said anew, those of the one before being gone)
-  browser.runtime.onMessage.addListener(({ again }) => void (again && (fielded = marked = "[]")));
+  // (its tab's come into view again: what's there is said anew, that of the one before being gone)
+  browser.runtime.onMessage.addListener(({ again }) => {
+    if (again) [fielded, marked, shown, title] = ["[]", "[]", "null", null];
+  });
 
   // Once the page is read, or after a while: what's on it can keep it from ever being
   const read = new Promise((resolve) => {

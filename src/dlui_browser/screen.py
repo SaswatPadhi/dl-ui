@@ -131,6 +131,13 @@ class Screen:
             held.append(XK.XK_Shift_L)
         await self._key(sym, *held, hold=random.uniform(0.03, 0.08))
 
+    async def back(self) -> None:
+        """Back to the page before, by the keyboard: Firefox passes over those that nobody touched,
+        however many an ad makes. What an ad says over itself (``alert``) is put away first."""
+        for key in ((XK.XK_Escape,), (XK.XK_Left, XK.XK_Alt_L)):
+            await self._key(*key, hold=random.uniform(0.03, 0.08))
+            await asyncio.sleep(random.uniform(0.2, 0.4))
+
     async def write(self, text: str, over: bool = False) -> None:
         """Text typed into the page, where its cursor is, at a person's pace (ASCII alone, whose
         letters are their own keysyms); ``over``: all that's in that field is marked first, so

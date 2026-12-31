@@ -307,6 +307,37 @@ def test_a_host_goes_on_in_a_new_tab(half, hosts):
     assert pages[1][2]["Sec-Fetch-Site"] == "same-origin"
 
 
+def test_a_host_that_gets_in_the_way_is_got_past(half, hosts):
+    """What Firefox asks for a page isn't over its buttons, nor is leaving one asked about. A tab
+    that the host's own address opens for an ad is closed, whichever way it's led there, and the
+    run goes on where it was; its own tab, led to an ad, is gone back from, whatever that ad does
+    about it. (``hosts.PUSHY``)"""
+    steps = [{"refused": "Premium only"}]
+    steps += [{"name": name, "press": f"#{name}"} for name in ("first", "second")]
+    plugin = {"pages": SCRIPTED["pages"], "steps": steps}
+    with half.run("https://media.test/pushy", plugin, hosts.port) as run:
+        pressed = [run.next("pressed")["step"] for _ in range(4)]
+        assert run.next("ended")["how"] == "refused"
+    assert pressed == ["first", "second"] * 2
+    assert [seen["url"] for seen in run.recorded if seen["k"] == "ad"] == ["https://ads.test/"] * 2
+
+
+def test_by_hand_a_site_that_only_led_to_the_host_opens_no_tab(half, hosts):
+    """A link that came by way of another site's: that one's pop-ups are closed, as any other's, and
+    so is one by the host's own address that leads there. The user is where they were."""
+    with half.run("https://ads.test/hop", None, hosts.port) as run:
+        desktop = run.next("opened")["desktop"]
+        places = found(hosts, "at")
+        assert run.seen("page")["url"] == "https://media.test/tabs"
+        for button, url in (("download", "brief"), ("out", "")):
+            time.sleep(0.5)
+            run.click(*middle(desktop, places["at"], places[button]))
+            assert run.seen("ad", "page")["url"] == f"https://ads.test/{url}"
+        fields(run, middle(desktop, places["at"], places["name"]))
+        run.click(*middle(desktop, places["at"], places["picture"]))
+        assert run.seen("ad", "page")["url"] == "https://media.test/tabs"
+
+
 def test_one_captcha_after_another_on_a_page(half, hosts):
     """The answer to the first isn't one to the second, which has the user's time anew."""
     steps = [{"refused": "Premium only"}, {"press": "#btn_download"}]

@@ -56,6 +56,38 @@ const ticked = (e) => { if (e.isTrusted && !navigator.webdriver) parent.postMess
  style="width:24px;height:24px"> I am human</label>"""
 
 
+# A host that gets in the way of its own buttons. The first asks to send notifications, and opens an
+# ad by way of the host's own address: by a redirect, and the next time by a script. The second,
+# which is where Firefox's question comes up, leads to an ad, and the next time to a new tab, whose
+# page the host's service worker answers with. It also asks whether it's really to be left.
+PUSHY = """<button id=first style="position:absolute;left:420px;top:300px">First</button>
+<button id=second hidden style="position:absolute;left:400px;top:60px">Second</button><script>
+navigator.serviceWorker.register("/worker.js");
+addEventListener("beforeunload", (e) => e.preventDefault());
+const again = sessionStorage.length > 0;
+first.onclick = () => {
+  Notification.requestPermission();
+  open(again ? "/leads" : "/out");
+  first.remove();
+  setTimeout(() => { second.hidden = false; }, 2000);
+};
+second.onclick = () => {
+  if (again) return open("/worked");
+  sessionStorage.ad = 1;
+  location = "https://ads.test/stay";
+};</script>"""
+WORKER = """addEventListener("fetch", (e) => {
+  if (!e.request.url.endsWith("/worked")) return;
+  const headers = { "Content-Type": "text/html" };
+  e.respondWith(new Response("<title>part1.rar</title>Premium only", { headers }));
+});
+addEventListener("activate", (e) => e.waitUntil(clients.claim()));"""
+# An ad that says something over itself, and makes itself a past for whoever goes back
+STAY = """Buy!<script>for (const n of "123") history.pushState({}, "", `/stay${n}`);
+addEventListener("popstate", () => { location = "/again"; });
+setTimeout(() => alert("Wait!"), 500);</script>"""
+
+
 class Asked(NamedTuple):
     verb: str
     host: str
@@ -104,6 +136,10 @@ class _Handler(BaseHTTPRequestHandler):
             if path == "/letters":  # (or somebody else's captcha: letters, typed into its frame)
                 field = "<input oninput='parent.postMessage(this.value, \"*\")'>"
                 return self.page("Letters", f"{field}<p>7Kq</p>")
+            if path == "/hop":  # (it only leads on, to a page of a host's)
+                return self.answer("", 302, Location="https://media.test/tabs")
+            if path == "/stay":
+                return self.page("ADS", STAY)
             # (by itself, once a file host's page that opened it would have been closed)
             closes = "<script>setTimeout(() => close(), 6000)</script>"
             return self.page("ADS", f"Buy!{closes if path == '/brief' else ''}")
@@ -146,6 +182,15 @@ class _Handler(BaseHTTPRequestHandler):
                 "addEventListener('message', (e) => e.data === '7Kq' && open('/premium', '_self'))"
             )
             return self.page("Captcha", f"{frame}<script>{script}</script>", **cookie)
+        if path == "/pushy":
+            return self.page("part1.rar", PUSHY, **cookie)
+        if path == "/worker.js":
+            return self.answer(WORKER, Content_Type="text/javascript")
+        if path == "/out":  # (addresses of its own that lead to ads)
+            return self.answer("", 302, Location="https://ads.test/")
+        if path == "/leads":
+            script = "setTimeout(() => { location = 'https://ads.test/'; }, 50)"
+            return self.page("Wait", f"<script>{script}</script>")
         if path == "/direct":  # (no page at all: a file, elsewhere)
             return self.answer("", 302, Location="https://ads.test/cdn/part9.rar")
         if path == "/tab":  # (its steps are in a new tab, by a form)

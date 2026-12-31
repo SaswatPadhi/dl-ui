@@ -8,6 +8,7 @@
   </a>
   <button id="download" style="display: block; width: 300px; height: 40px">Download</button>
   <button id="leave" style="display: block; width: 300px; height: 40px">Close</button>
+  <button id="out" style="display: block; width: 300px; height: 40px">Mirror</button>
   <script>
     // A page whose links open in tabs of their own, and whose button opens an ad over it, which
     // closes itself, for a browser that's the user's (test_image.py). Where things are on the
@@ -18,7 +19,8 @@
     };
     addEventListener("load", () => {
       const at = [mozInnerScreenX, mozInnerScreenY, devicePixelRatio];
-      const things = ["name", "picture", "download", "leave"].map((id) => [id, place(id)]);
+      const ids = ["name", "picture", "download", "leave", "out"];
+      const things = ids.map((id) => [id, place(id)]);
       fetch("/found", {
         method: "POST",
         body: JSON.stringify({ at, ...Object.fromEntries(things) }),
@@ -26,5 +28,6 @@
     });
     download.addEventListener("click", () => open("https://ads.test/brief"));
     leave.addEventListener("click", () => close());
+    out.addEventListener("click", () => open("/out"));
   </script>
 </body>

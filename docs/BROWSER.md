@@ -34,7 +34,7 @@ How to go about a host: dl-ui's plugins for them, `/config/file-host/plugins/<ho
 ```
 
 - **`name`**, **`links`** and **`between`** are for dl-ui alone: what the host is called; which links are its, with what one is of in the group `id` (however the link is written) and, where it says, the file's `name`; and how many seconds it wants from one free download to the next, if it does. So are **`alone`** (`true`: it mostly asks for nothing that's seen, so its downloads start by themselves, and ask for the user only if a captcha comes), **`no_resume`** (`true`: it never sends part of a file, even if its server says that it does, so a download that stops starts over, and its file's end isn't asked for), **`like`**, another plugin that this one has all else of (a sister site: `"like": "example"`), and **`notes`**, yours.
-- **`pages`**: the host's own pages, which the steps are for. One that opens in a new tab is the run's from then on; any other site's there is an ad, and closed.
+- **`pages`**: the host's own pages, which the steps are for. One that opens in a new tab is the run's from then on; any other site's there is an ad, and closed, even if an address of the host's leads to it. If a click leads the run's own tab to another site's page, the run goes back after 15 seconds (3 times at most), unless that page leads on by itself or has a captcha. So a page of another site's that's on the way to the file belongs in here too.
 - **`file`**: the addresses of files. They're never asked for here: their requests are handed over.
 - **`title`**: what has the file's name on the page, for its card to have one before the file comes.
 - **`steps`**: a few times a second, the first that applies is done.
@@ -52,7 +52,7 @@ How to go about a host: dl-ui's plugins for them, `/config/file-host/plugins/<ho
 A host without a plugin has none of its pages gone through by itself. Take over its download, and get to the file as you would in any browser: dl-ui learns a plugin from what you did. It's to be reviewed first (**Review plugin**, on the download's card): each line says where it's from, and nothing is used before you merge it.
 
 - **What it learns:** which links are the host's, from the one you added; where the file came from; each button that led to it, and none that did nothing; countdowns; a captcha of the host's own, and what closes a box that covers the page. What it can't know from one download, it leaves out: how long the host wants between two (`between`), say.
-- **Ads:** another site's page that would open in a new tab is closed before it loads. The window says so for 5 seconds, with a button that opens it after all.
+- **Ads:** another site's page that would open in a new tab is closed before it loads (or as it's answered, if an address of the host's led there). The window says so for 5 seconds, with a button that opens it after all.
 - **What it finds** is outlined on the page. A countdown is shown as it goes. What may be the host's limit ("Come back in 1 hour and 5 minutes": from 5 minutes to 2 days, beside a word such as *wait*, *limit*, *again* or *next*), or say that the file was removed ("The owner took this file down"), is asked about once it's been there for 3 seconds: confirmed, the download waits that long, or fails, and it's in the plugin.
 - **What it doesn't find,** you can show it: **Select element** (the target in the window's bar), then the part of the page, then what that is: a countdown, a captcha, a download limit, a removed file or premium alone. The last three end it at once, as the plugin will from then on. What's inside another site's frame can't be selected, nor can words in a picture be read.
 - **By their elements:** a plugin has where these are on the page (`in`, above), so that each time, what's there then is read. A limit that gives no time, or gives it in another language than English, takes as long as its download's *Wait if limited* says.
@@ -108,7 +108,7 @@ dl-ui listens on `control.sock` in the folder they share, and the browser's cont
 | `mark` | The user says that a part of the page is its captcha: `n`, `up` and `nodes`, as `press` has them |
 | `captcha` | One of a `kind` known has come, is `answered`, or is gone (`null`) |
 | `names` | What there is on the page that looks like a file's name, and a selector for each |
-| `tab`, `ad` | A page opened another in a new tab: the host's own, which the run goes on in, or another site's (`url`), closed before it was asked for |
+| `tab`, `ad` | A page opened another in a new tab: the host's own, which the run goes on in, or another site's (`url`), closed before it was asked for. Both, if an address of the host's led to another site's page: closed as it was answered |
 | `ask`, `sent`, `answer`, `body`, `done`, `failed` | A request, by its `id`: what was asked for and by which page, the headers sent, the answer's, its body (text and pictures, base64: 3 MB each at most, 30 MB in all), and how it ended. No headers or bodies before the run is the user's |
 
 **dl-ui** says (`do`):

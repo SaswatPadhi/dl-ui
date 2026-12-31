@@ -160,6 +160,9 @@ class Run:
                 self.say("title", text=protocol.words(said["title"], 300))
             elif "press" in said:
                 await self._press(said["press"])
+            elif "back" in said:  # (its page led to another site's)
+                async with self._hands:
+                    await self.browser.screen.back()
             elif "captcha" in said:
                 self._asked(said["captcha"])
             elif "solved" in said:
