@@ -45,6 +45,11 @@ def test_every_plugin_default_validates():
         downloader.validate({})
     # Options that a tool no longer has are dropped (curl's, before 3.4; every tool's, before 4.0)
     assert CURL.validate({"user_agent": "Mine/1.0", "rate_limit": "5M"}) == CURL.validate({})
+    # A page's address, as a header has it: ASCII (as the file hosts' browser takes it, too)
+    assert CURL.validate({"referer": "https://a.example/caf%C3%A9"})
+    for page in ("https://a.example/caf\u00e9", "https://a.example/\x7f"):
+        with pytest.raises(OptionError, match="Referer: invalid value"):
+            CURL.validate({"referer": page})
 
 
 @pytest.mark.parametrize(

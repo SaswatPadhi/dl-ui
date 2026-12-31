@@ -242,6 +242,7 @@ class Browser:
         """Nothing left of it: its processes, all they started, and its folder. What can't be
         ended takes the container along, which starts anew: a page that took a Firefox over could
         else be there still as the next one runs."""
+        screen, self.screen = self.screen, None  # (what's still to be typed or pressed isn't)
         until = time.monotonic() + GONE
         while await self._kill():
             if time.monotonic() > until:
@@ -255,9 +256,9 @@ class Browser:
             _started.discard(process.pid)
         if self._extension:
             self._extension.close()
-        if self.screen:
+        if screen:
             with contextlib.suppress(Exception):  # (its display went first)
-                self.screen.close()
+                screen.close()
         self._delete()
 
     async def _kill(self) -> bool:

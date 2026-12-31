@@ -1448,3 +1448,22 @@ def test_a_folder_it_cant_share(settings):
         why = {t["id"]: t["status"] for t in client.get("/api/tools").json()}["filehost"]
     if os.geteuid():  # (root writes anywhere)
         assert not why["parts"] and "cannot write" in why["problem"]
+
+
+async def test_each_place_asked_about_gets_its_own_answer():
+    """Two at once (a double tap's): the second's asked about once the first is answered, as an
+    answer doesn't say which it's of."""
+    asked: asyncio.Queue[float] = asyncio.Queue()
+
+    class Container:
+        def say(self, **message: Any) -> None:
+            asked.put_nowait(message["x"])
+
+    session = the_browser.Session(Container(), "run")  # type: ignore[arg-type]
+    both = [asyncio.create_task(session.read(x, 1)) for x in (1, 2)]
+    for x in (1, 2):
+        assert await asked.get() == x
+        await asyncio.sleep(0.01)
+        assert asked.empty()
+        session.heard({"say": "read", "found": {"text": f"at {x}"}})
+    assert [found and found.text for found in await asyncio.gather(*both)] == ["at 1", "at 2"]

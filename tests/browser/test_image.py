@@ -5,9 +5,12 @@ from __future__ import annotations
 
 import base64
 import http.client
+import http.server
 import io
 import json
+import queue
 import ssl
+import threading
 import time
 from urllib.parse import parse_qsl
 
@@ -246,6 +249,29 @@ def test_a_link_thats_said_to_come_from_a_page(half, hosts):
     assert ended["how"] == "link", ended.get("why")
     assert dict(ended["link"]["headers"])["Referer"] == page
     assert {asked.host for asked in hosts.asked} == {"media.test", "ads.test"}
+
+
+def test_a_secure_page_isnt_told_to_a_site_that_isnt(half):
+    """As in any browser: nothing's said of a page of https:// to a site of http://."""
+    told: queue.Queue = queue.Queue()
+
+    class Site(http.server.BaseHTTPRequestHandler):
+        def do_GET(self) -> None:
+            if self.path == "/a":
+                told.put(self.headers.get("Referer"))
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html")
+            self.end_headers()
+
+        def log_message(self, *args: object) -> None:
+            pass
+
+    with http.server.ThreadingHTTPServer(("127.0.0.1", 0), Site) as site:
+        threading.Thread(target=site.serve_forever, daemon=True).start()
+        for page, said in (("https://forum.test/a?b", None), ("http://forum.test/a?b",) * 2):
+            with half.run("http://media.test/a", None, site.server_port, referer=page):
+                assert told.get(timeout=60) == said
+        site.shutdown()
 
 
 def test_a_file_thats_a_forms_answer(half, hosts):

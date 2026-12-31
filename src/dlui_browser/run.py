@@ -297,6 +297,9 @@ class Run:
             return
         mouse = lambda: (*screen.at, screen.pressed)  # noqa: E731
         await Watch(f":{self.browser.slot}", mouse, self.browser.desktop.window).send(path)
+        if self._stuck:  # (nobody watches any more: they may have closed it with its button down)
+            async with self._hands:
+                screen.release()
 
     async def unwatch(self) -> None:
         """No more of its screen."""

@@ -50,12 +50,13 @@ async def bar(socket: str) -> list[int]:
 
 
 # A link, opened as one that was clicked on a page is: its first request has that page as its
-# Referer, and so has document.referrer
+# Referer, and so has document.referrer (whole, whatever site it's for; but a page of https:// isn't
+# told to a site of http://, as in any browser)
 FROM = """((link, page) => {
   const window = Services.wm.getMostRecentWindow("navigator:browser");
   const from = Services.io.newURI(page);
   const referrerInfo = Cc["@mozilla.org/referrer-info;1"].createInstance(Ci.nsIReferrerInfo);
-  referrerInfo.init(Ci.nsIReferrerInfo.UNSAFE_URL, true, from); // (whole, whatever site it's for)
+  referrerInfo.init(Ci.nsIReferrerInfo.NO_REFERRER_WHEN_DOWNGRADE, true, from);
   const triggeringPrincipal = Services.scriptSecurityManager.createContentPrincipal(from, {});
   const how = { referrerInfo, triggeringPrincipal, hasValidUserGestureActivation: true };
   window.gBrowser.loadURI(Services.io.newURI(link), how);

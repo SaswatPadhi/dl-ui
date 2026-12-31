@@ -264,7 +264,7 @@ class Half:
     def run(self, link: str, plugin: dict | None, port: int, **more: object) -> Iterator[Run]:
         """A browser for a link; its relay knows the stand-in hosts, all on ``port``."""
         name = f"run{len(self.runs) + 1}"
-        with Relay(self.folder / f"{name}.sock", HOSTS, {443: port}) as relay:
+        with Relay(self.folder / f"{name}.sock", HOSTS, {443: port, 80: port}) as relay:
             run = self.runs[name] = Run(self, name, relay)
             order = {"relay": f"{name}.sock", "link": link, "plugin": plugin, "exit": EXIT}
             self.say(do="run", run=name, **(order | more))

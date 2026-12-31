@@ -791,6 +791,30 @@ async def test_a_profiles_browser_is_the_users_and_its_address_bar_the_first_of_
     following.cancel()
 
 
+async def test_a_button_held_as_its_window_closes_is_let_go(monkeypatch):
+    """Else it would be down still as they come back: a drag, of whatever they press then."""
+    one, pointer, _ = held()
+    closes = asyncio.Event()
+
+    class Watch:
+        def __init__(self, *given: object) -> None:
+            pass
+
+        async def send(self, path: str) -> None:
+            await closes.wait()
+
+    monkeypatch.setattr("dlui_browser.run.Watch", Watch)
+    one._stuck = {"how": "failed"}
+    one._shown.set()
+    one.watch("a.sock")
+    await one.mouse(10, 20, True)
+    assert pointer.pressed
+    closes.set()
+    assert one._watched
+    await one._watched
+    assert not pointer.pressed
+
+
 async def test_a_run_not_held_has_failed_as_its_plugin_gets_stuck():
     one, _, said = held(hold=False)
     one.browser.heard.put_nowait({"stuck": "no plugin step matched this page", "html": "<p>"})

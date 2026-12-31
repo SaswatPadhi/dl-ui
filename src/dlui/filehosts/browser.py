@@ -287,6 +287,8 @@ class Session:
     marks: dict[str, Found] = field(default_factory=dict)  # and its countdown (``count``), or what
     # may be its host's ``limit``, or say that the file's ``gone``
     asking: asyncio.Future[Found | None] | None = None  # what its page has at a place (``read``)
+    # (one place at a time: an answer doesn't say which it's of)
+    reading: asyncio.Lock = field(default_factory=asyncio.Lock)
 
     @contextlib.asynccontextmanager
     async def watched(self, quality: int, fields: bool = False) -> AsyncIterator[Watcher]:
@@ -386,11 +388,12 @@ class Session:
     async def read(self, x: float, y: float) -> Found | None:
         """What its page has at a place on its screen; None if there's nothing, or it doesn't
         answer."""
-        self.asking = asyncio.get_running_loop().create_future()
-        self.browser.say(do="read", run=self.name, x=x, y=y)
-        with contextlib.suppress(TimeoutError):
-            return await asyncio.wait_for(self.asking, READS)
-        return None
+        async with self.reading:
+            self.asking = asyncio.get_running_loop().create_future()
+            self.browser.say(do="read", run=self.name, x=x, y=y)
+            with contextlib.suppress(TimeoutError):
+                return await asyncio.wait_for(self.asking, READS)
+            return None
 
     def mark(self, kind: str) -> None:
         """What was read last is its page's countdown (``count``), or its ``captcha``."""

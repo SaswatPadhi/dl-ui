@@ -178,7 +178,7 @@ function show(id) {
 browser.tabs.onActivated.addListener(({ tabId }) => {
   if (!RUN.browse && !(taken && tabs.has(tabId))) return;
   ours = tabId;
-  tell({ fields: [] }); // (the last one's; its own, it's asked for)
+  for (const those of ["fields", "marks"]) tell({ [those]: [] }); // (the last one's; its own, it's asked for)
   browser.tabs.sendMessage(tabId, { again: true }).catch(() => {}); // (a blank page has none)
 });
 browser.tabs.onCreated.addListener(({ id }) => {

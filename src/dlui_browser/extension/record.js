@@ -392,7 +392,7 @@
     const near = (r) => left > r.left - 10 && left < r.right + 10 && top > r.top - 6 && top < r.bottom + 6;
     if (![...range.getClientRects()].some(near)) return null;
     let block = node.parentElement;
-    while (block.parentElement && getComputedStyle(block).display.startsWith("inline")) block = block.parentElement;
+    while (block !== document.body && getComputedStyle(block).display.startsWith("inline")) block = block.parentElement;
     // (which of its lines has the word: counted by the text before it, without the spaces between)
     range.setStart(block, 0);
     range.setEnd(node, place.offset);

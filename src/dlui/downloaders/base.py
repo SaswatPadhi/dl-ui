@@ -1080,7 +1080,7 @@ REFERER = OptionSpec(
     "",
     advanced=True,
     placeholder="https://…",
-    pattern=r"https?://\S+",
+    pattern=r"https?://[!-~]+",  # (as an address bar copies it: a header has ASCII alone)
     max_length=2000,
     help="Page to send as the referrer (some sites require their own)",
 )
