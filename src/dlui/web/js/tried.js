@@ -9,7 +9,7 @@ import { api, esc, stamp, toast } from "./util.js";
 export class Tried {
   /** The line in ``el``. ``deleted()``: one of the saved recordings has been. */
   constructor(el, deleted) {
-    Object.assign(this, { el, saved: [], check: null, open: false });
+    Object.assign(this, { el, saved: [], check: null, problem: "", open: false });
     el.addEventListener("click", (ev) => {
       const one = this.saved[ev.target.closest("[data-delete]")?.dataset.delete];
       if (one) this.remove(one).then((done) => done && deleted(), toast);
@@ -22,12 +22,24 @@ export class Tried {
 
   /** ``saved``: the recordings, each with how the plugin does on it; ``check``: how it does on its own. */
   show(saved, check = null) {
-    Object.assign(this, { saved, check, open: this.open && saved.length > 0 });
+    Object.assign(this, { saved, check, problem: "", open: this.open && saved.length > 0 });
+    this.draw();
+  }
+
+  /** A JSON or plugin-schema error, shown in red in place of recording results. */
+  error(message) {
+    this.problem = message || "";
     this.draw();
   }
 
   draw() {
-    const { el, saved, check, open } = this;
+    const { el, saved, check, problem, open } = this;
+    if (problem) {
+      el.innerHTML = `<div class="line"><span class="wrong"><i class="bi bi-exclamation-circle-fill"
+        aria-hidden="true"></i> ${esc(problem)}</span></div>`;
+      el.hidden = false;
+      return;
+    }
     const works = saved.filter(({ why }) => !why).length, unsure = saved.find((one) => one.unsure);
     const count = unsure ? esc(unsure.why) : `Works on ${works} of ${saved.length} saved${check ? "" : " recordings"}`;
     const own = !check ? "" : `<button type="button" class="own ${check.why ? "bad" : "good"}" data-own>${

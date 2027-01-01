@@ -70,6 +70,7 @@ let opens = 0; // How many times it was opened
 let given = null; // What the editor was opened with, to be changed and saved: its path, its text, and what's called then
 let prism = null; // Promise for Prism, once loading has started
 let under = null; // Promise for the save under way: a config's takes as long as its tool does to check it
+let trying = null; // AbortController for the live check request in flight, if any
 
 /** Open the editor for tool t (as in the state), with GLOBAL selected. */
 export const openConfigs = (t) => open(t);
@@ -224,13 +225,15 @@ const linesOf = (at) => (at.length > 5 ? `${at.length} lines` : at.length === 1 
 /** The status line: why the last save failed; else what's to be said of the file, and of the lines marked in it. */
 function tell() {
   const at = current();
+  const host = Boolean(at && !at.config && tool?.plugin_kind === "hosts");
   const closed = at && !(at.config ? at.writable : writable) && `Read-only: ${at.config ? "config" : "plugin"} folder is not writable`;
-  const why = closed || (!at?.editable && at?.locked) || at?.why || "";
+  const why = closed || (!at?.editable && at?.locked) || (host && tried.problem ? "" : at?.why) || "";
   const lines = (what, kind) => {
     const its = [...shown.children].flatMap((line, n) => (line.classList.contains(kind) ? [n + 1] : []));
     return its.length ? `<div class="${kind}">${linesOf(its)} ${what(its)}</div>` : "";
   };
-  said.innerHTML = wrong ? esc(wrong) : (why && `<div>${esc(why)}</div>`)
+  said.innerHTML = (wrong ? `<div>${esc(wrong)}</div>` : "")
+    + (wrong && !closed ? "" : (why && `<div>${esc(why)}</div>`))
     + lines(() => `may be unknown to ${esc(tool.name)}`, "unknown")
     + lines(() => "may contain sensitive information", "sensitive")
     + lines((its) => `${its.length === 1 ? "is" : "are"} overridden by dl-ui`, "beaten");
@@ -238,29 +241,76 @@ function tell() {
   said.classList.toggle("wrong", Boolean(wrong || (at?.config && at.why)));
 }
 
-/** Show how the open file, as it's typed, does: a plugin on its host's saved recordings; of a config, the lines that do
- * nothing. Text that isn't one just now (it's being typed) leaves what there was, a plugin's grayed out. */
+/** Show how the open file, as it's typed, does: a Python plugin compiled, a file-host plugin validated
+ * (max size -> JSON -> schema) then tried on its host's saved recordings (errors shown in red with the
+ * offending line highlighted); of a config, the lines that do nothing. */
 async function tryIt() {
+  stopTrying();
   const [t, at, file, text] = [tool, path, current(), typed.value];
-  if (!file || (!file.config && tool.plugin_kind !== "hosts")) return;
+  if (!file || (!file.config && !file.editable)) return;
+  const host = !file.config && t.plugin_kind === "hosts";
+  const ctrl = new AbortController();
+  trying = ctrl;
   let answer = null;
+  let problem = "";
+  let checked = false;
   try {
-    const of = file.config ? `/tools/${tool.id}/configs` : `/plugins/${encodeURIComponent(at.replace(/\.json$/, ""))}`;
-    answer = await api(`${of}/check`, { method: "POST", body: { text } });
-  } catch {
-    // (not a plugin)
+    const of = file.config ? `/tools/${t.id}/configs`
+      : host ? `/plugins/${encodeURIComponent(at.replace(/\.json$/, ""))}`
+        : `/tools/${t.id}/plugins`;
+    answer = await api(`${of}/check`, { method: "POST", body: { text }, signal: ctrl.signal });
+    checked = true;
+  } catch (e) {
+    if (e?.name === "AbortError") return;
+    if (!file.config && e?.status === 422) {
+      problem = e.message;
+      checked = true;
+    }
+  } finally {
+    if (trying === ctrl) trying = null;
   }
-  if (t !== tool || at !== path || text !== typed.value) return; // (typed on meanwhile)
+  if (ctrl.signal.aborted || t !== tool || at !== path || text !== typed.value) return;
   if (file.config) {
     const now = current();
     for (const kind of ["beaten", "unknown"]) now[kind] = answer?.[kind] ?? file[kind];
     paint();
     return;
   }
+  if (!host) {
+    if (!checked) return;
+    wrong = problem;
+    flagged = problem ? flag(problem, text) : null;
+    paint();
+    return;
+  }
+  wrong = "";
+  if (problem) {
+    flagged = flag(problem, text);
+    tried.el.classList.remove("stale");
+    tried.error(problem);
+    paint();
+    return;
+  }
+  flagged = null;
   tried.el.classList.toggle("stale", !answer);
   if (answer) tried.show(answer);
+  paint();
 }
-const tryLater = debounce(tryIt, 300);
+const tryConfig = debounce(tryIt, 300);
+const tryPlugin = debounce(tryIt, 800);
+function stopTrying() {
+  tryConfig.cancel();
+  tryPlugin.cancel();
+  trying?.abort();
+  trying = null;
+}
+function tryLater() {
+  stopTrying();
+  const file = current();
+  if (!file) return;
+  if (file.config) tryConfig();
+  else if (file.editable) tryPlugin();
+}
 
 /** Render the highlighted copy of the text (plain until Prism loads), one element per line, numbered by CSS and
  * wrapped like the textarea. Marks a plugin's ticket lines, linking their issue, a config's sensitive, unknown and
@@ -334,6 +384,7 @@ const flag = (said, text) => {
  * file stays open, or if another was picked, or the editor closed, before the text was there. */
 async function show(to) {
   if (!await settled()) return false;
+  stopTrying();
   const mine = ++picked;
   const at = files.find((file) => file.path === to) ?? null;
   let text = at?.text ?? "";
@@ -355,9 +406,10 @@ async function show(to) {
   typed.value = text;
   typed.scrollTop = 0;
   flagged = flag(at?.why, text);
+  tried.el.classList.remove("stale");
+  tried.show([]);
   paint();
   draw();
-  tried.show([]);
   tryIt();
   return true;
 }
@@ -386,12 +438,19 @@ function save() {
 async function put() {
   const at = current();
   if (!at) return false;
+  stopTrying();
   const text = typed.value;
   try {
     took(await api(address(tool, at), { method: "PUT", body: { text, ...(at.profile && { use_global: useGlobal.checked }) } }));
   } catch (e) {
-    wrong = e.message;
-    flagged = flag(wrong, text);
+    if (!at.config && tool?.plugin_kind === "hosts" && e?.status === 422) {
+      wrong = "";
+      tried.el.classList.remove("stale");
+      tried.error(e.message);
+    } else {
+      wrong = e.message;
+    }
+    flagged = flag(e.message, text);
     paint();
     draw();
     return false;
@@ -399,6 +458,7 @@ async function put() {
   saved = text;
   wrong = "";
   flagged = null;
+  if (!at.config && tool?.plugin_kind === "hosts") tryIt();
   paint();
   draw();
   if (given?.path === at.path) {
@@ -511,6 +571,7 @@ sheet.addEventListener("cancel", (ev) => {
   sheet.close();
 });
 sheet.addEventListener("close", () => {
+  stopTrying();
   picked++;
   path = null;
   saved = null;

@@ -77,8 +77,12 @@ def test_one_that_doesnt_compile_isnt_saved(page, site):
     assert (plugins / "attic.py").read_text() == MODULE
     assert not page.is_disabled("#plugins-save")
     page.click("#plugins-text")
+    page.keyboard.press("Control+End")
     page.keyboard.type("x")
     until(page, f"() => ({MARKED})('wrong').length === 0")
+    until(page, f"() => ({SAID})() !== '' && ({MARKED})('wrong').join() === '4'")
+    page.fill("#plugins-text", MODULE)
+    until(page, f"() => ({SAID})() === '' && ({MARKED})('wrong').length === 0")
 
 
 def test_closing_with_changes_asks_to_save_them(page, site):

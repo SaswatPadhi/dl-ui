@@ -1586,6 +1586,9 @@ dialog.sheet.plugins { width: min(60rem, calc(100vw - 2rem));
 .tried .line .own { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .tried .line .good { color: var(--bs-success-text-emphasis); }
 .tried .line .bad { color: var(--bs-danger-text-emphasis); }
+.tried .line .wrong { display: flex; align-items: baseline; gap: .4rem; padding: .55rem 0; color: var(--bs-danger-text-emphasis);
+  overflow-wrap: anywhere; }
+.tried .line .wrong > .bi { flex-shrink: 0; color: var(--bs-danger); }
 .tried .all { max-height: 35dvh; overflow: auto; padding: .35rem 0; border-bottom: var(--bs-border-width) solid var(--bs-border-color); }
 .tried .saved { display: flex; align-items: center; gap: .65rem; min-height: 2.25rem; padding: .1rem .5rem .1rem 1rem; }
 .tried .saved .what { flex: 1; min-width: 0; line-height: 1.25; overflow-wrap: anywhere; }

@@ -352,11 +352,21 @@ def test_a_plugin_is_tried_on_the_saved_recordings_as_its_edited(solving):  # no
     page.click("#plugins-tried [data-saved]")
     row = page.inner_text("#plugins-tried .saved")
     assert "Stops at “Free download”: leads to the file, but no step clicks it" in row
+    wrong = "(text) => document.querySelector('#plugins-tried .wrong')?.textContent.includes(text)"
+    marked = "() => document.querySelectorAll('.code-line.wrong').length"
     page.fill("#plugins-text", text.replace("#free", "#paid")[:-3])
-    until(page, "() => document.querySelector('#plugins-tried').matches('.stale')")
-    assert page.evaluate(said, "Works on 0 of 1 saved recordings")
+    until(page, wrong, "Invalid JSON")
+    assert page.evaluate(marked) == 1
+    page.fill("#plugins-text", text.replace('"steps":', '"step":'))
+    until(page, wrong, "unknown keys: step")
+    assert page.evaluate(marked) == 1
+    page.fill("#plugins-text", "{}")
+    until(page, wrong, 'missing "name", "links", "pages"')
+    assert page.evaluate(marked) == 0
     page.fill("#plugins-text", text)
     until(page, said, "Works on 1 of 1 saved recordings")
+    assert page.locator("#plugins-tried .wrong").count() == 0
+    assert page.evaluate(marked) == 0
     page.click("#plugins-tried [data-delete]")
     page.click(".ask .btn-danger")
     until(page, "() => document.querySelector('#plugins-tried').hidden")

@@ -294,7 +294,9 @@ export const byName = new Intl.Collator(undefined, { numeric: true }).compare;
 
 export function debounce(fn, ms) {
   let timer;
-  return (...args) => { clearTimeout(timer); timer = setTimeout(() => fn(...args), ms); };
+  const run = (...args) => { clearTimeout(timer); timer = setTimeout(() => fn(...args), ms); };
+  run.cancel = () => clearTimeout(timer);
+  return run;
 }
 
 /** A press (a mouse button, a finger) on ``el``, till the click it makes has come, or it's taken for a scroll:
