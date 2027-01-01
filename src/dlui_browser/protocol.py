@@ -161,6 +161,7 @@ def _zone(given: object) -> str:
 # --- a host's plugin --------------------------------------------------------------------------
 
 DEEDS = ("press", "close", "limit", "gone", "refused")
+ENDS = ("limit", "gone", "refused")
 PATTERNS = ("on", "says", "wait", "limit", "gone", "refused")  # (the others name elements: CSS)
 WORDS = ("wait", "limit", "gone", "refused")  # looked for in one element (``in``), or on the page
 MARKS = ("press", "close", "captcha", "count", "limit", "gone", "refused")  # what's outlined on it
@@ -182,21 +183,33 @@ def plugin(given: object) -> dict:
     if not isinstance(given, dict):
         raise Wrong("plugin must be an object")
     _known(given, "plugin", ("pages", "file", "title", "captcha", "steps"))
-    captcha = given.get("captcha") or {}
-    if not isinstance(captcha, dict):
+    captcha = given.get("captcha")
+    if captcha is None:
+        captcha = {}
+    elif not isinstance(captcha, dict):
         raise Wrong("plugin: captcha must be an object")
     _known(captcha, "captcha", ("box", "within", "typing"))
-    files, steps = given.get("file") or [], given.get("steps") or []
+    typing = captcha.get("typing")
+    if typing is not None and not isinstance(typing, bool):
+        raise Wrong("captcha: typing must be true or false")
+    files = given.get("file")
+    steps = given.get("steps")
+    if files is None:
+        files = []
+    if steps is None:
+        steps = []
     if not isinstance(files, list) or not isinstance(steps, list) or len(steps) > 100:
         raise Wrong("plugin: file and steps must be lists")
     return {
         "pages": _text(given.get("pages"), "plugin: pages"),
         "file": [_text(pattern, "plugin: file") for pattern in files],
-        "title": _text(given["title"], "plugin: title") if given.get("title") else None,
+        "title": _text(given["title"], "plugin: title") if given.get("title") is not None else None,
         "captcha": {
-            "box": _text(captcha["box"], "captcha: box") if captcha.get("box") else None,
+            "box": _text(captcha["box"], "captcha: box")
+            if captcha.get("box") is not None
+            else None,
             "within": _seconds(captcha.get("within"), "captcha: within"),
-            "typing": captcha.get("typing") is True,
+            "typing": typing is True,
         },
         "steps": [_step(step, f"step {i}") for i, step in enumerate(steps, 1)],
     }
@@ -210,8 +223,19 @@ def _step(given: object, where: str) -> dict:
     deeds = [deed for deed in DEEDS if deed in given]
     if len(deeds) > 1 or not (deeds or "wait" in given):
         raise Wrong(f"{where} must have exactly one action: {', '.join(DEEDS)} or wait")
+    ends = [kind for kind in ENDS if kind in given]
     if "in" in given and not any(key in given for key in WORDS):
         raise Wrong(f"{where}: in requires one of {', '.join(WORDS)}")
+    if "says" in given and not any(key in given for key in ("press", "close")):
+        raise Wrong(f"{where}: says requires press or close")
+    if "seconds" in given and "limit" not in given:
+        raise Wrong(f"{where}: seconds requires limit")
+    if "wait" in given and ends:
+        raise Wrong(f"{where}: wait cannot be combined with {', '.join(ends)}")
+    if "alone" in given and ends:
+        raise Wrong(f"{where}: alone cannot be combined with {', '.join(ends)}")
+    if "alone" in given and not isinstance(given["alone"], bool):
+        raise Wrong(f"{where}: alone must be true or false")
     texts = [key for key in given if key not in ("seconds", "alone")]
     step = {key: _text(given[key], f"{where}: {key}") for key in texts}
     step.setdefault("name", deeds[0] if deeds else "wait")

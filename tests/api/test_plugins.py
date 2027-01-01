@@ -16,7 +16,11 @@ from pathlib import Path
 import pytest
 
 MODULE = '"""attic.example\'s albums."""\n\nVALUE = 1\n'
-PLUGIN = {"name": "Crate", "links": "^https?://crate\\.example/"}
+PLUGIN = {
+    "name": "Crate",
+    "links": "^https?://crate\\.example/",
+    "pages": "^https?://crate\\.example/",
+}
 LINE = re.compile(r"\(line (\d+)\)$")  # The line number the editor marks (NAMED_LINE, plugins.js)
 
 
@@ -89,15 +93,30 @@ def test_what_isnt_one_isnt_written(client, settings):
         assert line is None or line_of(answer.json()["detail"]) == line, answer.text
     assert (plugins / "shares.py").read_text() == MODULE
     plugins = settings.config_dir / "file-host" / "plugins"
+    bad_step = json.dumps({**PLUGIN, "steps": [{"wait": r"\d+", "seconds": 30}]}, indent=2)
+    unknown_key = json.dumps({**PLUGIN, "extra": True}, indent=2)
     for text, line in (
         ('{\n  "name": "Crate",\n  "links": \n}', 4),
         ("[]", None),
+        ("{}", None),
+        (unknown_key, 5),
+        (bad_step, 8),
         (json.dumps({**PLUGIN, "notes": "x" * (1 << 20)}), None),
     ):
         answer = client.put("/api/tools/filehost/plugins/crate.example.json", json={"text": text})
         assert answer.status_code == 422, answer.text
         assert line is None or line_of(answer.json()["detail"]) == line, answer.text
     assert not (plugins / "crate.example.json").exists()
+    # Live Python check endpoint: max size before compile, 204 when valid, 404 for hosts/no-plugin
+    assert client.post("/api/tools/cyberdl/plugins/check", json={"text": MODULE}).status_code == 204
+    bad_py = client.post("/api/tools/cyberdl/plugins/check", json={"text": "x = 1\ndef broken(:\n"})
+    assert bad_py.status_code == 422 and line_of(bad_py.json()["detail"]) == 2
+    huge_py = client.post(
+        "/api/tools/cyberdl/plugins/check", json={"text": "def broken(:\n" + "#" * (1 << 20)}
+    )
+    assert huge_py.status_code == 422 and "exceeds" in huge_py.json()["detail"].lower()
+    assert client.post("/api/tools/filehost/plugins/check", json={"text": "{}"}).status_code == 404
+    assert client.post("/api/tools/curl/plugins/check", json={"text": ""}).status_code == 404
 
 
 def test_only_its_own_files_by_their_names(client, settings):
@@ -128,7 +147,9 @@ def test_only_its_own_files_by_their_names(client, settings):
     (folder / "mine").unlink()
     assert client.put(f"/api/tools/ytdlp/plugins/{path}", json={"text": MODULE}).status_code == 200
     assert (settings.config_dir / "yt-dlp" / "plugins" / path).read_text() == MODULE
-    put = client.put("/api/tools/filehost/plugins/crate.example.json", json={"text": "{}"})
+    put = client.put(
+        "/api/tools/filehost/plugins/crate.example.json", json={"text": json.dumps(PLUGIN)}
+    )
     assert put.status_code == 200
 
 
@@ -241,7 +262,7 @@ def test_why_one_isnt_loaded(client, settings, monkeypatch):
     (package / "worse.py").write_text("def worse(:\n")
     assert why["loaded.py"] is None
     client.put("/api/tools/filehost/plugins/crate.example.json", json={"text": json.dumps(PLUGIN)})
-    client.put("/api/tools/filehost/plugins/nameless.json", json={"text": '{"links": "x"}'})
+    (settings.config_dir / "file-host" / "plugins" / "nameless.json").write_text('{"links": "x"}')
     why = {f["path"]: f["why"] for f in listed(client, "filehost")["files"]}
     assert why["crate.example.json"] is None and why["nameless.json"], why
     tools = {tool["id"]: tool for tool in client.get("/api/tools").json()}

@@ -405,7 +405,7 @@ class LearnedPlugins:
         """A plugin with that text, tried on each of the recordings saved of the hosts that go by
         it: when each is from, and how it did."""
         found = []
-        for host in KNOWN.edited(plugin, text).values():
+        for host in KNOWN.edited(plugin, text, self.settings.config_dir).values():
             for name, kept in self._saved(host.id):
                 recording, tags = Recording.again(kept), _tags(kept)
                 done = check(recording, _plugin(host), kept["file"], tags)
@@ -414,7 +414,6 @@ class LearnedPlugins:
 
     async def tried(self, plugin: str, text: str) -> list[dict[str, Any]]:
         """The same, as the user edits it. A NotOne if it's no plugin."""
-        await asyncio.to_thread(KNOWN.look, self.settings.config_dir)
         return await asyncio.to_thread(self._tried, plugin, text)
 
     async def forget(self, host: str, name: str) -> None:

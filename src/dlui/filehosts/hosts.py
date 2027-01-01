@@ -18,6 +18,8 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import unquote, urlsplit
 
+import cssselect
+
 from dlui.domains import domain_of
 
 log = logging.getLogger(__name__)
@@ -25,24 +27,140 @@ log = logging.getLogger(__name__)
 PLUGINS = Path("file-host", "plugins")  # in /config
 # dl-ui's: the rest, the browser's
 OURS = ("name", "links", "between", "parallel", "alone", "no_resume", "like", "notes")
+BROWSER = ("pages", "file", "title", "captcha", "steps")
+CAPTCHA = ("box", "within", "typing")
+DEEDS = ("press", "close", "limit", "gone", "refused")
+ENDS = ("limit", "gone", "refused")
+WORDS = ("wait", "limit", "gone", "refused")
+STEP_KEYS = ("name", "on", "says", "wait", "in", "alone", "seconds", *DEEDS)
+STEP_PATTERNS = ("on", "says", "wait", "limit", "gone", "refused")
+STEP_SELECTORS = ("press", "close", "in")
 LONGEST = 7 * 86400  # seconds between two downloads
 LONGEST_NAME = 40  # characters
 MOST_PARALLEL = 20  # downloads at once
+MOST_TEXT = 4000  # characters in a pattern or selector
+MOST_STEPS = 100
 BIGGEST = 1 << 20  # bytes of a plugin
 TOO_BIG = f"file exceeds {BIGGEST >> 20} MB"
 # A link that ends as a file's name does (not as a page's), with ".html" after it or not
 _NAMED = re.compile(
     r"/(?P<name>[^/?#]+?\.(?!html?\b|php|aspx?\b)\w{2,5})(\.html?)?/?([?#]|$)", re.I
 )
+_WS = re.compile(r"[ \t\r\n]*")
+_DECODER = json.JSONDecoder()
 
 
 class NotOne(ValueError):
-    """A plugin that isn't one: what's wrong with it."""
+    """A plugin that isn't one: what's wrong with it (and where in its JSON, ``at``)."""
+
+    def __init__(self, message: str, at: tuple[str | int, ...] = ()) -> None:
+        super().__init__(message)
+        self.at = at
 
 
 def python_pattern(pattern: str) -> str:
     """A plugin's pattern, for Python: its named groups are written as JavaScript writes them."""
     return re.sub(r"\(\?<(?=[A-Za-z_])", "(?P<", pattern)
+
+
+def _known(
+    given: dict[str, Any], where: str, fields: tuple[str, ...], at: tuple[str | int, ...] = ()
+) -> None:
+    if more := [str(key) for key in given if key not in fields]:
+        prefix = f"{where} has " if where else ""
+        raise NotOne(f"{prefix}unknown keys: {', '.join(more)}", (*at, more[0]))
+
+
+def _text(given: object, where: str, at: tuple[str | int, ...]) -> str:
+    if not isinstance(given, str) or not 0 < len(given) <= MOST_TEXT:
+        raise NotOne(f"{where} must be a non-empty string", at)
+    return given
+
+
+def _seconds(given: object, where: str, at: tuple[str | int, ...]) -> float | None:
+    if given is None:
+        return None
+    if isinstance(given, bool) or not isinstance(given, int | float) or not 0 < given <= LONGEST:
+        raise NotOne(f"{where} must be a number of seconds (at most one week)", at)
+    return float(given)
+
+
+def _pattern(
+    given: object, where: str, at: tuple[str | int, ...], *, strict: bool = False
+) -> re.Pattern[str] | None:
+    text = _text(given, where, at)
+    try:
+        return re.compile(python_pattern(text), re.I)
+    except re.error as exc:
+        if not strict and "look-behind" in str(exc):
+            return None
+        raise NotOne(f"invalid {where} pattern: {exc}", at) from None
+
+
+def _selector(given: object, where: str, at: tuple[str | int, ...]) -> str:
+    """A CSS selector, validated by ``cssselect``'s parser."""
+    text = _text(given, where, at)
+    if not text.strip():
+        raise NotOne(f"{where} must be a non-empty CSS selector", at)
+    try:
+        cssselect.parse(text)
+    except cssselect.SelectorSyntaxError as exc:
+        raise NotOne(f"invalid {where} selector: {exc}", at) from None
+    except RecursionError:
+        raise NotOne(f"invalid {where} selector: nested too deeply", at) from None
+    return text
+
+
+def _captcha(given: object) -> None:
+    if given is None:
+        return
+    if not isinstance(given, dict):
+        raise NotOne('"captcha" must be an object', ("captcha",))
+    _known(given, '"captcha"', CAPTCHA, ("captcha",))
+    if given.get("box") is not None:
+        _selector(given["box"], '"captcha": box', ("captcha", "box"))
+    _seconds(given.get("within"), '"captcha": within', ("captcha", "within"))
+    if "typing" in given and given["typing"] is not None and not isinstance(given["typing"], bool):
+        raise NotOne('"captcha": typing must be true or false', ("captcha", "typing"))
+
+
+def _step(given: object, index: int) -> None:
+    at: tuple[str | int, ...] = ("steps", index)
+    where = f"step {index + 1}"
+    if not isinstance(given, dict):
+        raise NotOne(f"{where} must be an object", at)
+    if isinstance(given.get("name"), str) and given["name"].strip():
+        where = f"{where} ({given['name']})"
+    _known(given, where, STEP_KEYS, at)
+    deeds = [deed for deed in DEEDS if deed in given]
+    if len(deeds) > 1 or not (deeds or "wait" in given):
+        raise NotOne(f"{where} must have exactly one action: {', '.join(DEEDS)} or wait", at)
+    ends = [kind for kind in ENDS if kind in given]
+    if "in" in given and not any(key in given for key in WORDS):
+        raise NotOne(f"{where}: in requires one of {', '.join(WORDS)}", (*at, "in"))
+    if "says" in given and not any(key in given for key in ("press", "close")):
+        raise NotOne(f"{where}: says requires press or close", (*at, "says"))
+    if "seconds" in given and "limit" not in given:
+        raise NotOne(f"{where}: seconds requires limit", (*at, "seconds"))
+    if "wait" in given and ends:
+        raise NotOne(f"{where}: wait cannot be combined with {', '.join(ends)}", (*at, "wait"))
+    if "alone" in given and ends:
+        raise NotOne(f"{where}: alone cannot be combined with {', '.join(ends)}", (*at, "alone"))
+    if "alone" in given and not isinstance(given["alone"], bool):
+        raise NotOne(f"{where}: alone must be true or false", (*at, "alone"))
+    if "seconds" in given:
+        _seconds(given["seconds"], f"{where}: seconds", (*at, "seconds"))
+    if "name" in given and (not isinstance(given["name"], str) or not given["name"].strip()):
+        raise NotOne(f"{where}: name must be a non-empty string", (*at, "name"))
+    for key in given:
+        if key in ("alone", "seconds", "name"):
+            continue
+        if key in STEP_PATTERNS:
+            _pattern(given[key], f"{where}: {key}", (*at, key))
+        elif key in STEP_SELECTORS:
+            _selector(given[key], f"{where}: {key}", (*at, key))
+        else:
+            _text(given[key], f"{where}: {key}", (*at, key))
 
 
 @dataclass(frozen=True)
@@ -65,33 +183,48 @@ class Host:
 
     @classmethod
     def made(cls, id_: str, given: dict[str, Any]) -> Host:
-        """One as its file has it. What's the browser's in it, the browser checks."""
-        if "links" not in given:
-            raise NotOne('missing "links"')
-        if not isinstance(given["links"], str):
-            raise NotOne('"links" must be a string')
-        try:
-            links = re.compile(python_pattern(given["links"]), re.I)
-        except re.error as exc:
-            raise NotOne(f'invalid "links" pattern: {exc}') from None
-        name, between, parallel = (
-            given.get("name"),
-            given.get("between", 0),
-            given.get("parallel", 1),
-        )
-        alone, no_resume = given.get("alone", False), given.get("no_resume", False)
+        """One as its file has it: both dl-ui's keys and the browser's validated."""
+        _known(given, "", (*OURS, *BROWSER))
+        missing = [key for key in ("name", "links", "pages") if key not in given]
+        if missing:
+            raise NotOne(f"missing {', '.join(json.dumps(key) for key in missing)}")
+        links = _pattern(given["links"], '"links"', ("links",), strict=True)
+        assert links is not None
+        name = given.get("name")
+        between = 0 if given.get("between") is None else given["between"]
+        parallel = 1 if given.get("parallel") is None else given["parallel"]
+        alone = False if given.get("alone") is None else given["alone"]
+        no_resume = False if given.get("no_resume") is None else given["no_resume"]
         if not isinstance(name, str) or not name.strip():
-            raise NotOne('missing "name"')
+            raise NotOne('missing "name"', ("name",))
         if len(name.strip()) > LONGEST_NAME:
-            raise NotOne(f'"name" must be at most {LONGEST_NAME} characters')
+            raise NotOne(f'"name" must be at most {LONGEST_NAME} characters', ("name",))
         if type(between) not in (int, float) or not 0 <= between <= LONGEST:
-            raise NotOne('"between" must be a number of seconds (at most one week)')
+            raise NotOne('"between" must be a number of seconds (at most one week)', ("between",))
         if type(parallel) is not int or not 1 <= parallel <= MOST_PARALLEL:
-            raise NotOne(f'"parallel" must be a whole number from 1 to {MOST_PARALLEL}')
+            raise NotOne(
+                f'"parallel" must be a whole number from 1 to {MOST_PARALLEL}', ("parallel",)
+            )
         if not isinstance(alone, bool):
-            raise NotOne('"alone" must be true or false')
+            raise NotOne('"alone" must be true or false', ("alone",))
         if not isinstance(no_resume, bool):
-            raise NotOne('"no_resume" must be true or false')
+            raise NotOne('"no_resume" must be true or false', ("no_resume",))
+        if "notes" in given and given["notes"] is not None and not isinstance(given["notes"], str):
+            raise NotOne('"notes" must be a string', ("notes",))
+        _pattern(given["pages"], '"pages"', ("pages",))
+        if (files := given.get("file")) is not None:
+            if not isinstance(files, list):
+                raise NotOne('"file" must be a list of patterns', ("file",))
+            for i, pattern in enumerate(files):
+                _pattern(pattern, f'"file" [{i + 1}]', ("file", i))
+        if given.get("title") is not None:
+            _selector(given["title"], '"title"', ("title",))
+        _captcha(given.get("captcha"))
+        if (steps := given.get("steps")) is not None:
+            if not isinstance(steps, list) or len(steps) > MOST_STEPS:
+                raise NotOne(f'"steps" must be a list of at most {MOST_STEPS} steps', ("steps",))
+            for i, step in enumerate(steps):
+                _step(step, i)
         plugin = {key: value for key, value in given.items() if key not in OURS}
         return cls(id_, name.strip(), links, float(between), parallel, alone, no_resume, plugin)
 
@@ -104,6 +237,83 @@ class Host:
         """Its file's name, where the link says it."""
         name = re.split(r"[/\\]", unquote((self.of(url) or {}).get("name") or ""))[-1]
         return re.sub(r"[\x00-\x1f\x7f]", "", name).strip() or None
+
+
+def _skip(text: str, pos: int) -> int:
+    found = _WS.match(text, pos)
+    return found.end() if found else pos
+
+
+def _line(text: str, at: tuple[str | int, ...]) -> int | None:
+    """The 1-based line number of a key or list item in JSON ``text``, or None if not found."""
+    if not at:
+        return None
+    try:
+        pos = _skip(text, 0)
+        for depth, part in enumerate(at):
+            last = depth == len(at) - 1
+            if isinstance(part, str):
+                if pos >= len(text) or text[pos] != "{":
+                    return None
+                pos = _skip(text, pos + 1)
+                while pos < len(text) and text[pos] != "}":
+                    key_pos = pos
+                    key, pos = _DECODER.raw_decode(text, pos)
+                    pos = _skip(text, pos)
+                    if pos >= len(text) or text[pos] != ":":
+                        return None
+                    pos = _skip(text, pos + 1)
+                    if key == part:
+                        if last:
+                            return text.count("\n", 0, key_pos) + 1
+                        break
+                    _, pos = _DECODER.raw_decode(text, pos)
+                    pos = _skip(text, pos)
+                    if pos < len(text) and text[pos] == ",":
+                        pos = _skip(text, pos + 1)
+                else:
+                    return None
+            else:
+                if pos >= len(text) or text[pos] != "[":
+                    return None
+                pos = _skip(text, pos + 1)
+                for index in range(part + 1):
+                    if pos >= len(text) or text[pos] == "]":
+                        return None
+                    if index == part:
+                        if last:
+                            return text.count("\n", 0, pos) + 1
+                        break
+                    _, pos = _DECODER.raw_decode(text, pos)
+                    pos = _skip(text, pos)
+                    if pos < len(text) and text[pos] == ",":
+                        pos = _skip(text, pos + 1)
+    except (ValueError, IndexError, RecursionError):
+        return None
+    return None
+
+
+def _with_line(exc: NotOne, text: str | None) -> str:
+    """``exc``'s message, with the line number in ``text`` when it can be placed there."""
+    if not text:
+        return str(exc)
+    line = _line(text, exc.at)
+    if line is None and exc.at:
+        line = _line(text, ("like",))
+    return f"{exc} (line {line})" if line else str(exc)
+
+
+def _parse(text: str) -> dict[str, Any]:
+    """Parse a plugin file's JSON text; raises ``NotOne`` with a line number on syntax errors."""
+    try:
+        parsed = json.loads(text)
+    except json.JSONDecodeError as exc:
+        raise NotOne(f"Invalid JSON: {exc.msg} (line {exc.lineno})") from None
+    except RecursionError:
+        raise NotOne("Invalid JSON: nesting too deep") from None
+    if not isinstance(parsed, dict):
+        raise NotOne("top level must be an object")
+    return parsed
 
 
 def _files(folder: Path) -> dict[str, tuple[Path, int, int]]:
@@ -122,33 +332,56 @@ def _files(folder: Path) -> dict[str, tuple[Path, int, int]]:
 def _read(files: dict[str, tuple[Path, int, int]]) -> tuple[dict[str, Host], dict[str, str]]:
     """The hosts of those files, and those that aren't plugins: why."""
     given: dict[str, dict[str, Any]] = {}
+    texts: dict[str, str] = {}
     wrong = {}
     for id_, (path, size, _) in files.items():
         try:
             if size > BIGGEST:
                 raise NotOne(TOO_BIG)
-            given[id_] = json.loads(path.read_text("utf-8"))
-            if not isinstance(given[id_], dict):
-                raise NotOne("top level must be an object")
-        except (OSError, ValueError, RecursionError) as exc:
+            texts[id_] = text = path.read_text("utf-8")
+            given[id_] = _parse(text)
+        except (OSError, NotOne) as exc:
             given.pop(id_, None)
             wrong[id_] = str(exc)
-    made, more = _made(given)
+    made, more = _made(given, texts)
     return made, wrong | more
 
 
-def _made(given: dict[str, dict[str, Any]]) -> tuple[dict[str, Host], dict[str, str]]:
+def _resolve(id_: str, given: dict[str, dict[str, Any]]) -> tuple[dict[str, Any], set[str]]:
+    """Merge ``id_`` with any plugins it is ``like`` (raising ``NotOne`` on missing or cyclic
+    references), and return the merged object along with all ancestor ids."""
+    chain: list[dict[str, Any]] = []
+    seen: list[str] = [id_]
+    cur = given[id_]
+    while (like := cur.get("like")) is not None:
+        if not isinstance(like, str) or like not in given:
+            raise NotOne(
+                f'"like": no plugin named {json.dumps(like, ensure_ascii=False)}', ("like",)
+            )
+        if like in seen:
+            raise NotOne(f'"like": cycle through {json.dumps(like, ensure_ascii=False)}', ("like",))
+        chain.append(cur)
+        seen.append(like)
+        cur = given[like]
+    chain.append(cur)
+    merged: dict[str, Any] = {}
+    for part in reversed(chain):
+        merged |= part
+    return merged, set(seen)
+
+
+def _made(
+    given: dict[str, dict[str, Any]], texts: dict[str, str] | None = None
+) -> tuple[dict[str, Host], dict[str, str]]:
     """The hosts of what plugins' files have, and those that aren't: why. One that's ``like``
     another has all of that one's but what it says itself (a site of the same system's)."""
     made, wrong = {}, {}
-    for id_, own in given.items():
-        like = own.get("like")
+    for id_ in given:
         try:
-            if like is not None and not (isinstance(like, str) and like in given):
-                raise NotOne(f'"like": no plugin named {json.dumps(like, ensure_ascii=False)}')
-            made[id_] = Host.made(id_, {**given.get(like, {}), **own} if like else own)
+            merged, _ = _resolve(id_, given)
+            made[id_] = Host.made(id_, merged)
         except NotOne as exc:
-            wrong[id_] = str(exc)
+            wrong[id_] = _with_line(exc, (texts or {}).get(id_))
     return made, wrong
 
 
@@ -182,25 +415,34 @@ class Hosts:
                 log.warning("Invalid plugin %s: %s", files[id_][0], why)
         self._all, self.wrong, self.plugins, self._files = made, wrong, sorted(files), files
 
-    def edited(self, plugin: str, text: str) -> dict[str, Host]:
+    def edited(self, plugin: str, text: str, config_dir: Path | None = None) -> dict[str, Host]:
         """The hosts that go by a plugin, by their names, as they'd be if it had that text: its own,
         and those of the plugins that are like it. A NotOne if it's no plugin."""
         if not plugin or plugin[0] == "." or re.search(r"[/\x00]", plugin):
             raise NotOne("invalid name")  # (none that's there has one like it)
         if len(text.encode()) > BIGGEST:
             raise NotOne(TOO_BIG)
-        given = {}
-        for id_, (path, *_) in self._files.items():
-            with contextlib.suppress(OSError, ValueError, RecursionError):
-                given[id_] = json.loads(path.read_text("utf-8"))
-        try:
-            given[plugin] = json.loads(text)
-        except (ValueError, RecursionError) as exc:
-            raise NotOne(str(exc)) from None
-        made, wrong = _made({id_: own for id_, own in given.items() if isinstance(own, dict)})
+        own = _parse(text)
+        if config_dir is not None:
+            self.look(config_dir)
+        given: dict[str, dict[str, Any]] = {}
+        texts: dict[str, str] = {plugin: text}
+        for id_, (path, size, _) in self._files.items():
+            if id_ == plugin or size > BIGGEST:
+                continue
+            with contextlib.suppress(OSError, NotOne):
+                raw = path.read_text("utf-8")
+                given[id_] = _parse(raw)
+                texts[id_] = raw
+        given[plugin] = own
+        made, wrong = _made(given, texts)
         if plugin not in made:
             raise NotOne(wrong.get(plugin, "top level must be an object"))
-        mine = [id_ for id_ in made if plugin in (id_, given[id_].get("like"))]
+        mine = []
+        for id_ in made:
+            _, lineage = _resolve(id_, given)
+            if plugin in lineage:
+                mine.append(id_)
         return {id_: made[id_] for id_ in mine}
 
     def of(self, url: str) -> Host | None:

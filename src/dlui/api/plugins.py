@@ -3,7 +3,7 @@
 Plugins live in the tool's folder under /config (``Downloader.plugin_folder``). The editor lists
 them as the tool itself discovers them (``Downloader.plugin_entries``, or file hosts'
 loader), so the list always matches the plugins that Settings counts. Writes are validated first
-(Python must compile, a file host's must be a JSON object) and replace the file atomically.
+(Python must compile, a file host's must match the plugin schema) and replace the file atomically.
 
 Symbolic links, packaged yt-dlp plugins (.zip, .egg, .whl), unreadable files, files that are not
 UTF-8 text and files over 1 MB are listed but read-only. A UTF-8 byte order mark is stripped when a
@@ -14,7 +14,6 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
-import json
 import os
 import re
 import stat
@@ -28,7 +27,7 @@ from pydantic import BaseModel
 from dlui.api.common import Route, Svc
 from dlui.api.system import publish_tools
 from dlui.downloaders.base import Downloader
-from dlui.filehosts.hosts import BIGGEST, KNOWN
+from dlui.filehosts.hosts import BIGGEST, KNOWN, NotOne
 from dlui.services import Services
 
 router = APIRouter(route_class=Route)
@@ -118,23 +117,22 @@ def _python(data: bytes) -> None:
         raise _Invalid(f"{type(exc).__name__}: {exc}" if str(exc) else type(exc).__name__) from None
 
 
-def _checked(language: str, text: str) -> None:
-    """Raise ``_Invalid`` unless ``text`` is a valid plugin in ``language``, as far as can be told
-    without running it: Python that compiles, or JSON whose top level is an object."""
+def _checked(svc: Services, kind: str, path: str, text: str) -> None:
+    """Raise ``_Invalid`` unless ``text`` is a valid plugin for ``kind``: within the size limit,
+    then Python that compiles, or a file-host plugin whose JSON and schema are valid."""
     data = text.encode()  # The request body's JSON already rejects lone surrogates.
     if len(data) > BIGGEST:
         raise _Invalid(f"File exceeds {LIMIT}")
-    if language == "python":
+    if kind != "hosts":
         _python(data)
         return
     try:
-        parsed = json.loads(text)
-    except json.JSONDecodeError as exc:
-        raise _Invalid(f"Invalid JSON: {exc.msg} (line {exc.lineno})") from None
-    except RecursionError:
-        raise _Invalid("Invalid JSON: nesting too deep") from None
-    if not isinstance(parsed, dict):
-        raise _Invalid("Invalid JSON: top level must be an object")
+        KNOWN.edited(Path(path).stem, text, svc.settings.config_dir)
+    except NotOne as exc:
+        detail = str(exc)
+        if not detail.startswith("Invalid JSON:"):
+            detail = f"Invalid plugin: {detail}"
+        raise _Invalid(detail) from None
 
 
 def read_whole(folder: Path, path: str) -> bytes:
@@ -258,6 +256,20 @@ async def list_plugins(tool_id: str, svc: Svc) -> dict[str, Any]:
     return await asyncio.to_thread(_listed, svc, _tool(svc, tool_id))
 
 
+@router.post("/tools/{tool_id}/plugins/check", status_code=204)
+async def check_plugin(tool_id: str, body: PluginIn, svc: Svc) -> None:
+    """Validate a Python plugin's ``text`` as it's typed (max size, then Python compile).
+    422 with the reason if it's invalid."""
+    tool = _tool(svc, tool_id)
+    kind = str(tool.plugin_kind)
+    if kind == "hosts":
+        raise HTTPException(404, "Use /plugins/{plugin}/check for file-host plugins")
+    try:
+        await asyncio.to_thread(_checked, svc, kind, "", body.text)
+    except _Invalid as exc:
+        raise HTTPException(422, str(exc)) from None
+
+
 @router.get("/tools/{tool_id}/plugins/{path:path}")
 async def read_plugin(tool_id: str, path: str, svc: Svc) -> dict[str, str]:
     """Return a plugin file's ``text``, without a byte order mark.
@@ -289,7 +301,7 @@ async def write_plugin(tool_id: str, path: str, body: PluginIn, svc: Svc) -> dic
     if plugin is None and not NAMED[kind].fullmatch(path):
         raise HTTPException(422, "Invalid plugin name")
     try:
-        await asyncio.to_thread(_checked, LANGUAGES[kind], body.text)
+        await asyncio.to_thread(_checked, svc, kind, path, body.text)
     except _Invalid as exc:
         raise HTTPException(422, str(exc)) from None
     await asyncio.to_thread(write, _folder(svc, tool), path, body.text)

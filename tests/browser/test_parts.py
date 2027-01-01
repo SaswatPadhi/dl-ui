@@ -131,8 +131,26 @@ def test_whose_a_run_is():
             {"plugin": {**SCRIPTED, "steps": [{"press": "a", "gone": "b"}]}},
             "step 1 must have exactly one action",
         ),
+        ({"plugin": {**SCRIPTED, "captcha": {"typing": "yes"}}}, "typing"),
         ({"plugin": {**SCRIPTED, "steps": [{"press": 1}]}}, "step 1: press"),
         ({"plugin": {**SCRIPTED, "steps": [{"press": "a", "in": "b"}]}}, "step 1: in requires"),
+        ({"plugin": {**SCRIPTED, "steps": [{"limit": "x", "says": "y"}]}}, "step 1: says requires"),
+        (
+            {"plugin": {**SCRIPTED, "steps": [{"wait": r"\d+", "seconds": 30}]}},
+            "step 1: seconds requires",
+        ),
+        (
+            {"plugin": {**SCRIPTED, "steps": [{"gone": "x", "wait": r"\d+"}]}},
+            "step 1: wait cannot be combined",
+        ),
+        (
+            {"plugin": {**SCRIPTED, "steps": [{"limit": "x", "alone": True}]}},
+            "step 1: alone cannot be combined",
+        ),
+        (
+            {"plugin": {**SCRIPTED, "steps": [{"wait": r"\d+", "alone": "yes"}]}},
+            "step 1: alone must be",
+        ),
     ],
 )
 def test_an_order_that_isnt_one(changed, why):

@@ -5,7 +5,7 @@ recordings saved of each host, for its plugin to be tried on."""
 from __future__ import annotations
 
 import asyncio
-import json
+from pathlib import Path
 from typing import Any
 
 from fastapi import APIRouter, HTTPException, Response
@@ -15,9 +15,14 @@ from dlui.api import plugins
 from dlui.api.common import Route, Svc
 from dlui.api.system import publish_tools
 from dlui.downloaders.filehost import FileHost
-from dlui.filehosts.hosts import Host, NotOne
+from dlui.filehosts.hosts import KNOWN, NotOne
 
 router = APIRouter(route_class=Route)
+
+
+def _invalid(exc: NotOne) -> str:
+    text = str(exc)
+    return text if text.startswith("Invalid JSON:") else f"Invalid plugin: {text}"
 
 
 class Plugin(BaseModel):
@@ -62,9 +67,11 @@ async def merge(job_id: str, body: Plugin, svc: Svc) -> None:
     if body.text != now["text"]:
         raise HTTPException(409, "The plugin has changed: review it again")
     try:
-        Host.made(now["plugin"], json.loads(body.text))
+        await asyncio.to_thread(
+            KNOWN.edited, Path(now["plugin"]).stem, body.text, svc.settings.config_dir
+        )
     except NotOne as exc:
-        raise HTTPException(422, f"Invalid plugin: {exc}") from None
+        raise HTTPException(422, _invalid(exc)) from None
     folder = svc.settings.config_dir.joinpath(*FileHost.plugin_folder)
     await asyncio.to_thread(plugins.write, folder, now["plugin"], body.text)
     await publish_tools(svc)
@@ -95,7 +102,7 @@ async def check(plugin: str, body: Plugin, svc: Svc) -> list[dict[str, Any]]:
     try:
         return await svc.manager.learned.tried(plugin, body.text)
     except NotOne as exc:
-        raise HTTPException(422, f"Invalid plugin: {exc}") from None
+        raise HTTPException(422, _invalid(exc)) from None
 
 
 @router.delete("/plugins/{host}/recordings/{name}", status_code=204)

@@ -10,6 +10,7 @@ import contextlib
 import http.server
 import json
 import random
+import re
 import socket
 import socketserver
 import struct
@@ -103,13 +104,13 @@ def test_plugins_are_taken_as_they_are_now(tmp_path):
             **{"like": "first", "name": "Sister", "links": "^https?://sister\\.test/"},
             **{"alone": True, "no_resume": True},
         },
-        "nameless": {"links": "x"},
-        "wrong": {"name": "Wrong", "links": "("},
+        "nameless": {"links": "x", "pages": "x"},
+        "wrong": {"name": "Wrong", "links": "(", "pages": "x"},
         "orphan": {"like": "nobody", "name": "Orphan"},
         "odd": {"like": ["first"], "name": "Odd"},
-        "never": {"name": "Never", "links": "x", "between": "an hour"},
-        "maybe": {"name": "Maybe", "links": "x", "alone": "mostly"},
-        "mostly": {"name": "Mostly", "links": "x", "no_resume": "mostly"},
+        "never": {"name": "Never", "links": "x", "pages": "x", "between": "an hour"},
+        "maybe": {"name": "Maybe", "links": "x", "pages": "x", "alone": "mostly"},
+        "mostly": {"name": "Mostly", "links": "x", "pages": "x", "no_resume": "mostly"},
         "broken": "{",
         "deep": "[" * 200_000,
         "list": "[]",
@@ -130,6 +131,101 @@ def test_plugins_are_taken_as_they_are_now(tmp_path):
     (tmp_path / PLUGINS / "wrong.json").unlink()
     KNOWN.look(tmp_path)
     assert hosts.of("https://first.test/file/a") is None and "sister" in hosts.wrong
+
+
+@pytest.mark.parametrize(
+    ("bad", "why"),
+    [
+        ({}, 'missing "name", "links", "pages"'),
+        ({**FIRST, "extra": 1}, "unknown keys: extra"),
+        ({k: v for k, v in FIRST.items() if k != "pages"}, 'missing "pages"'),
+        ({**FIRST, "pages": "("}, 'invalid "pages" pattern'),
+        ({**FIRST, "notes": 123}, '"notes" must be a string'),
+        ({**FIRST, "file": "https://dl/"}, '"file" must be a list'),
+        ({**FIRST, "file": ["["]}, 'invalid "file" \\[1\\] pattern'),
+        ({**FIRST, "title": "div >"}, 'invalid "title" selector'),
+        ({**FIRST, "captcha": []}, '"captcha" must be an object'),
+        ({**FIRST, "captcha": {"sitekey": "x"}}, "unknown keys: sitekey"),
+        ({**FIRST, "captcha": {"box": "a["}}, 'invalid "captcha": box selector'),
+        ({**FIRST, "captcha": {"within": 0}}, '"captcha": within'),
+        ({**FIRST, "captcha": {"typing": "yes"}}, '"captcha": typing'),
+        ({**FIRST, "steps": {}}, '"steps" must be a list'),
+        ({**FIRST, "steps": [{"press": "a"}] * 101}, "at most 100"),
+        ({**FIRST, "steps": ["click"]}, "step 1 must be an object"),
+        ({**FIRST, "steps": [{"click": "a"}]}, "step 1 has unknown keys: click"),
+        ({**FIRST, "steps": [{"name": "only"}]}, r"step 1 \(only\) must have exactly one action"),
+        ({**FIRST, "steps": [{"press": "a", "gone": "x"}]}, "must have exactly one action"),
+        ({**FIRST, "steps": [{"press": "a", "in": "#x"}]}, "in requires"),
+        ({**FIRST, "steps": [{"limit": "wait", "says": "^Go"}]}, "says requires press or close"),
+        ({**FIRST, "steps": [{"wait": r"\d+", "seconds": 30}]}, "seconds requires limit"),
+        ({**FIRST, "steps": [{"gone": "missing", "wait": r"\d+"}]}, "wait cannot be combined"),
+        ({**FIRST, "steps": [{"limit": "wait", "alone": True}]}, "alone cannot be combined"),
+        ({**FIRST, "steps": [{"wait": r"\d+", "alone": "yes"}]}, "alone must be true or false"),
+        ({**FIRST, "steps": [{"press": "a", "says": "("}]}, "invalid step 1: says pattern"),
+        ({**FIRST, "steps": [{"press": "div > > a"}]}, "invalid step 1: press selector"),
+        ({**FIRST, "steps": [{"press": "div:not(.a"}]}, "invalid step 1: press selector"),
+        ({**FIRST, "steps": [{"press": "|"}]}, "invalid step 1: press selector"),
+        ({**FIRST, "steps": [{"press": "a", "name": "   "}]}, "step 1: name must be"),
+    ],
+)
+def test_invalid_plugin_schema_is_rejected(tmp_path, bad, why):
+    """Browser-side plugin fields, regexes, CSS selectors and step combinations are validated in
+    dl-ui too, with line numbers when loaded from JSON."""
+    text = json.dumps(bad, indent=2)
+    hosts = plugins(tmp_path, bad=text)
+    assert "bad" in hosts.wrong
+    assert re.search(why, hosts.wrong["bad"]), hosts.wrong["bad"]
+
+
+def test_modern_selectors_lookbehinds_and_like_chains(tmp_path):
+    """Valid modern CSS selectors (:nth-child, :has, :popover-open, +, ~), JS variable-width
+    lookbehinds, and multi-level ``like`` chains are accepted; ``like`` cycles are rejected with a
+    line number."""
+    rich = {
+        **FIRST,
+        "title": "div.main > h1:nth-child(2) + span ~ a:has(> em)",
+        "pages": r"(?<=https?://)[^/]+\.test/",
+        "steps": [
+            {"press": 'button[data-x="a>b" i]:not(.off):popover-open', "says": r"^(?<word>free)$"},
+            {"wait": r"^\d+$", "in": ".timer\\:box", "alone": True},
+            {"limit": "Come back", "in": "#notice", "seconds": 3600},
+        ],
+    }
+    mid = {"like": "base", "name": "Mid", "links": r"^https?://mid\.test/"}
+    leaf = {"like": "mid", "name": "Leaf", "links": r"^https?://leaf\.test/"}
+    loop_a = json.dumps({"like": "loop_b", "name": "A", "links": "a"}, indent=2)
+    loop_b = json.dumps({"like": "loop_a", "name": "B", "links": "b"}, indent=2)
+    self_ref = json.dumps({"like": "self_ref", "name": "S", "links": "s"}, indent=2)
+    hosts = plugins(
+        tmp_path, base=rich, mid=mid, leaf=leaf, loop_a=loop_a, loop_b=loop_b, self_ref=self_ref
+    )
+    assert hosts.of("https://leaf.test/1").plugin == hosts.of("https://first.test/file/1").plugin
+    for name in ("loop_a", "loop_b", "self_ref"):
+        assert "cycle" in hosts.wrong[name] and hosts.wrong[name].endswith("(line 2)")
+
+
+def test_edited_validation_order(tmp_path, monkeypatch):
+    """``Hosts.edited`` checks size before JSON, and JSON before disk/schema; oversized sibling
+    files on disk are skipped without reading."""
+    from dlui.filehosts.hosts import BIGGEST, TOO_BIG, NotOne
+
+    hosts = Hosts()
+    looked = []
+    monkeypatch.setattr(hosts, "look", lambda config_dir=None: looked.append(config_dir))
+    with pytest.raises(NotOne, match=re.escape(TOO_BIG)):
+        hosts.edited("a", "{" + "x" * BIGGEST, tmp_path)
+    with pytest.raises(NotOne, match=r"^Invalid JSON:.*\(line 1\)$"):
+        hosts.edited("a", "{", tmp_path)
+    assert looked == []  # Neither size nor JSON errors touch disk
+
+    monkeypatch.undo()
+    (tmp_path / PLUGINS).mkdir(parents=True)
+    (tmp_path / PLUGINS / "huge.json").write_text("{" + "x" * BIGGEST)
+    hosts = Hosts()
+    edited = hosts.edited("first", json.dumps(FIRST), tmp_path)
+    assert list(edited) == ["first"]
+    with pytest.raises(NotOne, match=r"unknown keys: extra \(line 11\)$"):
+        hosts.edited("first", json.dumps({**FIRST, "extra": 1}, indent=2), tmp_path)
 
 
 # --- what the container says ----------------------------------------------------------------------

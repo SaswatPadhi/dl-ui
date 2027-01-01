@@ -9,6 +9,8 @@ authors = [{ name = "Saswat Padhi" }]
 requires-python = ">=3.11"
 dependencies = [
     "aiosqlite>=0.22",
+    # CSS selector validation for file-host plugins
+    "cssselect>=1.6.0",
     "fastapi>=0.135",
     "gallery-dl>=1.32",
     # thumbnails in the file picker

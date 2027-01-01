@@ -10,6 +10,7 @@ import base64
 import gzip
 import json
 import queue
+import re
 import threading
 import time
 from collections.abc import Callable
@@ -545,7 +546,12 @@ def test_a_plugins_recording_is_saved_for_the_next_time_its_edited(
     (other,) = http.post(tried, json={"text": others}).json()
     assert other["why"] == "“links” does not match this link"
     big = json.dumps({**json.loads(text), "notes": "n" * BIGGEST})
-    assert [http.post(tried, json={"text": wrong}).status_code for wrong in ("{", big)] == [422] * 2
+    bad_schema = json.dumps({**json.loads(text), "unknown_key": 1}, indent=2)
+    bad_step = json.dumps({**json.loads(text), "steps": [{"press": "div >"}]}, indent=2)
+    for wrong in ("{", big, bad_schema, bad_step):
+        assert http.post(tried, json={"text": wrong}).status_code == 422
+    answer = http.post(tried, json={"text": bad_schema}).json()["detail"]
+    assert "unknown keys: unknown_key" in answer and re.search(r"\(line \d+\)$", answer)
     # None but a host's own, by its name; nor one that isn't what it was, or is far too big
     outside = settings.config_dir / "file-host/x.json.gz"
     outside.write_bytes(files[0].read_bytes())
