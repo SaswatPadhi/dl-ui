@@ -2,7 +2,7 @@
 // (Cancel, or Remove once the download has finished); swiped right, the first button right of its bar (Pause,
 // Resume, Retry, Retry now, Start next, Solve, Take over, Open folder). Behind the card as it moves: that
 // button's icon and name, in its color, faint until letting go would press it, then solid. A card doesn't
-// move toward a side whose button is missing or disabled. Fingers and pens only: a mouse selects text as
+// move toward a side whose button is missing or disabled. Fingers only: a mouse selects text as
 // before, and the buttons stay as they are, for the mouse, the keys and screen readers.
 
 import { esc } from "./util.js";
@@ -116,7 +116,7 @@ export function swipes(list, press, done) {
   }).observe(list, { childList: true });
 
   list.addEventListener("pointerdown", (ev) => {
-    if (swipe || !ev.isPrimary || (ev.pointerType !== "touch" && ev.pointerType !== "pen") || zoomed()) return;
+    if (swipe || !ev.isPrimary || ev.pointerType !== "touch" || zoomed()) return;
     const card = ev.target.closest(".job");
     if (!card || moving.has(card)) return;
     if (ev.clientX < EDGE || ev.clientX > document.documentElement.clientWidth - EDGE) return; // (the browser's Back)

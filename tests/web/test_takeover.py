@@ -329,3 +329,28 @@ def test_taken_over_it_says_what_its_card_does_as_its_browser_closes(solving):  
     new = f"![first, ''].includes({hint}.textContent)"
     until(page, f"(first) => ({OPEN})() && !{hint}.hidden && {new}", first)
     until(page, f"() => !({OPEN})()")
+
+
+def test_a_pen_pointer_hovers_and_clicks_as_a_mouse_on_a_desktop(solving):  # noqa: F811
+    """Linux Chromium can report a desktop mouse or trackpad as a pen; moves and clicks with
+    ``pointerType="pen"`` still go to the browser instead of being dropped as touch."""
+    stuck = Stuck(solving.files)
+    solving.script = stuck.script
+    page = solving.page(DESKTOP)
+    hand = Hand(page)
+    job = solving.add(page, "/three/a/a.rar")[0]
+    page.click(TAKE.format(job))
+    until(page, NEAR, [10, 10, RED])
+    mx, my = on_window(page, 10, 20, stuck.size)
+    hand.cdp.send(
+        "Input.dispatchMouseEvent",
+        {"type": "mouseMoved", "x": mx, "y": my, "pointerType": "pen"},
+    )
+    while (moved := stuck.next("mouse"))["down"] or (moved["x"], moved["y"]) != (10, 20):
+        pass
+    cx, cy = on_window(page, 40, 50, stuck.size)
+    for kind in ("mousePressed", "mouseReleased"):
+        click = {"type": kind, "button": "left", "clickCount": 1, "x": cx, "y": cy}
+        hand.cdp.send("Input.dispatchMouseEvent", {**click, "pointerType": "pen"})
+    assert stuck.clicked() == (40, 50)
+    stuck.done.set()

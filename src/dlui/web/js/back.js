@@ -70,7 +70,7 @@ document.addEventListener("hidden.bs.modal", (ev) => {
 
 // A tap, as browsers count one: a mouse's button down, a finger lifted (not one that scrolled), a key
 // (but Esc). What it opened or changed is known once its click is through.
-const taps = { mousedown: () => true, pointerup: (ev) => ev.pointerType !== "mouse", keydown: (ev) => ev.key !== "Escape" };
+const taps = { mousedown: () => true, pointerup: (ev) => ev.pointerType === "touch", keydown: (ev) => ev.key !== "Escape" };
 for (const [type, counts] of Object.entries(taps)) {
   window.addEventListener(type, (ev) => {
     if (!counts(ev)) return;

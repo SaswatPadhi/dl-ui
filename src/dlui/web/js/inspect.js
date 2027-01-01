@@ -569,7 +569,7 @@ function speedOf(moves, now) {
 }
 
 stage.addEventListener("pointerdown", (ev) => {
-  if (ev.pointerType === "mouse") {
+  if (ev.pointerType !== "touch") { // (Linux Chromium can report a mouse or trackpad as "pen")
     if (!taking || ev.button !== 0) return;
     const at = onScreen(ev.clientX, ev.clientY);
     if (!at) return;
@@ -598,7 +598,7 @@ stage.addEventListener("pointerdown", (ev) => {
 });
 
 stage.addEventListener("pointermove", (ev) => {
-  if (ev.pointerType === "mouse") {
+  if (ev.pointerType !== "touch") {
     if (!taking) return;
     const at = onScreen(ev.clientX, ev.clientY, down);
     if (at) moved(at, down, ev);
@@ -648,7 +648,7 @@ stage.addEventListener("pointermove", (ev) => {
 
 for (const type of ["pointerup", "pointercancel", "lostpointercapture"]) {
   stage.addEventListener(type, (ev) => {
-    if (ev.pointerType === "mouse") {
+    if (ev.pointerType !== "touch") {
       if (down) moved(onScreen(ev.clientX, ev.clientY, true) ?? [0, 0], false, ev);
       return;
     }

@@ -81,7 +81,7 @@ function undo() {
 
 range.addEventListener("pointerdown", (ev) => {
   held = true;
-  press = { x: ev.clientX, from: range.value, touch: ev.pointerType !== "mouse", moved: false };
+  press = { x: ev.clientX, from: range.value, touch: ev.pointerType === "touch", moved: false };
 });
 range.addEventListener("pointermove", (ev) => {
   if (press && Math.abs(ev.clientX - press.x) > 8) press.moved = true;

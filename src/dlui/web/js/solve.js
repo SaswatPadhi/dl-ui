@@ -279,7 +279,7 @@ box.addEventListener("pointerdown", (ev) => {
   point(ev, true);
 });
 box.addEventListener("pointermove", (ev) => {
-  if (ev.isPrimary && box.firstChild && (down || ev.pointerType === "mouse")) point(ev, down);
+  if (ev.isPrimary && box.firstChild && (down || ev.pointerType !== "touch")) point(ev, down);
 });
 for (const type of ["pointerup", "pointercancel", "lostpointercapture"]) {
   box.addEventListener(type, (ev) => { if (ev.isPrimary && down) point(ev, false); });

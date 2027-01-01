@@ -303,19 +303,19 @@ export function clipPlayer(list, files) {
 
   list.addEventListener("pointerover", (ev) => {
     const tile = ev.target.closest(".file-tile[data-preview]");
-    if (ev.pointerType === "mouse" && tile) preview(tile, REST, { x: ev.clientX, y: ev.clientY });
+    if (ev.pointerType !== "touch" && tile) preview(tile, REST, { x: ev.clientX, y: ev.clientY });
   });
 
   list.addEventListener("pointermove", (ev) => {
     const played = clips;
-    if (ev.pointerType !== "mouse" || !played?.at || played.player) return;
+    if (ev.pointerType === "touch" || !played?.at || played.player) return;
     if (Math.max(Math.abs(ev.clientX - played.at.x), Math.abs(ev.clientY - played.at.y)) <= REST_PX) return;
     played.at = { x: ev.clientX, y: ev.clientY }; // still moving: its wait starts over
     startWait(played);
   });
 
   list.addEventListener("pointerout", (ev) => {
-    if (ev.pointerType === "mouse" && clips && !clips.tile.contains(ev.relatedTarget)) stopClips();
+    if (ev.pointerType !== "touch" && clips && !clips.tile.contains(ev.relatedTarget)) stopClips();
   });
 
   // On a touch screen, swiping sideways across videos plays the clips of the one under the finger;

@@ -95,7 +95,7 @@ function undo() {
 
 box.addEventListener("pointerdown", (ev) => {
   if (!SLIDERS[ev.target.id]) return;
-  const touch = ev.pointerType !== "mouse";
+  const touch = ev.pointerType === "touch";
   press = { slider: ev.target, x: ev.clientX, from: ev.target.value, touch, moved: false };
 });
 box.addEventListener("pointermove", (ev) => {
