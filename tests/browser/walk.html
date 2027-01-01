@@ -148,6 +148,11 @@
     await ask("3D extensions", () => gl.getSupportedExtensions());
     gl.getError(); // (what isn't a parameter made one)
     await ask("3D renderer", () => gl.getParameter(gl.RENDERER));
+    const debug = gl.getExtension("WEBGL_debug_renderer_info");
+    if (debug) {
+      await ask("3D unmasked vendor", () => gl.getParameter(debug.UNMASKED_VENDOR_WEBGL));
+      await ask("3D unmasked renderer", () => gl.getParameter(debug.UNMASKED_RENDERER_WEBGL));
+    }
     await ask("focus", () => [document.hasFocus(), document.visibilityState]);
     fetch("/found", { method: "POST", body: JSON.stringify(found) });
   });

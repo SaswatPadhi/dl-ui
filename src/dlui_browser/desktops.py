@@ -4,8 +4,9 @@ of it together (``RARE``). Everything a page can see of it is so, not said to be
 colors, its screen, its panel, its processors, its voices. The one thing said is whose build of
 Firefox it is (``Ubuntu;`` in its name).
 
-What stays the same in every run (software graphics, the version, x86's arithmetic) is said as
-it is: a made-up one is easier to tell than the truth is to follow.
+What stays the same in every run (the version, x86's arithmetic) is said as it is: a made-up one
+is easier to tell than the truth is to follow. Software graphics' name is hidden by Firefox's own
+WebGLRenderInfo target (``settings.USUAL``), not replaced with a made-up one.
 """
 
 from __future__ import annotations
@@ -94,7 +95,7 @@ def _drawn(table: dict, processors: int, chance: random.Random) -> tuple[Desktop
         nonlocal share
         weights = [weight(x) for x in of]
         picked = chance.choices(range(len(of)), weights=weights)[0]
-        share *= weights[picked] / sum(weights)
+        share *= weights[picked] / 100
         return of[picked]
 
     def maybe(chances: float) -> bool:
@@ -114,8 +115,7 @@ def _drawn(table: dict, processors: int, chance: random.Random) -> tuple[Desktop
     counts = table["processors"]
     enough = [p for p in counts if p[0] <= processors] or [[max(1, processors), 1]]
     count = chance.choices(enough, weights=[p[-1] for p in enough])[0]
-    everyone = sum(p[-1] for p in counts) + (0 if count in counts else count[-1])
-    share *= count[-1] / everyone  # (how many people have it: of everyone's, not those here)
+    share *= count[-1] / 100  # (how many people have it: of everyone's, not those here)
     # 24.04's list of voices is the image's: 22.04's is another, so there it's none
     voices = fonts["fonts"].startswith("noble") and maybe(table["voices"])
     desktop = Desktop(

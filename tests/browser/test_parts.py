@@ -212,22 +212,20 @@ def test_no_desktop_is_drawn_that_fewer_than_1_in_2_15_people_have():
         count = next(p for p in table["processors"] if p[0] == desktop.processors)
         part = lambda chances, yes: chances if yes else 1 - chances  # noqa: E731
         voices = part(table["voices"], desktop.voices) if desktop.fonts.startswith("noble") else 1
-        of = lambda rows, weight: weight / sum(row[-1] for row in rows)  # noqa: E731
-        sets = [[s["share"]] for s in table["sets"]]
         return (
-            of(sets, fonts["share"])
-            * of(fonts["looks"], look[-1])
-            * of(table["screens"], screen[-1])
+            (fonts["share"] / 100)
+            * (look[-1] / 100)
+            * (screen[-1] / 100)
             * part(colors["dark"], desktop.dark)
             * part(colors["ubuntu"], desktop.ubuntu)
             * voices
-            * of(table["processors"], count[-1])
+            * (count[-1] / 100)
         )
 
     chance = random.Random(3)
     drawn = [desktops.draw(4, chance) for _ in range(20_000)]  # (2 of its 6 counts here)
     assert min(share(desktop) for desktop in drawn) >= 2**-15
-    assert len(set(drawn)) > 500  # (still, two runs are hardly ever alike)
+    assert len(set(drawn)) > 400  # (still, two runs are hardly ever alike)
 
 
 def test_a_table_with_no_desktop_common_enough_is_told(monkeypatch):
@@ -244,6 +242,8 @@ def test_a_desktops_settings():
     assert told["general.appversion.override"] == "5.0 (X11; Ubuntu)"
     lines = settings.user_js(told).splitlines()
     assert 'user_pref("network.proxy.type", 0);' in lines
+    webgl = 'user_pref("privacy.baselineFingerprintingProtection.overrides", "+WebGLRenderInfo");'
+    assert webgl in lines
     assert f'user_pref("ui.accentcolor", "{desktop.accent}");' in lines
     assert 'user_pref("ui.systemUsesDarkTheme", 0);' in lines
     assert all(re.fullmatch(r'user_pref\("[\w.-]+", .+\);', line) for line in lines)

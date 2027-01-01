@@ -115,6 +115,8 @@ CHROME = "#notification-popup { display: none !important; }\n"
 USUAL: dict[str, Setting] = {
     "dom.quotaManager.temporaryStorage.fixedLimit": 50 << 20,  # KiB: 10 GiB a site, any disk's
     "media.eme.enabled": False,  # (its module comes from Google: 91% of Linux's have none)
+    # Software graphics (Mesa / llvmpipe) isn't named to pages: Firefox's own hardening hides it
+    "privacy.baselineFingerprintingProtection.overrides": "+WebGLRenderInfo",
     "privacy.globalprivacycontrol.enabled": False,
     # Fonts out of the usual folders, which its page processes couldn't read
     "security.sandbox.content.read_path_whitelist": f"{FONTS}/",

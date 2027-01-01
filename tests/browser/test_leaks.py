@@ -76,6 +76,20 @@ def test_a_page_reads_what_it_would_in_an_untouched_firefox(half, hosts, untouch
     assert len(ours) > 10_000
     # The disk's size shows, else: a tenth of it, or 10 GiB
     assert json.loads(ours.pop("ask storage")) == 10 << 30 and plain.pop("ask storage")
+    # Software graphics (llvmpipe) is hidden by Firefox's own WebGLRenderInfo target
+    for key in (
+        "ask 3D RENDERER",
+        "ask 3D renderer",
+        "ask 3D unmasked vendor",
+        "ask 3D unmasked renderer",
+    ):
+        assert json.loads(ours.pop(key)) == "Mozilla"
+        assert json.loads(plain.pop(key)) not in ("", "Mozilla")
+    extensions = json.loads(plain.pop("ask 3D extensions"))
+    assert "WEBGL_debug_shaders" in extensions
+    assert json.loads(ours.pop("ask 3D extensions")) == [
+        ext for ext in extensions if ext != "WEBGL_debug_shaders"
+    ]
     name = [ours[f"navigator.{key}"] for key in ("userAgent", "appVersion")]
     assert all(("Ubuntu" in part) == desktop["ubuntu"] for part in name)
 
