@@ -4,12 +4,12 @@ from __future__ import annotations
 
 from typing import Annotated, Any
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Request
 from fastapi import Path as PathParam
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, Response
 from pydantic import BaseModel, Field, StringConstraints
 
-from dlui.api.common import MOST_AT_ONCE, Route, Svc, kept
+from dlui.api.common import MOST_AT_ONCE, Route, Svc, kept, shown
 from dlui.disk import browse
 from dlui.disk.peeks import SHOWN
 from dlui.errors import UserError
@@ -57,14 +57,21 @@ async def list_trash_folder(trash_id: TrashId, svc: Svc, path: str = "") -> dict
     ``size`` and the number of ``files`` in it, then its files, each with its ``size``, when it
     last changed (``modified``), what it is by its name (``kind``) and a picture's or a
     video's picture (``thumb``, for ``GET /trash/{id}/thumb?path=&v=``); hidden ones (as
-    ``GET /files`` has them) left out, and nothing through a link. ``path``, and where it was in the
-    download folder (``was``). 404 for no such folder."""
-    was, entries = await svc.trash.held_in(trash_id, path)
+    ``GET /files`` has them) left out, and nothing through a link. ``path``, where it was in the
+    download folder (``was``), when its entry was deleted, and when it's purged (``expires_at``).
+    404 for no such folder."""
+    was, entries, deleted_at, expires_at = await svc.trash.held_in(trash_id, path)
     await svc.peeks.known()
     for entry in entries:
         if not entry["folder"]:
             entry["thumb"] = svc.peeks.about(f"{was}/{entry['name']}", entry).get("thumb")
-    return {"path": path, "was": was, "entries": entries}
+    return {
+        "path": path,
+        "was": was,
+        "deleted_at": deleted_at,
+        "expires_at": expires_at,
+        "entries": entries,
+    }
 
 
 @router.get("/trash/{trash_id}/thumb")
@@ -76,6 +83,17 @@ async def get_trash_thumb(trash_id: TrashId, svc: Svc, path: str = "") -> FileRe
     if not found or not (made := await svc.peeks.picture_of(*found)):
         raise HTTPException(404, "No thumbnail for this file")
     return await kept(made, svc, "image/webp")
+
+
+@router.head("/trash/{trash_id}/file", include_in_schema=False)
+@router.get("/trash/{trash_id}/file")
+async def get_trash_file(trash_id: TrashId, request: Request, svc: Svc, path: str = "") -> Response:
+    """A file in the trash (``path`` in the entry ``trash_id``: "" for that itself), as the
+    browser is to show it (as ``/files/{path}`` serves a downloaded one: 415 for a file browsers
+    don't show; 404 for none)."""
+    if not (found := await svc.trash.open_file(trash_id, path)):
+        raise HTTPException(404, "File not found")
+    return await shown(*found, "private, no-cache", request)
 
 
 @router.post("/trash/{trash_id}/restore")

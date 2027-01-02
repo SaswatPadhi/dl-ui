@@ -3,16 +3,38 @@
 // folder's are, and a part of it put back, or purged.
 
 import { ask } from "./ask.js";
-import { baseName, current, folderDepth, hollow, join, nameQuery, parentOf, plural, put, show, stepBack, stepUp, tiles, UNFOUND } from "./files.js";
-import { FolderFiles, listedSize, numberOf, POLL, savedAt } from "./folderfiles.js";
+import { baseName, current, folderDepth, hollow, join, nameQuery, parentOf, plural, show, stepBack, stepUp, tiles, UNFOUND } from "./files.js";
+import { FolderFiles, listedSize, numberOf, POLL } from "./folderfiles.js";
 import { on, state } from "./state.js";
 import { $, api, bytes, esc, failures, toast } from "./util.js";
 
 const DOWNLOADS = "downloads"; // (out of the trash, on the way there)
-let kept = 0; // days things stay in the trash (as the server keeps them; Infinity: till they're purged)
+const RING = 2 * Math.PI * 9; // a ring's length (its radius: 9 of 24)
 
 /** The folder above a place in the trash (above an entry's own: the trash's list). */
 const aboveIt = (place) => (place.inner ? { ...place, inner: parentOf(place.inner) } : null);
+
+/** How long until an entry is purged, as a hollow ring: full pastel green while more than half its
+ * keep time remains, yellow down to a quarter, red at or under a quarter. Nothing where the trash
+ * keeps things until purged. */
+function expiryRing({ deleted, expires }) {
+  if (!deleted || !expires) return "";
+  const from = Date.parse(deleted);
+  const until = Date.parse(expires);
+  const span = until - from;
+  if (!(span > 0)) return "";
+  const left = Math.min(span, Math.max(0, until - Date.now()));
+  const share = left / span;
+  const tone = share > 0.5 ? "ok" : share > 0.25 ? "warn" : "soon";
+  const shown = left > 0 ? Math.max(share, 0.04) : 0; // (a sliver left, till it's purged)
+  const said = left <= 0 ? "Due to be purged"
+    : left < 36e5 ? "Purged in less than an hour"
+    : left < 864e5 ? `Purged in ${plural(Math.ceil(left / 36e5), "hour")}`
+    : `Purged in ${plural(Math.ceil(left / 864e5), "day")}`;
+  const arc = shown > 0 ? `<circle class="arc" cx="12" cy="12" r="9" stroke-dasharray="${(RING * shown).toFixed(2)} ${RING.toFixed(2)}"/>` : "";
+  return `<span class="trash-ring ${tone}" role="img" title="${said}" aria-label="${said}"><svg
+    viewBox="0 0 24 24"><circle class="track" cx="12" cy="12" r="9"/>${arc}</svg></span>`;
+}
 
 export class Trash extends FolderFiles {
   /** ``from``: the download folder's files, as they're shown once it's left; ``at``: the folder shown in
@@ -51,15 +73,12 @@ export class Trash extends FolderFiles {
     }
     if (!this.shown || ask !== this.asks) return;
     const { entries } = answer;
-    if (!at) {
-      const { deleted_at: deleted, expires_at: expires } = entries[0] ?? {};
-      kept = !deleted ? 0 : expires ? Math.round((Date.parse(expires) - Date.parse(deleted)) / 864e5) : Infinity;
-    }
     this.heading();
     this.take(entries.map((e) => {
-      if (!at) return { ...e, idx: numberOf(`trash:${e.id}`), key: e.id, where: parentOf(e.path) || "Downloads", deleted: e.deleted_at, trash: e.id, inner: "" };
+      if (!at) return { ...e, idx: numberOf(`trash:${e.id}`), key: e.id, deleted: e.deleted_at, expires: e.expires_at, trash: e.id, inner: "" };
       const inner = join(at.inner, e.name);
-      return { ...e, idx: numberOf(`trash:${at.id}:${inner}`), key: `${at.id}:${inner}`, trash: at.id, inner, date: e.modified };
+      return { ...e, idx: numberOf(`trash:${at.id}:${inner}`), key: `${at.id}:${inner}`, trash: at.id, inner, date: e.modified,
+        deleted: answer.deleted_at, expires: answer.expires_at };
     }));
   }
 
@@ -131,22 +150,24 @@ export class Trash extends FolderFiles {
     else this.go(to ? { ...this.at, inner: to.slice(to.indexOf(":") + 1) } : null);
   }
 
-  heading() {
-    super.heading();
-    const until = kept === Infinity ? "Kept until purged" : `Kept for ${plural(kept, "day")}, then purged`;
-    if (this.shown) put("#files-via", kept ? until : "");
+  ring(it) {
+    const mark = expiryRing(it);
+    return mark ? (this.view === "list" ? { bottom: mark } : { beside: mark }) : {};
   }
 
-  marks() { return { keys: ' tabindex="0"' }; } // (nothing plays: for Space, and Delete)
+  marks(it) { return this.ring(it); }
+
+  folderMarks(it) { return this.ring(it); }
 
   picture(it) { return it.thumb && `api/trash/${it.trash}/thumb?path=${encodeURIComponent(it.inner)}&v=${it.thumb}`; }
 
-  where(it) { return it.where; }
+  src(it) { return `/trash/${it.trash}/file${it.inner ? `?path=${encodeURIComponent(it.inner)}` : ""}`; }
 
-  date(it) {
-    if (this.at) return super.date(it);
-    return it.deleted ? `Deleted: ${savedAt(it.deleted)}` : "";
-  }
+  stays() { return true; } // (already in the trash: no 🗑 in the viewer)
+
+  where() { return ""; }
+
+  date(it) { return this.at ? super.date(it) : ""; }
 
   /** "12 items · 1.2 GB" (what's listed, or "3 of 12 items" as searched); "Restore 2" and "Purge 2" (what's
    * chosen). */

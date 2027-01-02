@@ -438,7 +438,7 @@ export class Files {
   draw(it) {
     if (it.up) return this.drawUp(it);
     if (it.folder) return this.drawFolder(it);
-    const { cls = "", on = this.chosen.has(it.idx), off = false, top = "", bottom = "", keys = PLAYS, name = it.name, icon = "", under = "", boxed = "" } = this.marks(it);
+    const { cls = "", on = this.chosen.has(it.idx), off = false, top = "", bottom = "", beside = "", keys = PLAYS, name = it.name, icon = "", under = "", boxed = "" } = this.marks(it);
     const box = (of = "") => (`<input class="form-check-input ${of}" type="checkbox" id="file-${it.idx}"
     ${on ? "checked" : ""} ${off ? "disabled" : ""}${boxed}>`);
     const dupes = this.dupesOf(it);
@@ -448,6 +448,7 @@ export class Files {
       const dots = noPreview(it) ? "" : dotsOf(it); // (a video's, from the first)
       const said = `<span class="name text-truncate">${esc(name)}</span>
       <span class="meta text-body-secondary text-truncate">${this.meta(it)}</span>`;
+      const tail = copies + beside;
       // (for: its checkbox, not the clips' dots before it, though they're buttons too; its copies'
       // icon at the right of its two lines, centred on them)
       return `<label class="file-tile${cls}" for="file-${it.idx}" data-idx="${it.idx}"${keys}${dots && " data-preview"}
@@ -456,7 +457,7 @@ export class Files {
         ? `<img ${tiles.loaded(src) ? "src" : "data-src"}="${src}" alt="">`
         : `<i class="bi ${this.icon(it)}"></i>`}${bottom}</span>${dots}
       ${box()}${top}
-      ${copies ? `<span class="tile-text"><span class="lines">${said}</span>${copies}</span>` : said}
+      ${tail ? `<span class="tile-text"><span class="lines">${said}</span>${tail}</span>` : said}
     </label>`;
     }
     // (its box and buttons centred on its lines; its copies' icon after its name)
@@ -493,15 +494,16 @@ export class Files {
   /** A folder: tapped (or Enter), it's shown; its box chooses it, or what its kind says
    * (``folderMarks``: as a file's, and ``partly``, its box neither ticked nor not). */
   drawFolder(it) {
-    const { on = this.chosen.has(it.idx), partly = false, off = false, top = "", bottom = "", label = `Choose ${it.name}` } = this.folderMarks(it);
+    const { on = this.chosen.has(it.idx), partly = false, off = false, top = "", bottom = "", beside = "", label = `Choose ${it.name}` } = this.folderMarks(it);
     const box = (of = "") => (`<input class="form-check-input ${of}" type="checkbox" id="file-${it.idx}"
     aria-label="${esc(label)}"${on ? " checked" : ""}${partly ? " data-some" : ""}${off ? " disabled" : ""}>`);
     if (this.view !== "list") {
+      const said = `<span class="name text-truncate">${esc(it.name)}</span>
+      <span class="meta text-body-secondary text-truncate">${this.folderMeta(it)}</span>`;
       return `<label class="file-tile folder-tile" for="file-${it.idx}" data-idx="${it.idx}" data-open tabindex="0" title="${esc(it.name)}">
       <span class="pic"><i class="bi bi-folder-fill" aria-hidden="true"></i>${bottom}</span>
       ${box()}${top}
-      <span class="name text-truncate">${esc(it.name)}</span>
-      <span class="meta text-body-secondary text-truncate">${this.folderMeta(it)}</span>
+      ${beside ? `<span class="tile-text"><span class="lines">${said}</span>${beside}</span>` : said}
     </label>`;
     }
     return `<label class="list-group-item d-flex gap-2 align-items-center file-row folder-row" data-idx="${it.idx}" data-open tabindex="0">

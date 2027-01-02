@@ -332,11 +332,11 @@ def test_a_folder_on_its_way_says_so(page, site):
 
 
 def test_deep_in_a_folder_in_the_trash(page, site):
-    """In the trash: how long it keeps things, said with its first listing; deep in a folder there,
-    the folders between are one menu, that goes to each; an empty one says so; ".." isn't purged
-    (Delete there: nothing)."""
+    """In the trash: no tagline at top; each item shows its expiry ring (repeated inside folders),
+    files open in the viewer without a trash button; deep in a folder there, the folders between
+    are one menu, that goes to each; an empty one says so; ".." isn't purged (Delete: nothing)."""
     (site.downloads / "g" / "a" / "b" / "c").mkdir(parents=True)
-    (site.downloads / "g" / "z.bin").write_bytes(b"x" * 1000)  # (a size to count)
+    (site.downloads / "g" / "z.txt").write_text("hello from trash")
     page.click("#open-downloads")
     page.wait_for_selector("#files-modal.show")
     assert (
@@ -354,12 +354,27 @@ def test_deep_in_a_folder_in_the_trash(page, site):
 
     page.route(trash, first_alone)
     page.click("#files-trash")
-    until(page, "() => document.querySelector('#files-via').textContent.startsWith('Kept ')")
+    until(page, "() => document.querySelector('#files-list .trash-ring.ok')")
+    via_display = "() => getComputedStyle(document.querySelector('#files-via')).display"
+    assert page.evaluate(via_display) == "none"
     page.unroute(trash)
     for route in later[1:]:
         route.continue_()
     here = "() => document.querySelector('#files-path .here')?.textContent"
-    for name in ("g", "a", "b", "c"):
+    page.click("#files-list [data-open]")  # (g)
+    until(page, f"() => ({here})() === 'g'")
+    until(page, "() => document.querySelectorAll('#files-list .trash-ring.ok').length === 2")
+    page.click("#files-list [data-play]")  # (z.txt opens in the viewer, with no 🗑)
+    shown = (
+        "() => document.querySelector('#viewer')?.open"
+        " && document.querySelector('#viewer .viewer-stage').textContent"
+        ".includes('hello from trash')"
+    )
+    until(page, shown)
+    assert page.evaluate("() => document.querySelector('#viewer .viewer-delete').hidden")
+    page.keyboard.press("Escape")
+    until(page, "() => !document.querySelector('#viewer')?.open")
+    for name in ("a", "b", "c"):
         page.click("#files-list [data-open]")  # (the one folder there)
         until(page, f"() => ({here})() === '{name}'")
     until(page, f"() => ({NONE})() === 'This folder is empty'")

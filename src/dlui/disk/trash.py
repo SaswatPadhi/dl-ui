@@ -126,9 +126,12 @@ class Trash:
         days = self.manager.keep.trash
         return None if days is None else timedelta(days=days)
 
+    def _expires(self, entry: dict[str, Any]) -> str | None:
+        expires = self.keep and datetime.fromisoformat(entry["deleted_at"]) + self.keep
+        return expires and expires.isoformat(timespec="seconds")
+
     def _api(self, entry: dict[str, Any]) -> dict[str, Any]:
         name = PurePosixPath(entry["path"]).name
-        expires = self.keep and datetime.fromisoformat(entry["deleted_at"]) + self.keep
         return {
             "id": entry["id"],
             "name": name,
@@ -138,16 +141,19 @@ class Trash:
             "size": entry["size"],  # once counted
             "files": entry["files"],
             "deleted_at": entry["deleted_at"],
-            "expires_at": expires and expires.isoformat(timespec="seconds"),
+            "expires_at": self._expires(entry),
         }
 
     async def entries(self) -> list[dict[str, Any]]:
         """What's in the trash, the last deleted first."""
         return [self._api(entry) for entry in await self.store.trash_entries()]
 
-    async def held_in(self, trash_id: str, inner: str) -> tuple[str, list[dict[str, Any]]]:
+    async def held_in(
+        self, trash_id: str, inner: str
+    ) -> tuple[str, list[dict[str, Any]], str, str | None]:
         """What's in a folder in the trash (``inner`` in the entry ``trash_id``, a folder: "" for
-        that itself; see trash_fs.held_in), and where it was in the downloads."""
+        that itself; see trash_fs.held_in), where it was in the downloads, when its entry was
+        deleted, and when it's purged."""
         entry = await self.store.get_trash(trash_id)
         if not entry or not entry["folder"]:
             raise UserError("Folder not found in the trash", 404)
@@ -160,7 +166,7 @@ class Trash:
         found = await asyncio.to_thread(trash_fs.held_in, self.base, trash_id, name, parts, sized)
         if found is None:
             raise UserError("Folder not found in the trash", 404)
-        return "/".join((entry["path"], *parts)), found
+        return "/".join((entry["path"], *parts)), found, entry["deleted_at"], self._expires(entry)
 
     async def held_file(self, trash_id: str, inner: str) -> tuple[Path, str, os.stat_result] | None:
         """A file in the trash (``inner`` in the entry ``trash_id``: "" for that itself): where it
@@ -177,6 +183,22 @@ class Trash:
         if not found:
             return None
         return found[0], "/".join((entry["path"], *parts)), found[1]
+
+    async def open_file(self, trash_id: str, inner: str) -> tuple[int, os.stat_result, str] | None:
+        """A file in the trash (``inner`` in the entry ``trash_id``: "" for that itself), opened
+        to be shown (through no link): its descriptor (the caller's to close), what it is, and its
+        name; None if there's none such."""
+        if not (entry := await self.store.get_trash(trash_id)):
+            return None
+        try:
+            parts = trash_fs.split(inner) if inner else ()
+        except ValueError:
+            return None
+        name = PurePosixPath(entry["path"]).name
+        found = await asyncio.to_thread(trash_fs.opened_file, self.base, trash_id, name, parts)
+        if not found:
+            return None
+        return found[0], found[1], parts[-1] if parts else name
 
     async def files_of(self, entries: list[dict[str, Any]]) -> dict[str, os.stat_result]:
         """What each of ``entries`` (as ``entries`` lists them) that's a file is, by id, through

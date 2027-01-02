@@ -391,7 +391,11 @@ def test_storage_is_kept_as_chosen_and_purged_as_asked(page, site):
     page.keyboard.press("Escape")
     page.click("#open-downloads")
     page.click("#files-trash")
-    until(page, "() => document.querySelector('#files-via').innerText === 'Kept until purged'")
+    no_ring = (
+        "() => document.querySelector('#files-list [data-idx]')"
+        " && !document.querySelector('#files-list .trash-ring')"
+    )
+    until(page, no_ring)
     close_files(page)
     assert page.evaluate(delete, "b.bin") == 200
     (pictures / "b.webp").write_bytes(b"x" * 4096)

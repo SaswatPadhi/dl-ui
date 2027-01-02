@@ -457,6 +457,28 @@ def held_file(
     return (real, info) if stat.S_ISREG(info.st_mode) else None
 
 
+def opened_file(
+    base: Path, trash_id: str, name: str, parts: tuple[str, ...]
+) -> tuple[int, os.stat_result] | None:
+    """A file that the trash's ``trash_id`` holds (at ``parts`` in what it holds, ``name``; none:
+    that itself), opened to be shown (through no link): its descriptor (the caller's to close) and
+    what it is; None if there's none there (or a link, a folder, a pipe or a device)."""
+    target = (base / TRASH / trash_id).joinpath(name, *parts)
+    try:
+        fd = safefs.opened(target, base, os.O_RDONLY | os.O_NONBLOCK | os.O_NOCTTY)
+    except OSError:
+        return None
+    try:
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode):
+            os.close(fd)
+            return None
+    except BaseException:
+        os.close(fd)
+        raise
+    return fd, info
+
+
 def held_as(
     base: Path, entries: Iterable[dict[str, Any]], files: Mapping[str, tuple[int, str]]
 ) -> set[str]:

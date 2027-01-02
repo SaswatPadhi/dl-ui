@@ -1131,6 +1131,17 @@ dialog.about, .about-body { touch-action: pan-y pinch-zoom; }
 .dupe-ring > .aa { display: block; font-size: calc(var(--size) * .375); font-weight: 700; line-height: 1; letter-spacing: -.02em; color: var(--bs-body-color);
   text-box: trim-both cap alphabetic; }
 .dupe-ring:is(.off, .wait) > :is(.bi, .aa) { color: var(--bs-secondary-color); }
+/* How long until an entry in the trash is purged: a hollow ring, in pastel green, yellow or red */
+:root { --trash-ok: #74c69d; --trash-warn: #e9c46a; --trash-soon: #e58a8a; }
+[data-bs-theme="dark"] { --trash-ok: #86d9a8; --trash-warn: #f0d078; --trash-soon: #f09595; }
+.trash-ring { flex: none; display: inline-flex; width: 1.25rem; height: 1.25rem; }
+.file-row .trash-ring { width: 1.15rem; height: 1.15rem; }
+.trash-ring svg { display: block; width: 100%; height: 100%; transform: rotate(-90deg); fill: none; stroke-width: 3; }
+.trash-ring .track { stroke: var(--bs-border-color); }
+.trash-ring .arc { stroke-linecap: round; }
+.trash-ring.ok .arc { stroke: var(--trash-ok); }
+.trash-ring.warn .arc { stroke: var(--trash-warn); }
+.trash-ring.soon .arc { stroke: var(--trash-soon); }
 .meta b { font-weight: 600; color: var(--bs-body-color); }
 /* The grid's button and its ▾ as one box: no line between them, the ▾ close to the grid */
 #files-modal [data-view="grid"] { padding-right: .25rem; border-right: 0; }

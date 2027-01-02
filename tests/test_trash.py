@@ -176,6 +176,7 @@ def test_a_folder_in_the_trash_is_looked_through_and_comes_back_in_parts(client,
     files = f"/api/trash/{entry['id']}/files"
     top = client.get(files).json()
     assert (top["path"], top["was"]) == ("", "site/gallery")
+    assert (top["deleted_at"], top["expires_at"]) == (entry["deleted_at"], entry["expires_at"])
     shown = [(e["name"], e["folder"], e["size"], e.get("files")) for e in top["entries"]]
     assert shown == [("sub", True, 9, 2), ("1.jpg", False, 3, None), ("out", False, 0, None)]
     assert [e["kind"] for e in top["entries"][1:]] == ["image", None]  # (a link: as it is)
@@ -184,6 +185,7 @@ def test_a_folder_in_the_trash_is_looked_through_and_comes_back_in_parts(client,
         "site/gallery/sub",
         ["2.jpg", "3.jpg"],
     )
+    assert (sub["deleted_at"], sub["expires_at"]) == (entry["deleted_at"], entry["expires_at"])
     for none in ("nope", "1.jpg", "out", "../gallery", ".hidden", "sub/../.."):
         assert client.get(f"{files}?path={none}").status_code == 404, none
     (root / "loose.txt").write_text("loose")
@@ -215,6 +217,40 @@ def test_a_folder_in_the_trash_is_looked_through_and_comes_back_in_parts(client,
     assert client.get(files).status_code == 404
 
 
+def test_opened_file_in_the_trash(tmp_path):
+    """``trash_fs.opened_file`` opens regular files in the trash (never folders, links, or
+    missing)."""
+    base = tmp_path / "downloads"
+    outside = tmp_path / "outside.txt"
+    outside.write_text("secret")
+    (base / ".trash" / "e1" / "g" / "sub").mkdir(parents=True)
+    (base / ".trash" / "e1" / "g" / "sub" / "a.txt").write_text("hello")
+    (base / ".trash" / "e1" / "g" / "link.txt").symlink_to(outside)
+    (base / ".trash" / "e2").mkdir(parents=True)
+    (base / ".trash" / "e2" / "top.txt").write_text("top")
+
+    found = trash_fs.opened_file(base, "e2", "top.txt", ())
+    assert found is not None
+    fd, info = found
+    try:
+        assert info.st_size == 3 and os.pread(fd, 10, 0) == b"top"
+    finally:
+        os.close(fd)
+
+    nested = trash_fs.opened_file(base, "e1", "g", ("sub", "a.txt"))
+    assert nested is not None
+    fd, info = nested
+    try:
+        assert info.st_size == 5 and os.pread(fd, 10, 0) == b"hello"
+    finally:
+        os.close(fd)
+
+    assert trash_fs.opened_file(base, "e1", "g", ()) is None  # (a folder)
+    assert trash_fs.opened_file(base, "e1", "g", ("sub",)) is None  # (a subfolder)
+    assert trash_fs.opened_file(base, "e1", "g", ("link.txt",)) is None  # (a link)
+    assert trash_fs.opened_file(base, "e1", "g", ("nope.txt",)) is None
+
+
 def test_pictures_in_the_trash(client, settings):
     """A picture (or a video) in the trash has its picture, the one it had in the download
     folder if it was made there, else made from it in the trash; a folder's too."""
@@ -242,6 +278,38 @@ def test_pictures_in_the_trash(client, settings):
     assert blue.status_code == 200 and blue.headers["content-type"] == "image/webp"
     for none in ("notes.txt", "nope.png", "../red.png"):
         assert client.get(f"/api/trash/{folder['id']}/thumb?path={none}").status_code == 404
+
+
+def test_files_in_the_trash_can_be_viewed(client, settings, tmp_path):
+    """Files in the trash (alone or in a folder) can be opened in the viewer (HEAD and GET),
+    never folders, links, or unsupported binary files (415)."""
+    root = settings.download_dir
+    outside = tmp_path / "secret.txt"
+    outside.write_text("secret")
+    (root / "site" / "g" / "sub").mkdir(parents=True)
+    png = picture("red")
+    (root / "site" / "red.png").write_bytes(png)
+    (root / "site" / "raw.bin").write_bytes(b"\x00\x01\x02\x03")
+    (root / "site" / "g" / "sub" / "note.txt").write_text("hello")
+    (root / "site" / "g" / "link.txt").symlink_to(outside)
+
+    red = client.delete("/api/files/site/red.png").json()
+    raw = client.delete("/api/files/site/raw.bin").json()
+    folder = client.delete("/api/files/site/g").json()
+
+    head = client.head(f"/api/trash/{red['id']}/file")
+    assert head.status_code == 200 and head.headers["content-type"] == "image/png"
+    got = client.get(f"/api/trash/{red['id']}/file")
+    assert got.status_code == 200 and got.content == png
+
+    assert client.head(f"/api/trash/{raw['id']}/file").status_code == 415
+
+    note = client.get(f"/api/trash/{folder['id']}/file?path=sub/note.txt")
+    assert note.status_code == 200 and note.text == "hello"
+
+    for bad in ("", "sub", "link.txt", "nope.txt", "../red.png"):
+        q = f"?path={bad}" if bad else ""
+        assert client.get(f"/api/trash/{folder['id']}/file{q}").status_code == 404, bad
 
 
 def test_only_whats_shown_in_the_downloads_goes(client, settings, tmp_path):
