@@ -57,6 +57,7 @@ const CUT = { files: "files", folders: "folders", depth: "folders deep" };
 // last (a tap off the name, on the nearer: ⚡, not 🗑).
 const NOW = '<button type="button" class="btn btn-sm now" data-now title="Download now" aria-label="Download now"><i class="bi bi-lightning-charge-fill"></i></button>';
 const NOW_CHOSEN = NOW.replaceAll("Download now", "Download the chosen files now"); // (a folder's)
+const RESTORE = '<button type="button" class="btn btn-sm now restore" data-now title="Restore from trash" aria-label="Restore from trash"><i class="bi bi-arrow-counterclockwise"></i></button>';
 const BIN = '<button type="button" class="btn btn-sm now bin" data-bin title="Move to the trash" aria-label="Move to the trash"><i class="bi bi-trash3"></i></button>';
 const ROUND = 2 * Math.PI * 8; // the ring's length (its radius: 8 of 20)
 const SPIN = "spinner-border"; // an archive's icon, as its list is fetched
@@ -425,7 +426,7 @@ class JobFiles extends Files {
       on: this.chosen.has(it.idx) || now,
       off: it.done || now || it.gone || this.one,
       top: it.done ? BIN : "",
-      bottom: now ? this.ring(it) : this.canNow(it) ? NOW : "",
+      bottom: now ? this.ring(it) : this.canRestore(it) ? RESTORE : this.canNow(it) ? NOW : "",
       ...(it.archive ? { ...OPENS, icon: this.iconOf(it, OPENS.icon) } : { keys: PLAYS }), // (tapped: it opens; the viewer; its window)
       boxed: ' tabindex="-1"', // (a key for it alone: Space on it chooses it, Enter opens it)
       name: this.baseOf(it),
@@ -623,9 +624,12 @@ class JobFiles extends Files {
   /** Why an archive can't be opened, if the server said so. */
   why(it) { return this.cant.get(it.idx) ?? null; }
 
-  /** Whether a file can be downloaded now (⚡): one of a job that can, not downloaded, nor being downloaded
-   * already, nor gone. */
-  canNow(it) { return nowable(this.job) && !it.done && !it.gone && !this.underWay(it); }
+  /** Whether a trashed file can be restored directly from the trash (↺). */
+  canRestore(it) { return !it.folder && !it.done && !it.gone && Boolean(it.trashed) && !this.underWay(it); }
+
+  /** Whether a file can be downloaded now (⚡): one of a job that can, not downloaded, nor in the trash,
+   * nor being downloaded already, nor gone. */
+  canNow(it) { return nowable(this.job) && !it.done && !it.gone && !it.trashed && !this.underWay(it); }
 
   /** A folder opened; an archive too, the download folder's if it's downloaded (or being), else as its list
    * says (``look``). */
@@ -690,16 +694,28 @@ class JobFiles extends Files {
   }
 
   /** A running job gets this file next, then carries on with the others; a paused one, this file alone
-   * (with any others asked for so), then it's paused again; a completed one runs again for it. */
+   * (with any others asked for so), then it's paused again; a completed one runs again for it; a trashed
+   * one is restored from the trash immediately. */
   async now(it) {
     if (it.folder) return this.folderNow(it);
     try {
       await api(`/jobs/${this.jobId}/items/${it.idx}/now`, { method: "POST" });
       this.chosen.add(it.idx);
+      if (it.trashed && this.items[it.idx]?.key === it.key) {
+        this.items[it.idx] = { ...this.items[it.idx], done: true, selected: true, trashed: false };
+        this.load();
+      }
       this.update();
+      return true;
     } catch (e) {
       toast(e);
+      return false;
     }
+  }
+
+  /** Restore a trashed file from inside the unified viewer and refresh it in place as downloaded. */
+  async restoreOne(it) {
+    return (await this.now(it)) ? "refresh" : false;
   }
 
   /** A folder's chosen files left to download (as its ⚡ counts them, ``on``: chosen, and not downloaded,

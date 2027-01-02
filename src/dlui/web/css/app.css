@@ -996,6 +996,7 @@ dialog.about.fullscreen .about-drawer, dialog.about.fullscreen .about-foot { dis
 }
 .file-row .now.bin, .file-tile .now.bin { color: var(--bs-secondary-color); }
 .file-row .now.bin:hover, .file-tile .now.bin:hover, .now.bin:focus-visible { color: var(--bs-danger-text-emphasis); }
+.file-row .now.restore, .file-tile .now.restore { color: var(--bs-primary-text-emphasis); }
 /* not here: in the trash, to be put back; or deleted, to be downloaded again */
 .file-row:is(.trashed, .deleted), .file-tile:is(.trashed, .deleted) { opacity: .6; }
 .file-row:is(.trashed, .deleted):has(input:checked), .file-tile:is(.trashed, .deleted):has(input:checked) { opacity: 1; }

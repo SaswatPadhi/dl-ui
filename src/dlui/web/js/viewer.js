@@ -899,7 +899,9 @@ nowBtn.addEventListener("click", () => runAction(nowBtn, async () => {
 restoreBtn.addEventListener("click", () => runAction(restoreBtn, async () => {
   const it = entryOf();
   if (!it || !win?.restoreOne) return;
-  if (await win.restoreOne(it)) dropCurrent();
+  const result = await win.restoreOne(it);
+  if (result === true) dropCurrent();
+  else if (result === "refresh" && entryOf() && idOf(entryOf()) === idOf(it)) show(at);
 }));
 
 ignoreBtn.addEventListener("click", () => runAction(ignoreBtn, async () => {
