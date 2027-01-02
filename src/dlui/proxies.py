@@ -257,8 +257,7 @@ async def fetch(
         return {**failed, "error": redact(str(exc))}
     finally:
         if proc and proc.returncode is None:
-            proc.kill()
-            await proc.wait()
+            await sandbox.kill(proc)
     body, _, meta = out.decode("utf-8", "replace").rpartition("\n")
     try:
         info = json.loads(meta)

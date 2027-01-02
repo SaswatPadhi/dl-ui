@@ -372,8 +372,7 @@ async def _fetch(
         return False
     finally:
         if proc.returncode is None:  # stopped
-            proc.kill()
-            await proc.wait()
+            await sandbox.kill(proc)
         safefs.unlink(download, root, safefs.LINKS if whole else safefs.STRICT)
 
 
@@ -421,8 +420,7 @@ async def _decoded(
         out, err = await proc.communicate()
     finally:
         if proc.returncode is None:  # stopped
-            proc.kill()
-            await proc.wait()
+            await sandbox.kill(proc)
     return proc.returncode, out, err
 
 
@@ -533,8 +531,7 @@ async def refingerprint(picture: Path, root: Path) -> Fingerprint | None:
         out, _ = await proc.communicate()
     finally:
         if proc.returncode is None:  # stopped
-            proc.kill()
-            await proc.wait()
+            await sandbox.kill(proc)
     if proc.returncode:
         return None
     await _keep_fingerprint(out, picture, root)
@@ -570,8 +567,7 @@ async def measure(file: Path, picture: Path, root: Path, cache: Path) -> Fingerp
         out, _ = await proc.communicate()
     finally:
         if proc.returncode is None:  # stopped
-            proc.kill()
-            await proc.wait()
+            await sandbox.kill(proc)
     if proc.returncode:
         return None
     makedirs(picture.parent, cache)

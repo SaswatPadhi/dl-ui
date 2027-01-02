@@ -507,6 +507,7 @@ def _kill(proc: asyncio.subprocess.Process) -> None:
     if proc.returncode is None:
         with contextlib.suppress(ProcessLookupError):  # (it ended meanwhile)
             proc.kill()
+    sandbox.close_pipes(proc)
 
 
 async def pieces(
@@ -554,9 +555,8 @@ async def pieces(
                 break
             at += came  # (MEGA's next piece: from where this one ended, cut short or not)
     finally:
-        if proc and proc.returncode is None:
-            proc.kill()
-            await proc.wait()
+        if proc:
+            await sandbox.kill(proc)
 
 
 class _Decrypted:
@@ -702,9 +702,7 @@ async def _all(proc: asyncio.subprocess.Process, most: int) -> tuple[bytes, byte
         await proc.wait()
         return data, err
     finally:
-        if proc.returncode is None:
-            proc.kill()
-            await proc.wait()
+        await sandbox.kill(proc)
 
 
 async def probe(media: Media, ctx: RunContext) -> None:
@@ -716,8 +714,7 @@ async def probe(media: Media, ctx: RunContext) -> None:
         _, err = await proc.communicate()
     finally:
         if proc.returncode is None:
-            proc.kill()
-            await proc.wait()
+            await sandbox.kill(proc)
     if proc.returncode:
         raise _why(proc.returncode, err)
 
@@ -733,8 +730,7 @@ async def size_of(media: Media, ctx: RunContext) -> int:
         out, err = await proc.communicate()
     finally:
         if proc.returncode is None:
-            proc.kill()
-            await proc.wait()
+            await sandbox.kill(proc)
     if proc.returncode:
         raise _why(proc.returncode, err)
     last = re.split(r"\r?\n\r?\n", out.decode("latin-1").strip())[-1]  # after redirects
@@ -803,8 +799,7 @@ async def _run(
         raise TimeoutError(f"{name} took more than {timeout} s") from None
     finally:
         if proc.returncode is None:
-            proc.kill()
-            await proc.wait()
+            await sandbox.kill(proc)
     return (
         proc.returncode,
         out.decode(errors="replace").strip(),

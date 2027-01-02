@@ -285,6 +285,7 @@ class Commands:
             except BaseException:  # stopped (or ``lines`` failed)
                 with contextlib.suppress(ProcessLookupError):
                     os.killpg(proc.pid, signal.SIGKILL)
+                sandbox.close_pipes(proc)
                 raise
             ended(proc.returncode)
             errors = redact(err.decode("utf-8", "replace")).strip()

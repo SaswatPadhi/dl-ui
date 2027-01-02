@@ -425,8 +425,7 @@ async def _run(ctx: RunContext, command: list[str], data: bytes | None = None) -
         out, err = await proc.communicate(data)
     finally:
         if proc.returncode is None:  # stopped
-            proc.kill()
-            await proc.wait()
+            await sandbox.kill(proc)
     if proc.returncode:
         error = redact(err.decode(errors="replace")).strip().removeprefix("curl: ")
         raise OSError(error or f"curl failed ({proc.returncode})")

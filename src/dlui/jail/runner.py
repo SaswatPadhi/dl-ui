@@ -12,7 +12,7 @@ from collections.abc import Awaitable, Callable
 from pathlib import Path
 
 from dlui.errors import UserError
-from dlui.jail.sandbox import Jail, spawn
+from dlui.jail.sandbox import Jail, close_pipes, spawn
 
 log = logging.getLogger(__name__)
 
@@ -99,6 +99,7 @@ async def run_process(
         cancelled.cancel()
         if proc.returncode is None:
             _signal_group(proc, signal.SIGKILL)
+            close_pipes(proc)
             with contextlib.suppress(Exception):
                 await proc.wait()
         if not pumps.done():

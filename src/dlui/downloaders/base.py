@@ -469,8 +469,7 @@ class Downloader:
             out, _ = await asyncio.wait_for(proc.communicate(), CHECKED)
         finally:
             if proc.returncode is None:
-                proc.kill()
-                await proc.wait()
+                await sandbox.kill(proc)
         return proc.returncode or 0, out.decode("utf-8", "replace").strip()
 
     def score(self, url: str) -> int:
@@ -970,8 +969,7 @@ class Downloader:
             return None
         finally:
             if proc and proc.returncode is None:
-                proc.kill()
-                await proc.wait()
+                await sandbox.kill(proc)
         first = out.decode("utf-8", "replace").strip().splitlines()
         return self.parse_version(first[0]) if first else None
 

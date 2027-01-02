@@ -604,3 +604,31 @@ async def test_proxy_moved_evicts_cached_sources_and_video_frame_quota_msg(tmp_p
             )
     finally:
         await db.close()
+
+
+async def test_kill_reaps_subprocess_with_paused_stdout():
+    """Killing a subprocess whose unread stdout filled past StreamReader's pause threshold
+    (> 128 KiB) closes its pipes so ``await proc.wait()`` finishes instead of deadlocking."""
+    script = (
+        "import sys, time; "
+        "sys.stdout.buffer.write(b'x' * 300000); "
+        "sys.stdout.buffer.flush(); "
+        "time.sleep(30)"
+    )
+    proc = await asyncio.create_subprocess_exec(
+        sys.executable,
+        "-c",
+        script,
+        stdout=asyncio.subprocess.PIPE,
+        stderr=asyncio.subprocess.PIPE,
+    )
+    assert proc.stdout is not None
+    assert len(await proc.stdout.read(1000)) == 1000
+    transport = getattr(proc.stdout, "_transport", None)
+    for _ in range(100):
+        if transport and not transport.is_reading():
+            break
+        await asyncio.sleep(0.02)
+    assert transport and not transport.is_reading()
+    await asyncio.wait_for(sandbox.kill(proc), 5.0)
+    assert proc.returncode is not None

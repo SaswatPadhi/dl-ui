@@ -214,8 +214,7 @@ class Cyberdl(ListedFiles):
             return None
         finally:
             if proc and proc.returncode is None:
-                proc.kill()
-                await proc.wait()
+                await sandbox.kill(proc)
         self.sites = found["sites"]
         return found["version"]
 

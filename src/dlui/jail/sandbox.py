@@ -712,6 +712,28 @@ async def spawn(
     return proc
 
 
+def close_pipes(proc: asyncio.subprocess.Process) -> None:
+    """Close ``proc``'s pipe transports so a paused ``StreamReader`` (filled past 2x its limit
+    while the caller stopped reading) cannot block ``BaseSubprocessTransport._try_finish()`` and
+    hang ``await proc.wait()`` forever."""
+    if transport := getattr(proc, "_transport", None):
+        for fd in (0, 1, 2):
+            if pipe := transport.get_pipe_transport(fd):
+                if fd == 0 and not pipe.is_closing():
+                    pipe.abort()
+                else:
+                    pipe.close()
+
+
+async def kill(proc: asyncio.subprocess.Process) -> None:
+    """Kill ``proc`` if still running, close its pipes so ``wait()`` cannot hang, and reap it."""
+    if proc.returncode is None:
+        with contextlib.suppress(ProcessLookupError):
+            proc.kill()
+    close_pipes(proc)
+    await proc.wait()
+
+
 def _bounded(pid: int, memory: int) -> None:
     """A process's memory (its own from here on, the tool's too), as ``spawn`` has it."""
     with contextlib.suppress(OSError):  # (gone already)

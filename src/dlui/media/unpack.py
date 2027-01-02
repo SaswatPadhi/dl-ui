@@ -726,6 +726,7 @@ def _kill(proc: asyncio.subprocess.Process) -> None:
     if proc.returncode is None:
         with contextlib.suppress(ProcessLookupError):
             proc.kill()
+    sandbox.close_pipes(proc)
 
 
 class Unpacking:

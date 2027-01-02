@@ -89,8 +89,7 @@ async def whole(root: Path, rel: str) -> str | None:
         out, _ = await proc.communicate()
     finally:
         if proc.returncode is None:  # stopped
-            proc.kill()
-            await proc.wait()
+            await sandbox.kill(proc)
     said = out.decode(errors="replace").strip()
     return said if proc.returncode == 0 and _SUM.fullmatch(said) else None
 
