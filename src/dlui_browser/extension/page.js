@@ -32,10 +32,10 @@
   const HIDDEN = /[?&#](size=invisible|frame=checkbox-invisible)/; // (a badge, nothing to tick)
   // Where one is to be, once its own script has come and put it there
   const PLACE = ':is(.cf-turnstile, .g-recaptcha, .h-captcha)[data-sitekey]:not([data-size="invisible"])';
-  const FIELDS = 'input:not([type]), input[type="text"], input[type="number"], input[type="tel"]';
+  const FIELDS = 'input:not([type]), input[type=""], input[type="text" i], input[type="number" i], input[type="tel" i]';
+  const TYPABLE = new Set(["text", "search", "email", "password", "url", "tel", "number"]);
   // What's typed into: where they are is told, once the run's the user's
-  const TYPING = `${FIELDS}, input[type="email"], input[type="password"], input[type="search"],
-    input[type="url"], textarea, [contenteditable]:not([contenteditable="false"])`;
+  const TYPING = 'input, textarea, [contenteditable]:not([contenteditable="false" i])';
   const MANY = 32; // text fields told, at most
 
   // Tells the driver. The answer to what's to be done is `false` while that has to wait (background.js)
@@ -112,24 +112,87 @@
   const spot = (x, y) =>
     [mozInnerScreenX + x, mozInnerScreenY + y].map((at) => Math.round(at * devicePixelRatio));
 
+  /** A same-origin iframe's document and content box (in its parent's viewport); null if cross-origin. */
+  function frameBox(frame) {
+    let doc;
+    try {
+      doc = frame.contentDocument;
+    } catch {
+      return null;
+    }
+    const view = frame.ownerDocument?.defaultView;
+    if (!doc?.documentElement || !view) return null;
+    const r = frame.getBoundingClientRect(), cs = view.getComputedStyle(frame), n = (s) => parseFloat(s) || 0;
+    const x = r.x + n(cs.borderLeftWidth) + n(cs.paddingLeft);
+    const y = r.y + n(cs.borderTopWidth) + n(cs.paddingTop);
+    const { clientWidth, clientHeight } = doc.documentElement;
+    return {
+      doc,
+      x,
+      y,
+      right: Math.min(r.right - n(cs.borderRightWidth) - n(cs.paddingRight), clientWidth ? x + clientWidth : Infinity),
+      bottom: Math.min(r.bottom - n(cs.borderBottomWidth) - n(cs.paddingBottom), clientHeight ? y + clientHeight : Infinity),
+    };
+  }
+
+  /** Whether a tap at viewport point (x, y) reaches ``field`` (or its label), drilling through shadow
+   * roots and same-origin iframes so overlays over any of them still block it. */
+  function reaches(field, x, y) {
+    let root = document, ox = 0, oy = 0, hit = null;
+    for (let depth = 0; depth < 16; depth++) {
+      const next = root.elementFromPoint?.(x - ox, y - oy);
+      if (!next || next === hit) return false;
+      hit = next;
+      if (hit === field || field.contains(hit) || hit.closest("label")?.control === field) return true;
+      if (hit.openOrClosedShadowRoot) root = hit.openOrClosedShadowRoot;
+      else if (hit.localName === "iframe") {
+        const inner = frameBox(hit);
+        if (!inner) return false;
+        [ox, oy, root] = [ox + inner.x, oy + inner.y, inner.doc];
+      } else return false;
+    }
+    return false;
+  }
+
   /** Where on the display the page's text fields are, those a tap would reach (in view, and not
-   * under something else), as boxes: x, y, width and height. (Where each is, first: most are out of
-   * view, and that's the quickest to know.) */
-  function typing() {
-    const found = [];
-    for (const field of document.querySelectorAll(TYPING)) {
-      if (found.length === MANY) break;
+   * under something else), as boxes: x, y, width and height — including Shadow DOM and same-origin
+   * iframes. (Where each is, first: most are out of view, and that's the quickest to know.) */
+  function collect(root, ox, oy, clip, found, depth = 0) {
+    if (depth >= 8 || found.length >= MANY) return;
+    for (const field of root.querySelectorAll(TYPING)) {
+      if (found.length >= MANY) return;
+      const ok = field.localName === "input" ? TYPABLE.has(field.type) : field.localName === "textarea" || field.isContentEditable;
+      if (!ok) continue;
       const { x, y, width, height } = field.getBoundingClientRect();
-      const [left, top] = [Math.max(0, x), Math.max(0, y)];
-      const [right, bottom] = [Math.min(innerWidth, x + width), Math.min(innerHeight, y + height)];
+      const [left, top] = [Math.max(clip[0], ox + x), Math.max(clip[1], oy + y)];
+      const [right, bottom] = [Math.min(clip[2], ox + x + width), Math.min(clip[3], oy + y + height)];
       if (right - left < 4 || bottom - top < 4) continue; // (out of view)
       if (field.matches(":disabled, :read-only")) continue;
       if (!field.checkVisibility({ opacityProperty: true, visibilityProperty: true })) continue;
-      const hit = document.elementFromPoint((left + right) / 2, (top + bottom) / 2);
-      if (!hit || !(hit === field || field.contains(hit))) continue;
+      const my = (top + bottom) / 2;
+      if (![0.5, 0.25, 0.75].some((f) => reaches(field, left + (right - left) * f, my))) continue;
       const [[x0, y0], [x1, y1]] = [spot(left, top), spot(right, bottom)];
       found.push([x0, y0, x1 - x0, y1 - y0]);
     }
+    if (found.length >= MANY) return;
+    for (const frame of root.querySelectorAll("iframe")) {
+      if (found.length >= MANY) return;
+      if (!frame.checkVisibility({ opacityProperty: true, visibilityProperty: true })) continue;
+      const inner = frameBox(frame);
+      if (!inner) continue;
+      const [fx, fy] = [ox + inner.x, oy + inner.y];
+      const fClip = [Math.max(clip[0], fx), Math.max(clip[1], fy), Math.min(clip[2], ox + inner.right), Math.min(clip[3], oy + inner.bottom)];
+      if (fClip[2] - fClip[0] >= 4 && fClip[3] - fClip[1] >= 4) collect(inner.doc, fx, fy, fClip, found, depth + 1);
+    }
+    for (const element of root.querySelectorAll("*")) {
+      if (found.length >= MANY) return;
+      if (element.openOrClosedShadowRoot) collect(element.openOrClosedShadowRoot, ox, oy, clip, found, depth + 1);
+    }
+  }
+
+  function typing() {
+    const found = [];
+    collect(document, 0, 0, [0, 0, innerWidth, innerHeight], found);
     return found;
   }
 
@@ -348,16 +411,35 @@
    * outlined, told as they change; nothing else. */
   async function takenOver() {
     const ends = steps.filter((step) => ["limit", "gone", "refused"].some((kind) => step[kind]));
-    while (!over) {
-      words = null;
-      try {
-        for (const step of ends) if (await apply(step, true)) return;
-        fields(typing());
-        mark(SEEN.marks());
-      } catch {
-        // (the page's own doing, as it changes under it: the next look's)
+    let scrolled = 0;
+    const onScroll = () => {
+      if (scrolled) return;
+      scrolled = setTimeout(() => {
+        scrolled = 0;
+        if (over) return;
+        try {
+          fields(typing());
+        } catch {
+          // (the page's own doing, as it changes under it: the next look's)
+        }
+      }, 100);
+    };
+    addEventListener("scroll", onScroll, { capture: true, passive: true });
+    try {
+      while (!over) {
+        words = null;
+        try {
+          for (const step of ends) if (await apply(step, true)) return;
+          fields(typing());
+          mark(SEEN.marks());
+        } catch {
+          // (the page's own doing, as it changes under it: the next look's)
+        }
+        await sleep(TICK);
       }
-      await sleep(TICK);
+    } finally {
+      removeEventListener("scroll", onScroll, true);
+      clearTimeout(scrolled);
     }
   }
 
