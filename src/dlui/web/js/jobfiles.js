@@ -602,7 +602,7 @@ class JobFiles extends Files {
 
   playable(it) { return (it.done || this.busy(it)) && !it.archive && !this.hides(it)[1]; }
 
-  viewable(it) { return !it.folder && !it.up && !it.archive && !this.hides(it)[1]; }
+  viewable(it) { return !it.folder && !it.up && !this.hides(it)[1]; }
 
   stays(it) { return !it.done && !this.underWay(it); }
 

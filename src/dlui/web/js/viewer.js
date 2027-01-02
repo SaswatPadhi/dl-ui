@@ -824,6 +824,16 @@ function foot(it) {
   }
 
   footEl.hidden = queueBtn.hidden && nowBtn.hidden && restoreBtn.hidden && ignoreBtn.hidden && trashBtn.hidden;
+  keepFocus();
+}
+
+/** Return focus to the viewer stage if a hidden/disabled footer button would drop it to body. */
+function keepFocus() {
+  const active = document.activeElement;
+  if (!dialog.open) return;
+  if (!active || !dialog.contains(active) || active.disabled || active.closest("[hidden]")) {
+    stage.focus({ preventScroll: true });
+  }
 }
 
 /** Trash/Purge action spec for ``it`` (or null if none). */
@@ -872,6 +882,7 @@ async function runAction(btn, work) {
   } finally {
     busy = false;
     if (btn) btn.disabled = false;
+    keepFocus();
   }
 }
 

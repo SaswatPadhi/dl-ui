@@ -857,7 +857,7 @@ dialog.about::backdrop { background: rgba(0, 0, 0, .55); }
 .viewer-btn:hover, .viewer-btn:focus-visible { color: var(--bs-body-color); background: var(--bs-secondary-bg); }
 /* Horizontal swipes are the window's (viewer.js), in its scrolling body too; vertical scrolling and pinch zoom
    are the browser's */
-dialog.about, .about-body { touch-action: pan-y pinch-zoom; }
+dialog.about, .about-body, .about-drawer, .about-props { touch-action: pan-y pinch-zoom; }
 .about-body { display: flex; flex-direction: column; flex: 1 1 auto; min-height: 0; overflow-y: auto; }
 .about-view { position: relative; display: flex; flex-direction: column; flex-shrink: 0; }
 .about-stage { display: flex; flex-direction: column; flex: 1 1 auto; min-height: 0; outline: 0; touch-action: pan-y; }

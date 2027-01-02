@@ -187,7 +187,8 @@ class Dupes extends FolderFiles {
     this.comparing = Boolean(answer.comparing);
     this.thresholds = { ...THRESHOLDS, ...answer.thresholds };
     const fresh = [entryOf(answer.file, true), ...answer.copies.map((copy) => entryOf(copy))];
-    for (const it of fresh) this.unqueued.delete(it.idx);
+    const present = new Set(fresh.map((it) => it.idx));
+    for (const idx of this.unqueued) if (!present.has(idx)) this.unqueued.delete(idx);
     this.counts = [fresh.length, fresh.filter((it) => it.done).length];
     this.take(fresh);
     this.heading();
