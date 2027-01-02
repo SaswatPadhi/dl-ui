@@ -18,8 +18,10 @@ import sys
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from pathlib import Path
 from typing import Any
+from urllib.parse import unquote
 
 from dlui import RELEASES, look, safefs
+from dlui.downloaders import ids
 from dlui.downloaders.base import (
     REFERER,
     Item,
@@ -43,6 +45,7 @@ from dlui.jail.sandbox import Secret
 _RUN = Path(__file__).with_name("filehost_run.py")
 _NOTE = "[dlui-filehost] "  # (the runner's)
 _LINK = "link.json"  # in the job's folder
+_ID = re.compile(r"[\w!-]{1,100}", re.ASCII)  # (as ids._BESIDE allows too)
 # Seconds: how long a stuck browser waits for the user (0: not at all), and how long it is till a
 # download is tried again after a limit that gives no time
 _STUCK = {"0": "Off", "120": "2 min", "300": "5 min", "600": "10 min"}
@@ -156,8 +159,9 @@ class FileHost(OneFile):
         return options.get("filename") or host.file_name(url)
 
     def named(self, path: str, url: str, item: Item | None = None) -> str:
-        """Its ``<name>.<tag>.part``'s name, once it's whole: ``<name>``."""
-        return os.path.basename(path).removesuffix(f".{_tag(url)}.part")
+        """Its ``<name>.<tag>.part``'s name, once it's whole: ``<name>``, without its link's ID."""
+        name = os.path.basename(path).removesuffix(f".{_tag(url)}.part")
+        return ids.without(name, _file_id(url))
 
     def plugins(self, config_dir: Path) -> list[str]:
         """The plugins, those that are invalid too (``plugin_problems``)."""
@@ -233,6 +237,7 @@ class FileHost(OneFile):
             "tag": _tag(url),
             "name": fit_name(name) if name else None,
             "title": self.initial_title(url, {}),
+            "id": _file_id(url, ctx),
             "resume": ctx.last.get("ranges") is not False and not _no_resume(url),
             "limit": ctx.limit,
         }
@@ -265,7 +270,7 @@ class FileHost(OneFile):
                 return f"[file-host] not the download's file: {path}"  # (not in its folder)
             state.update(partial=None, output=os.path.basename(path))
             state.add_file(path)
-            state.set_title(os.path.basename(path))
+            state.set_title(self.named(path, ctx.url))
             self._how_far(state, state.notes.get("size") or 0, None)
             return f"[file-host] saved {path}"
         if why := said.get("dead"):
@@ -359,3 +364,15 @@ def _found(said: dict[str, Any]) -> str:
 def _tag(url: str) -> str:
     """What a link's partial file is named by, however the link's written."""
     return hashlib.sha256(same_key(url).encode()).hexdigest()[:10]
+
+
+def _file_id(url: str, ctx: RunContext | None = None) -> str | None:
+    """The file's ID in ``url``: its host plugin's ``(?<id>...)`` group if present and safe for a
+    file name, else ``ids.of(url)``; None if IDs are disabled on ``ctx`` or none is found."""
+    if ctx is not None and not getattr(ctx, "ids", True):
+        return None
+    if (host := KNOWN.of(url)) and (raw := (host.of(url) or {}).get("id")):
+        clean = unquote(raw).strip()
+        if _ID.fullmatch(clean):
+            return clean
+    return ids.of(url)

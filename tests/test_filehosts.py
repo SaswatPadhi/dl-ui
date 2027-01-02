@@ -997,3 +997,72 @@ def test_a_proxy_that_isnt_there(fetch, host, tmp_path):
         sock.bind(("127.0.0.1", 0))
         code, said = fetch("/file", proxy=f"socks5h://127.0.0.1:{sock.getsockname()[1]}")
     assert code == 1 and "failed" in said[-1] and not host[1] and there(tmp_path) == {}
+
+
+def test_file_host_saves_with_id_even_after_custom_filename(fetch, tmp_path):
+    """A link's ID is appended as ``[ID]`` before the extension (including when a custom filename
+    is given), skipped if already present, and placed in a ``.id`` sidecar for archives."""
+    code, said = fetch("/file", title="movie.mp4", id="AbCd1234")
+    assert code == 0 and said[-1] == {"done": str(tmp_path / "a.test" / "movie [AbCd1234].mp4")}
+
+    code, said = fetch("/file", name="custom.mp4", title="movie.mp4", id="AbCd1234")
+    assert code == 0 and said[-1] == {"done": str(tmp_path / "a.test" / "custom [AbCd1234].mp4")}
+
+    code, said = fetch("/file", name="already [AbCd1234].mp4", id="AbCd1234")
+    assert code == 0 and said[-1] == {"done": str(tmp_path / "a.test" / "already [AbCd1234].mp4")}
+
+    code, said = fetch("/file", title="told.rar", id="AbCd1234")
+    assert code == 0 and said[-1] == {"done": str(tmp_path / "a.test" / "told.rar")}
+    assert (tmp_path / "a.test" / "told.rar_AbCd1234.id").is_file()
+
+    code, said = fetch("/file", name="pack.zip", id="AbCd1234")
+    assert code == 0 and said[-1] == {"done": str(tmp_path / "a.test" / "pack.zip")}
+    assert (tmp_path / "a.test" / "pack.zip_AbCd1234.id").is_file()
+
+
+def test_file_host_extracts_id_from_plugin_or_url_and_strips_for_title(tmp_path):
+    """``FileHost.build_command`` passes the ID from the plugin's ``(?<id>)`` group (or
+    ``ids.of(url)`` fallback) unless ``ctx.ids`` is false; ``named`` and ``parse_line`` keep the
+    ID on disk while stripping it from the display title."""
+    from dlui.downloaders.base import RunContext
+
+    plugins(tmp_path, first=FIRST)
+    tool = default_registry().get("filehost")
+    job_dir = tmp_path / "job"
+    job_dir.mkdir()
+    downloads = tmp_path / "downloads"
+    link = {"url": "https://dl.first.test/file", "headers": [], "body": None}
+    curl = {"impersonate": "firefox135", "curves": None}
+
+    def spec_for(url: str, *, ids_on: bool = True, filename: str | None = None) -> dict:
+        ctx = RunContext(
+            url=url,
+            download_dir=downloads,
+            config_dir=tmp_path,
+            job_dir=job_dir,
+            proxy=None,
+            ids=ids_on,
+        )
+        tool.keep_link(ctx, link, curl)
+        argv = tool.build_command(url, {"filename": filename} if filename else {}, ctx)
+        return json.loads(argv[-1].text)
+
+    url = "https://first.test/f/xK9mP2qR/clip.mp4"
+    assert spec_for(url)["id"] == "xK9mP2qR"
+    assert spec_for(url, filename="my_clip.mp4")["id"] == "xK9mP2qR"
+    assert spec_for(url, filename="my_clip.mp4")["name"] == "my_clip.mp4"
+    assert spec_for(url, ids_on=False)["id"] is None
+    assert spec_for("https://other.test/d/Wtn2b3hC/clip.mp4")["id"] == "Wtn2b3hC"
+    assert spec_for("https://other.test/files/clip.mp4")["id"] is None
+
+    # On disk: keeps [ID]; in job title / item name: strips [ID]
+    ctx = RunContext(
+        url=url, download_dir=downloads, config_dir=tmp_path, job_dir=job_dir, proxy=None
+    )
+    saved_path = str(downloads / "first.test" / "my_clip [xK9mP2qR].mp4")
+    state = JobState()
+    tool.parse_line(f"{NOTE}{json.dumps({'done': saved_path})}", "out", state, ctx)
+    assert state.files == [saved_path]
+    assert state.stats["output"] == "my_clip [xK9mP2qR].mp4"
+    assert state.title == "my_clip.mp4"
+    assert tool.named(saved_path, url) == "my_clip.mp4"

@@ -14,6 +14,8 @@ are in it, and the profile's password):
 - ``proxy``: the profile's; null for Direct
 - ``folder``: where the file goes, as ``<name>``; ``<name>.<tag>.part`` till it's whole
 - ``name``: what to call it; null: what its host does, or else what ``title`` says
+- ``id``: its link's ID, added as ``[ID]`` before the extension (or ``<name>_<ID>.id`` beside an
+  archive); null for none
 - ``resume``: whether to carry on from what's there; ``limit``: bytes per second, at most (or null)
 
 A line that starts with NOTE is its own, JSON after it:
@@ -33,6 +35,7 @@ A line that starts with NOTE is its own, JSON after it:
 
 from __future__ import annotations
 
+import contextlib
 import ctypes
 import errno
 import html
@@ -49,6 +52,7 @@ from urllib.parse import SplitResult, unquote, unquote_to_bytes, urljoin, urlspl
 
 from curl_cffi import Curl, CurlError, CurlHttpVersion, CurlOpt
 
+from dlui.downloaders import ids
 from dlui.filehosts.relay_run import known, local
 
 NOTE = "[dlui-filehost] "
@@ -474,6 +478,8 @@ class Download:
         link = unquote(urlsplit(spec["url"]).path)
         names = (spec["name"], answer.name, spec["title"], link)
         name = next(filter(None, map(safe_name, names)), "download")
+        if its := spec.get("id"):
+            name = ids.named(name, its)
         return self.folder / f"{name}{self.end}"
 
     def _finish(self) -> Path:
@@ -486,6 +492,9 @@ class Download:
                 rename_new(self.part, path)
             except FileExistsError:
                 continue
+            if (its := self.spec.get("id")) and ids.archive(path.name):
+                with contextlib.suppress(OSError), open(ids.beside(str(path), its), "ab"):
+                    pass
             return path
         raise Failed(f"no free file name for {name}")
 
