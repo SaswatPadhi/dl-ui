@@ -257,8 +257,7 @@ class Dupes extends FolderFiles {
 
   /** In the grid, the headline at its tile's top right, the rings at its picture's bottom right, and with
    * which tool it's downloaded at its bottom left; in the list, the headline under what's said of it, and
-   * at its right the rings, and the tool under them. Any copy opens in the unified viewer when tapped (till
-   * one's chosen). */
+   * at its right the rings, and the tool under them. Any copy opens in the unified viewer when tapped. */
   marks(it) {
     const headline = this.headline(it);
     const rings = it.own ? "" : `<span class="dupe-rings">${this.ring(it.exact ? 1 : it.visual, "visual", it)}${

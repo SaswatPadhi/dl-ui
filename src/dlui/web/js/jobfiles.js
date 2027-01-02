@@ -560,8 +560,6 @@ class JobFiles extends Files {
 
   // --- chosen ---------------------------------------------------------------------------------------
 
-  choosing(ev) { return ev.ctrlKey || ev.metaKey; } // (else a file opens, as a folder does: its box chooses it)
-
   choosable(it) { return !(this.one || it.up || it.folder || it.done || this.busy(it) || it.gone || this.hides(it)[1]); }
 
   within(it) { return it.folder ? this.filesIn(it) : [it]; }

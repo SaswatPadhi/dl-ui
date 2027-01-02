@@ -19,7 +19,8 @@ LONG = 600  # ms: longer than a press has to be held
 
 def test_a_file_held_is_chosen(browser):
     """A file held in the download folder's window is chosen, and so is a folder: neither opens.
-    Then a tap chooses another. A scroll begun on one chooses nothing, though the finger stays."""
+    A single tap still opens a file in the viewer even while others are chosen; tapping its box
+    chooses it. A scroll begun on one chooses nothing, though the finger stays."""
     with serve(files=["a/x.txt", *(f"{i:02d}.txt" for i in range(40))]) as site:
         page = open_page(browser, site.url, PHONE, **TOUCH)
         hand = Hand(page)
@@ -29,6 +30,15 @@ def test_a_file_held_is_chosen(browser):
             until(page, f"(name) => ({CHOSEN})().includes(name)", name)
             hand.up()
         page.tap(f"{row('04.txt')} .name-clamp")
+        until(
+            page,
+            "() => document.querySelector('#viewer')?.open"
+            " && document.querySelector('#viewer-name').textContent === '04.txt'",
+        )
+        assert page.evaluate(CHOSEN) == ["a", "02.txt"]
+        page.tap("#viewer .btn-close")
+        until(page, "() => !document.querySelector('#viewer')?.open")
+        page.tap(f"{row('04.txt')} input")
         until(page, f"() => ({CHOSEN})().length === 3")
         hand.down(f"{row('05.txt')} .name-clamp")
         hand.move(0, -250)

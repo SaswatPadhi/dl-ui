@@ -1,10 +1,9 @@
 // What the download folder's window (downloads.js) and the trash's (trash.js) have in common: a folder's
 // files as they're on the server's disk, listed again every second while the window shows them, each
-// drawn again only as it changes. Tapped, a file plays and a folder opens, till one is chosen (its box, a
-// long press, Space, or a tap with Ctrl or ⌘): from then on a tap chooses, until Esc, or the last one's
-// unchosen.
+// drawn again only as it changes. Tapped, a file opens in the viewer and a folder opens; its box, a long
+// press, Space, or a tap with Ctrl or ⌘ chooses it (Esc clears the selection).
 
-import { Files, clips, keyOf, plural } from "./files.js";
+import { Files, keyOf, plural } from "./files.js";
 import { $, bytes, clock, day, same } from "./util.js";
 
 export const POLL = 1000; // ms between listings
@@ -146,16 +145,11 @@ export class FolderFiles extends Files {
 
   picked() { return [...this.chosen].map((idx) => this.known.get(idx)).filter(Boolean); }
 
-  choosing(ev) { return this.chosen.size > 0 || ev.ctrlKey || ev.metaKey; }
-
   flips(it) { return !it.up; }
 
   pressable(it) { return !it.up; }
 
-  press(it) {
-    clips.stop();
-    this.flip(it);
-  }
+  press(it) { this.flip(it); }
 
   clear() {
     if (!this.chosen.size) return false;

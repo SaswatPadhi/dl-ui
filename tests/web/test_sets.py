@@ -509,8 +509,8 @@ def test_a_set_opened_is_never_shown_as_another(browser):
 
 
 def test_a_finger_on_the_sets(browser):
-    """A finger held on a set chooses it, and from then on a tap does, till none is; else a tap
-    opens it."""
+    """A finger held on a set toggles its selection without opening it; a single tap always opens
+    the set, even while another set is selected."""
     with serve() as site:
         page = open_page(browser, site.url, PHONE, has_touch=True, is_mobile=True)
         planned(page, [AURORA, HARBOUR, MOON])
@@ -522,11 +522,12 @@ def test_a_finger_on_the_sets(browser):
         hand.down(f"{tile('harbour.jpg')} .pic")
         hand.waits("document.querySelector('#sets-count').textContent === '1 set selected'")
         hand.up()
-        hand.tap(f"{tile('moon.jpg')} .pic")
-        hand.waits("document.querySelector('#sets-count').textContent === '2 sets selected'")
-        for name in ("moon.jpg", "harbour.jpg"):
-            hand.tap(f"{tile(name)} .pic")
+        hand.down(f"{tile('harbour.jpg')} .pic")
         hand.waits("document.querySelector('#sets-count').textContent === ''")
+        hand.up()
+        hand.down(f"{tile('harbour.jpg')} .pic")
+        hand.waits("document.querySelector('#sets-count').textContent === '1 set selected'")
+        hand.up()
         hand.tap(f"{tile('moon.jpg')} .pic")
         until(page, f"() => ({WINDOW})() === 'dupes'")
         page.context.close()

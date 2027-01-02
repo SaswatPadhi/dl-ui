@@ -601,6 +601,8 @@ export class Files {
   /** What a box chooses: what it's on. */
   within(it) { return [it]; }
 
+  choosing(ev) { return ev.ctrlKey || ev.metaKey; }
+
   choosable(it) { return !it.up; }
 
   /** A folder opened, or "..". */
@@ -773,6 +775,7 @@ list.addEventListener("pointerdown", (ev) => {
   pressing = { x: ev.clientX, y: ev.clientY, timer: setTimeout(() => {
     pressing = null;
     pressed = true;
+    clips.stop();
     current?.press(it);
   }, LONG) };
 });
