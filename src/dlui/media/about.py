@@ -12,6 +12,7 @@ picture's size and turn, its EXIF where its start says), TIFF and BMP."""
 from __future__ import annotations
 
 import contextlib
+import os
 import re
 import struct
 from collections.abc import Callable, Iterator
@@ -88,6 +89,11 @@ def look(read: Read, total: int) -> dict[str, object]:
     except _BROKEN:
         pass  # (what it said till then)
     return _shown(said)
+
+
+def look_fd(fd: int, total: int) -> dict[str, object]:
+    """``look`` on an open file descriptor (the caller's to close)."""
+    return look(lambda at, size: os.pread(fd, size, at), total)
 
 
 def _shown(said: dict[str, object]) -> dict[str, object]:

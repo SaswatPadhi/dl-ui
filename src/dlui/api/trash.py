@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import asyncio
+import os
 from typing import Annotated, Any
 
 from fastapi import APIRouter, HTTPException, Request
@@ -13,6 +15,7 @@ from dlui.api.common import MOST_AT_ONCE, Route, Svc, kept, shown
 from dlui.disk import browse
 from dlui.disk.peeks import SHOWN
 from dlui.errors import UserError
+from dlui.media import about
 
 router = APIRouter(route_class=Route)
 
@@ -94,6 +97,19 @@ async def get_trash_file(trash_id: TrashId, request: Request, svc: Svc, path: st
     if not (found := await svc.trash.open_file(trash_id, path)):
         raise HTTPException(404, "File not found")
     return await shown(*found, "private, no-cache", request)
+
+
+@router.get("/trash/{trash_id}/about")
+async def get_trash_about(trash_id: TrashId, svc: Svc, path: str = "") -> dict[str, Any]:
+    """What's known of a picture in the trash (``path`` in the entry ``trash_id``: "" for that
+    itself), as ``GET /about/{path}`` says. Empty where nothing is known; 404 for none."""
+    if not (found := await svc.trash.open_file(trash_id, path)):
+        raise HTTPException(404, "File not found")
+    fd, info, _ = found
+    try:
+        return await asyncio.to_thread(about.look_fd, fd, info.st_size)
+    finally:
+        os.close(fd)
 
 
 @router.post("/trash/{trash_id}/restore")

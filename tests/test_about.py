@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import io
 import json
+import os
 import random
 import sqlite3
 import struct
@@ -19,11 +20,12 @@ from PIL.TiffImagePlugin import IFDRational as R
 
 from dlui.downloaders import Item
 from dlui.downloaders.gallerydl import GalleryDl
-from dlui.media.about import HEAD, MOST_READS, look, picture
+from dlui.media.about import HEAD, MOST_READS, look, look_fd, picture
 from dlui.media.thumbs import thumb_id
 from dlui.queue.tasks import PICTURES
 from dlui.store import Job
 from tests.conftest import wait_listed
+from tests.support.archives import pack
 from tests.support.servers import video
 
 SAID = {
@@ -207,6 +209,25 @@ def test_a_broken_picture_says_what_it_can():
 def test_pictures_by_their_names():
     assert picture("Tide pools.JPG") and picture("x.heic") and picture("a.b.webp")
     assert not picture("clip.mp4") and not picture("notes.txt") and not picture("jpg")
+
+
+def test_look_fd_reads_from_open_file_descriptor(tmp_path):
+    """``look_fd`` reads EXIF and dimensions directly from an open descriptor without moving its
+    file offset, for JPEGs, WebPs with trailing EXIF, PNGs, and returns {} for non-images."""
+    samples = [
+        ("shot.jpg", saved("JPEG", exif=exif(), icc_profile=b"\0" * 150_000), SAID),
+        ("shot.webp", saved("WEBP", size=(400, 300), noisy=True, exif=exif(), quality=100), SAID),
+        ("shot.png", saved("PNG", exif=exif()), SAID),
+        ("notes.txt", b"hello world", {}),
+    ]
+    for name, data, expected in samples:
+        path = tmp_path / name
+        path.write_bytes(data)
+        fd = os.open(path, os.O_RDONLY)
+        try:
+            assert look_fd(fd, len(data)) == expected, name
+        finally:
+            os.close(fd)
 
 
 # --- as dl-ui fetches them: for a file's window, and as its picture is fetched --------------
@@ -405,3 +426,31 @@ def test_a_windows_asking_goes_first(client, file_server):
     after = order[order.index("/given/a.png") + 1 :]
     assert after[0] == "/given/d.jpg", order  # (then the pictures asked for, then the rest)
     assert after.index("/given/c.png") < after.index("/given/a.jpg"), order
+
+
+@pytest.mark.integration
+def test_downloaded_and_trashed_pictures_say_their_exif(client, settings):
+    """Downloaded pictures, pictures inside local archives, and trashed files/folders report
+    their dimensions and EXIF through ``/api/about/{path}`` and ``/api/trash/{id}/about``."""
+    shot = saved("JPEG", exif=exif())
+    album = settings.download_dir / "album"
+    album.mkdir(parents=True, exist_ok=True)
+    (album / "shot.jpg").write_bytes(shot)
+    (album / "notes.txt").write_text("hello")
+    pack(settings.download_dir / "trip.zip", {"day1/pic.jpg": shot, "day1/readme.txt": b"hi"})
+
+    assert client.get("/api/about/album/shot.jpg").json() == SAID
+    assert client.get("/api/about/album/notes.txt").json() == {}
+    assert client.get("/api/about/album/missing.jpg").status_code == 404
+    assert client.get("/api/about/trip.zip/day1/pic.jpg").json() == SAID
+    assert client.get("/api/about/trip.zip/day1/readme.txt").json() == {}
+
+    trashed_file = client.delete("/api/files/album/shot.jpg").json()
+    assert client.get(f"/api/trash/{trashed_file['id']}/about").json() == SAID
+    assert client.get(f"/api/trash/{trashed_file['id']}/about?path=nope.jpg").status_code == 404
+
+    (album / "nested.jpg").write_bytes(shot)
+    trashed_dir = client.delete("/api/files/album").json()
+    assert client.get(f"/api/trash/{trashed_dir['id']}/about?path=nested.jpg").json() == SAID
+    assert client.get(f"/api/trash/{trashed_dir['id']}/about?path=notes.txt").json() == {}
+    assert client.get(f"/api/trash/{trashed_dir['id']}/about?path=missing.jpg").status_code == 404

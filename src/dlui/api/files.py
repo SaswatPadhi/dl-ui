@@ -4,6 +4,8 @@ sent to the trash."""
 from __future__ import annotations
 
 import asyncio
+import contextlib
+import os
 from pathlib import Path, PurePosixPath
 from typing import Annotated, Any
 
@@ -18,7 +20,7 @@ from dlui.disk.archives import Inside
 from dlui.disk.peeks import SHOWN, key_of
 from dlui.downloaders import ids
 from dlui.errors import UserError
-from dlui.media import previews
+from dlui.media import about, previews
 from dlui.media.previews import MOST_CLIPS
 
 router = APIRouter(route_class=Route)
@@ -218,6 +220,34 @@ async def get_download(path: str, request: Request, svc: Svc, size: Size = None)
             return await shown(*found, PurePosixPath(at).name, cache, request, size, coming)
         if one := await svc.archives.file(at):
             return await inside(one, request)
+    raise HTTPException(404, "File not found")
+
+
+@router.get("/about/{path:path}")
+async def get_download_about(path: str, svc: Svc) -> dict[str, Any]:
+    """What's known of a downloaded picture (``path`` in the download folder), as ``GET
+    /jobs/{id}/items/{idx}/about`` says: its ``width`` and ``height``, and from its EXIF
+    ``taken``, ``camera``, ``lens``, ``aperture``, ``shutter``, ``iso`` and ``place``. Empty
+    where nothing is known; 404 if the file isn't there."""
+    base = svc.settings.download_dir.resolve()
+    if found := await asyncio.to_thread(browse.opened, base, path):
+        fd, info = found
+        try:
+            return await asyncio.to_thread(about.look_fd, fd, info.st_size)
+        finally:
+            os.close(fd)
+    if one := await svc.archives.file(path):
+        if one.kind != "image":
+            return {}
+        fd = None
+        with contextlib.suppress(OSError, TimeoutError):
+            fd = await one.whole()
+        if fd is None:
+            return {}
+        try:
+            return await asyncio.to_thread(about.look_fd, fd, one.one.size)
+        finally:
+            os.close(fd)
     raise HTTPException(404, "File not found")
 
 
