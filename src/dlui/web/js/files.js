@@ -109,6 +109,7 @@ export function openWindow(files) {
 
 /** Show ``files`` in the window from now on, rather than what it showed. */
 export function show(files) {
+  closeViewer();
   current?.leave();
   clearTimeout(searching);
   current = files;
@@ -654,28 +655,32 @@ export class Files {
     return true;
   }
 
-  /** Play a downloaded file (or the one being downloaded, as far as it's there); the others, before and
-   * after it as shown, come with it. Closed, the file shown last has the focus here (in view). */
+  /** Open a file in the unified viewer; the others shown come with it to step through. */
   play(it) {
     clips.stop();
-    const playable = tiles.placed().map((idx) => this.entry(idx)).filter((f) => f && !f.folder && !f.up && this.playable(f));
-    const files = playable.map((f) => ({
-      idx: f.idx, name: baseName(f.name), // (a job's: its name alone, not its folders)
-      picture: f.thumb ? this.picture(f) : null,
-      src: this.src(f),
-      partial: this.partial(f),
-      stays: this.stays(f),
-    }));
-    openViewer(files, Math.max(0, playable.indexOf(it)), (last) => tiles.focus(last.idx), () => current?.again());
+    const shown = tiles.placed().map((idx) => this.entry(idx)).filter((f) => f && this.viewable(f));
+    const idxs = shown.map((f) => f.idx);
+    const start = idxs.indexOf(it.idx);
+    if (start < 0) openViewer(this, [it.idx], 0);
+    else openViewer(this, idxs, start);
   }
+
+  /** Whether an item is included when stepping through files in the viewer. */
+  viewable(it) { return !it.folder && !it.up; }
+
+  /** Whether a file can be loaded directly from the server (vs. remote clips/thumbnail/icon). */
+  local(it) { return this.playable(it); }
 
   playable() { return true; }
 
   /** Whether a file isn't all there yet (being downloaded). */
   partial() { return false; }
 
-  /** Whether a file stays as the viewer's 🗑 is pressed: none has one then. */
+  /** Whether a file stays as the viewer's Trash is pressed: none has one then. */
   stays() { return false; }
+
+  /** Destructive footer action in the viewer (right edge), or null if none applies. */
+  trashAction(it) { return this.local(it) && !this.stays(it) ? { label: "Trash" } : null; }
 }
 
 /** A row's buttons, at its right: the bottom one (⚡, or a ring), then the top one (🗑). */

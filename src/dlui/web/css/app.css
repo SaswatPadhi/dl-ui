@@ -716,40 +716,39 @@ dialog.viewer::backdrop { background: #000; }
 .viewer-bar { display: flex; align-items: center; gap: .75rem; padding: .5rem .75rem; font-size: .875rem; }
 .viewer-at { flex-shrink: 0; color: rgba(255, 255, 255, .6); font-variant-numeric: tabular-nums; }
 .viewer-name { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.viewer-open, .viewer-delete { flex-shrink: 0; padding: .25rem; border: 0; line-height: 1; color: rgba(255, 255, 255, .75); background: none; }
-.viewer-open:hover, .viewer-open:focus-visible, .viewer-delete:hover, .viewer-delete:focus-visible { color: #fff; }
-.viewer-delete:disabled { opacity: .5; }
-/* One cell, as big as the screen leaves it: a video (its controls at its foot) or a picture fits in it
-   whatever its own size. (Sized by them, a 1080p video's row grew past the screen, its controls
-   with it.) */
-.viewer-stage { display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr); place-items: center; min-height: 0;
+dialog.viewer .viewer-open { flex-shrink: 0; padding: .25rem; border: 0; line-height: 1; color: rgba(255, 255, 255, .75); background: none; }
+dialog.viewer .viewer-open:hover, dialog.viewer .viewer-open:focus-visible { color: #fff; }
+/* One cell, as big as the screen leaves it (inspect.js). */
+dialog.viewer .viewer-stage { display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr); place-items: center; min-height: 0;
   overflow: hidden; outline: 0; touch-action: pinch-zoom; }
-.viewer-stage > img { max-width: 100%; max-height: 100%; }
-.viewer-stage > video { width: 100%; height: 100%; }
-.viewer-music { display: flex; flex-direction: column; align-items: center; gap: 1.5rem; width: min(30rem, 90%); }
-.viewer-music img { max-width: 100%; max-height: 50vh; max-height: 50dvh; border-radius: var(--bs-border-radius); }
-.viewer-music .bi { font-size: 5rem; line-height: 1; color: rgba(255, 255, 255, .5); }
+.viewer-music { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1rem; width: min(28rem, 90%); padding: 1rem 0; }
+.viewer-music img { max-width: 100%; max-height: 10rem; border-radius: var(--bs-border-radius); }
+.viewer-music .bi { font-size: 3rem; line-height: 1; color: var(--bs-secondary-color); }
 .viewer-music audio { width: 100%; }
-.viewer-say { padding: 1rem; text-align: center; color: rgba(255, 255, 255, .75); }
-/* A PDF or a page fills it; a page on white, as pages expect. Text is text, wrapped, as long as it is
+dialog.about.fullscreen .viewer-music img { max-height: 50vh; max-height: 50dvh; }
+dialog.about.fullscreen .viewer-music .bi { font-size: 5rem; color: rgba(255, 255, 255, .5); }
+.viewer-say { padding: 1rem; font-size: .875rem; text-align: center; color: rgba(255, 255, 255, .75); }
+.about-stage.plain .viewer-say { color: var(--bs-secondary-color); }
+/* A PDF or a page fills its stage; a page on white, as pages expect. Text is text, wrapped, as long as it is
    (scrolled up and down: a swipe sideways still goes to the next file). */
-.viewer-stage > .viewer-doc { width: 100%; height: 100%; border: 0; }
+.viewer-doc { width: 100%; height: 100%; border: 0; }
 .viewer-page { background: #fff; }
-.viewer-text { align-self: stretch; justify-self: stretch; margin: 0; padding: 1rem 1.25rem; overflow: auto; outline: 0;
-  font-size: .8125rem; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; tab-size: 4;
-  color: rgba(255, 255, 255, .85); touch-action: pan-y pinch-zoom; }
+.viewer-text { align-self: stretch; justify-self: stretch; width: 100%; height: 100%; margin: 0; padding: 1rem 1.25rem; overflow: auto; outline: 0;
+  font-size: .8125rem; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; tab-size: 4; text-align: start;
+  color: var(--bs-body-color); background: var(--bs-tertiary-bg); touch-action: pan-y pinch-zoom; }
+dialog.about.fullscreen .viewer-text { color: rgba(255, 255, 255, .85); background: #0d0f12; }
 /* Zoomed in (pinched), a finger pans what's shown, every way (viewer.js: .zoomed); swipes wait till
    it's zoomed out */
-dialog.viewer.zoomed .viewer-stage, dialog.viewer.zoomed .viewer-text { touch-action: manipulation; }
+dialog.about.zoomed .about-stage, dialog.about.zoomed .viewer-text { touch-action: manipulation; }
 .viewer-cut { display: block; margin-top: 1rem; font-family: var(--bs-body-font-family); font-style: italic;
-  color: rgba(255, 255, 255, .55); }
-.viewer-go { position: absolute; top: 50%; translate: 0 -50%; display: grid; place-items: center; width: 3rem; height: 4.5rem;
+  color: var(--bs-secondary-color); }
+dialog.about.fullscreen .viewer-cut { color: rgba(255, 255, 255, .55); }
+.viewer-go { position: absolute; top: 50%; translate: 0 -50%; z-index: 3; display: grid; place-items: center; width: 3rem; height: 4.5rem;
   border: 0; border-radius: var(--bs-border-radius); font-size: 1.5rem; color: #fff; background: rgba(0, 0, 0, .35); opacity: .75; }
 .viewer-go:hover, .viewer-go:focus-visible { opacity: 1; background: rgba(255, 255, 255, .15); }
 .viewer-go[data-go="-1"] { left: .5rem; }
 .viewer-go[data-go="1"] { right: .5rem; }
 .viewer-go:disabled { visibility: hidden; }
-@media (hover: none) { dialog.viewer:not(:has(.viewer-doc)) .viewer-go { display: none; } }
 /* A file host's browser, watched (inspect.js): the viewer's frame; its screen as big as fits, from its top (a
    phone's, in its middle), or as big as it is, scrolled (.big); on a phone, where inspect.js places it: .big fills
    its height, a finger moves it and a pinch zooms it (none of them the browser's). The window ends where a phone's
@@ -841,25 +840,34 @@ dialog.inspect.guiding :is(.inspect-hint, .inspect-pill) { visibility: hidden; }
   box-shadow: 0 0 0 1.5px rgba(255, 255, 255, .85); pointer-events: none; }
 .inspect-select[aria-pressed="true"] { border-radius: var(--bs-border-radius-sm); color: #fff; background: #0d6efd; }
 .inspect-stage.selecting { cursor: crosshair; }
-/* A file not downloaded yet, tapped in its picker (about.js): what's known of it, over the picker. Its clips,
-   picture or icon as big as a 16:9 box lets them be, whole (a phone's: all the room what's known of it leaves,
-   at least 40% of its height), what's known under them; its title and buttons stay as it scrolls */
+/* Unified file viewer (viewer.js): media, clips, stream, document or icon above, with compact properties
+   below and contextual actions at its foot; fullscreen (⛶ / F, or swipe down/up on a phone) hides the
+   properties and footer so media fills the screen. */
 dialog.about { width: min(45rem, calc(100vw - 2rem)); max-height: calc(100dvh - 2rem - var(--banner-height, 0px)); padding: 0; border: 0;
-  border-radius: var(--bs-border-radius-lg); color: var(--bs-body-color); background: var(--bs-body-bg); box-shadow: var(--bs-box-shadow-lg); }
+  border-radius: var(--bs-border-radius-lg); color: var(--bs-body-color); background: var(--bs-body-bg); box-shadow: var(--bs-box-shadow-lg);
+  overflow: hidden; }
 dialog.about[open] { display: flex; flex-direction: column; }
-dialog.about::backdrop { background: rgba(0, 0, 0, .5); }
+dialog.about::backdrop { background: rgba(0, 0, 0, .55); }
 [data-bs-theme="dark"] dialog.about { background: var(--bs-tertiary-bg); }
-/* Horizontal swipes are the window's (about.js), in its scrolling body too; vertical scrolling and pinch zoom
+.viewer-head .viewer-at { flex-shrink: 0; font-size: .8125rem; color: var(--bs-secondary-color); font-variant-numeric: tabular-nums; }
+.viewer-head .viewer-at:empty { display: none; }
+.viewer-head .btn-close { margin-left: 0; }
+.viewer-btn { flex-shrink: 0; display: inline-flex; align-items: center; justify-content: center; width: 1.75rem; height: 1.75rem; padding: 0;
+  border: 0; border-radius: var(--bs-border-radius-sm); color: var(--bs-secondary-color); background: none; text-decoration: none; }
+.viewer-btn:hover, .viewer-btn:focus-visible { color: var(--bs-body-color); background: var(--bs-secondary-bg); }
+/* Horizontal swipes are the window's (viewer.js), in its scrolling body too; vertical scrolling and pinch zoom
    are the browser's */
 dialog.about, .about-body { touch-action: pan-y pinch-zoom; }
 .about-body { display: flex; flex-direction: column; flex: 1 1 auto; min-height: 0; overflow-y: auto; }
 .about-view { position: relative; display: flex; flex-direction: column; flex-shrink: 0; }
-.about-stage { display: flex; flex-direction: column; flex: 1 1 auto; min-height: 0; touch-action: pan-y; } /* (a swipe sideways: its own) */
+.about-stage { display: flex; flex-direction: column; flex: 1 1 auto; min-height: 0; outline: 0; touch-action: pan-y; }
 .about-stage .pic { position: relative; display: grid; place-items: center; aspect-ratio: 16 / 9; overflow: hidden; background: #000;
   color: var(--bs-secondary-color); font-size: 6rem; }
 .about-stage .pic > * { grid-area: 1 / 1; }
 .about-stage .pic > img, .about-stage .pic > video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
 .about-stage.plain .pic { background: var(--bs-secondary-bg); }
+.about-stage.compact-audio .pic { aspect-ratio: auto; min-height: 9.5rem; background: var(--bs-tertiary-bg); font-size: 1rem; }
+.about-stage.doc-stage .pic { aspect-ratio: auto; height: min(45vh, 22rem); background: var(--bs-tertiary-bg); font-size: 1rem; }
 .about-cant { display: flex; flex-direction: column; align-items: center; padding: 0 1rem; text-align: center; }
 .about-why { margin-top: .75rem; font-size: .875rem; color: var(--bs-danger-text-emphasis); }
 .about-stage .clip-dots { --strip: .45rem; --strip-gap: 0px; margin: .5rem .75rem 0; }
@@ -869,20 +877,51 @@ dialog.about, .about-body { touch-action: pan-y pinch-zoom; }
 .about-stage.streaming .clip-dots { display: none; }
 .about-spin { position: absolute; top: .5rem; right: .5rem; z-index: 1; color: #fff; filter: drop-shadow(0 0 .125rem rgba(0, 0, 0, .6)); }
 .about-stage.plain .about-spin { color: var(--bs-secondary-color); filter: none; }
+/* Fullscreen mode: fills the viewport on black, hiding properties and footer while keeping playback alive */
+dialog.about.fullscreen { position: fixed; inset: var(--banner-height, 0px) 0 0; width: auto; height: auto; max-width: none; max-height: none;
+  margin: 0; border-radius: 0; color: #fff; background: #000; }
+dialog.about.fullscreen::backdrop { background: #000; }
+dialog.about.fullscreen .viewer-head { border-bottom-color: rgba(255, 255, 255, .12); background: rgba(0, 0, 0, .75); }
+dialog.about.fullscreen .viewer-at, dialog.about.fullscreen .viewer-btn { color: rgba(255, 255, 255, .75); }
+dialog.about.fullscreen .viewer-btn:hover, dialog.about.fullscreen .viewer-btn:focus-visible { color: #fff; background: rgba(255, 255, 255, .14); }
+dialog.about.fullscreen .about-body { overflow: hidden; }
+dialog.about.fullscreen .about-view { flex: 1 1 auto; min-height: 0; }
+dialog.about.fullscreen .about-stage { touch-action: pinch-zoom; }
+dialog.about.fullscreen .about-stage .pic { flex: 1 1 auto; min-height: 0; aspect-ratio: auto; height: 100%; background: #000; }
+dialog.about.fullscreen .about-stage.compact-audio .pic,
+dialog.about.fullscreen .about-stage.doc-stage .pic { background: #0d0f12; }
+dialog.about.fullscreen .about-stage .clip-dots { margin-bottom: .5rem; }
+dialog.about.fullscreen .about-drawer, dialog.about.fullscreen .about-foot { display: none; }
+/* Auto-fading, non-blocking swipe-up hint shown briefly on phones when entering fullscreen */
+.viewer-peek { position: absolute; top: .75rem; left: 50%; translate: -50% 0; z-index: 4; display: inline-flex; align-items: center; gap: .35rem;
+  padding: .25rem .7rem; border-radius: 999px; font-size: .75rem; color: rgba(255, 255, 255, .92); background: rgba(0, 0, 0, .72);
+  border: 1px solid rgba(255, 255, 255, .16); pointer-events: none; opacity: 0; transition: opacity .35s ease; white-space: nowrap; }
+.viewer-peek.visible { opacity: 1; }
+.about-drawer { display: flex; flex-direction: column; min-height: 0; }
+.about-grab { display: none; justify-content: center; padding: .45rem 0 .15rem; touch-action: none; flex-shrink: 0; }
+.about-grab > span { width: 2.25rem; height: .25rem; border-radius: 999px; background: var(--bs-border-color); }
 .about-props { margin: 0; font-size: .875rem; }
 .about-props > div { display: flex; gap: 1rem; padding: .45rem 1rem; }
 .about-props > div + div { border-top: var(--bs-border-width) solid var(--bs-border-color); }
-.about-props dt { flex: 0 0 6rem; font-weight: 400; color: var(--bs-secondary-color); }
+.about-props dt { flex: 0 0 5.5rem; font-weight: 400; color: var(--bs-secondary-color); }
 .about-props dd { min-width: 0; margin: 0; overflow-wrap: anywhere; }
+.about-props .about-sub { color: var(--bs-secondary-color); font-size: .8125rem; }
+.about-props .about-trash { display: inline-flex; align-items: center; gap: .4rem; }
+.about-props .about-trash .trash-ring { width: 1.05rem; height: 1.05rem; }
 .about-props .btn-link { font-size: inherit; text-align: start; }
 .sheet-foot.about-foot { justify-content: flex-start; }
-#about-now .bi { color: var(--bs-warning-text-emphasis); }
-@media (hover: none) { dialog.about .viewer-go { display: none; } }
+#viewer-now .bi { color: var(--bs-warning-text-emphasis); }
+@media (hover: none) { dialog.about:not(:has(.viewer-doc)) .viewer-go { display: none; } }
 @media (max-width: 575.98px) {
   dialog.about { position: fixed; inset: var(--banner-height, 0px) 0 0; width: auto; height: auto; max-width: none; max-height: none;
     margin: 0; border-radius: 0; }
-  .about-view { flex: 1 0 40vh; }
-  .about-stage .pic { flex: 1 1 auto; min-height: 0; aspect-ratio: auto; }
+  dialog.about:not(.fullscreen) .about-body { overflow: hidden; }
+  dialog.about:not(.fullscreen) .about-view { flex: 0 0 46%; min-height: 12rem; }
+  dialog.about:not(.fullscreen) .about-stage { touch-action: pinch-zoom; }
+  dialog.about:not(.fullscreen) .about-stage .pic { flex: 1 1 auto; min-height: 0; aspect-ratio: auto; height: auto; }
+  dialog.about:not(.fullscreen) .about-drawer { flex: 1 1 auto; overflow: hidden; }
+  dialog.about:not(.fullscreen) .about-grab { display: flex; }
+  dialog.about:not(.fullscreen) .about-props { flex: 1 1 auto; overflow-y: auto; }
 }
 /* The eyes in the menu of what's shown: how many files are of each kind at its right */
 .files-eye { display: flex; align-items: baseline; gap: .5rem; }
@@ -1269,7 +1308,7 @@ summary { cursor: pointer; }
   --bs-btn-hover-border-color: var(--bs-btn-border-color);
 }
 @media (hover: none) {
-  #files-modal .btn-outline-secondary[aria-pressed]:hover:not(.active) {
+  :is(#files-modal .btn-outline-secondary[aria-pressed], #viewer-queue):hover:not(.active) {
     color: var(--bs-btn-color); background-color: var(--bs-btn-bg); border-color: var(--bs-btn-border-color);
   }
 }

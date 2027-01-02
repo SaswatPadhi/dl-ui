@@ -683,3 +683,61 @@ def test_files_in_order_of_how_many_matches_each_has(browser):
         shown(page, ["a.jpg", "f.jpg", "b.jpg", "d.jpg", "c.jpg", "e.jpg"])
         page.context.close()
         assert not page.errors
+
+
+def test_dupes_viewer_unqueue_and_trash(browser):
+    """Tapping any copy in Duplicates opens the unified viewer: an undownloaded copy has the
+    pressed Unqueue button (toggling to unpressed Queue on click) and Ignore; a downloaded copy
+    has Ignore (unless own) and Trash pinned right."""
+    files = [Item(name, name) for name in ("a.jpg", "b.jpg")]
+    files[1].done = True
+    posted = []
+    with serve(jobs=[gallery()], items={"done00": files}) as site:
+        page = open_page(browser, site.url, DESKTOP)
+        page.route("**/jobs/done00/items*", counted("idx", {1: [4, 3]}))
+        page.route(
+            "**/api/dupes?*", lambda route: route.fulfill(json={"file": FILE, "copies": COPIES})
+        )
+        binned = {"entries": [], "unchosen": [{"job": "done02", "idx": 3}], "failed": []}
+        page.route(
+            "**/api/dupes/trash",
+            lambda route: (
+                posted.append(("trash", route.request.post_data_json)),
+                route.fulfill(json=binned),
+            ),
+        )
+        page.route(
+            "**/api/jobs/done02/items/choose",
+            lambda route: (
+                posted.append(("choose", route.request.post_data_json)),
+                route.fulfill(json={}),
+            ),
+        )
+        page.click(CARD)
+        page.click(f"{row('b.jpg')} [data-dupes]")
+        shown(page, ["b.jpg", "b.jpg", "b-full.jpg", "b (1).jpg"])
+        page.click(f"{row('b (1).jpg')} .name-clamp")
+        opened = (
+            "() => document.querySelector('#viewer')?.open"
+            " && document.querySelector('#viewer-name').textContent === 'b (1).jpg'"
+        )
+        until(page, opened)
+        assert page.is_visible("#viewer-queue")
+        assert page.text_content("#viewer-queue").strip() == "Unqueue"
+        assert page.get_attribute("#viewer-queue", "aria-pressed") == "true"
+        assert page.is_visible("#viewer-ignore")
+        assert page.is_hidden("#viewer-trash")
+        q_label = "() => document.querySelector('#viewer-queue').textContent.trim()"
+        page.click("#viewer-queue")
+        until(page, f"() => ({q_label})() === 'Queue'")
+        assert page.get_attribute("#viewer-queue", "aria-pressed") == "false"
+        page.click("#viewer-queue")
+        until(page, f"() => ({q_label})() === 'Unqueue'")
+        assert [kind for kind, _ in posted] == ["trash", "choose"]
+        page.keyboard.press("ArrowLeft")
+        until(page, "() => document.querySelector('#viewer-name').textContent === 'b-full.jpg'")
+        assert page.is_hidden("#viewer-queue")
+        assert page.is_visible("#viewer-ignore")
+        assert page.is_visible("#viewer-trash")
+        page.context.close()
+        assert not page.errors

@@ -360,24 +360,44 @@
     </div>
   </div>
 
-  <!-- Playing a downloaded file, over the file picker: a video or music in the browser's own player, a
-       picture as big as fits; those before and after it, as the picker shows them, with ←/→, a swipe or
-       the arrows at its sides; 🗑 (or Delete) moves it to the trash -->
-  <dialog id="viewer" class="viewer" aria-labelledby="viewer-name" data-bs-theme="dark">
-    <div class="viewer-bar">
+  <!-- A file tapped in any file window (viewer.js): its video, music, picture, PDF, page, text, clips or
+       icon above, with what's known of it under them; fullscreen (⛶ / F, or swipe down/up on a phone) hides
+       the properties; those before and after it come with ←/→, a swipe or the arrows at its sides -->
+  <dialog id="viewer" class="about" aria-labelledby="viewer-name">
+    <div class="sheet-head viewer-head">
       <span class="viewer-at"></span>
-      <span class="viewer-name" id="viewer-name"></span>
-      <button type="button" class="viewer-delete" title="Move to the trash (Delete)" aria-label="Move to the trash"
-        hidden><i class="bi bi-trash3" aria-hidden="true"></i></button>
-      <a class="viewer-open" target="_blank" rel="noopener" title="Open in a new tab" aria-label="Open in a new tab"
+      <h2 class="h6 m-0 text-truncate flex-grow-1" id="viewer-name"></h2>
+      <button type="button" class="viewer-btn viewer-fs" title="Fullscreen (F)" aria-label="Fullscreen"><i
+        class="bi bi-arrows-fullscreen" aria-hidden="true"></i></button>
+      <a class="viewer-btn viewer-open" target="_blank" rel="noopener" title="Open in a new tab" aria-label="Open in a new tab"
         hidden><i class="bi bi-box-arrow-up-right" aria-hidden="true"></i></a>
       <button type="button" class="btn-close" aria-label="Close"></button>
     </div>
-    <div class="viewer-stage" tabindex="-1"></div>
-    <button type="button" class="viewer-go" data-go="-1" title="Previous" aria-label="Previous"><i
-      class="bi bi-chevron-left"></i></button>
-    <button type="button" class="viewer-go" data-go="1" title="Next" aria-label="Next"><i
-      class="bi bi-chevron-right"></i></button>
+    <div class="about-body">
+      <div class="about-view">
+        <div class="about-stage viewer-stage" tabindex="-1"></div>
+        <div class="viewer-peek" aria-hidden="true"><i class="bi bi-chevron-up" aria-hidden="true"></i> Swipe up for details</div>
+        <button type="button" class="viewer-go" data-go="-1" title="Previous" aria-label="Previous"><i
+          class="bi bi-chevron-left" aria-hidden="true"></i></button>
+        <button type="button" class="viewer-go" data-go="1" title="Next" aria-label="Next"><i
+          class="bi bi-chevron-right" aria-hidden="true"></i></button>
+      </div>
+      <div class="about-drawer">
+        <div class="about-grab" aria-hidden="true"><span></span></div>
+        <dl class="about-props"></dl>
+      </div>
+    </div>
+    <div class="sheet-foot about-foot" hidden>
+      <button type="button" class="btn btn-sm btn-outline-primary" id="viewer-queue" aria-pressed="false" hidden>Queue</button>
+      <button type="button" class="btn btn-sm btn-outline-secondary" id="viewer-now" hidden><i class="bi bi-lightning-charge-fill"
+        aria-hidden="true"></i> Download now</button>
+      <button type="button" class="btn btn-sm btn-outline-secondary" id="viewer-restore" hidden><i class="bi bi-arrow-counterclockwise"
+        aria-hidden="true"></i> Restore</button>
+      <button type="button" class="btn btn-sm btn-outline-secondary" id="viewer-ignore" hidden><i class="bi bi-eye-slash"
+        aria-hidden="true"></i> Ignore</button>
+      <button type="button" class="btn btn-sm btn-outline-danger ms-auto viewer-delete" id="viewer-trash" hidden><i
+        class="bi bi-trash3" aria-hidden="true"></i> <span>Trash</span></button>
+    </div>
   </dialog>
 
   <!-- A file host's browser, watched as it goes (inspect.js): its page, live, with its mouse (a spinner till
@@ -424,33 +444,6 @@
         autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false">
     </div>
     <div class="inspect-guide" hidden></div>
-  </dialog>
-
-  <!-- A file not downloaded yet, tapped in its file picker: what's known of it (about.js). Its clips (a video's),
-       picture or kind's icon above, what's known of it under them; Choose (as its box) and Download now at its
-       foot. The others the picker shows that aren't downloaded, with ←/→, a swipe or the arrows at its sides -->
-  <dialog id="about" class="about" aria-labelledby="about-name">
-    <div class="sheet-head">
-      <h2 class="h6 m-0 text-truncate" id="about-name"></h2>
-      <button type="button" class="btn-close" aria-label="Close"></button>
-    </div>
-    <div class="about-body">
-      <div class="about-view">
-        <div class="about-stage"></div>
-        <button type="button" class="viewer-go" data-go="-1" title="Previous" aria-label="Previous"><i
-          class="bi bi-chevron-left" aria-hidden="true"></i></button>
-        <button type="button" class="viewer-go" data-go="1" title="Next" aria-label="Next"><i
-          class="bi bi-chevron-right" aria-hidden="true"></i></button>
-      </div>
-      <dl class="about-props"></dl>
-    </div>
-    <div class="sheet-foot about-foot">
-      <input type="checkbox" class="btn-check" id="about-chosen" autocomplete="off">
-      <label class="btn btn-sm btn-outline-primary" for="about-chosen"><i class="bi bi-square" aria-hidden="true"></i>
-        <span>Choose</span></label>
-      <button type="button" class="btn btn-sm btn-outline-secondary" id="about-now"><i class="bi bi-lightning-charge-fill"
-        aria-hidden="true"></i> Download now</button>
-    </div>
   </dialog>
 
   <!-- A download's own options, and its log, from its card (its tool's chip): its tool's options, saved

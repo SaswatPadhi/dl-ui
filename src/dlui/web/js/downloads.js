@@ -258,6 +258,12 @@ class Downloads extends FolderFiles {
 
   playable(it) { return !it.later && (it.kind !== "archive" || Boolean(this.archive)); }
 
+  viewable(it) { return !it.folder && !it.up && !it.later && (it.kind !== "archive" || Boolean(this.archive)); }
+
+  aboutOf(it) { return !it.later && !it.writing ? `/about/${address(it.rel)}` : null; }
+
+  folderOf(it) { return join(this.here, it.where || "") || "Downloads"; }
+
   choosable(it) { return super.choosable(it) && !it.writing && !this.archive; }
 
   choosing(ev) { return !this.archive && super.choosing(ev); }

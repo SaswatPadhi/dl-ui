@@ -64,8 +64,8 @@ def test_a_list_scrolled_by_a_finger_is_sorted_anew_under_it(browser):
 def test_a_file_held_in_a_downloads_files_is_chosen(browser):
     """In a download's files, a file held is chosen, and again not: its window doesn't open. A tap
     opens it, and a swipe sideways there shows the next one; Back closes it alone."""
-    about = """() => document.querySelector('#about').open
-      ? document.querySelector('#about-name').textContent : null"""
+    about = """() => document.querySelector('#viewer').open
+      ? document.querySelector('#viewer-name').textContent : null"""
     files = [Item(name, name) for name in ("a.jpg", "b.jpg", "c.jpg")]
     with serve(jobs=[gallery()], items={"done00": files}) as site:
         page = open_page(browser, site.url, PHONE, **TOUCH)
@@ -81,7 +81,7 @@ def test_a_file_held_in_a_downloads_files_is_chosen(browser):
         assert page.evaluate(about) is None
         page.tap(f"{row('a.jpg')} .name-clamp")
         until(page, f"() => ({about})() === 'a.jpg'")
-        hand.down("#about .about-stage")
+        hand.down("#viewer .about-stage")
         hand.move(-150, 10)
         hand.up()
         until(page, f"() => ({about})() === 'b.jpg'")
@@ -144,6 +144,17 @@ def test_a_swipe_in_the_viewer_goes_to_the_next(browser):
             hand.up()
             page.wait_for_timeout(100)  # (what an upward one would show: in by then)
             until(page, f"() => ({shown})() === '{name}'")
+        # Swiping down hides properties (fullscreen); swiping up restores them
+        fs = "() => document.querySelector('#viewer').classList.contains('fullscreen')"
+        assert not page.evaluate(fs)
+        hand.down("#viewer .viewer-stage")
+        hand.move(0, 150)
+        hand.up()
+        until(page, fs)
+        hand.down("#viewer .viewer-stage")
+        hand.move(0, -150)
+        hand.up()
+        until(page, f"() => !({fs})()")
         page.context.close()
         assert not page.errors
 
@@ -185,8 +196,8 @@ def test_a_swipe_anywhere_in_a_files_window_but_on_its_stream(browser):
     """A horizontal swipe anywhere in a file's window shows the next file, or the one before: on the
     file's details or the title bar too. Not on a playing stream, whose player handles touches
     (Chromium's player takes them all, so a synthetic swipe stands in for them here)."""
-    about = """() => document.querySelector('#about').open
-      ? document.querySelector('#about-name').textContent : null"""
+    about = """() => document.querySelector('#viewer').open
+      ? document.querySelector('#viewer-name').textContent : null"""
     swiped = """(selector) => { const el = document.querySelector(selector);
       const { x, y, width, height } = el.getBoundingClientRect();
       const at = { pointerType: 'touch', pointerId: 77, bubbles: true, clientY: y + height / 2 };
@@ -216,12 +227,12 @@ def test_a_swipe_anywhere_in_a_files_window_but_on_its_stream(browser):
         page.evaluate(swiped, STREAM)
         page.wait_for_timeout(300)
         assert page.evaluate(about) == "0.webm"
-        for on, then in (("#about .about-props", "1.webm"), ("#about .sheet-head", "2.jpg")):
+        for on, then in (("#viewer .about-props", "1.webm"), ("#viewer .sheet-head", "2.jpg")):
             hand.down(on)
             hand.move(-150, 0)
             hand.up()
             until(page, f"(then) => ({about})() === then", then)
-        hand.down("#about .about-props")
+        hand.down("#viewer .about-props")
         hand.move(150, 0)
         hand.up()
         until(page, f"() => ({about})() === '1.webm'")

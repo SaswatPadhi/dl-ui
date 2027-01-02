@@ -20,7 +20,7 @@
 // compare them (their pictures, videos' clips) before any other picture or clip, as long as this window
 // keeps asking.
 
-import { address, baseName, current, entryAt, hollow, list, nameQuery, plural, put, show, stepBack, stepIn, stepUp, tiles, UNFOUND } from "./files.js";
+import { address, baseName, current, entryAt, hollow, list, nameQuery, parentOf, plural, put, show, stepBack, stepIn, stepUp, tiles, UNFOUND } from "./files.js";
 import { FolderFiles, POLL, numberOf } from "./folderfiles.js";
 import { layers } from "./layers.js";
 import { toolBadge } from "./state.js";
@@ -90,7 +90,7 @@ function entryOf(copy, own = false) {
   const pixels = copy.width && copy.height ? copy.width * copy.height : null;
   // (one of the download folder's, as its window lists it: downloaded, its date when it last changed)
   const folder = copy.path != null ? { done: true, date: copy.modified } : {};
-  return { ...copy, ...folder, ref, key, idx: numberOf(key), own, name: baseName(copy.name), pixels, dupes: null };
+  return { ...copy, ...folder, ref, key, idx: numberOf(key), own, fullName: copy.name, name: baseName(copy.name), pixels, dupes: null };
 }
 
 class Dupes extends FolderFiles {
@@ -100,6 +100,7 @@ class Dupes extends FolderFiles {
   thresholds = THRESHOLDS;
   asking = false; // (whether to close, the choice it came from not saved)
   settled = 0; // when what was done with them last has shown, surely
+  unqueued = new Set(); // undownloaded copies unqueued from inside the viewer
 
   /** ``from``: the window it's opened from, shown again on the way back; ``it``: its file. */
   constructor(from, it) {
@@ -186,6 +187,7 @@ class Dupes extends FolderFiles {
     this.comparing = Boolean(answer.comparing);
     this.thresholds = { ...THRESHOLDS, ...answer.thresholds };
     const fresh = [entryOf(answer.file, true), ...answer.copies.map((copy) => entryOf(copy))];
+    for (const it of fresh) this.unqueued.delete(it.idx);
     this.counts = [fresh.length, fresh.filter((it) => it.done).length];
     this.take(fresh);
     this.heading();
@@ -254,16 +256,15 @@ class Dupes extends FolderFiles {
 
   /** In the grid, the headline at its tile's top right, the rings at its picture's bottom right, and with
    * which tool it's downloaded at its bottom left; in the list, the headline under what's said of it, and
-   * at its right the rings, and the tool under them. A downloaded copy plays as it's tapped (till one's
-   * chosen); another's tap chooses it. */
+   * at its right the rings, and the tool under them. Any copy opens in the unified viewer when tapped (till
+   * one's chosen). */
   marks(it) {
     const headline = this.headline(it);
     const rings = it.own ? "" : `<span class="dupe-rings">${this.ring(it.exact ? 1 : it.visual, "visual", it)}${
       this.ring(it.named, "named", it)}</span>`;
     const tool = it.tool ? toolBadge(it.tool, true) : "";
-    const keys = it.done ? undefined : "";
-    if (this.view !== "list") return { top: headline, bottom: tool + rings, keys };
-    return { bottom: rings || tool ? `<span class="dupe-side">${rings}${tool}</span>` : "", under: headline, keys };
+    if (this.view !== "list") return { top: headline, bottom: tool + rings };
+    return { bottom: rings || tool ? `<span class="dupe-side">${rings}${tool}</span>` : "", under: headline };
   }
 
   /** This file (a set's: the best of them); else how alike it is to it. */
@@ -312,7 +313,47 @@ class Dupes extends FolderFiles {
 
   src(it) { return it.ref.path != null ? `/files/${address(it.ref.path)}` : `/jobs/${it.ref.job}/items/${it.ref.idx}/file`; }
 
-  playable(it) { return it.done; }
+  aboutOf(it) { return it.ref.path != null ? `/about/${address(it.ref.path)}` : `/jobs/${it.ref.job}/items/${it.ref.idx}/about`; }
+
+  streamOf(it) { return !it.done && it.ref.job != null ? `/jobs/${it.ref.job}/items/${it.ref.idx}/stream` : null; }
+
+  folderOf(it) { return it.ref.path != null ? (parentOf(it.ref.path) || "Downloads") : parentOf(it.fullName || ""); }
+
+  matchText(it) {
+    if (it.own) return this.from.best ? "Best copy" : "This file";
+    if (it.exact) return "Exact copy (identical bytes)";
+    if (it.overall == null) return "Still comparing";
+    const pct = (v) => `${Math.round(100 * v)}%`;
+    const video = it.duration != null || Boolean(it.preview);
+    return [`${pct(it.overall)} alike`, it.visual != null && `${video ? "Clips" : "Picture"} ${pct(it.visual)}`,
+      it.named != null && `Name ${pct(it.named)}`].filter(Boolean).join(" · ");
+  }
+
+  playable(it) { return Boolean(it.done); }
+
+  queueState(it) { return !it.done && it.ref.job != null ? { on: !this.unqueued.has(it.idx) } : null; }
+
+  async toggleQueue(it) {
+    if (it.done || it.ref.job == null) return;
+    this.asks++;
+    if (this.unqueued.has(it.idx)) {
+      await api(`/jobs/${it.ref.job}/items/choose`, { method: "POST", body: { items: [it.ref.idx] } });
+      this.unqueued.delete(it.idx);
+      this.unchoose([it.ref], false);
+    } else {
+      const answer = await api("/dupes/trash", { method: "POST", body: { file: this.of, copies: [it.ref] } });
+      this.unqueued.add(it.idx);
+      this.unchoose(answer.unchosen || [], true);
+      this.chosen.delete(it.idx);
+    }
+    this.again();
+  }
+
+  canIgnore(it) { return !it.own; }
+
+  ignoreOne(it) { return this.ignore([it]); }
+
+  trashAction(it) { return it.done ? { label: "Trash", run: (f) => this.trash([f]) } : null; }
 
   /** How many are chosen; Ignore (but the file itself), and Trash with how big the downloaded ones are. */
   summarize() {
@@ -333,19 +374,20 @@ class Dupes extends FolderFiles {
   /** Those downloaded, to the trash; the others, no longer chosen (and not in the window it came from,
    * where that's their job's). Undo puts them back: the ones in the trash, and the others chosen again. */
   async trash(files) {
-    if (!files.length) return;
+    if (!files.length) return false;
     let answer;
     try {
       answer = await api("/dupes/trash", { method: "POST", body: { file: this.of, copies: files.map((it) => it.ref) } });
     } catch (e) {
       toast(e);
-      return;
+      return false;
     }
     const unchosen = answer.unchosen || [];
     this.unchoose(unchosen, true);
     for (const it of files) this.chosen.delete(it.idx);
     this.again();
     sayGone(files, answer, () => this.unchoose(unchosen, false));
+    return true;
   }
 
   /** Copies no longer chosen (or chosen again): so in the window it came from, if they're its job's. */
@@ -361,13 +403,13 @@ class Dupes extends FolderFiles {
    * again. */
   async ignore(files) {
     const copies = files.filter((it) => !it.own);
-    if (!copies.length) return;
+    if (!copies.length) return false;
     const body = { file: this.of, copies: copies.map((it) => it.ref) };
     try {
       await api("/dupes/ignore", { method: "POST", body });
     } catch (e) {
       toast(e);
-      return;
+      return false;
     }
     for (const it of copies) this.chosen.delete(it.idx);
     this.list();
@@ -379,6 +421,7 @@ class Dupes extends FolderFiles {
       }
       if (current instanceof Dupes) current.again();
     });
+    return true;
   }
 }
 

@@ -121,16 +121,16 @@ def test_what_is_chosen_is_what_is_saved(browser):
         assert not page.errors
 
 
-ABOUT = """() => document.querySelector('#about').open
-  ? document.querySelector('#about-name').textContent : null"""
-FACTS = "() => document.querySelector('#about .about-props').textContent"
+ABOUT = """() => document.querySelector('#viewer').open
+  ? document.querySelector('#viewer-name').textContent : null"""
+FACTS = "() => document.querySelector('#viewer .about-props').textContent"
 FOCUSED = """() => document.activeElement.closest('[data-idx]')?.querySelector('[title]')?.title
   ?? null"""
 
 
-TYPE = """() => [...document.querySelectorAll('#about .about-props > div')]
-  .find((fact) => fact.querySelector('dt').textContent === 'Type')
-  ?.querySelector('dd').textContent"""
+TYPE = """() => [...document.querySelectorAll('#viewer .about-props > div')]
+  .find((fact) => fact.querySelector('dt').textContent === 'Details')
+  ?.querySelector('dd').textContent.split(' \u00b7 ')[0]"""
 
 
 def test_a_files_window_says_what_kind_of_file_it_is(browser):
@@ -183,10 +183,10 @@ def test_a_files_window_says_what_kind_of_file_it_is(browser):
 
 
 def test_a_file_tapped_opens_its_window_and_its_box_chooses_it(browser):
-    """A file tapped that isn't downloaded opens its window, chosen no more than it was: what's
-    known of it; ←/→ go through the others shown that aren't downloaded (not a folder, nor a
-    downloaded file, which plays as ever), its Choose is its box, its ⚡ downloads it now. Esc
-    closes it, the last one with the focus. Its box, Ctrl+click and Space choose a file, or not;
+    """Any file tapped opens in the unified viewer, chosen no more than it was: what's known of it;
+    ←/→ step across all files shown (downloaded and undownloaded alike), its Queue/Unqueue button
+    toggles selection, its ⚡ downloads it now, F toggles fullscreen, and Esc exits fullscreen then
+    closes it with focus on the last file. Its box, Ctrl+click and Space choose a file, or not;
     Enter opens it."""
     names = ["a.jpg", "b.jpg", "c.mp4", "d/e.txt", "f.pdf"]
     # (as its tool has them)
@@ -201,17 +201,36 @@ def test_a_file_tapped_opens_its_window_and_its_box_chooses_it(browser):
         page.click(f"{row('a.jpg')} .name-clamp")
         until(page, f"() => ({ABOUT})() === 'a.jpg'")
         assert page.evaluate(SAVE) == "Save 4 files"
-        steps = [("ArrowRight", "c.mp4"), ("ArrowRight", "f.pdf"), ("ArrowRight", "f.pdf")]
+        assert page.text_content("#viewer-queue").strip() == "Unqueue"
+        assert page.get_attribute("#viewer-queue", "aria-pressed") == "true"
+        steps = [
+            ("ArrowRight", "b.jpg"),
+            ("ArrowRight", "c.mp4"),
+            ("ArrowRight", "f.pdf"),
+            ("ArrowRight", "f.pdf"),
+        ]
         for key, name in [*steps, ("ArrowLeft", "c.mp4")]:
             page.keyboard.press(key)
             until(page, f"(name) => ({ABOUT})() === name", name)
+            if name == "b.jpg":
+                assert page.is_hidden("#viewer-queue")
+                assert page.is_visible("#viewer-trash")
         assert "1:42" in page.evaluate(FACTS)
-        page.click("#about label[for=about-chosen]")
+        assert page.text_content("#viewer-queue").strip() == "Queue"
+        assert page.get_attribute("#viewer-queue", "aria-pressed") == "false"
+        page.click("#viewer-queue")
         says(page, "Save 5 files")
+        assert page.text_content("#viewer-queue").strip() == "Unqueue"
+        assert page.get_attribute("#viewer-queue", "aria-pressed") == "true"
         assert page.is_checked(f"{row('c.mp4')} input")
         page.route("**/now", lambda route: route.fulfill(json={}))
         with page.expect_request("**/api/jobs/done00/items/2/now"):
-            page.click("#about-now")
+            page.click("#viewer-now")
+        page.keyboard.press("f")
+        until(page, "() => document.querySelector('#viewer').classList.contains('fullscreen')")
+        page.keyboard.press("Escape")
+        until(page, "() => !document.querySelector('#viewer').classList.contains('fullscreen')")
+        assert page.evaluate(ABOUT) == "c.mp4"
         page.keyboard.press("Escape")
         until(page, f"() => ({ABOUT})() === null && ({FOCUSED})() === 'c.mp4'")
         page.click(f"{row('a.jpg')} .name-clamp", modifiers=["Control"])
@@ -228,6 +247,7 @@ def test_a_file_tapped_opens_its_window_and_its_box_chooses_it(browser):
         # (its box can't be ticked: Playwright wouldn't click it)
         page.click(f"{row('b.jpg')} .name-clamp", force=True)
         page.wait_for_selector("#viewer[open]")
+        assert page.is_visible("#viewer-trash")
         page.context.close()
         assert not page.errors
 
@@ -367,7 +387,7 @@ def test_an_archive_tapped_opens_as_its_list_says(browser):
         until(page, f"() => ({ABOUT})() === 'IMG_0412.jpg'")
         facts = page.evaluate(FACTS)
         assert "photos.zip / Day 1" in facts and "JPEG picture" in facts, facts
-        assert page.is_hidden("#about .about-foot")
+        assert page.is_hidden("#viewer .about-foot")
         page.keyboard.press("ArrowRight")
         until(page, f"() => ({ABOUT})() === 'IMG_0413.jpg'")
         page.keyboard.press("Escape")
@@ -425,10 +445,10 @@ def test_an_archive_that_cant_be_opened_flashes_red_then_says_why(browser):
         page.wait_for_selector(f"{row('edits.tar')}.cant")
         until(page, f"() => ({ABOUT})() === 'edits.tar'")
         assert not page.query_selector("#files-list .cant")
-        said = page.text_content("#about .about-stage")
+        said = page.text_content("#viewer .about-stage")
         assert why["detail"] in said
         assert "Tar archive" in page.evaluate(FACTS)
-        assert page.is_visible("#about label[for=about-chosen]")
+        assert page.is_visible("#viewer-queue")
         page.context.close()
         assert not page.errors
 
@@ -813,7 +833,7 @@ def test_a_videos_clips_play_as_the_mouse_rests_on_it(browser):
         assert not page.errors
 
 
-SHOWING = """() => { const video = document.querySelector('#about .about-stage video');
+SHOWING = """() => { const video = document.querySelector('#viewer .about-stage video');
   return video && !video.paused ? `${video.dataset.n}${video.loop ? ' alone' : ''}` : null; }"""
 
 
@@ -831,23 +851,23 @@ def test_a_videos_window_plays_its_clips_one_after_another(browser):
         until(page, f"() => ({ABOUT})() === '1.mp4' && ({SHOWING})() === '0'")
         page.evaluate("async () => (await import('./js/files.js')).current.render()")
         until(page, f"() => ({SHOWING})() === '1'")  # (the next, by itself)
-        page.click("#about .clip-dot[data-n='0']")
+        page.click("#viewer .clip-dot[data-n='0']")
         until(page, f"() => ({SHOWING})() === '0 alone'")
         page.keyboard.press("Escape")
         until(page, f"() => ({ABOUT})() === null")
-        until(page, "() => !document.querySelector('#about video, #files-list video')")
+        until(page, "() => !document.querySelector('#viewer video, #files-list video')")
         page.context.close()
         assert not page.errors
 
 
-STREAM = "#about .about-stream"
+STREAM = "#viewer .about-stream"
 # The stream in the window: its address, whether it has played, and whether it is muted
-STREAMED = """() => { const video = document.querySelector('#about .about-stream');
+STREAMED = """() => { const video = document.querySelector('#viewer .about-stream');
   return video ? [video.src.split('/api/')[1], video.played.length > 0 || video.ended, video.muted]
     .filter(Boolean).join(' ') : null; }"""
-SPINNING = "() => document.querySelector('#about .about-spin') !== null"
+SPINNING = "() => document.querySelector('#viewer .about-spin') !== null"
 CLIPPING = """() => {
-  const video = document.querySelector('#about .about-stage video:not(.about-stream)');
+  const video = document.querySelector('#viewer .about-stage video:not(.about-stream)');
   return video !== null && !video.paused; }"""
 TOASTED = """(said) => [...document.querySelectorAll('#toasts .toast-text')]
   .some((toast) => toast.textContent === said)"""
@@ -914,12 +934,12 @@ def test_a_videos_window_streams_it_at_once(browser):
         asked.fulfill(json={"ext": "webm", "type": "video/webm"})
         until(page, f"() => ({STREAMED})() === 'jobs/done00/items/0/stream true true'")
         assert not page.evaluate(SPINNING) and not page.evaluate(CLIPPING)
-        assert page.is_hidden("#about .clip-dots")
+        assert page.is_hidden("#viewer .clip-dots")
         page.focus(STREAM)
         page.keyboard.press("ArrowRight")  # (seeks)
         page.wait_for_timeout(300)
         assert page.evaluate(ABOUT) == "0.webm"
-        page.focus("#about .btn-close")
+        page.focus("#viewer .btn-close")
         page.keyboard.press("ArrowRight")
         until(page, f"() => ({ABOUT})() === '1.webm' && ({STREAMED})() === null")
         assert page.evaluate(STOPPED)
@@ -947,16 +967,16 @@ def test_a_videos_window_streams_it_at_once(browser):
         until(page, f"() => ({STREAMED})() === 'jobs/done00/items/1/stream true true'")
         page.keyboard.press("Escape")
         until(page, f"() => ({ABOUT})() === null")
-        until(page, "() => !document.querySelector('#about video, #files-list video')")
+        until(page, "() => !document.querySelector('#viewer video, #files-list video')")
         assert page.evaluate(STOPPED)
         page.context.close()
         assert not page.errors
 
 
 # What the file window has instead of a clip playing: "picture" or its kind's "icon"
-INSTEAD = """() => document.querySelector('#about .about-stage video:not(.about-stream)') ? 'clip'
-  : document.querySelector('#about .pic > img') ? 'picture'
-  : document.querySelector('#about .pic > .bi-film') ? 'icon' : null"""
+INSTEAD = """() => document.querySelector('#viewer .about-stage video:not(.about-stream)') ? 'clip'
+  : document.querySelector('#viewer .pic > img') ? 'picture'
+  : document.querySelector('#viewer .pic > .bi-film') ? 'icon' : null"""
 
 
 def test_a_streamed_videos_window_has_no_clip_cut_for_it(browser):
@@ -1001,21 +1021,21 @@ def test_a_streamed_videos_window_has_no_clip_cut_for_it(browser):
         until(page, f"() => ({CLIPPING})() && ({SPINNING})()")
         page.wait_for_timeout(2500)  # (any video's others would be asked for by now)
         tried = len(asked)
-        page.click("#about .clip-dot[data-n='0']")  # (not cut)
+        page.click("#viewer .clip-dot[data-n='0']")  # (not cut)
         page.wait_for_timeout(3500)  # (any video's 3 would be asked for again by now)
-        page.click("#about .clip-dot[data-n='3']")  # (can't be had now)
+        page.click("#viewer .clip-dot[data-n='3']")  # (can't be had now)
         page.wait_for_timeout(500)
         paths = [url.split("/items/")[1].split("?")[0] for url in asked]
         assert sorted(set(paths)) == ["0/preview/1", "0/preview/3"] and len(asked) == tried
         lookup.fulfill(json={"ext": "webm", "type": "video/webm"})
         until(page, f"() => ({STREAMED})() === 'jobs/done00/items/0/stream true true'")
-        page.focus("#about .btn-close")
+        page.focus("#viewer .btn-close")
         page.keyboard.press("ArrowRight")
         lookup = held_one(page, held)
         until(page, f"() => ({ABOUT})() === '1.webm' && ({INSTEAD})() === 'picture'")
         page.keyboard.press("ArrowRight")
         until(page, f"() => ({ABOUT})() === '2.webm' && ({INSTEAD})() === 'icon'")
-        page.click("#about .clip-dot[data-n='1']")
+        page.click("#viewer .clip-dot[data-n='1']")
         page.wait_for_timeout(500)
         assert not [url for url in asked if "/items/1/" in url or "/items/2/" in url]
         why = "Cannot stream: the site serves this video in segments"

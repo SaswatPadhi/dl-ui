@@ -1,10 +1,9 @@
 // A job's archive that isn't downloaded, opened from its file picker (jobfiles.js) as a folder: what's in
 // it, as its list says (fetched from its site the first time, and kept: GET .../inside), as the download
-// folder shows a downloaded one's, its folders opened, searched; a file tapped, its window (about.js):
+// folder shows a downloaded one's, its folders opened, searched; a file tapped opens in the viewer (viewer.js):
 // what its list says of it, and where it is in the archive. Nothing in it is chosen, nor played: none of
 // it is here. The title's first, and ".." at its top: the job's files again, as they were left.
 
-import { openAbout } from "./about.js";
 import {
   baseName, hollow, join, modalEl, nameQuery, parentOf, PLAYS, put, show, stepBack, stepIn, tiles, UNFOUND,
 } from "./files.js";
@@ -203,7 +202,7 @@ class Inside extends FolderFiles {
   /** Where a file is: the archive, and its folders in it. */
   folderOf(it) { return [this.name, ...join(this.here, it.where || "").split("/").filter(Boolean)].join(" / "); }
 
-  // Nothing in it is chosen, played or deleted: a file tapped, its window
+  // Nothing in it is chosen, played or deleted: a file tapped opens the unified viewer
 
   choosing() { return false; }
 
@@ -212,6 +211,8 @@ class Inside extends FolderFiles {
   flips() { return false; }
 
   pressable() { return false; }
+
+  playable() { return false; }
 
   deleting() { return null; }
 
@@ -222,9 +223,4 @@ class Inside extends FolderFiles {
   streamOf() { return null; }
 
   why() { return null; }
-
-  play(it) {
-    const shown = tiles.placed().map((idx) => this.entry(idx)).filter((f) => f && !f.folder && !f.up);
-    openAbout(this, shown.map((f) => f.idx), Math.max(0, shown.findIndex((f) => f.idx === it.idx)));
-  }
 }

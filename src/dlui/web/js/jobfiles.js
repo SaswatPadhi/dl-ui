@@ -2,8 +2,7 @@
 // downloaded, the one a running job is on (with a ring of how far it is), and those the site no longer has
 // can't be changed; each kind can be hidden (the eyes: downloaded, deleted, unavailable, chosen, not
 // chosen, with no picture, with no clips); a running job can get a file next (⚡, where the ring would be).
-// The title's first copies the job's link. A file tapped opens: a downloaded one (or the one being
-// downloaded) in the viewer, any other in its own window, what's known of it (about.js); an archive as a
+// The title's first copies the job's link. A file tapped opens in the unified viewer (viewer.js); an archive as a
 // folder, the download folder's if it's downloaded, else as its list says (inside.js: fetched first, its icon
 // turning as it comes), or, if it can't be, it flashes red, and its window says why; a file is chosen,
 // or not, by its box, its long press (on a touch screen), Ctrl/⌘+click or Space, and Shift+click chooses those
@@ -18,7 +17,6 @@
 // files' count and size, and a box that chooses them all, as its long press does (but not yt-dlp's, whose
 // titles may have a "/": its tool says, ``folders``).
 
-import { openAbout } from "./about.js";
 import { ask, choose } from "./ask.js";
 import { openArchive } from "./downloads.js";
 import { openInside } from "./inside.js";
@@ -603,19 +601,17 @@ class JobFiles extends Files {
 
   playable(it) { return (it.done || this.busy(it)) && !it.archive && !this.hides(it)[1]; }
 
-  /** Whether a file opens its own window, tapped: neither downloaded nor being downloaded. */
-  aboutable(it) { return !it.folder && !it.up && !it.done && !this.underWay(it); }
+  viewable(it) { return !it.folder && !it.up && !it.archive && !this.hides(it)[1]; }
 
-  /** A downloaded file plays (the one being downloaded, as far as it's there); any other's window opens. */
-  play(it) {
-    if (!this.aboutable(it)) return super.play(it);
-    this.about(it);
-  }
+  stays(it) { return !it.done && !this.underWay(it); }
 
-  /** A file's window, with those of the others shown whose windows would be, to go through. */
-  about(it) {
-    const shown = tiles.placed().map((idx) => this.entry(idx)).filter((f) => f && this.aboutable(f));
-    openAbout(this, shown.map((f) => f.idx), Math.max(0, shown.findIndex((f) => f.idx === it.idx)));
+  queueState(it) { return this.choosable(it) ? { on: this.chosen.has(it.idx) } : null; }
+
+  toggleQueue(it) {
+    if (!this.choosable(it)) return;
+    this.pick(it, !this.chosen.has(it.idx));
+    this.lastPicked = it.idx;
+    this.update();
   }
 
   /** Where the server's asked what's known of a file, for its window. */
@@ -665,7 +661,7 @@ class JobFiles extends Files {
       el?.classList.add("cant");
       setTimeout(() => {
         el?.classList.remove("cant");
-        if (this.shown && !this.opening) this.about(it);
+        if (this.shown && !this.opening) this.play(it);
       }, FLASH);
     }
   }

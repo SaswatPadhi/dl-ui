@@ -14,26 +14,25 @@ const RING = 2 * Math.PI * 9; // a ring's length (its radius: 9 of 24)
 /** The folder above a place in the trash (above an entry's own: the trash's list). */
 const aboveIt = (place) => (place.inner ? { ...place, inner: parentOf(place.inner) } : null);
 
-/** How long until an entry is purged, as a hollow ring: full pastel green while more than half its
- * keep time remains, yellow down to a quarter, red at or under a quarter. Nothing where the trash
- * keeps things until purged. */
-function expiryRing({ deleted, expires }) {
-  if (!deleted || !expires) return "";
+/** Remaining keep info (ring SVG + tooltip text) for an entry in the trash; empty when kept forever. */
+function expiryInfo({ deleted, expires }) {
+  if (!deleted || !expires) return { ring: "", purged: "" };
   const from = Date.parse(deleted);
   const until = Date.parse(expires);
   const span = until - from;
-  if (!(span > 0)) return "";
+  if (!(span > 0)) return { ring: "", purged: "" };
   const left = Math.min(span, Math.max(0, until - Date.now()));
   const share = left / span;
   const tone = share > 0.5 ? "ok" : share > 0.25 ? "warn" : "soon";
   const shown = left > 0 ? Math.max(share, 0.04) : 0; // (a sliver left, till it's purged)
-  const said = left <= 0 ? "Due to be purged"
+  const purged = left <= 0 ? "Due to be purged"
     : left < 36e5 ? "Purged in less than an hour"
     : left < 864e5 ? `Purged in ${plural(Math.ceil(left / 36e5), "hour")}`
     : `Purged in ${plural(Math.ceil(left / 864e5), "day")}`;
   const arc = shown > 0 ? `<circle class="arc" cx="12" cy="12" r="9" stroke-dasharray="${(RING * shown).toFixed(2)} ${RING.toFixed(2)}"/>` : "";
-  return `<span class="trash-ring ${tone}" role="img" title="${said}" aria-label="${said}"><svg
+  const ring = `<span class="trash-ring ${tone}" role="img" title="${purged}" aria-label="${purged}"><svg
     viewBox="0 0 24 24"><circle class="track" cx="12" cy="12" r="9"/>${arc}</svg></span>`;
+  return { ring, purged };
 }
 
 export class Trash extends FolderFiles {
@@ -75,9 +74,9 @@ export class Trash extends FolderFiles {
     const { entries } = answer;
     this.heading();
     this.take(entries.map((e) => {
-      if (!at) return { ...e, idx: numberOf(`trash:${e.id}`), key: e.id, deleted: e.deleted_at, expires: e.expires_at, trash: e.id, inner: "" };
+      if (!at) return { ...e, idx: numberOf(`trash:${e.id}`), key: e.id, from: parentOf(e.path) || "Downloads", deleted: e.deleted_at, expires: e.expires_at, trash: e.id, inner: "" };
       const inner = join(at.inner, e.name);
-      return { ...e, idx: numberOf(`trash:${at.id}:${inner}`), key: `${at.id}:${inner}`, trash: at.id, inner, date: e.modified,
+      return { ...e, idx: numberOf(`trash:${at.id}:${inner}`), key: `${at.id}:${inner}`, from: answer.was || "Downloads", trash: at.id, inner, date: e.modified,
         deleted: answer.deleted_at, expires: answer.expires_at };
     }));
   }
@@ -151,8 +150,8 @@ export class Trash extends FolderFiles {
   }
 
   ring(it) {
-    const mark = expiryRing(it);
-    return mark ? (this.view === "list" ? { bottom: mark } : { beside: mark }) : {};
+    const { ring } = expiryInfo(it);
+    return ring ? (this.view === "list" ? { bottom: ring } : { beside: ring }) : {};
   }
 
   marks(it) { return this.ring(it); }
@@ -163,7 +162,20 @@ export class Trash extends FolderFiles {
 
   src(it) { return `/trash/${it.trash}/file${it.inner ? `?path=${encodeURIComponent(it.inner)}` : ""}`; }
 
-  stays() { return true; } // (already in the trash: no 🗑 in the viewer)
+  aboutOf(it) { return `/trash/${it.trash}/about${it.inner ? `?path=${encodeURIComponent(it.inner)}` : ""}`; }
+
+  folderOf(it) { return it.from || ""; }
+
+  trashMeta(it) {
+    const { ring, purged } = expiryInfo(it);
+    return { ring, purged, deleted: it.deleted };
+  }
+
+  stays() { return true; }
+
+  canRestore() { return true; }
+
+  trashAction() { return { label: "Purge", run: (it) => this.purgeOne(it) }; }
 
   where() { return ""; }
 
@@ -209,6 +221,23 @@ export class Trash extends FolderFiles {
     }
     this.chosen.clear();
     this.list();
+  }
+
+  /** Restore a single file from the viewer; returns whether it succeeded. */
+  async restoreOne(it) {
+    await this.send("restore", [it]);
+    this.chosen.delete(it.idx);
+    this.list();
+    return true;
+  }
+
+  /** Purge a single file from the viewer after confirmation; returns whether it was purged. */
+  async purgeOne(it) {
+    if (!await ask(`Purge ${it.name}? This cannot be undone.`, { ok: "Purge", danger: true })) return false;
+    await this.send("purge", [it]);
+    this.chosen.delete(it.idx);
+    this.list();
+    return true;
   }
 
   /** Files purged, once that's confirmed (all of it: the trash emptied). */

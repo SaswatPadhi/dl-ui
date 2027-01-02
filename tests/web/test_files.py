@@ -364,14 +364,16 @@ def test_deep_in_a_folder_in_the_trash(page, site):
     page.click("#files-list [data-open]")  # (g)
     until(page, f"() => ({here})() === 'g'")
     until(page, "() => document.querySelectorAll('#files-list .trash-ring.ok').length === 2")
-    page.click("#files-list [data-play]")  # (z.txt opens in the viewer, with no 🗑)
+    page.click("#files-list [data-play]")  # (z.txt opens in viewer with Restore & Purge)
     shown = (
         "() => document.querySelector('#viewer')?.open"
         " && document.querySelector('#viewer .viewer-stage').textContent"
         ".includes('hello from trash')"
     )
     until(page, shown)
-    assert page.evaluate("() => document.querySelector('#viewer .viewer-delete').hidden")
+    assert page.is_visible("#viewer-restore")
+    assert page.is_visible("#viewer-trash")
+    assert page.text_content("#viewer-trash").strip() == "Purge"
     page.keyboard.press("Escape")
     until(page, "() => !document.querySelector('#viewer')?.open")
     for name in ("a", "b", "c"):
