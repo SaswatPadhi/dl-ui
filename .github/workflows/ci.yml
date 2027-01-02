@@ -22,6 +22,7 @@ jobs:
       matrix:
         runner: [ubuntu-latest, ubuntu-24.04-arm]
     runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
 
@@ -83,7 +84,7 @@ jobs:
       # FFmpeg binaries against local test servers (no internet needed); as many at once as
       # the runner has cores (they mostly wait on the tools and the servers).
       - name: Test
-        run: uv run pytest -q -n auto
+        run: uv run pytest -q -n auto -o faulthandler_timeout=180 -o faulthandler_exit_on_timeout=true
 
   js:
     # The page's code and the browser's extension's (eslint.config.mjs). ESLint isn't one of dl-ui's
